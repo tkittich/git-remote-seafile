@@ -164,6 +164,10 @@ def _recheck(client: SeafileClient, repo_id: str, base: str, observed: repolog.H
     return check
 
 
+class _PutBack(Exception):
+    """What ``forget`` saw gone is there again, or the lists it forgets were started again."""
+
+
 def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *, now: "float | None" = None,
            say: Callable[[str], None] = lambda text: None, folders: bool = True) -> None:
     """Delete what retired lists name once they are old enough, and drop a list only after a fresh listing shows everything it named gone.
@@ -290,15 +294,23 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
             finished.append(item)
     if not finished:
         return
-    done = {r.name for r in finished}
-    emptied = {n.rstrip("/") for r in finished for n in lists[r.name] if n.endswith("/")}          # refs.pre2- folders now gone: the list of taken-in names need not keep them
-
     def drop(parent: "repolog.State | None") -> repolog.State:
         assert parent is not None
+        # Asked again of the state written on: a library put back since the last listing has the files and the list again, and an accepted restore starts its month again under the
+        # same name.  Neither is forgotten (design review 2026-12-25).  A list another gc dropped meanwhile is not there to drop.
+        listings.clear()
+        named = {(r.name, r.since) for r in parent.retired if r.kind == "deleting"}
+        if any((r.name, r.since) not in named or any(present(n) for n in lists[r.name] if n not in settled[r.name]) for r in finished if any(p.name == r.name for p in parent.retired)):
+            raise _PutBack
+        done = {r.name for r in finished}
+        emptied = {n.rstrip("/") for r in finished for n in lists[r.name] if n.endswith("/")}          # refs.pre2- folders now gone: the list of taken-in names need not keep them
         return replace(parent, retired=tuple(r for r in parent.retired if r.name not in done), taken_in=tuple(t for t in parent.taken_in if t not in emptied))
 
     try:
         dropped = repolog.commit(client, repo_id, base, drop, started_from=repolog.start_of(marked))
+    except _PutBack:
+        report.note("the library was put back, or a restore of it accepted, while this ran: no retired list was forgotten; run gc again")
+        return
     except repolog.OutcomeUnknown as exc:
         report.note(str(exc))
         return

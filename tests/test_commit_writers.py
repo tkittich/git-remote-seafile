@@ -36,6 +36,27 @@ WRITERS: "dict[tuple[str, str], tuple[int, bool, str]]" = {
 }
 
 
+# What must still hold when the entry is written, beyond what `commit` asks of every writer (rollback, unreadable or newer log, names below the floor, new packs and new lists present).
+# ``started_from`` does not cover another command finishing, or the library losing files, after the writer looked: each row says what its change function asks again.
+MUST_STILL_HOLD: "dict[tuple[str, str], str]" = {
+    ("cli.py", "_cmd_set_head"): "the branch exists",
+    ("gc2.py", "forget"): "the lists are the ones marked, and what they name is still gone",
+    ("gc2.py", "sweep"): "nothing: the floor only rises",
+    ("gc2.py", "merge_small"): "the replaced packs are still named; no take-in is waiting",
+    ("gc2.py", "full"): "the packs, refs and broken record are the ones walked; no take-in is waiting",
+    ("payload2.py", "list_replacements"): "the large files are there and not below the floor",
+    ("push2.py", "push"): "the refs are as judged, the packs and large files are there",
+    ("remote2.py", "accept_rollback"): "the log is the very one the person was shown",
+    ("repair2.py", "_rebuild_indexes"): "the damaged indexes are still named",
+    ("repair2.py", "_set_aside_seen"): "the damaged record is still the named one",
+    ("repair2.py", "_set_aside_retired"): "the damaged lists are still retired",
+    ("repair2.py", "_look_and_repair"): "every pack the refs were judged from is still named; a ref someone has since pushed to is left alone",
+    ("snapshot/payload_gc_run.py", "payload_gc"): "refs, indexes, lost and the last record are the ones judged; no take-in is waiting",
+    ("upgrade2.py", "upgrade"): "there is still no log, the old files are unchanged, the copied large files are there",
+    ("upgrade2.py", "_take_in"): "the packs and indexes walked are still named, the old files are unchanged, the copied large files are there",
+}
+
+
 def _calls() -> "dict[tuple[str, str], list[bool]]":
     found: "dict[tuple[str, str], list[bool]]" = {}
     for path in sorted(PACKAGE.rglob("*.py")):
@@ -62,6 +83,9 @@ class EveryWriterOfTheLogIsInTheTable(unittest.TestCase):
             with self.subTest(writer=key):
                 self.assertEqual(len(found[key]), count)
                 self.assertEqual(all(found[key]), from_head, "started_from: the call and the row disagree")
+
+    def test_every_writer_says_what_must_still_hold(self):
+        self.assertEqual(sorted(MUST_STILL_HOLD), sorted(WRITERS), "say what the writer's change function asks again, and test it with the library or the log changed in between")
 
 
 class NoWriterGoesAroundTheTable(unittest.TestCase):

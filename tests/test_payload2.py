@@ -39,6 +39,8 @@ class OneRuleTests(PushCase):
         head = repolog.read_head(self.client, self.rid, REPO)
         start = 0 if head is None else head.top + 1
         names = [payload2.object_name(h, start) for h in hashes]
+        for name in names:          # a run uploads before it lists: an index of objects that are not there is refused
+            self.client.upload_file(self.rid, f"{REPO}/{payload2.FOLDER}/{name[:2]}", name, b"12345", replace=True)
         return payload2.write_index(self.client, self.rid, REPO, start, names)
 
     def push_with(self, listed: "repolog.Listed | None", *refspec: str):
@@ -151,6 +153,17 @@ class OneRuleTests(PushCase):
         proc = self.push_with(repolog.Listed("index-9-deadbeef", "0" * 64), "main:refs/heads/other")
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("could not be read back", proc.stderr)
+        self.assertEqual(self.head().state.indexes, ())
+
+    def test_a_large_file_a_restore_took_after_the_upload_is_not_listed_by_the_push(self):
+        self.assertEqual(self.push_args().returncode, 0)
+        self.snapshot(sha_of("a"))
+        listed = self.index_of(sha_of("a"))
+        for key in [k for k in self.files if f"/{payload2.FOLDER}/" in k]:
+            del self.files[key]
+        proc = self.push_with(listed)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("is not on the server", proc.stderr)
         self.assertEqual(self.head().state.indexes, ())
 
     def test_a_hash_an_index_lists_cannot_be_recorded_as_lost(self):

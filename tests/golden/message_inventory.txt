@@ -157,6 +157,7 @@ gc2.py:_sweep_temporaries | Note | stdout | {} could not be listed
 gc2.py:forget | Note | stdout | a retired list could not
 gc2.py:forget | Note | stdout | a retired list made meanwhile
 gc2.py:forget | Note | stdout | the large-file indexes could not
+gc2.py:forget | Note | stdout | the library was put back,
 gc2.py:forget | Note | stdout | the list file {} could
 gc2.py:forget | Note | stdout | the {} list {} cannot
 gc2.py:forget | Note | stdout | {} | x2

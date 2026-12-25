@@ -388,6 +388,8 @@ def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, writte
 
             def clear(parent: "repolog.State | None", seq: int) -> repolog.State:
                 assert parent is not None
+                if not {p.name for p in state.packs} <= {p.name for p in parent.packs}:
+                    raise _Moved          # another command took a pack out of the log since the refs were read to the end (design review 2026-12-25)
                 judged = {n for n in names if parent.refs.get(n) == state.refs.get(n)}          # a ref someone has pushed to since was not looked at: it stays recorded
                 broken = (set(parent.broken) - judged) | (invalid & judged)
                 return replace(parent, broken=tuple(sorted(broken)))

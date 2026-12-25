@@ -17,7 +17,7 @@ import os
 import re
 import sys
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, Iterable
 
 from . import freshcopy, lists2, repolog
 from .client import SeafileAPIError, SeafileClient
@@ -41,6 +41,21 @@ class PayloadNotListed(SeafileAPIError):
 def object_name(sha: str, start: int) -> str:
     """A name for a new copy of the object whose SHA-256 is *sha*: never used before, whoever picks it."""
     return f"{sha}-{start}-{os.urandom(4).hex()}"
+
+
+def require_still_there(client: SeafileClient, repo_id: str, repo_path: str, names: "Iterable[str]", floor: int) -> None:
+    """Raise unless every object in *names* started at or above *floor* and is listed on the server now.  Asked as the entry that lists them is written: between the upload and that
+    entry a library can be put back, and a cleanup can raise the floor over an upload an earlier run left (design review 2026-12-25)."""
+    folders: "dict[str, set[str]]" = {}
+    for name in names:
+        parsed = parse_name(name)
+        if parsed is None or parsed[1] < floor:
+            raise PayloadNotListed(f"the large file {name[:24]}... is too old for this repository to take (a cleanup may delete it); run again")
+        prefix = parsed[0][:2]
+        if prefix not in folders:
+            folders[prefix] = {str(e.get("name")) for e in client.list_dir(repo_id, f"{repo_path.rstrip('/')}/{FOLDER}/{prefix}", fresh=True)}
+        if name not in folders[prefix]:
+            raise PayloadNotListed(f"the large file {name[:24]}... is not on the server (a library restore, or a cleanup, took it); run again")
 
 
 def parse_name(name: str) -> "tuple[str, int] | None":
@@ -361,6 +376,7 @@ class Session:
             fresh = tuple(item for item in listed if item not in state.indexes)
             if not fresh:
                 return state
+            require_still_there(self.client, self.repo_id, self.repo_path, self.fresh.values(), state.floor)
             return replace(state, indexes=state.indexes + fresh, lost=tuple(h for h in state.lost if h not in self.fresh))          # uploaded again: no longer lost
 
         repolog.commit(self.client, self.repo_id, self.repo_path, change, started_from=repolog.start_of(self.head if self.head is not None else head))          # the entry this session began from, not the one read a moment ago (round 3)

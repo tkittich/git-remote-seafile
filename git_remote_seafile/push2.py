@@ -399,6 +399,7 @@ class _Entry:
             if bad:
                 raise payload2.PayloadNotListed(
                     f"the large-file index of this push names {bad[0][:24]}..., which is not a name this repository takes (too old, or not an object); push again")
+            payload2.require_still_there(helper.client, helper.repo_id, helper.repo_path, names, base.floor)          # the sibling of `list_replacements`: a restore after the upload
             handed = {n[:64] for n in names}
             indexes = indexes + new
         lost = set(base.lost) | set(self.ask_lost) | set(handed_lost)

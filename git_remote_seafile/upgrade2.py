@@ -944,6 +944,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             if parent is not None:
                 raise _AlreadyUpgraded()                # another machine wrote a good entry first
             _check_sources(client, repo_id, base, folders, sources)
+            payload2.require_still_there(client, repo_id, base, [p.rsplit("/", 1)[-1] for p in payload_old], 0)
             return replace(entry, retired=tuple(replace(r, since=seq) for r in entry.retired))          # number 1 when entry 0 was stored damaged: `at` is stamped on a record of this entry's number
 
         try:
@@ -1073,6 +1074,7 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
                 raise _LogMoved()
             refs = dict(state.refs)
             _check_sources(client, repo_id, base, folders, sources)
+            payload2.require_still_there(client, repo_id, base, adopted_names, state.floor)          # the copies this run made, before their hashes stop being recorded as lost
             chosen: dict[str, str] = {}
             broken_names: set[str] = set()
             for original, sha in originals:

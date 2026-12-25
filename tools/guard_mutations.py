@@ -579,7 +579,7 @@ M = [
     ('git_remote_seafile/blob/cli_common.py', '    except EOFError:          # Windows reports the NUL device', '    except ImportError:          # Windows reports the NUL device', 'tests.test_overlay_cli.NobodyToAsk'),
     ('git_remote_seafile/repair2.py', '    if entries is None:\n        raise UpgradeError(f"the folder {path} could not be read', '    if entries is None:\n        return []\n        raise UpgradeError(f"the folder {path} could not be read', 'tests.test_repair2.Repair2Tests.test_an_index_is_not_rebuilt_without_a_folder_that_cannot_be_read'),
     ('git_remote_seafile/repair2.py', ', extra={"unread_before": [str(start)]})\n\n    def change', '\n    )\n\n    def change', 'tests.test_repair2.Repair2Tests.test_a_rebuilt_index_tells_gc_to_sweep_nothing_older_than_itself'),
-    ('git_remote_seafile/repair2.py', 'if not {p.name for p in state.packs} <= {p.name for p in parent.packs}:', 'if False:', 'tests.test_repair2.Repair2Tests.test_repair_looks_again_if_a_cleanup_took_a_pack_it_counted_on'),
+    ('git_remote_seafile/repair2.py', 'if not {p.name for p in state.packs} <= {p.name for p in parent.packs}:          # every', 'if False:          # every', 'tests.test_repair2.Repair2Tests.test_repair_looks_again_if_a_cleanup_took_a_pack_it_counted_on'),
     ('git_remote_seafile/gc2.py', '"--missing=print", "--stdin"', '"--missing=allow-any", "--stdin"', 'tests.test_gc2.FullTests.test_nothing_is_moved_while_a_branch_cannot_be_read_to_the_end'),
     ('git_remote_seafile/blob/overlay_put.py', '                    self.cache.note_layers({layer.id})', '                    pass', 'tests.test_overlay_lost_layer.LostLayer.test_the_loss_of_the_layer_just_put_is_noticed'),
     ('git_remote_seafile/repolog.py', '    if data.endswith(b"\\n\\r"):', '    if False:', 'tests.test_repolog'),
@@ -704,6 +704,16 @@ M = [
     ('git_remote_seafile/cli.py', 'and not _git_is_talking(args):', 'and not args:', 'tests.test_guide_commands.TheCheckOfTheCheck.test_a_mistyped_command_followed_by_an_address_is_refused'),
     ('git_remote_seafile/client_dirs.py', 'return entries_of(self, repo_id, path, fresh=fresh)', 'return self.list_dir_checked(repo_id, path, fresh=fresh) or []', 'tests.test_fence2.AFolderItsParentListsIsNeverReadAsEmpty.test_the_plain_listing_believes_no_single_not_found_either'),
     ('git_remote_seafile/snapshot/cli.py', '            vault_store.mark_a_preview_s_new_index(vault, git_dir, vault_config)\n', '', 'tests.test_snapshot_capture.PreviewFirstTests.test_a_preview_before_the_first_snapshot_changes_no_byte'),
+    ('git_remote_seafile/repair2.py', 'if not {p.name for p in state.packs} <= {p.name for p in parent.packs}:\n                    raise _Moved          # another', 'if False:\n                    raise _Moved          # another', 'tests.test_restore_between.ARepairThatLooksWholeIsJudgedAgain.test_the_record_another_repair_confirmed_is_not_cleared'),
+    ('git_remote_seafile/repolog.py', '        if missing:\n            raise LogError(f"{missing} is a list', '        if False:\n            raise LogError(f"{missing} is a list', 'tests.test_restore_between.AnEntryNamesOnlyListsThatAreThere.test_a_merge_of_small_packs'),
+    ('git_remote_seafile/payload2.py', 'if parsed is None or parsed[1] < floor:', 'if parsed is None:', 'tests.test_restore_between.AListedLargeFileIsStillThere.test_one_that_started_below_the_floor_is_not_listed'),
+    ('git_remote_seafile/payload2.py', 'if name not in folders[prefix]:', 'if False:', 'tests.test_restore_between.AListedLargeFileIsStillThere.test_one_a_restore_took_is_not_listed_and_stays_lost'),
+    ('git_remote_seafile/payload2.py', '            require_still_there(self.client, self.repo_id, self.repo_path, self.fresh.values(), state.floor)\n', '', 'tests.test_restore_between.AListedLargeFileIsStillThere.test_one_a_restore_took_is_not_listed_and_stays_lost'),
+    ('git_remote_seafile/push2.py', '            payload2.require_still_there(helper.client, helper.repo_id, helper.repo_path, names, base.floor)', '            pass', 'tests.test_payload2.OneRuleTests.test_a_large_file_a_restore_took_after_the_upload_is_not_listed_by_the_push'),
+    ('git_remote_seafile/upgrade2.py', '            payload2.require_still_there(client, repo_id, base, [p.rsplit("/", 1)[-1] for p in payload_old], 0)\n', '', 'tests.test_restore_between.ALargeFileAnUpgradeCopiedIsStillThere.test_the_first_entry_of_an_upgrade'),
+    ('git_remote_seafile/upgrade2.py', '            payload2.require_still_there(client, repo_id, base, adopted_names, state.floor)', '            pass', 'tests.test_restore_between.ALargeFileAnUpgradeCopiedIsStillThere.test_the_entry_of_a_take_in'),
+    ('git_remote_seafile/gc2.py', '(r.name, r.since) not in named or', 'False or', 'tests.test_restore_between.ACleanupDropsOnlyWhatItStillKnowsToBeGone.test_lists_started_again_meanwhile_are_not_forgotten'),
+    ('git_remote_seafile/gc2.py', 'or any(present(n) for n in lists[r.name] if n not in settled[r.name])', 'or False', 'tests.test_restore_between.ACleanupDropsOnlyWhatItStillKnowsToBeGone.test_a_library_put_back_keeps_its_retired_lists'),
 ]
 
 def main() -> None:

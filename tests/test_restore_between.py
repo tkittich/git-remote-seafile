@@ -1,0 +1,205 @@
+"""A library put back, or a second command finishing, between a command's work and the log entry that records it (design review 2026-12-25).
+
+The entry names what the command made or found.  What it names is asked for again when it is written, and what the command concluded is
+written only if it still holds."""
+
+from __future__ import annotations
+
+import contextlib
+import pathlib
+import sys
+import unittest
+from dataclasses import replace
+from typing import Any
+from unittest.mock import patch
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+import format1
+import test_gc2
+import test_two_writers
+import test_upgrade2
+from e2e_harness import commit_file, init_repo, run_git
+
+from git_remote_seafile import fence2, gc2, lists2, payload2, repair2, repolog, upgrade2
+
+DAY = 86400
+REPO = test_two_writers.REPO
+SHA = "ab" * 32
+
+
+class ARepairThatLooksWholeIsJudgedAgain(test_two_writers._Two):
+    def test_the_record_another_repair_confirmed_is_not_cleared(self):
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, broken=("refs/heads/other",)))
+        empty = self.work / "nothing"
+        init_repo(empty, self.env)
+        did: "list[int]" = []
+        real = repolog.commit
+
+        def a_pack_is_lost_and_another_repair_runs(*a: Any, **k: Any) -> Any:
+            if not did:
+                did.append(1)
+                victim = self.head().state.packs[1].name
+                for name in (victim, victim[:-5] + ".idx"):
+                    self.files.pop(f"{REPO}/objects/pack2/{name}")
+                with self.inside(empty):
+                    repair2.repair(self.client, self.rid, REPO)
+                self.assertIn("refs/heads/other", self.head().state.broken)
+            return real(*a, **k)
+
+        with patch.object(repair2.repolog, "commit", a_pack_is_lost_and_another_repair_runs), self.inside(self.src):
+            repair2.repair(self.client, self.rid, REPO)
+        state = self.head().state
+        present = {p.name for p in state.packs if f"{REPO}/objects/pack2/{p.name}" in self.files}
+        self.assertEqual({p.name for p in state.packs}, present)
+        cloned = run_git(["clone", "-q", "-b", "other", test_two_writers.URL, str(self.work / "whole")], self.work, self.env, check=False)
+        self.assertTrue(cloned.returncode == 0 or "refs/heads/other" in state.broken, f"recorded as sound and cannot be cloned: {cloned.stderr}")
+
+
+class AnEntryNamesOnlyListsThatAreThere(test_two_writers._Two):
+    def restored_before_the_lists(self, real: Any) -> Any:
+        def write(*a: Any, **k: Any) -> Any:
+            before = dict(self.files)
+            out = real(*a, **k)
+            self.files.clear()
+            self.files.update(before)
+            return out
+        return write
+
+    def lists_named(self) -> "list[str]":
+        state = self.head().state
+        return [i.name for i in (*state.indexes, *state.retired, *((state.seen,) if state.seen else ()))]
+
+    def assert_all_there(self) -> None:
+        self.assertEqual([], [n for n in self.lists_named() if f"{REPO}/{lists2.FOLDER}/{n}" not in self.files])
+
+    def test_a_merge_of_small_packs(self):
+        with patch.object(lists2, "write_lists", self.restored_before_the_lists(lists2.write_lists)):
+            report = gc2.Report()
+            gc2.merge_small(self.client, self.rid, REPO, report, threshold=2, freeze_bytes=10 ** 9)
+        self.assert_all_there()
+        self.assertEqual(0, report.merged)
+
+    def test_the_index_of_a_repaired_large_file(self):
+        session = payload2.Session(self.client, self.rid, REPO)
+        name = payload2.object_name(SHA, session.start)
+        self.client.upload_file(self.rid, f"{REPO}/payload2/ab", name, b"xx", replace=False)
+        session.note_uploaded(SHA, name)
+        session.replaced.add(SHA)
+        with patch.object(payload2.lists2, "write_list", self.restored_before_the_lists(lists2.write_list)):
+            session.make_indexes()
+        with self.assertRaises(repolog.LogError):
+            session.list_replacements()
+        self.assert_all_there()
+
+
+class AListedLargeFileIsStillThere(test_two_writers._Two):
+    def uploaded(self, start: "int | None" = None) -> "tuple[payload2.Session, str]":
+        """A run that has a large file to list: recorded as lost before, and uploaded again (or found where an earlier run left it)."""
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, lost=(SHA,)))
+        session = payload2.Session(self.client, self.rid, REPO)
+        name = payload2.object_name(SHA, session.start) if start is None else f"{SHA}-{start}-22222222"
+        self.client.upload_file(self.rid, f"{REPO}/payload2/ab", name, b"xx", replace=False)
+        session.note_uploaded(SHA, name)
+        return session, f"{REPO}/payload2/ab/{name}"
+
+    def refused(self, session: payload2.Session) -> None:
+        entries = self.head().seq
+        with self.assertRaises(payload2.PayloadNotListed):
+            session.list_replacements()
+        self.assertEqual((entries, (SHA,)), (self.head().seq, self.head().state.lost))
+
+    def test_one_a_restore_took_is_not_listed_and_stays_lost(self):
+        session, path = self.uploaded()
+        del self.files[path]
+        self.refused(session)
+
+    def test_one_that_started_below_the_floor_is_not_listed(self):
+        session, _path = self.uploaded(start=1)
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, floor=2))
+        self.refused(session)
+
+    def test_one_that_is_there_is_listed(self):
+        session, _path = self.uploaded()
+        self.assertTrue(session.list_replacements())
+        self.assertEqual((), self.head().state.lost)
+
+
+class ALargeFileAnUpgradeCopiedIsStillThere(test_upgrade2.UpgradeCase):
+    """The same for the copies an upgrade or a take-in makes inside the library."""
+
+    def run_with_the_copies_taken(self, error: "type[Exception]") -> None:
+        real = payload2.write_indexes
+
+        def write(*a: Any, **k: Any) -> Any:
+            for path in [p for p in self.files if f"/{payload2.FOLDER}/" in p]:
+                del self.files[path]
+            return real(*a, **k)
+
+        with patch.object(payload2, "write_indexes", write), self.assertRaisesRegex(error, "is not on the server"):
+            upgrade2.upgrade(self.client, self.rid, test_upgrade2.REPO, say=lambda t: None, sleep=lambda s: None)
+
+    def test_the_first_entry_of_an_upgrade(self):
+        self._vault_with([b"aaaa"], [b"aaaa"])
+        self.run_with_the_copies_taken(upgrade2.UpgradeError)
+        self.assertIsNone(repolog.read_head(self.client, self.rid, test_upgrade2.REPO))
+
+    def test_the_entry_of_a_take_in(self):
+        self.upgrade()
+        self._vault_with([b"bbbb"], [b"bbbb"])
+        format1.push(self.client, self.rid, test_upgrade2.REPO, self.src, self.env, ["refs/heads/main"])
+        entries = self.head().seq
+        self.run_with_the_copies_taken(payload2.PayloadNotListed)
+        self.assertEqual(self.head().seq, entries)
+
+
+class ACleanupDropsOnlyWhatItStillKnowsToBeGone(test_gc2.Gc2Case):
+    def forget_with_the_library_put_back_before_the_drop(self, *, accepted: bool, put_back: bool = True) -> None:
+        kept: "dict[str, bytes]" = {}
+        entries: "list[int]" = []
+        real_commit = repolog.commit
+
+        def commit(client: Any, rid: str, path: str, change: Any, **options: Any) -> Any:
+            entries.append(1)
+            if len(entries) == 2:          # the drop: the lists were just listed as deleted
+                if put_back:
+                    self.files.clear()
+                    self.files.update(kept)
+                if accepted:
+                    real_commit(client, rid, path, lambda s: replace(s, retired=tuple(replace(r, since=r.since + 1, kind="removed") for r in s.retired)))
+            written = real_commit(client, rid, path, change, **options)
+            if len(entries) == 1:          # the library as it is after the mark and before any delete
+                kept.update(self.files)
+            return written
+
+        when = self.entry_time()
+        with patch.object(repolog, "commit", commit):
+            with contextlib.suppress(fence2.WorkWaiting):          # the older files being back is also an older version's work to take in
+                gc2.forget(self.client, self.rid, test_gc2.REPO, gc2.Report(), now=when + 40 * DAY)
+
+    def assert_every_old_file_is_still_named(self) -> None:
+        self.assertTrue(self.old_files(), "the library was put back, so the old files are there")
+        state = self.head().state
+        named = {n for r in state.retired for n in lists2.read_list(self.client, self.rid, test_gc2.REPO, r.name, r.sha256)}
+        self.assertEqual([], [p for p in self.old_files() if p[len(test_gc2.REPO) + 1:] not in named])
+        commit_file(self.src, "z.txt", "z\n", "z", self.env)
+        pushed = run_git(["push", "-q", "origin", "main"], self.src, self.env, check=False)
+        self.assertEqual(0, pushed.returncode, pushed.stderr)
+
+    def test_a_library_put_back_keeps_its_retired_lists(self):
+        self.forget_with_the_library_put_back_before_the_drop(accepted=False)
+        self.assert_every_old_file_is_still_named()
+
+    def test_a_restart_of_the_month_is_not_thrown_away(self):
+        self.forget_with_the_library_put_back_before_the_drop(accepted=True)
+        self.assertEqual(["removed"] * len(self.head().state.retired), [r.kind for r in self.head().state.retired])
+        self.assert_every_old_file_is_still_named()
+
+    def test_lists_started_again_meanwhile_are_not_forgotten(self):
+        """Nothing is put back: only the record of each list says its month began again."""
+        self.forget_with_the_library_put_back_before_the_drop(accepted=True, put_back=False)
+        self.assertEqual({"removed"}, {r.kind for r in self.head().state.retired})
+
+
+if __name__ == "__main__":
+    unittest.main()
