@@ -148,7 +148,7 @@ class DoctorNextStepTests(unittest.TestCase):
         """Round 12, P2-6: `git clone` and a plain fetch fail on such a ref, and the line said `git clone`."""
         from unittest.mock import patch
         helper = type("H", (), {"client": None, "repo_id": "r", "repo_path": "/p"})()
-        head = type("Head", (), {"seq": 3, "state": type("S", (), {"broken": ("refs/heads/bad",)})()})()
+        head = type("Head", (), {"seq": 3, "state": type("S", (), {"broken": ("refs/heads/bad",), "indexes": ()})()})()
         with patch("git_remote_seafile.cli.repolog.read_head", return_value=head):
             text = cli._next_step(helper, "U")
         self.assertIn("refs/heads/bad", text)

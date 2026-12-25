@@ -421,7 +421,9 @@ class LostLayer(_Cli):
 
     def test_one_damaged_undo_record_loses_nothing(self):
         """W338: an undo is written twice, as two different files, so one damaged one needs nothing from the person, even after the undo window."""
-        first, second = self.undone()
+        written = self.undone()
+        self.assertEqual(len(written), 2, "an undo is written twice")
+        first, second = written
         self.assertNotEqual(self.files()[first], self.files()[second], "identical files are one object on a Seafile server")
         self.damage(first)
         self.stub.clock = (self.stub.clock or 1000) + 400 * 86400

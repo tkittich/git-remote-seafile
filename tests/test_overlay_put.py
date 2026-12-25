@@ -409,6 +409,7 @@ class AStoreThatIsNoLongerThere(_WithAWriter):
         """W383: the folder was renamed in the web interface, and the next ``put`` made a nearly empty store under the old name."""
         cache = mock.Mock()
         cache.seen_layers.return_value = (3, {"a", "b", "c"})
+        cache.dir.return_value = cache.body.return_value = None          # it remembers the layers and holds no bytes: the read goes to the server
         writer = op.OverlayWriter(self.store, "m1", ttl=100, now=lambda: 1000.0)
         writer.cache = cache
         for name in list(self.files()):

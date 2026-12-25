@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import ast
 import pathlib
-import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -18,6 +17,22 @@ def _rows() -> "list[tuple]":
         if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "M":
             return list(eval(compile(ast.Expression(node.value), "M", "eval"), env))  # noqa: S307 - our own table of literals
     raise AssertionError("no table M in tools/guard_mutations.py")
+
+
+def _resolves(name: str) -> bool:
+    """Whether unittest finds *name*.  Asked of the loader, not of the text: a method that moved to another class of the same module is still in the file,
+    and its row then "fails" whatever the guard does, which an ``error_ok`` row hides."""
+    queue = [unittest.TestLoader().loadTestsFromName(name)]
+    found = 0
+    while queue:
+        item = queue.pop()
+        if isinstance(item, unittest.TestSuite):
+            queue += list(item)
+        elif type(item).__name__ == "_FailedTest":
+            return False
+        else:
+            found += 1
+    return found > 0
 
 
 class TheRowsStillMatch(unittest.TestCase):
@@ -38,15 +53,8 @@ class TheRowsStillMatch(unittest.TestCase):
             found = sum(c.read_text(encoding="utf-8").replace("\r\n", "\n").count(old) for c in candidates if c.exists())
             if found != 1:
                 problems.append(f"row {n}: the pattern matches {found} times in {path}")
-            parts = test.split(".")
-            module = ROOT / parts[0] / f"{parts[1]}.py"
-            if not module.exists():
-                problems.append(f"row {n}: no test module {test}")
-                continue
-            source = module.read_text(encoding="utf-8")
-            for part in parts[2:]:
-                if not re.search(rf"\b(class|def) {re.escape(part)}\b", source):
-                    problems.append(f"row {n}: {part} is not in {module.name}")
+            if not _resolves(test):
+                problems.append(f"row {n}: there is no test {test}")
         self.assertEqual(problems, [])
 
 

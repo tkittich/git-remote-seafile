@@ -291,8 +291,11 @@ class Repair2Tests(unittest.TestCase):
 
     def test_a_list_that_is_listed_and_does_not_download_is_not_damage(self):
         from git_remote_seafile import payload2, repair2
-        listed = payload2.write_index(self.client, self.rid, REPO, self.head().top + 1, [f"{'ab' * 32}-1-deadbeef"])
         from dataclasses import replace
+        name = f"{'ab' * 32}-1-deadbeef"
+        self.client.mkdir_p(self.rid, f"{REPO}/payload2/ab")          # the object is there, so a rebuild that took the list for damaged would go through
+        self.client.upload_file(self.rid, f"{REPO}/payload2/ab", name, b"aaaa", replace=False)
+        listed = payload2.write_index(self.client, self.rid, REPO, self.head().top + 1, [name])
         repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, indexes=state.indexes + (listed,)))
         self.stub.faults["raw_404_on"] = listed.name
         with self.assertRaisesRegex(repair2.CannotTell, "is listed but could not be downloaded"):
