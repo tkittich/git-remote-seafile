@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from . import backup, doctor2, upgrade2
+from . import backup, doctor2, repolog, upgrade2
 from .client import SeafileClient
 from .url import with_url
 
@@ -91,6 +91,14 @@ def _dry_run(client: SeafileClient, repo_id: str, url: str, old: "list[str]", sa
     return failed
 
 
+def _has_log(client: Any, repo_id: str, folder: str) -> "bool | None":
+    """Whether *folder* is converted, by its log and not by how the run ended; ``None`` when that cannot be read."""
+    try:
+        return repolog.has_entries(client, repo_id, folder)
+    except Exception:          # noqa: BLE001 - "cannot tell" is said as that
+        return None
+
+
 def run(client: Any, repo_id: str, url: str, start: str, *, say: Callable[[str], None], confirm: "Callable[[str], bool] | None",
         dry_run: bool = False, no_backup: bool = False) -> int:
     """Show every repository of the library and, unless *dry_run*, convert the old ones after one question.  Returns the number that failed."""
@@ -101,6 +109,7 @@ def run(client: Any, repo_id: str, url: str, start: str, *, say: Callable[[str],
         return f'"{full}"' if " " in full else full
 
     old: "list[str]" = []
+    late: "set[str]" = set()          # those of *old* that are converted already and hold something an older version wrote since
     needed = 0
     failed: "list[str]" = []
     unlooked = 0          # these are in *failed* too: they may need the upgrade, so no count may leave them out
@@ -115,6 +124,7 @@ def run(client: Any, repo_id: str, url: str, start: str, *, say: Callable[[str],
                 say(f"  {name}: old format" + (f", {size:,} bytes to copy" if size else "") + (" (the library itself)" if not folder else ""))
             elif state == "strays":
                 old.append(folder)
+                late.add(folder)
                 say(f"  {name}: converted, and an older version wrote into it since")
             else:
                 say(f"  {name}: {'already converted' if state == 'upgraded' else 'empty'}")
@@ -146,6 +156,8 @@ def run(client: Any, repo_id: str, url: str, start: str, *, say: Callable[[str],
     if confirm is not None and not confirm(f"Convert {len(old)} repositories? Every machine that uses them must be on 0.12 first."):
         raise upgrade2.UpgradeError("not started: nothing was changed (answer y, or add --yes to run it without a terminal)")
     unchecked: "list[str]" = []          # converted, and the look afterwards failed or found something wrong
+    untaken: "list[str]" = []          # converted by an earlier run, and what an older version wrote since is still outside the log
+    unknown: "list[str]" = []          # stopped, and whether it is converted could not be looked at
     for number, folder in enumerate(old, 1):
         say_here = _named(say, url + folder)
         say(f"[{number}/{len(old)}] {url}{folder}")
@@ -163,9 +175,21 @@ def run(client: Any, repo_id: str, url: str, start: str, *, say: Callable[[str],
                 unchecked.append(url + folder)
                 say(f"Error: {url}{folder} was converted, but could not be checked afterwards ({exc}): run 'git-remote-seafile doctor {url}{folder}'")
             else:
-                failed.append(url + folder)
-                say_here(f"Error: {url}{folder} was not converted: {exc}")
-    converted = len(old) + unlooked - len(failed)
-    again = " Run the same command again when that is put right." if failed or unchecked else ""
-    say(f"{converted} of {len(old) + unlooked} converted.{_unlooked_note(unlooked)}" + (f" Not converted: {', '.join(failed)}." if failed else "") + (f" Converted, but to be checked: {', '.join(unchecked)}." if unchecked else "") + again)
-    return len(failed) + len(unchecked)
+                done = _has_log(client, repo_id, folder)          # what stopped it does not say where: the log does
+                if folder in late:
+                    untaken.append(url + folder)
+                    say_here(f"Error: {url}{folder} was converted before, and what an older version wrote into it since was not taken in: {exc}")
+                elif done is None:
+                    unknown.append(url + folder)
+                    say_here(f"Error: {url}{folder} stopped, and it cannot be told whether it was converted: {exc}")
+                elif done:
+                    unchecked.append(url + folder)
+                    say_here(f"Error: {url}{folder} was converted, and then something failed ({exc}): run 'git-remote-seafile doctor {url}{folder}'")
+                else:
+                    failed.append(url + folder)
+                    say_here(f"Error: {url}{folder} was not converted: {exc}")
+    converted = len(old) - sum(1 for name in failed if name[len(url):] in old) - len(untaken) - len(unknown)
+    lists = [("Not converted", failed), ("Not taken in", untaken), ("Not known", unknown), ("Converted, but to be checked", unchecked)]
+    again = " Run the same command again when that is put right." if any(names for _, names in lists) else ""
+    say(f"{converted} of {len(old) + unlooked} converted.{_unlooked_note(unlooked)}" + "".join(f" {what}: {', '.join(names)}." for what, names in lists if names) + again)
+    return sum(len(names) for _, names in lists)

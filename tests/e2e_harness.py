@@ -141,11 +141,14 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _swept(self) -> bool:
         """The failure sweep (``failure_sweep.py``): request number ``sweep_at`` of the measured run fails ("error"), answers success with a sign-in page and does nothing ("lie"), or
-        drops the connection ("drop"), or **applies a write and loses the answer** ("late": the connection is closed with no reply; a read is not counted, it changes nothing)."""
+        drops the connection ("drop"), or **applies a write and loses the answer** ("late": the connection is closed with no reply; a read is not counted, it changes nothing), or
+        fails **however often it is asked again** while every other request is answered ("stuck": the client asks a failed read again, so a read that fails once is never seen by a command)."""
         stub = self.stub
         with stub.dir_lock:
             stub.requests += 1
-            hit = stub.requests == stub.sweep_at
+            if stub.requests == stub.sweep_at:
+                stub.stuck_on = (self.command, self.path)
+            hit = stub.requests == stub.sweep_at or stub.sweep_mode == "stuck" and 0 < stub.sweep_at < stub.requests and stub.stuck_on == (self.command, self.path)
         if not hit:
             return False
         if stub.sweep_mode == "late":
@@ -155,7 +158,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._late = True          # the request is handled as always; ``send_response`` below drops the reply
             return False
         stub.swept = f"{self.command} {self.path.split('?')[0]}"
-        if stub.sweep_mode == "error":
+        if stub.sweep_mode in ("error", "stuck"):
             self._send(500, b"injected failure")
         elif stub.sweep_mode == "lie":
             self._send(200, b"<html>please sign in</html>", "text/html")
@@ -1020,6 +1023,7 @@ class SeafileStub:
         self.recent_mstamp: dict = {}
         self.faults: dict[str, int] = {}
         self.requests, self.sweep_at, self.sweep_mode, self.swept = 0, 0, "error", ""          # the failure sweep
+        self.stuck_on = ("", "")
         #: Listings a caching proxy would hold (``listing_cache`` fault); cleared by ``reset``.
         self.listing_cache: dict = {}
         #: Stored modification times a test sets (``(repo_id, path) -> seconds``); a file without one lists the current time.

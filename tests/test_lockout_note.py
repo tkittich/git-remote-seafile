@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import sys
 import unittest
 from pathlib import Path
@@ -9,6 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import failure_sweep  # noqa: E402
 import test_upgrade2  # noqa: E402
 from git_remote_seafile import backup, fence2, upgrade2  # noqa: E402
 from git_remote_seafile.client import SeafileAPIError  # noqa: E402
@@ -159,6 +161,52 @@ class TheRealPaths(test_upgrade2.UpgradeCase):
         self.assertNotRegex(text, r"delete ")
         self.assertNotIn("backup copy beside", text)
         self.assertIn("doctor", text)
+
+    def undoes_nothing(self, text: str) -> None:
+        self.assertIn("doctor", text)
+        self.assertEqual(failure_sweep.undo_advice("Error: " + text), "", text)
+
+    def test_after_the_commit_the_upgrade_asks_the_server_nothing(self):
+        """Upgrade review 2026-12-25, 1: a listing that failed after entry 0 was written was told as a stopped upgrade, with advice that split the history.  No request, no such failure."""
+        for what in ("the upgrade", "the take-in"):
+            with self.subTest(what=what):
+                def commit(*args, asked, real, **kwargs):
+                    won = real(*args, **kwargs)
+                    asked.append(self.stub.requests)
+                    return won
+                asked: "list[int]" = []
+                with patch.object(upgrade2.repolog, "commit", functools.partial(commit, asked=asked, real=upgrade2.repolog.commit)):
+                    self.run_upgrade()
+                self.assertEqual(asked, [self.stub.requests], "a request after the commit point")
+                self.files[f"{test_upgrade2.REPO}/refs/heads/late"] = self.sha("side").encode() + b"\n"
+
+    def test_a_failure_in_a_repository_another_machine_has_finished_undoes_nothing(self):
+        def finished_elsewhere(client, rid, base, packs, idx, folder="objects/pack"):
+            upgrade2.repolog.commit(client, rid, base, lambda state: upgrade2.repolog.State(refs={}))
+            raise SeafileAPIError("HTTP 503 busy")
+        with patch.object(upgrade2, "_copy_packs", finished_elsewhere), self.assertRaises(upgrade2.UpgradeError) as seen:
+            self.run_upgrade()
+        self.undoes_nothing(str(seen.exception))
+
+    def test_a_lost_race_whose_second_look_fails_undoes_nothing(self):
+        """The commit itself: another machine took entry 0, and the read that would have said so failed."""
+        real = upgrade2.repolog.append
+
+        def lost(client, rid, base, parent, state):
+            real(client, rid, base, parent, upgrade2.repolog.State(refs={}))
+            patcher.start()
+            return None
+        patcher = patch.object(upgrade2.repolog, "read_head", side_effect=SeafileAPIError("HTTP 503 busy"))
+        self.addCleanup(patcher.stop)
+        with patch.object(upgrade2.repolog, "append", lost), self.assertRaises(upgrade2.UpgradeError) as seen:
+            self.run_upgrade()
+        self.undoes_nothing(str(seen.exception))
+
+    def test_a_log_that_cannot_be_looked_at_undoes_nothing(self):
+        with patch.object(upgrade2, "_copy_packs", side_effect=SeafileAPIError("HTTP 503 busy")), \
+                patch.object(upgrade2.repolog, "has_entries", side_effect=SeafileAPIError("HTTP 503 busy")), self.assertRaises(upgrade2.UpgradeError) as seen:
+            self.run_upgrade()
+        self.undoes_nothing(str(seen.exception))
 
     def test_a_take_in_into_a_repository_in_format_2_never_says_to_restore_or_delete(self):
         self.upgrade()

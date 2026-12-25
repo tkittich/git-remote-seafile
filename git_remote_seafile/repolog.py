@@ -546,6 +546,12 @@ def read_head(client: SeafileClient, repo_id: str, repo_path: str) -> "Head | No
     return Head(seq=seq, digest=digest, state=state, top=top)
 
 
+def has_entries(client: SeafileClient, repo_id: str, repo_path: str) -> bool:
+    """Whether the log holds any entry, whole or damaged: then nobody may be told to undo an upgrade (a finished one looks half done to a command that failed after it).  A listing that fails raises."""
+    reader = _Reader(client, repo_id, repo_path)
+    return any(reader.sizes(shard) for shard in reader.shard_numbers())
+
+
 def recent_writers(client: SeafileClient, repo_id: str, repo_path: str, entries: int = 20) -> "list[str]":
     """Who wrote the newest *entries* of the log, newest first, each once."""
     head = read_head(client, repo_id, repo_path)

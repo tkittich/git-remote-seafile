@@ -7,6 +7,8 @@ new one is covered when it is written.
 * **silent**: exit 0 and the result is not the clean one -- the worst.
 * **broken**: the result is neither the old one nor the new one.
 * **wedged**: a rerun without the fault does not reach the clean result.
+* **misleading**: the run failed, the log is there and whole, and the error tells the person to restore, move or delete something: following it takes a finished change apart (upgrade review
+  2026-12-25, 1: a listing that failed after the commit; the states above were all right, and only the words were not).
 
 ``python tests/failure_sweep.py [-j N] [scenario ...]`` runs them in full, side by side; ``test_failure_sweep.py`` runs a small part of them.
 """
@@ -19,6 +21,7 @@ import copy
 import hashlib
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -38,7 +41,7 @@ from git_remote_seafile.repolog import UNFINISHED_UPGRADE as UNFINISHED  # noqa:
 
 ROOT = pathlib.Path(os.environ.get("SWEEP_ROOT") or pathlib.Path(__file__).resolve().parent.parent)
 URL = "seafile://testlib/sweep"
-MODES = ("error", "lie", "drop", "late")          # late: the write is applied and its answer is lost (round 11, Opus O1: the first three all fail *before* the write)
+MODES = ("error", "lie", "drop", "late", "stuck")          # late: the write is applied and its answer is lost (round 11, Opus O1: the first three all fail *before* the write); stuck: the same request fails however often it is sent, so a read fails too
 _SERVER_STATE = ("files", "dirs", "mtimes", "birth", "heads")
 
 
@@ -55,6 +58,16 @@ class World:
         # the snapshot tool wants an identity for its vault
         (pathlib.Path(self.env["HOME"]) / ".gitconfig").write_text("[user]\n\tname = sweep\n\temail = sweep@example.invalid\n", encoding="utf-8", newline="\n")
         self._kept: "dict[str, Any]" = {}
+        self.said = ""          # what the last command of a scenario printed
+
+    def ran(self, done: "subprocess.CompletedProcess[Any]") -> int:
+        """The exit code of a scenario's command; its words are kept for :func:`undo_advice`."""
+        self.said = "".join(part.decode("utf-8", "replace") if isinstance(part, bytes) else part or "" for part in (done.stdout, done.stderr))
+        return done.returncode
+
+    def committed(self) -> bool:
+        """Whether the repository has a log: from then on a change is there or not, and nothing is half done."""
+        return any(re.fullmatch(r"/sweep/log/\d+/\d{10}", name) for files in self.stub.files.values() for name in files)
 
     def keep(self) -> None:
         self._kept = {name: copy.deepcopy(getattr(self.stub, name)) for name in _SERVER_STATE}
@@ -82,6 +95,12 @@ def _remove(folder: pathlib.Path) -> None:
     shutil.rmtree(folder, onerror=writable)
 
 
+def undo_advice(said: str) -> str:
+    """The words of an error that tell a person to undo something by hand (not "do not delete ...", nor what the server "refused to rename"), or ``""``.  Only from the first error on: what a run says before it is not about the failure."""
+    at = re.search(r"(?im)^.*\berror\b", said)
+    text = re.sub(r"(?i)\b(?:(?:do|did|could) not|refused to) [^.;:]*", "", said[at.start():]) if at else ""
+    found = re.search(r"(?i)\b(?:restore|move|delete|rename)\b[^.;\n]*", text)
+    return found.group(0) if found else ""
 
 
 def _refs(world: World) -> str:
@@ -108,18 +127,18 @@ def _repo_with_one_push(world: World) -> pathlib.Path:
 def push(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
     src = _repo_with_one_push(world)
     commit_file(src, "b.txt", "two\n", "second", world.env)
-    return lambda: run_git(["push", "-q", "origin", "main"], src, world.env, check=False).returncode, lambda: _refs(world)
+    return lambda: world.ran(run_git(["push", "-q", "origin", "main"], src, world.env, check=False)), lambda: _refs(world)
 
 
 def new_branch(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
     src = _repo_with_one_push(world)
-    return lambda: run_git(["push", "-q", "origin", "main:topic"], src, world.env, check=False).returncode, lambda: _refs(world)
+    return lambda: world.ran(run_git(["push", "-q", "origin", "main:topic"], src, world.env, check=False)), lambda: _refs(world)
 
 
 def delete_branch(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
     src = _repo_with_one_push(world)
     run_git(["push", "-q", "origin", "main:feature/x"], src, world.env)
-    return lambda: run_git(["push", "-q", "origin", ":feature/x"], src, world.env, check=False).returncode, lambda: _refs(world)
+    return lambda: world.ran(run_git(["push", "-q", "origin", ":feature/x"], src, world.env, check=False)), lambda: _refs(world)
 
 
 def clone(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
@@ -129,7 +148,7 @@ def clone(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
     def act() -> int:
         if into.exists():
             _remove(into)
-        return run_git(["clone", "-q", URL, str(into)], world.work, world.env, check=False).returncode
+        return world.ran(run_git(["clone", "-q", URL, str(into)], world.work, world.env, check=False))
 
     def result() -> str:
         if not (into / ".git").exists():
@@ -144,7 +163,7 @@ def gc(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
     for n in range(3):
         commit_file(src, f"f{n}.txt", f"{n}\n", f"c{n}", world.env)
         run_git(["push", "-q", "origin", "main"], src, world.env)
-    return lambda: run_helper(["gc", URL], world.work, world.env, check=False).returncode, lambda: _refs(world)
+    return lambda: world.ran(run_helper(["gc", URL], world.work, world.env, check=False)), lambda: _refs(world)
 
 
 def _client(world: World) -> "tuple[Any, str]":
@@ -158,7 +177,7 @@ def upgrade(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
     commit_file(src, "a.txt", "one\n", "first", world.env)
     run_git(["remote", "add", "origin", URL], src, world.env)
     format1.push(client, rid, "/sweep", src, world.env, ["refs/heads/main"])
-    return lambda: run_helper(["upgrade", URL, "--yes"], world.work, world.env, check=False).returncode, lambda: _refs(world)
+    return lambda: world.ran(run_helper(["upgrade", URL, "--yes"], world.work, world.env, check=False)), lambda: _refs(world)
 
 
 def repair(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
@@ -168,7 +187,7 @@ def repair(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
     files = world.stub.files[_client(world)[1]]
     lost = sorted((name for name in files if name.endswith(".pack") and "/pack2/" in name), key=lambda name: len(files[name]))[0]
     del files[lost]          # a packfile the log names is gone; this clone still has its objects
-    return lambda: run_helper(["repair", URL], src, world.env, check=False).returncode, lambda: _refs(world)
+    return lambda: world.ran(run_helper(["repair", URL], src, world.env, check=False)), lambda: _refs(world)
 
 
 def _tree(folder: pathlib.Path) -> str:
@@ -184,7 +203,7 @@ def _tree(folder: pathlib.Path) -> str:
 
 def _snapshot_tool(world: World, *args: str) -> int:
     done = subprocess.run([sys.executable, str(ROOT / "tools" / "seafile_snapshot.py"), *args], cwd=str(world.work), env=world.env, capture_output=True, stdin=subprocess.DEVNULL, timeout=600)
-    return done.returncode
+    return world.ran(done)
 
 
 def _a_snapshot(world: World) -> "tuple[list[str], pathlib.Path]":
@@ -240,7 +259,7 @@ def take_in(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
     run_git(["checkout", "-q", "-b", "late"], src, world.env)
     commit_file(src, "late.txt", "late\n", "late", world.env)
     format1.push(client, rid, "/sweep", src, world.env, ["refs/heads/late"])
-    return lambda: run_helper(["upgrade", URL, "--yes"], world.work, world.env, check=False).returncode, _with_doctor(world, lambda: _refs(world))
+    return lambda: world.ran(run_helper(["upgrade", URL, "--yes"], world.work, world.env, check=False)), _with_doctor(world, lambda: _refs(world))
 
 
 def gc_full(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
@@ -253,7 +272,7 @@ def gc_full(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
     commit_file(src, "x.txt", "x\n", "only on gone", world.env)
     run_git(["push", "-q", "-f", "origin", "tmp:gone"], src, world.env)
     run_git(["push", "-q", "origin", ":gone"], src, world.env)
-    return lambda: run_helper(["gc", URL, "--full"], world.work, world.env, check=False).returncode, _with_doctor(world, lambda: _refs(world))
+    return lambda: world.ran(run_helper(["gc", URL, "--full"], world.work, world.env, check=False)), _with_doctor(world, lambda: _refs(world))
 
 
 def _sfblob(world: World, *args: str) -> "subprocess.CompletedProcess[str]":
@@ -290,32 +309,32 @@ def sfblob_put(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
     docs = _a_store(world)
     (docs / "a.txt").write_text("changed\n", encoding="utf-8")
     (docs / "c.txt").write_text("three\n", encoding="utf-8")
-    return lambda: _sfblob(world, "put", "docs").returncode, lambda: _stored(world)
+    return lambda: world.ran(_sfblob(world, "put", "docs")), lambda: _stored(world)
 
 
 def sfblob_delete(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
     _a_store(world)
-    return lambda: _sfblob(world, "delete", "docs/a.txt", "--yes").returncode, lambda: _stored(world)
+    return lambda: world.ran(_sfblob(world, "delete", "docs/a.txt", "--yes")), lambda: _stored(world)
 
 
 def sfblob_undo(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
     _a_store(world)
     assert _sfblob(world, "delete", "docs/a.txt", "--yes").returncode == 0
-    return lambda: _sfblob(world, "undo", "docs/a.txt").returncode, lambda: _stored(world)
+    return lambda: world.ran(_sfblob(world, "undo", "docs/a.txt")), lambda: _stored(world)
 
 
 def sfblob_get(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
     _a_store(world)
     into = world.work / "user" / "into"
-    return lambda: _sfblob(world, "get", "/", "-o", str(into)).returncode, lambda: _tree(into)
+    return lambda: world.ran(_sfblob(world, "get", "/", "-o", str(into))), lambda: _tree(into)
 
 
 SCENARIOS = {"upgrade": upgrade, "repair": repair, "snapshot": snapshot, "restore": restore, "push": push, "new_branch": new_branch, "delete_branch": delete_branch, "clone": clone, "gc": gc, "take_in": take_in, "gc_full": gc_full,
              "sfblob_put": sfblob_put, "sfblob_delete": sfblob_delete, "sfblob_undo": sfblob_undo, "sfblob_get": sfblob_get}
 
 
-def sweep(name: str, modes: "tuple[str, ...]" = MODES, every: int = 1, say: Callable[[str], None] = lambda text: None, first: int = 1) -> "list[str]":
-    """Run scenario *name*; the list of violations.  *every*: fail only each n-th request from *first* (the quick test, or one share of a parallel run)."""
+def sweep(name: str, modes: "tuple[str, ...]" = MODES, every: int = 1, last: "int | None" = None, say: Callable[[str], None] = lambda text: None, first: int = 1) -> "list[str]":
+    """Run scenario *name*; the list of violations.  *every*: fail only each n-th request from *first* (one share of a parallel run), *last*: only the last so many (the quick test)."""
     world = World()
     try:
         act, result = SCENARIOS[name](world)
@@ -329,10 +348,11 @@ def sweep(name: str, modes: "tuple[str, ...]" = MODES, every: int = 1, say: Call
         say(f"{name}: {count} requests")
         found: "list[str]" = []
         for mode in modes:
-            for n in range(first, count + 1, every):
+            for n in range(first if last is None else max(1, count - last + 1), count + 1, every):
                 world.put_back()
                 world.stub.requests, world.stub.sweep_at, world.stub.sweep_mode, world.stub.swept = 0, n, mode, ""
                 code = act()
+                advice = undo_advice(world.said) if code != 0 and world.committed() else ""
                 world.stub.sweep_at = 0
                 if not world.stub.swept:
                     continue          # this run made fewer requests
@@ -342,6 +362,8 @@ def sweep(name: str, modes: "tuple[str, ...]" = MODES, every: int = 1, say: Call
                     found.append(f"{where}: SILENT -- exit 0 and not the result of a clean run")
                 elif got not in (old, new) and not (code != 0 and name in MAY_BE_LEFT and MAY_BE_LEFT[name](got)):
                     found.append(f"{where}: BROKEN -- neither the old nor the new state (exit {code}): {got[:80]!r}")
+                if advice:
+                    found.append(f"{where}: MISLEADING -- the log is there and the error says to undo something: {advice[:200]!r}")
                 if got != new and (act() != 0 or result() != new):
                     found.append(f"{where}: WEDGED -- a rerun does not get there")
                 if found and found[-1].startswith(where):

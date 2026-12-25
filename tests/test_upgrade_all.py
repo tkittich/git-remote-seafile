@@ -15,7 +15,7 @@ from e2e_harness import commit_file, init_repo, run_git, run_helper  # noqa: E40
 from test_upgrade2 import REPO, URL, UpgradeCase  # noqa: E402
 
 from git_remote_seafile import backup, doctor2, repolog, upgrade2, upgrade_all  # noqa: E402
-from git_remote_seafile.client import SeafileClient  # noqa: E402
+from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
 
 
 ALL = "seafile://testlib"
@@ -125,6 +125,37 @@ class WhatGoesWrongInTheMiddle(TwoRepositories):
             with self.assertRaisesRegex(upgrade2.UpgradeError, "not started: the copy needs"):
                 self.run_all()
         self.assertEqual(self.files, before)
+
+    def test_what_stopped_is_called_what_the_log_says_it_is(self):
+        """Upgrade review 2026-12-25, 1: a failure after the commit was "was not converted"."""
+        real = upgrade2.upgrade
+
+        def fails_after(client, repo_id, folder, **options):
+            real(client, repo_id, folder, **options)
+            raise SeafileAPIError("HTTP 503 busy")
+
+        with patch.object(upgrade2, "upgrade", fails_after):
+            failed, said = self.run_all()
+        self.assertEqual(failed, 2)
+        self.assertIn(f"{ALL}{REPO} was converted, and then something failed (HTTP 503 busy)", said)
+        self.assertNotIn("not converted", said.lower())
+        self.assertIn("2 of 2 converted. Converted, but to be checked: ", said)
+
+    def test_one_that_cannot_be_looked_at_after_it_stopped_is_not_known(self):
+        with patch.object(upgrade2, "upgrade", side_effect=upgrade2.UpgradeError("boom")), patch.object(repolog, "has_entries", side_effect=SeafileAPIError("HTTP 503")):
+            failed, said = self.run_all()
+        self.assertEqual(failed, 2)
+        self.assertIn(f"{ALL}{REPO} stopped, and it cannot be told whether it was converted: boom", said)
+        self.assertIn("0 of 2 converted. Not known: ", said)
+
+    def test_late_work_that_was_not_taken_in_is_not_called_not_converted(self):
+        self.run_all()
+        self.files[f"{REPO}/refs/heads/late"] = self.sha("side").encode() + b"\n"
+        with patch.object(upgrade2, "upgrade", side_effect=upgrade2.UpgradeError("boom")):
+            failed, said = self.run_all()
+        self.assertEqual(failed, 1)
+        self.assertIn(f"{ALL}{REPO} was converted before, and what an older version wrote into it since was not taken in: boom", said)
+        self.assertIn("0 of 1 converted. Not taken in: ", said)
 
     def test_one_that_stops_half_way_is_named_and_the_next_still_runs(self):
         real = upgrade2.upgrade

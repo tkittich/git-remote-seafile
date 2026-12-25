@@ -655,7 +655,12 @@ def _lockout_note(client: SeafileClient, repo_id: str, base: str, *, own: bool, 
 
     *own*: this run put the ticket (else an earlier run that stopped, or another machine's that is going on); *refs_moved*: the old branch files
     were renamed (by this run or a stopped one), so deleting the ticket alone would let older versions into a repository with no branches;
-    *backup*: a complete copy of the old folder is beside the repository."""
+    *backup*: a complete copy of the old folder is beside the repository.
+
+    A repository that has a log is upgraded, whatever stopped this run (another machine finished it, or the failure came after the commit): what is said then never undoes anything, because the
+    log would go on from one state and the older versions from another (upgrade review 2026-12-25, 1)."""
+    if repolog.has_entries(client, repo_id, base):
+        return "The repository has its log now, so the upgrade is done, by this run or by another machine: do not restore, move or delete anything, and run `git-remote-seafile doctor <url>` to see that it is whole"
     if f"{fence2.TICKET_NONCE}.json" not in fence2._names(client, repo_id, f"{base}/{fence2.TICKET_FOLDER}"):
         return ""
     ticket = f"{base}/{fence2.TICKET_FOLDER}/{fence2.TICKET_NONCE}.json"
@@ -901,6 +906,8 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             packs=tuple(repolog.Pack(n, {**packs, **aside}[n], walk.hashes[n]) for n in sorted({**packs, **aside})),
             indexes=payload_indexes, lost=payload_lost,
             retired=retired, broken=tuple(broken), taken_in=tuple(folders), seen=seen)
+        aside_left = "aside" in _names(client, repo_id, f"{base}/objects")          # asked now: after the commit nothing asks the server anything
+
         def first_entry(parent: "repolog.State | None", seq: int) -> repolog.State:
             if parent is not None:
                 raise _AlreadyUpgraded()                # another machine wrote a good entry first
@@ -913,6 +920,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             return "Another machine finished the upgrade first: nothing more to do here."
         except repolog.LogError as exc:          # entry 0 may be there, or a newer version's: nothing to restore or delete before a look at the log (round 10 review, F1; an unknown outcome is one of these)
             raise _NoNote(f"{exc}; run `git-remote-seafile doctor <url>` to see where the repository stands, and run the upgrade again only if it says entry 0 was not written") from exc
+        # The commit point is behind us: what follows only makes the sentence.  A request here that failed was reported as an upgrade that stopped, with advice that split the history (upgrade review 2026-12-25, 1).
         text = f"Upgraded: {len(refs)} branch(es) and tag(s), {len({**packs, **aside})} packfile(s); older versions are locked out."
         if side:
             text += f" {len(side)} differing value(s) were kept as {', '.join(sorted(side))}."
@@ -920,7 +928,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             text += f" {len(payload_old)} large file(s) were copied inside the library."
         if payload_lost:
             text += f" Warning: {len(payload_lost)} large file(s) that old snapshots name were already gone and are recorded as lost."
-        if "aside" in _names(client, repo_id, f"{base}/objects"):
+        if aside_left:
             text += f" '{ASIDE}' (what the cleanup of an older version had set aside) is left as it is: nothing reads it now, delete it when you are satisfied."
         if broken:
             text += f" Warning: {len(broken)} ref(s) were already missing objects and are recorded as broken: {', '.join(broken[:5])}."
@@ -931,7 +939,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         try:
             note = _lockout_note(client, repo_id, base, own=facts.own_ticket, refs_moved=facts.refs_moved, backup=facts.has_backup)
         except (SeafileAPIError, OSError) as unlisted:
-            note = f"Whether older versions are locked out could not be looked at ({unlisted})."
+            note = f"Whether the upgrade was finished could not be looked at ({unlisted}): do not restore, move or delete anything before `git-remote-seafile doctor <url>` has said where the repository stands"
         if not note:
             raise
         raise UpgradeError(_said_with(exc, note)) from exc
