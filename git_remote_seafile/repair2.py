@@ -454,6 +454,10 @@ def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, writte
                 raise _Moved          # the floor rose above a new pack (3.6.6)
             if not {p.name for p in state.packs} <= {p.name for p in parent.packs}:          # every pack counted on, not only the damaged ones: a `gc --full` in between moves history aside (W364)
                 raise _Moved
+            # A ref found broken only now was sound to every push until this entry: one that landed since may have left out what is missing here, and its own ref would be recorded neither
+            # checked nor broken (a clone then fails, and no later push sends the objects).  A ref recorded as broken before is one no push leans on.
+            if set(still) - set(parent.broken) and any(state.refs.get(n) != v for n, v in parent.refs.items()):
+                raise _Moved
             kept = tuple(p for p in parent.packs if p.name not in damaged)
             retired = parent.retired + lists2.retired(damaged_lists, "damaged", seq)
             # only what this run judged on the values it read: a ref someone has pushed to since is neither cleared nor marked

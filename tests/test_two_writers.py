@@ -386,6 +386,49 @@ class ACleanupBesideAnotherCommand(_Two):
                 self.assertEqual("a retired list made meanwhile could not be read" in " ".join(report.notes or []), not readable, report.notes)
 
 
+class ARepairBesideAPush(_Two):
+    """A push leans on every ref not recorded as broken.  One that lands while ``repair`` finds such a ref broken rests on what is missing, and must be looked at before the entry is written."""
+
+    def setUp(self):
+        super().setUp()
+        self.elsewhere = self.work / "elsewhere"
+        if not self.elsewhere.exists():
+            init_repo(self.elsewhere, self.env)          # a clone that has none of the objects
+        del self.files[f"{REPO}/objects/pack2/{self.head().state.packs[0].name}"]
+
+    def repair(self) -> repair2.Told:
+        with self.inside(self.elsewhere):
+            return repair2.repair(self.client, self.rid, REPO)
+
+    def test_a_branch_pushed_meanwhile_is_recorded_as_broken_too(self):
+        fired = self.at_request(f"/upload-link/?p={REPO}/log/", 1, lambda: self.someone_sets("refs/heads/new", self.shas["mine"]))
+        told = self.repair()
+        self.assertTrue(fired)
+        self.assertEqual(self.head().state.broken, ("refs/heads/main", "refs/heads/new", "refs/heads/other"), told)
+
+    def test_a_ref_recorded_as_broken_before_holds_nothing_up(self):
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, broken=tuple(sorted(s.refs))))
+        fired = self.at_request(f"/upload-link/?p={REPO}/log/", 1, lambda: self.someone_sets("refs/heads/new", self.shas["mine"]))
+        seen: "list[str]" = []
+        with self.inside(self.elsewhere):
+            repair2.repair(self.client, self.rid, REPO, say=seen.append)
+        self.assertTrue(fired)
+        self.assertEqual([s for s in seen if "looked at again" in s], [])
+
+    def test_pushes_at_every_look_are_said_and_nothing_is_recorded(self):
+        busy, count = [False], [0]
+
+        def push() -> None:
+            busy[0], count[0] = True, count[0] + 1
+            self.someone_sets(f"refs/heads/new{count[0]}", self.shas["mine"])
+            busy[0] = False
+
+        self.stub.get_hooks.append((lambda path: f"/upload-link/?p={REPO}/log/" in unquote(path) and not busy[0], push))
+        with self.assertRaisesRegex(upgrade2.UpgradeError, "run repair again when they are done"):
+            self.repair()
+        self.assertEqual((count[0], self.head().state.broken), (repolog.SETTLE_TRIES, ()))
+
+
 class ALogMadeMeanwhile(_Two):
     """Another machine makes the repository, or finishes its upgrade, between the look for the log and the look for what else is there."""
 
