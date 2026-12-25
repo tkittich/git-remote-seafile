@@ -35,6 +35,7 @@ Coming from 0.10: this holds what 0.11 changed (see [0.11.0]) and what is listed
 - An option that does nothing says so: an `--exclude` that matched nothing is a warning (exit 3 with `--exit-warnings`) the first time a vault sees it and a note after that; a `--payload-*` option on a run with large-file mode off is a note; a command given a word it does not take is refused (exit 2).
 - A hint of `git seafile-snapshot` that names a `git-remote-seafile` command names your repository's address, not `<url>`.
 - A command `sfblob` advises repeats the `--store` you typed, so it runs as printed when the machine has more than one store.
+- A vault on a volume that keeps no execute permission (`/mnt/c`, exFAT) is warned about on Linux and macOS; the warning never printed.
 - What cannot be read is no longer "nothing there": `sfblob` stops on a folder or a store that was listed and is gone, and says when the trash or the freeing runs could not be read; `upgrade` of a folder that does not exist is an error.
 - `git push --dry-run` refuses what the push would refuse (an old version's write, a newer writer, `--atomic` with one ref refused).
 - `repair` no longer takes a list that failed to download for a damaged one; `doctor --accept-rollback` fails when it could not restart the retired lists' month.

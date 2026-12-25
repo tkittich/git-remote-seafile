@@ -720,6 +720,7 @@ M = [
     ("git_remote_seafile/snapshot/payload_cli.py", "{with_url(str(exc), remote)}", "{exc}", "tests.test_snapshot_payload.PayloadRetentionTests.test_the_weekly_report_that_is_skipped_names_the_address"),
     ("git_remote_seafile/blob/cli_common.py", "r = Refusal(r.code, names.with_store(r.reason, store), names.with_store(r.hint, store), r.exit_code, diagnosed=r.diagnosed)", "pass", "tests.test_overlay_cli.TheStores.test_an_advised_command_repeats_the_store_that_was_typed"),
     ("git_remote_seafile/blob/names.py", "    if not store:\n        return text\n", "", "tests.test_overlay_cli.TheStores.test_which_words_are_an_advice"),
+    ("git_remote_seafile/snapshot/vault_store.py", 'return last in ("true", "yes", "on", "1")', 'return "true" if last in ("true", "yes", "on", "1") else "false"', "tests.test_snapshot_capture.SmallNoteTests.test_a_setting_is_read_as_a_yes_or_a_no"),
 ]
 
 def main() -> None:

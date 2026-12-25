@@ -740,6 +740,22 @@ class SmallNoteTests(unittest.TestCase):
             vault_store.say_if_modes_are_lost({"core.filemode": ["false"]})
         self.assertIn("keeps no execute permission", err.getvalue())
 
+    @unittest.skipIf(os.name == "nt", "Windows has no execute bit to lose")
+    def test_a_vault_that_keeps_the_execute_bit_says_nothing(self):
+        import io
+
+        from git_remote_seafile.snapshot import vault_store
+        for config in ({}, {"core.filemode": ["true"]}, {"core.filemode": ["false", "True"]}):
+            with self.subTest(config=config), unittest.mock.patch("sys.stderr", io.StringIO()) as err:
+                vault_store.say_if_modes_are_lost(config)
+                self.assertEqual(err.getvalue(), "")
+
+    def test_a_setting_is_read_as_a_yes_or_a_no(self):
+        """It was answered as the text "false", which counts as yes wherever it is asked "is it?"."""
+        from git_remote_seafile.snapshot import vault_store
+        for values, expected in ((None, False), (["false"], False), (["off"], False), (["YES"], True), (["false", "1"], True)):
+            self.assertIs(vault_store._config_bool(values), expected, values)
+
     def test_a_link_windows_cannot_read_is_named_with_the_way_on(self):
         """W405."""
         from git_remote_seafile.snapshot import common, gitrun
