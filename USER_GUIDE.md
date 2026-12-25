@@ -723,6 +723,7 @@ Understanding how `git-remote-seafile` handles complex Git workflows and remote 
 
 #### 2. Rollbacks & Force Pushes (`git reset --hard`, `git push --force`)
 - **Fast & Safe**: A force-push (`+refs/heads/main`) updates the remote branch ref to the older commit SHA without uploading any unnecessary packfiles.
+- **Only what you saw**: as with any git server, a forced push or a delete replaces only the value git listed when the push began. If somebody pushed to that branch or tag in between, it is refused ("the branch moved since it was listed") and their commit stays; fetch, look at it, and push again. `--force-with-lease` also covers the time since your last fetch.
 - **Storage Lifecycle & Pruning**: The rolled-back commits remain in existing packfiles as *unreachable (dangling) objects*. Plain `gc` keeps them. `gc --full` moves the packs that no branch or tag reaches aside and deletes them a month later (a month in which a restored branch would still find them). Raw block storage on the Seafile server is reclaimed only when its administrator runs `seaf-gc` after the library's history retention window.
 
 #### 3. Branching & Multi-Branch Management

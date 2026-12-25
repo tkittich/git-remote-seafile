@@ -234,7 +234,7 @@ class RemoteHelper:
     cas_expect: dict[str, str] = {}
     #: ``{ref: sha}`` as the last ``list`` showed it to git.  A deletion is refused
     #: when the ref has moved since.  Replaced, never mutated.
-    _advertised: dict[str, str] = {}
+    _advertised: "dict[str, str] | None" = None
     #: An ``option cas`` value that could not be read.  Git ignores the reply
     #: to that option, so answering ``unsupported`` does not stop the push: a
     #: leased deletion would go ahead unchecked.  Every push is refused instead.

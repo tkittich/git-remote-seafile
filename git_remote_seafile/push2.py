@@ -85,8 +85,14 @@ def _clashing_ref(name: str, refs: "dict[str, str]") -> "str | None":
 
 
 def _decide(helper: Any, state: "repolog.State | None", specs: list[str]) -> "tuple[list[Update], dict[str, str]]":
-    """``(updates, {ref: reason it is refused})`` for the specs, judged against *state* and writing nothing."""
+    """``(updates, {ref: reason it is refused})`` for the specs, judged against *state* and writing nothing.
+
+    A forced update, and any delete, replaces only the value **git listed** (``helper._advertised``), as ``git-receive-pack`` does ("cannot lock ref"): a commit that
+    landed since the listing is one nobody chose to drop.  An unforced update may go on from a newer value it holds (nothing is lost), but does not bring back a ref
+    that was deleted since."""
     refs = {} if state is None else state.refs
+    if helper._advertised is None:          # driven without a listing: the first look is the listing, also when the pack is built again
+        helper._advertised = dict(refs)
     updates: list[Update] = []
     refused: dict[str, str] = {}
     held = dict(refs)          # the refs as this push would leave them: a name may not sit inside another of the same push either
@@ -96,15 +102,15 @@ def _decide(helper: Any, state: "repolog.State | None", specs: list[str]) -> "tu
             continue
         force, src, dst = parsed
         leased = dst in helper.cas_expect
-        remote = refs.get(dst)
+        remote, listed = refs.get(dst), helper._advertised.get(dst)
         if leased and (remote or "") != helper.cas_expect[dst]:
             refused[dst] = "stale info"
             continue
         if not src:
             if remote is None:
                 refused[dst] = "remote ref does not exist"
-            elif not leased and helper._advertised.get(dst, remote) != remote:
-                refused[dst] = f"the branch moved since it was listed (now {remote[:12]})"
+            elif not leased and remote != listed:
+                refused[dst] = _moved(dst, remote)
             else:
                 updates.append(Update(dst, None, remote, force, leased))
                 held.pop(dst, None)
@@ -116,6 +122,9 @@ def _decide(helper: Any, state: "repolog.State | None", specs: list[str]) -> "tu
         kind = _object_type(local) if dst.startswith("refs/heads/") else "commit"
         if kind != "commit":          # git's own receive-pack refuses it; a branch that is a tree or a blob makes every clone --mirror fail (round 12, P1-1: class J)
             refused[dst] = f"a branch must point at a commit, and this is a {kind or 'object that git cannot read'}"
+            continue
+        if (force or remote is None) and not leased and remote != listed and remote != local:
+            refused[dst] = _moved(dst, remote)
             continue
         clash = _clashing_ref(dst, held) if remote is None else None
         if clash is not None:
@@ -436,10 +445,8 @@ class _Entry:
                 self.stale[upd.dst] = f"{upd.dst} cannot be created: another branch or tag was pushed meanwhile that it would sit inside or contain"
             elif upd.local and now == upd.local:
                 self.already.add(upd.dst)          # an earlier try of this push whose answer was lost landed after the list was read: the ref is as pushed, not "fetch first"
-            elif not (upd.force and not upd.leased) and now != upd.expected:
-                self.stale[upd.dst] = "fetch first" if upd.local else _moved(now)
-            elif upd.local is None and now is None:
-                self.stale[upd.dst] = "remote ref does not exist"
+            elif now != upd.expected:          # forced or not: what is replaced is the value the push was decided on
+                self.stale[upd.dst] = "stale info" if upd.leased else "fetch first" if upd.local and not upd.force else _moved(upd.dst, now)
             else:
                 applied.append(upd)
                 if upd.local is None:
@@ -580,8 +587,9 @@ def _ready_to_write(helper: Any, head: "repolog.Head | None", specs: list[str], 
     return head is not None or _server_tested(helper, specs, reported, proto_error)
 
 
-def _moved(now: "str | None") -> str:
-    return "remote ref does not exist" if now is None else f"the branch moved since it was listed (now {now[:12]})"
+def _moved(dst: str, now: "str | None") -> str:
+    what = "tag" if dst.startswith("refs/tags/") else "branch"
+    return f"the {what} was deleted since it was listed" if now is None else f"the {what} moved since it was listed (now {now[:12]})"
 
 
 def _object_format(updates: list[Update]) -> str:
