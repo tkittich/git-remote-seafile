@@ -61,7 +61,7 @@ def store_here(client: SeafileClient, repo_id: str, repo_path: str) -> "str | No
     """Why git must not write into *repo_path*: it is an ``sfblob`` store (a push there was accepted, and ``doctor`` suggested it)."""
     from .blob.store import MARKER
 
-    if any(e.get("name") == MARKER for e in client.list_dir_checked(repo_id, repo_path or "/", fresh=True) or [] if isinstance(e, dict)):
+    if any(e.get("name") == MARKER for e in client.list_dir(repo_id, repo_path or "/", fresh=True) if isinstance(e, dict)):
         return f"{repo_path or '/'} is an sfblob store (it holds {MARKER}), so it takes no git repository: push to another folder"
     return None
 

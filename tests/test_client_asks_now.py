@@ -11,7 +11,9 @@ class AsksNow(unittest.TestCase):
     def test_listings_folder_checks_and_file_reads(self):
         client = SeafileClient(server_url="http://127.0.0.1:1", token="t")
         client.session = MagicMock()
-        client.session.get.return_value = MagicMock(status_code=404, headers={}, text="")
+        missing = MagicMock(status_code=404, headers={}, text="")
+        root = MagicMock(status_code=200, headers={}, text="", json=lambda: [])          # a library always has its root
+        client.session.get.side_effect = lambda url, **_: root if "?p=/&" in url else missing
         for ask in (lambda: client.list_dir("r", "/a"), lambda: client.dir_exists("r", "/a"), lambda: client.get_file_bytes("r", "/f"),
                     lambda: client.list_dir("r", "/a")):
             ask()

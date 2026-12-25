@@ -51,6 +51,7 @@ Coming from 0.10: this holds what 0.11 changed (see [0.11.0]) and what is listed
   - `restore`, `drill`, `payload verify` and `payload gc` use the remote the vault remembers; `--remote` is no longer needed.
   - `doctor <url> --accept-rollback` run outside the clone that refused fails and names that clone.
   - `lfs-setup` beside other remotes (GitHub) now selects the transfer agent for the `seafile://` remotes only; run it again where large files of a push were not reaching Seafile.
+  - A single "not found" from the server is no longer read as an empty folder anywhere: the folder above is asked first. A folder it lists and that still cannot be read stops the command with "run the command again".
   - A snapshot job started by the tool's full path (cron, systemd, launchd) finds `git-remote-seafile`.
 
 - `gc` gives its output packs a name of their own run: a delete from an earlier run that arrived late could remove a later pack of the same bytes.

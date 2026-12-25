@@ -51,7 +51,7 @@ class TheBatchedPut(_Cli):
         self.stored_exactly()
 
     def test_the_requests_of_a_batched_put_stay_in_budget_per_fan_out_folder(self):
-        """A mkdir, a move and a confirm listing for each fan-out folder, and a fixed part (about 75).  It was 8 a folder (round 30)."""
+        """A mkdir, a move and a confirm listing for each fan-out folder, and a fixed part (about 75, and a parent listing for a folder that is not there yet).  It was 8 a folder (round 30)."""
         count = {"n": 0}
         self.stub.get_hooks = [(lambda path: count.__setitem__("n", count["n"] + 1) or False, lambda: None)]
         before = len(self.stub.log)
@@ -59,7 +59,7 @@ class TheBatchedPut(_Cli):
         self.stub.get_hooks = []
         folders = len({hashlib.sha256(content(i)).hexdigest()[:2] for i in range(N)})
         total = len(self.stub.log) - before
-        self.assertLessEqual(total, 3 * folders + 90, f"{total} requests for {folders} folders")
+        self.assertLessEqual(total, 3 * folders + 91, f"{total} requests for {folders} folders")
 
     def test_few_files_are_not_batched(self):
         with unittest.mock.patch.object(batch_put, "MIN_OBJECTS", N + 1):

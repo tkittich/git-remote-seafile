@@ -293,6 +293,20 @@ class AFolderItsParentListsIsNeverReadAsEmpty(FenceCase):
 
     def test_a_folder_that_is_not_there_is_still_empty(self):
         self.assertEqual(entries_of(self.client, self.rid, "/no/such/folder"), [])
+        self.assertEqual(self.client.list_dir(self.rid, "/no/such/folder"), [])
+
+    def test_the_plain_listing_believes_no_single_not_found_either(self):
+        """The lenient listing was the default, so each new caller read one false "not found" as an empty folder until someone noticed (class D)."""
+        commit_file(self.src, "b.txt", "two\n", "second", self.env)
+        for folder in (folder for folder, _ask in self.readers().values()):
+            if folder == "/":
+                continue
+            plain = lambda folder=folder: sorted(e["name"] for e in self.client.list_dir(self.rid, folder, fresh=True))
+            true = plain()
+            with self.subTest(folder=folder, answers=1), self.not_found(folder, 1):
+                self.assertEqual(plain(), true)
+            with self.subTest(folder=folder, answers="all"), self.not_found(folder, 10**6), self.assertRaisesRegex(SeafileAPIError, "is listed and could not be read"):
+                plain()
 
 
 def _export(tag: str, into: pathlib.Path) -> bool:

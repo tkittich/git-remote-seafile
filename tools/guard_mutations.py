@@ -705,6 +705,7 @@ M = [
     ('git_remote_seafile/git_util.py', '    if code not in (0, 1) and run_git(["rev-parse", "--git-dir"])[2] != 0:', '    if False:', 'tests.test_git_util.TheConfigInjectionIsScrubbedForScratchGitOnly.test_a_repository_git_cannot_read_does_not_hide_the_settings_of_the_account'),
     ('git_remote_seafile/git_util.py', '            if _config_get(key, *([scope] if scope else []))[2] == 0:', '            if True:', 'tests.test_git_util.TheConfigInjectionIsScrubbedForScratchGitOnly.test_a_repository_git_cannot_read_does_not_hide_the_settings_of_the_account'),
     ('git_remote_seafile/cli.py', 'and not _git_is_talking(args):', 'and not args:', 'tests.test_guide_commands.TheCheckOfTheCheck.test_a_mistyped_command_followed_by_an_address_is_refused'),
+    ('git_remote_seafile/client_dirs.py', 'return entries_of(self, repo_id, path, fresh=fresh)', 'return self.list_dir_checked(repo_id, path, fresh=fresh) or []', 'tests.test_fence2.AFolderItsParentListsIsNeverReadAsEmpty.test_the_plain_listing_believes_no_single_not_found_either'),
 ]
 
 def main() -> None:

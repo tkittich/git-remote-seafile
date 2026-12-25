@@ -784,7 +784,7 @@ def _refuse_a_folder_at(client: SeafileClient, repo_id: str, folder: str, name: 
     """A folder at the name of the next entry makes the server number every try (``<name> (1)``) and nothing ever reads back: that is neither a lost answer nor a lost race, and "run it
     again" would repeat for ever (round 12, P1-2; class A: a name that is a folder).  Said with its cause; a listing that fails says nothing here (the caller's answer stands)."""
     try:
-        found = client.list_dir_checked(repo_id, folder, fresh=True) or []
+        found = client.list_dir(repo_id, folder, fresh=True)
     except (SeafileAPIError, OSError):
         return
     if any(isinstance(e, dict) and e.get("name") == name and e.get("type") == "dir" for e in found):

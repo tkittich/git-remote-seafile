@@ -10,7 +10,7 @@ import sys
 from typing import Any
 from urllib.parse import quote
 import requests
-from .listing import Listing
+from .listing import Listing, entries_of
 from .client_base import ListedButUnreadableError, MAX_TEXT_FILE_BYTES, NotAFileError, RefusedWrite, SeafileAPIError, SeafileAuthError, SeafileConnectionError, SeafilePermanentError, TransferAborted, UploadCorruptedError, UploadSourceChangedError, WriteRefused, _FAN_OUT, _HEX2, _LAYOUT_DIR_NAMES, _LINK_IN_ERROR, _STORE_LAYOUT, _denied_hint, _inside_scope, _is_layout_dir, _is_seafile_copy_of, _link_authority_is_sane, _refuse_write, _scrub_transfer_error, _transfer_authority  # noqa: F401
 
 from .client_host import ClientHost
@@ -33,15 +33,14 @@ class _DirectoryMixin(ClientHost):
     """Directories: listing, folder ids, making folders, and what the server does with a name that is taken."""
 
     def list_dir(self, repo_id: str, path: str = "/", *, fresh: bool = False) -> list[dict[str, Any]]:
-        """List entries in a directory. Returns empty list if directory does not exist (see ``list_dir_checked``).
+        """List entries in a directory; empty when it is empty or its parent does not list it either (:func:`listing.entries_of`).
 
         With *fresh* the request carries a one-off ``&_=<nonce>`` and ``Cache-Control: no-cache``: Seafile ignores the unknown
         parameter, and a cache keyed on the URL then cannot answer it from before a write (measured behind a caching proxy,
         PROTOCOL.md section 10).  It is a courtesy and not a proof: a cache that ignores the nonce is caught by comparing the
         listing's ``oid`` header with the id the parent's entry gave.
         """
-        found = self.list_dir_checked(repo_id, path, fresh=fresh)
-        return [] if found is None else found
+        return entries_of(self, repo_id, path, fresh=fresh)
 
     def list_dir_checked(self, repo_id: str, path: str = "/", *, fresh: bool = False) -> "list[dict[str, Any]] | None":
         """As ``list_dir``, but ``None`` when the directory does not exist: a missing folder and an empty one are different answers

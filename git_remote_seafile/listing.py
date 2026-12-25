@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 from .client_base import ListedButUnreadableError
 
 if TYPE_CHECKING:
-    from .client import SeafileClient
+    from .client_dirs import _DirectoryMixin
 
 
 @dataclass(frozen=True)
@@ -30,14 +30,14 @@ class Listing:
         return next((e for e in self.entries if e.get("name") == name), None)
 
 
-def entries_of(client: "SeafileClient", repo_id: str, folder: str) -> "list[dict[str, Any]]":
-    """The entries of *folder*, asked afresh; empty only when it is empty or its parent does not list it.
+def entries_of(client: "_DirectoryMixin", repo_id: str, folder: str, *, fresh: bool = True) -> "list[dict[str, Any]]":
+    """The entries of *folder*; empty only when it is empty or its parent does not list it.
 
-    **For every caller that decides something from "nothing there"** (class D).  ``list_dir`` answers a 404 with ``[]``, which is right for a folder nobody has made and wrong for one the parent
-    lists: one false "not found" made a held lock wait 0 seconds, and an older version's waiting branch read as "nothing to do".  A folder its parent lists is asked for once more (another
-    machine may have made it between the two answers), and then it is an error that says so, never "empty"."""
+    **This is what ``client.list_dir`` answers** (class D).  A single 404 is "cannot tell", not "absent": believing one made a held lock wait 0 seconds, and an older version's waiting branch
+    read as "nothing to do".  A folder its parent lists is asked for once more (another machine may have made it between the two answers), and then it is an error that says so, never
+    "empty".  *fresh* is for the first question; what follows a "not found" is always asked afresh."""
     path = "/" + folder.strip("/")
-    listed = client.list_dir_checked(repo_id, path, fresh=True)
+    listed = client.list_dir_checked(repo_id, path, fresh=fresh)
     if listed is None and path != "/":
         parent, _, name = path.rpartition("/")
         if not any(e.get("name") == name for e in entries_of(client, repo_id, parent or "/")):

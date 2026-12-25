@@ -31,11 +31,11 @@ def _staging(store: Store) -> "dict[str, int]":
     """The folders under ``staging/`` and the bytes in them.  A listing that cannot be had counts as none."""
     folders = size = 0
     try:
-        for e in store.client.list_dir_checked(store.repo_id, f"{store.root}/staging", fresh=True) or []:
+        for e in store.client.list_dir(store.repo_id, f"{store.root}/staging", fresh=True):
             if e.get("type") != "dir":
                 continue
             folders += 1
-            size += sum(int(f.get("size") or 0) for f in store.client.list_dir_checked(store.repo_id, f"{store.root}/staging/{e['name']}", fresh=True) or [])
+            size += sum(int(f.get("size") or 0) for f in store.client.list_dir(store.repo_id, f"{store.root}/staging/{e['name']}", fresh=True))
     except SeafileAPIError:
         pass
     return {"folders": folders, "bytes": size}

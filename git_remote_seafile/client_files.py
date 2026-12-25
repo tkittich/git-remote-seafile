@@ -277,7 +277,7 @@ class _FileOpsMixin(ClientHost):
         (typed delete, PLAN_0.12 C2a; round 9)."""
         clean_path = "/" + path.strip("/")
         parent, _, leaf = clean_path.rpartition("/")
-        entries = self.list_dir_checked(repo_id, parent or "/", fresh=True) or []
+        entries = self.list_dir(repo_id, parent or "/", fresh=True)
         entry = next((e for e in entries if e.get("name") == leaf), None)
         if entry is None:
             return

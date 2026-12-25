@@ -12,7 +12,8 @@ from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
 #: requests of each command, run in this order on one store (20 small files in one folder).  An unchanged put
 #: looks for every object before it says "already there" (it was 20 requests when it only read the names).
-BUDGET = {"put (new)": 142, "put (unchanged)": 37, "ls": 10, "status": 18, "get (cold)": 50, "delete": 41, "undo": 40}          # undo writes its record twice (W338)
+#: A folder that is not there costs a listing of its parent as well: one "not found" is not believed (status and a store that never freed anything: 2).
+BUDGET = {"put (new)": 151, "put (unchanged)": 37, "ls": 10, "status": 20, "get (cold)": 52, "delete": 43, "undo": 40}          # undo writes its record twice (W338)
 SLACK = 0.10
 
 

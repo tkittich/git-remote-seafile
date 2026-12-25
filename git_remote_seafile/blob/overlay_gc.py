@@ -392,7 +392,7 @@ def _delete_own(hk: "Housekeeper", report: "Report", out: Outcome, state: Settle
         still: "set[str] | None" = None
         if sent:
             try:
-                still = {str(e.get("name")) for e in (hk.client.list_dir_checked(hk.store.repo_id, parent, fresh=True) or [])}
+                still = {str(e.get("name")) for e in hk.client.list_dir(hk.store.repo_id, parent, fresh=True)}
             except SeafileAPIError:
                 still = None                                            # cannot confirm: nothing is counted as deleted, every tombstone stays on the list
         for h, tomb, size, dup in items:
@@ -691,7 +691,7 @@ def _sweep_staging(hk: "Housekeeper", out: "Outcome", out_of_time: "Callable[[],
                 break
             if e.get("type") == "dir" and str(e.get("name")) not in live:
                 folder = f"{store.root}/staging/{e['name']}"
-                size = sum(int(f.get("size") or 0) for f in (hk.client.list_dir_checked(store.repo_id, folder, fresh=True) or []))
+                size = sum(int(f.get("size") or 0) for f in hk.client.list_dir(store.repo_id, folder, fresh=True))
                 try:
                     hk.client.delete_entry(store.repo_id, folder)
                 except SeafileAPIError as exc:

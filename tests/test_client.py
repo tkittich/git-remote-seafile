@@ -911,9 +911,15 @@ class TestClientAPI(unittest.TestCase):
         self.assertEqual(self.client.get_repo_id("id-s2"), "id-s2")
 
     def test_list_dir(self):
-        # 404 returns empty list
-        self.client.session.get = MagicMock(return_value=MagicMock(status_code=404))
+        # 404 returns an empty list once the parent is seen not to list the folder either
+        missing, root = MagicMock(status_code=404), MagicMock(status_code=200, json=lambda: [])
+        self.client.session.get = MagicMock(side_effect=lambda url, **_: root if "?p=/&" in url else missing)
         self.assertEqual(self.client.list_dir("repo1", "/nonexistent"), [])
+
+        # ... and a server that answers 404 to everything is not an empty library
+        self.client.session.get = MagicMock(return_value=missing)
+        with self.assertRaises(SeafileAPIError):
+            self.client.list_dir("repo1", "/nonexistent")
 
         # 200 returns items
         items = [{"type": "file", "name": "main"}]
