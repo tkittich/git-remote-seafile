@@ -175,14 +175,13 @@ def read_log(helper: Any) -> "repolog.Head | None":
     Refuses a log that went backwards from what this clone has seen.
     """
     client, repo_id, repo_path = helper.client, helper.repo_id, helper.repo_path
-    head = repolog.read_head(client, repo_id, repo_path)
+    head, later, aside = repolog.head_or_signs(client, repo_id, repo_path)
     if head is not None and (problem := repolog.ambiguous_tail(head)):
         if head.seq < 0 or os.environ.get("SEAFILE_STRICT_REFS") == "1":
             raise repolog.LogDamaged(problem)
     else:
         problem = ""
     if head is None:
-        later, aside = repolog.signs_of_a_log(client, repo_id, repo_path)
         if later:
             raise repolog.LogDamaged(repolog.LOG_IS_GONE.format(path=repo_path, sign=later))
         if aside:

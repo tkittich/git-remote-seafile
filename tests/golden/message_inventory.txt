@@ -155,9 +155,9 @@ gc2.py:_sweep_large_files | Note | stdout | the large-file indexes could not
 gc2.py:_sweep_lost_entries | Note | stdout | {} could not be listed
 gc2.py:_sweep_temporaries | Note | stdout | {} could not be listed
 gc2.py:forget | Note | stdout | a retired list could not
+gc2.py:forget | Note | stdout | a retired list made meanwhile
 gc2.py:forget | Note | stdout | the large-file indexes could not
 gc2.py:forget | Note | stdout | the list file {} could
-gc2.py:forget | Note | stdout | the list {} could not
 gc2.py:forget | Note | stdout | the {} list {} cannot
 gc2.py:forget | Note | stdout | {} | x2
 gc2.py:forget | Note | stdout | {} is in a retired
@@ -195,6 +195,8 @@ helper.py:RemoteHelper._discover_refs | Warning | stderr | ignoring invalid SHA 
 helper.py:RemoteHelper._discover_refs | Warning | stderr | ignoring malformed ref name '{}'
 helper.py:RemoteHelper._gc_advice | Notice | stderr | Remote repository has {} small
 helper.py:RemoteHelper._gc_advice | Notice | stderr | seafile.autogc was removed in 0.12:
+helper.py:RemoteHelper._list_old_layout | Warning | stderr | ignoring malformed HEAD target {}
+helper.py:RemoteHelper._list_old_layout | Warning | stderr | listing the remote refs failed
 helper.py:RemoteHelper._note_defaulted_path | Note | stderr | {} names no path, so
 helper.py:RemoteHelper._report_safety_block | Error | stderr | [git-remote-seafile PRE-FLIGHT SAFETY BLOCK]
 helper.py:RemoteHelper._report_safety_warnings | Notice | stderr | [git-remote-seafile NOTICE] {}
@@ -208,8 +210,6 @@ helper.py:RemoteHelper.cmd_fetch | Error | stderr | fetch failed: {}
 helper.py:RemoteHelper.cmd_fetch | Warning | stderr | packfiles recorded as already fetched
 helper.py:RemoteHelper.cmd_fetch.download_missing | Warning | stderr | ignoring invalid remote packfile name:
 helper.py:RemoteHelper.cmd_fetch.download_retrying | Note | stderr | {} Re-listing the remote pack
-helper.py:RemoteHelper.cmd_list | Warning | stderr | ignoring malformed HEAD target {}
-helper.py:RemoteHelper.cmd_list | Warning | stderr | listing the remote refs failed
 helper.py:RemoteHelper.cmd_push | Error | stderr | push failed: {}
 helper.py:RemoteHelper.cmd_push | Error | stderr | push refused: {}.
 helper.py:RemoteHelper.run | Error | stderr | git-remote-seafile: unsupported helper command '{}'
@@ -250,7 +250,7 @@ packs.py:fetch_and_install_pack | Note | stderr | downloading the packfile {} fr
 packs.py:fetch_and_install_pack | Warning | stderr | downloaded {} size mismatch; will
 packs.py:fetch_pack_artifact | Warning | stderr | streaming download of {} failed:
 packs.py:record_installed_packs | Warning | stderr | could not record the fetched
-payload2.py:Session.retired_names_for | Warning | stderr | a retired list is damaged
+payload2.py:Session._read_retired | Warning | stderr | a retired list is damaged
 payload2.py:Session.retired_names_for | Warning | stderr | the retired list {} could
 push2.py:_build_and_upload | Warning | stderr | the server refused an upload
 push2.py:_max_pack_bytes | Note | stderr | the pack size setting could

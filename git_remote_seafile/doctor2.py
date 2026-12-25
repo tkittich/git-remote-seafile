@@ -70,18 +70,38 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[Finding]
     """``[(level, text)]`` with level ``ok``, ``warn`` or ``FAIL``; ``None`` when the repository has no log (it is not in format 2)."""
     base = repo_path.rstrip("/")
     try:
-        head = repolog.read_head(client, repo_id, base)
+        head, later, _aside = repolog.head_or_signs(client, repo_id, base)
     except repolog.LogError as exc:
         return [Finding("FAIL", f"the log cannot be read: {exc}")]
     if head is None:
-        later, _aside = repolog.signs_of_a_log(client, repo_id, base)
         if later:          # the same answer every command gives (round 12, P5-1)
             return [Finding("FAIL", repolog.LOG_IS_GONE.format(path=repo_path, sign=later))]
         return None
     out: list[Finding] = []
-    state = head.state
     if problem := repolog.ambiguous_tail(head):
         return [Finding("FAIL", problem)]
+    unreadable: "dict[str, str]" = {}
+    retired: "set[str]" = set()          # what the retired lists of the entry judged here name
+
+    def wrong_files(state: repolog.State) -> "set[str]":
+        sizes = {e["name"]: listed_size(e) for e in client.list_dir(repo_id, f"{base}/{remote2.PACK_FOLDER}", fresh=True) if isinstance(e, dict) and e.get("type") != "dir"}
+        unreadable.clear()
+        retired.clear()
+        listed: list[repolog.Listed | repolog.Retired] = [*state.retired, *state.indexes, *([state.seen] if state.seen else [])]
+        for item in listed:
+            try:
+                names = lists2.read_list(client, repo_id, base, item.name, item.sha256)
+                if isinstance(item, repolog.Retired):
+                    retired.update(names)
+            except Exception as exc:
+                unreadable[item.name] = f"{item.name} ({type(exc).__name__})"
+        return {p.name for p in state.packs if sizes.get(p.name) != p.size} | set(unreadable)
+
+    try:
+        head, wrong = repolog.settled(client, repo_id, base, head, wrong_files)          # all of it is about one entry, and nothing another machine took out of use meanwhile is called damaged
+    except repolog.LogError as exc:
+        return [Finding("FAIL", f"the files the log names could not be judged: {exc}")]
+    state = head.state
     out.append(Finding("ok", f"the log is at entry {head.seq}: {len(state.refs)} branch(es) and tag(s), {len(state.packs)} packfile(s)"))
     if state.write <= repolog.WRITE_SUPPORTED:
         try:
@@ -97,24 +117,14 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[Finding]
     writers = repolog.recent_writers(client, repo_id, base)
     if writers:
         out.append(Finding("ok", f"written lately by: {shown(', '.join(writers))}"))
-    sizes = {e["name"]: listed_size(e) for e in client.list_dir(repo_id, f"{base}/{remote2.PACK_FOLDER}", fresh=True) if isinstance(e, dict) and e.get("type") != "dir"}
-    bad = [p.name for p in state.packs if sizes.get(p.name) != p.size]
+    bad = [p.name for p in state.packs if p.name in wrong]
     if bad:
         out.append(Finding("FAIL", f"{len(bad)} packfile(s) the log names are missing or the wrong size, for example {bad[0]}: run 'git-remote-seafile repair <url>'"))
     else:
         out.append(Finding("ok", "every packfile the log names is there at its size (sizes only; a clone checks the contents)"))
-    unreadable = []
-    retired: "set[str]" = set()
-    listed: list[repolog.Listed | repolog.Retired] = [*state.retired, *state.indexes, *([state.seen] if state.seen else [])]
-    for item in listed:
-        try:
-            names = lists2.read_list(client, repo_id, base, item.name, item.sha256)
-            if isinstance(item, repolog.Retired):
-                retired.update(names)
-        except Exception as exc:
-            unreadable.append(f"{item.name} ({type(exc).__name__})")
+        out.append(Finding("ok", "every packfile the log names is there at its size (sizes only; a clone checks the contents)"))
     if unreadable:
-        out.append(Finding("FAIL", f"{len(unreadable)} list file(s) cannot be read and hash-checked: {', '.join(unreadable[:3])}; gc forgets and sweeps nothing until they are, "
+        out.append(Finding("FAIL", f"{len(unreadable)} list file(s) cannot be read and hash-checked: {', '.join(list(unreadable.values())[:3])}; gc forgets and sweeps nothing until they are, "
                             "and a damaged large-file index stops snapshots: run 'git-remote-seafile repair <url>'"))
     elif state.retired:
         out.append(Finding("ok", f"{len(state.retired)} retired list(s), all readable"))

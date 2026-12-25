@@ -2790,7 +2790,7 @@ class TestAStateFileTheFolderListsIsNeverAbsent(unittest.TestCase):
             ("git_remote_seafile/cli.py", "_doctor"): "probe read-back; absence is the failure",
             ("git_remote_seafile/servertest.py", "write_once_problem"): "the probe's own read-back: absence is the verdict, said by name",
             ("git_remote_seafile/cli.py", "_cmd_set_head"): "the old value is only printed; the read-back fails on None",
-            ("git_remote_seafile/helper.py", "cmd_list"): "HEAD unreadable omits @ref only",
+            ("git_remote_seafile/helper.py", "_list_old_layout"): "HEAD unreadable omits @ref only",
             ("git_remote_seafile/helper.py", "_decide_update"): "absence asks _listed_as_file",
             ("git_remote_seafile/helper.py", "_push_dry_run"): "a dry run writes nothing",
             ("git_remote_seafile/helper.py", "_delete_remote_ref"): "absence deletes nothing",

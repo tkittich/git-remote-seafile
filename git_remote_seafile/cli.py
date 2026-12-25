@@ -930,10 +930,12 @@ def _in_format_2(url: str, what: str, report: CommandReport) -> "RemoteHelper | 
         if state == "empty":
             report.error(f"there is nothing at {mask_url(url)} yet: the first push makes the repository, and then {what} has something to work on", prefix=False)
             return None
-        report.error(_OLD_FORMAT.format(url=mask_url(url)), prefix=False)
-        return None
+        if state == "old":
+            report.error(_OLD_FORMAT.format(url=mask_url(url)), prefix=False)
+            return None
+        # "upgraded" or "strays": another machine wrote the log since it was looked for above, and the look below judges it
     try:          # not of a log with a damaged newest entry: `repair` is what mends that
-        if not repolog.ambiguous_tail(head):
+        if head is None or not repolog.ambiguous_tail(head):
             from . import remote2
             remote2.read_log(helper)
     except (repolog.LogError, SeafileAPIError, OSError) as ex:

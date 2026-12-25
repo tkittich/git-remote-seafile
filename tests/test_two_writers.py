@@ -9,6 +9,7 @@ import os
 import pathlib
 import sys
 import tempfile
+import time
 import unittest
 from dataclasses import replace
 from unittest.mock import Mock, patch
@@ -18,7 +19,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git  # noqa: E402
 
-from git_remote_seafile import lists2, remote2, repolog  # noqa: E402
+from git_remote_seafile import cli, doctor2, fence2, gc2, lists2, payload2, remote2, repolog, upgrade2  # noqa: E402
 from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
 from git_remote_seafile.helper import RemoteHelper  # noqa: E402
 
@@ -194,6 +195,217 @@ class AWriterReadsBackWhatItWrites(_Two):
         self.refused(lambda: lists2.write_list(self.client, self.rid, REPO, "removed", 2, [1, 2]), "a name that is not text")          # type: ignore[list-item]
         self.refused(lambda: lists2.write_list(self.client, self.rid, REPO, "removed", 2, [], {"x": ["1"]}), "not in a format")
         self.refused(lambda: lists2.write_seen(self.client, self.rid, REPO, 2, {"refs/heads/a b": self.shas["main"]}), "not a commit and a ref")
+
+
+class ACleanupBesideAnotherCommand(_Two):
+    """A cleanup on another machine drops a name from the log and then deletes the file.  What a command finds missing is damage only if the log, read again, still names it."""
+
+    DAY = 86400
+
+    def setUp(self):
+        super().setUp()
+        self.base = self.head()
+        self.orphan = f"objects/pack2/pack-{'ab' * 20}-1-deadbeef.pack"
+        self.files[f"{REPO}/{self.orphan}"] = b"out of use"
+        self.files[f"{REPO}/payload2/ab/{'ab' * 32}-1-deadbeef"] = b"a large file"          # what an index is rebuilt from
+        self.lists = {
+            "retired": lists2.retired(lists2.write_lists(self.client, self.rid, REPO, "removed", self.base.top + 1, [self.orphan]), "removed", self.base.top + 1)[0],
+            "indexes": payload2.write_index(self.client, self.rid, REPO, self.base.top + 1, []),
+            "seen": lists2.write_seen(self.client, self.rid, REPO, self.base.top + 1, {"refs/heads/main": self.shas["main"]}),
+        }
+        self.listed = repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, retired=(self.lists["retired"],), indexes=(self.lists["indexes"],), seen=self.lists["seen"]))
+
+    def path(self, what: str) -> str:
+        return f"{REPO}/lists2/{self.lists[what].name}"
+
+    def cleanup(self, what: str) -> None:
+        """What another machine's cleanup does to one list: the entry first, then the file."""
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, **{what: None if what == "seen" else ()}))
+        self.files.pop(self.path(what), None)
+
+    def replace_a_pack(self) -> None:
+        old = self.head().state.packs[0]
+        new = replace(old, name=f"{old.name[:-13]}cafecafe.pack")
+        for ending in (".pack", ".idx"):
+            self.files[f"{REPO}/objects/pack2/{new.name[:-5]}{ending}"] = self.files[f"{REPO}/objects/pack2/{old.name[:-5]}{ending}"]
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, packs=(new, *s.packs[1:])))
+        for ending in (".pack", ".idx"):
+            del self.files[f"{REPO}/objects/pack2/{old.name[:-5]}{ending}"]
+
+    def test_a_gc_goes_on_when_another_forgot_a_list(self):
+        for step in gc2.forget, gc2.sweep:
+            with self.subTest(step.__name__):
+                self.setUp()
+                fired = self.at_request(f"/file/?p={self.path('retired')}", 1, lambda: self.cleanup("retired"))
+                report = gc2.Report()
+                step(self.client, self.rid, REPO, report)
+                self.assertTrue(fired)
+                self.assertEqual(report.notes or [], [])
+
+    def test_doctor_fails_nothing_a_cleanup_took(self):
+        for name in "retired", "indexes", "seen", "a pack":
+            with self.subTest(name):
+                self.setUp()
+                act = self.replace_a_pack if name == "a pack" else lambda name=name: self.cleanup(name)
+                fired = self.at_request(f"/dir/?p={REPO}/objects/pack2" if name == "a pack" else f"/file/?p={self.path(name)}", 1, act)
+                found = doctor2.check(self.client, self.rid, REPO) or []
+                self.assertTrue(fired)
+                self.assertEqual([text for level, text in found if level != "ok"], [])
+
+    def test_doctor_still_fails_what_the_log_names_and_is_not_there(self):
+        for what, said in ("a list", "cannot be read and hash-checked"), ("a pack", "missing or the wrong size"):
+            with self.subTest(what):
+                self.setUp()
+                del self.files[self.path("retired") if what == "a list" else f"{REPO}/objects/pack2/{self.listed.state.packs[0].name}"]
+                failed = [text for level, text in doctor2.check(self.client, self.rid, REPO) or [] if level == "FAIL"]
+                self.assertEqual(len(failed), 1, failed)
+                self.assertIn(said, failed[0])
+
+    def test_a_log_that_changes_at_every_look_is_said(self):
+        head = self.listed
+        wrong = {self.lists["retired"].name}
+
+        def judge(state):          # every look finds one file wrong, and the entry after it names another one instead
+            nonlocal wrong
+            wrong = {r.name for r in state.retired}
+            repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, retired=(replace(self.lists["retired"], name=f"removed-{self.head().top + 1}-{'0' * 8}"),)))
+            return wrong
+
+        with self.assertRaisesRegex(repolog.LogError, "run the command again"):
+            repolog.settled(self.client, self.rid, REPO, head, judge)
+
+    def test_a_restored_library_is_not_a_cleanup(self):
+        """The head read after the judgment must follow the one that was judged."""
+        kept = dict(self.files)
+        self.someone_sets("refs/heads/t", self.shas["main"])
+        head = self.head()
+
+        def judge(state):
+            self.files.clear()
+            self.files.update(kept)
+            return {"a file"}
+
+        with self.assertRaises(repolog.LogRolledBack):
+            repolog.settled(self.client, self.rid, REPO, head, judge)
+
+    def test_a_snapshot_run_does_not_call_a_forgotten_list_damaged(self):
+        for forgotten in True, False:
+            with self.subTest(forgotten=forgotten):
+                self.setUp()
+                session = payload2.Session(self.client, self.rid, REPO)
+                self.cleanup("retired") if forgotten else self.files.pop(self.path("retired"))
+                with contextlib.redirect_stderr(io.StringIO()) as said:
+                    self.assertEqual(session.retired_names_for("ab" * 32), [])
+                self.assertEqual("a retired list is damaged" in said.getvalue(), not forgotten, said.getvalue())
+                self.assertEqual(session.unread, {})
+
+    def test_what_another_machine_took_in_is_not_waiting(self):
+        folder = "refs.pre2-20260101"
+        self.files[f"{REPO}/{folder}/heads/x"] = b"x"
+        self.assertEqual(fence2.strays(self.client, self.rid, REPO), [folder])
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, taken_in=(folder,)))
+        self.assertEqual(fence2.strays(self.client, self.rid, REPO, self.listed.state.taken_in), [])
+
+    def forget(self) -> gc2.Report:
+        report = gc2.Report()
+        gc2.forget(self.client, self.rid, REPO, report, now=time.time() + 100 * self.DAY)
+        return report
+
+    def test_a_list_made_meanwhile_keeps_what_it_holds(self):
+        """A list that was not there at the first look is read too: a name it holds is not deleted by the older list, and one that cannot be read stops the deletes."""
+        def another(readable: bool) -> None:
+            seq = self.head().top + 1
+            made = lists2.retired(lists2.write_lists(self.client, self.rid, REPO, "removed", seq, [self.orphan]), "removed", seq)
+            repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, retired=s.retired + made))
+            if not readable:
+                del self.files[f"{REPO}/lists2/{made[0].name}"]
+
+        for readable in True, False:
+            with self.subTest(readable=readable):
+                self.setUp()
+                fired = self.at_request(f"/upload-link/?p={REPO}/log/", 1, lambda readable=readable: another(readable))
+                report = self.forget()
+                self.assertTrue(fired)
+                self.assertIn(f"{REPO}/{self.orphan}", self.files)
+                self.assertEqual("a retired list made meanwhile could not be read" in " ".join(report.notes or []), not readable, report.notes)
+
+
+class ALogMadeMeanwhile(_Two):
+    """Another machine makes the repository, or finishes its upgrade, between the look for the log and the look for what else is there."""
+
+    def setUp(self):
+        super().setUp()
+        self.whole = dict(self.files)
+        for path in [p for p in self.files if p.startswith(f"{REPO}/log/")]:
+            del self.files[path]
+        self.stub.dirs[self.rid] = {d for d in self.stub.dirs.get(self.rid, set()) if not d.startswith(f"{REPO}/log")}
+
+    def old_layout(self) -> None:
+        """What an upgrade shows until its first entry: the old packs, and the branches moved out of the way."""
+        for path in [p for p in self.files if p.startswith((f"{REPO}/objects/pack2/", f"{REPO}/lists2/"))]:
+            del self.files[path]
+        self.files[f"{REPO}/objects/pack/pack-{'ab' * 20}.pack"] = b"PACK"
+
+    def finish(self) -> None:
+        self.files.update(self.whole)
+
+    def later_sign(self) -> None:
+        self.files[f"{REPO}/objects/pack2/pack-{'cd' * 20}-3-deadbeef.pack"] = b"x"
+
+    def listing(self) -> str:
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()), self.inside(self.src):
+            RemoteHelper("origin", URL).cmd_list()
+        return out.getvalue()
+
+    def test_a_log_that_is_there_at_the_second_look_is_not_gone(self):
+        asks = {"clone": lambda: self.assertIn("refs/heads/main", self.listing()),
+                "doctor": lambda: self.assertNotIn("FAIL", [level for level, _t in doctor2.check(self.client, self.rid, REPO) or [("FAIL", "")]]),
+                "upgrade": lambda: self.assertEqual(upgrade2.describe(self.client, self.rid, REPO)[0], "upgraded")}
+        for name, ask in asks.items():
+            with self.subTest(name):
+                self.setUp()
+                self.later_sign()
+                fired = self.at_request(f"/dir/?p={REPO}/objects/pack2", 1, self.finish)
+                ask()
+                self.assertTrue(fired)
+
+    def test_a_log_that_is_gone_is_still_said(self):
+        self.later_sign()
+        with self.assertRaisesRegex(repolog.LogDamaged, "a log was here and is gone"):
+            self.listing()
+
+    def test_an_upgrade_that_finishes_during_the_listing_is_listed(self):
+        self.old_layout()
+        fired = self.at_request(f"/dir/?p={REPO}/objects/pack&", 1, self.finish)
+        self.assertIn("refs/heads/main", self.listing())
+        self.assertTrue(fired)
+
+    def test_packs_without_refs_are_still_refused(self):
+        self.old_layout()
+        with self.assertRaisesRegex(SeafileAPIError, "contains packfiles but no refs"):
+            self.listing()
+
+    def test_a_push_after_the_upgrade_goes_to_the_log(self):
+        self.old_layout()
+        with self.inside(self.src):
+            helper = RemoteHelper("origin", URL)
+            helper._log_read = True          # as git's listing left it: no log
+            self.assertFalse(helper._push_in_format_2())
+            self.finish()
+            self.files[f"{REPO}/objects/pack/pack-{'ab' * 20}.pack"] = b"PACK"          # an upgrade leaves them for a month
+            self.assertTrue(helper._push_in_format_2())
+
+    def test_a_command_beside_the_upgrade_finds_the_format(self):
+        self.old_layout()
+        for finished in False, True:
+            with self.subTest(finished=finished), self.inside(self.src), contextlib.redirect_stderr(io.StringIO()) as said:
+                report = cli.CommandReport()
+                with patch.object(repolog, "read_head", side_effect=[None]) if finished else contextlib.nullcontext():
+                    if finished:
+                        self.finish()
+                        repolog.read_head.side_effect = lambda *a, real=_READ_HEAD, first=[None]: first.pop() if first else real(*a)
+                    helper = cli._in_format_2(URL, "gc", report)
+                self.assertEqual(helper is not None, finished, said.getvalue())
 
 
 if __name__ == "__main__":

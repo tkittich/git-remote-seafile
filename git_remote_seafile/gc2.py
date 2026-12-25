@@ -126,15 +126,23 @@ def _unread_before(client: SeafileClient, repo_id: str, base: str, state: repolo
     return guard
 
 
-def _listed_names(client: SeafileClient, repo_id: str, base: str, state: repolog.State) -> "dict[str, list[str]] | None":
-    """``{list file: its names}`` of every retired list, or ``None`` when one cannot be read and hash-checked."""
-    out: dict[str, list[str]] = {}
-    for item in state.retired:
-        try:
-            out[item.name] = lists2.read_list(client, repo_id, base, item.name, item.sha256)
-        except Exception:      # an unreadable list proves nothing about what it named: the whole run forgets and sweeps nothing
-            return None
-    return out
+def _listed_names(client: SeafileClient, repo_id: str, base: str, head: repolog.Head, known: "dict[str, list[str]] | None" = None) -> "tuple[repolog.Head, dict[str, list[str]] | None]":
+    """``(head, {list file: its names})`` of every retired list *head* names, or ``None`` for the names when one cannot be read and hash-checked.  The head is a newer one when another cleanup
+    forgot a list meanwhile (``repolog.settled``).  *known*: lists read before (a name is used once, so what it held then it holds now)."""
+    out: dict[str, list[str]] = dict(known or {})
+
+    def unreadable(state: repolog.State) -> "set[str]":
+        bad: "set[str]" = set()
+        for item in state.retired:
+            if item.name not in out:
+                try:
+                    out[item.name] = lists2.read_list(client, repo_id, base, item.name, item.sha256)
+                except Exception:      # an unreadable list proves nothing about what it named: the whole run forgets and sweeps nothing
+                    bad.add(item.name)
+        return bad
+
+    head, bad = repolog.settled(client, repo_id, base, head, unreadable)
+    return head, None if bad else {item.name: out[item.name] for item in head.state.retired}
 
 
 def _recheck(client: SeafileClient, repo_id: str, base: str, observed: repolog.Head) -> Callable[[], None]:
@@ -162,7 +170,7 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
     if head is None or head.seq < 0 or not head.state.retired:
         return
     fence2.require_nothing_waiting(client, repo_id, base, head.state)
-    lists = _listed_names(client, repo_id, base, head.state)
+    head, lists = _listed_names(client, repo_id, base, head)
     if lists is None:
         report.note("a retired list could not be read, so nothing was forgotten or swept in this run")
         return
@@ -192,23 +200,20 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
 
         try:
             marked = repolog.commit(client, repo_id, base, start, started_from=repolog.start_of(head))
-            state = marked.state
         except repolog.OutcomeUnknown as exc:
             report.note(str(exc))
             return
-    work = [r for r in state.retired if r.kind == "deleting" and (folders or not any(n.endswith("/") for n in lists.get(r.name, [])))]
+        marked, lists = _listed_names(client, repo_id, base, marked, lists)          # with the lists made since the first read: what one of them holds is not deleted by another
+        if lists is None:
+            report.note("a retired list made meanwhile could not be read, so nothing was deleted in this run")
+            return
+        state = marked.state
+    work = [r for r in state.retired if r.kind == "deleting" and (folders or not any(n.endswith("/") for n in lists[r.name]))]
     if not work:
         return
-    for r in work:
-        if r.name not in lists:          # a list made since the first read: read it, hash-checked, before anything is deleted by it
-            try:
-                lists[r.name] = lists2.read_list(client, repo_id, base, r.name, r.sha256)
-            except Exception as exc:
-                report.note(f"the list {r.name} could not be read ({exc}); nothing it names was deleted in this run")
-                work = [w for w in work if w.name != r.name]
     protected: "set[str]" = set()          # a name that a list we are not working on still holds (damaged above all) is not ours to delete
     for item in state.retired:
-        if item.kind != "deleting" and item.name in lists:
+        if item.kind != "deleting":
             protected |= set(lists[item.name])
     named = {p.name for p in state.packs} | {i.name for i in state.indexes} | ({state.seen.name} if state.seen else set())
     live_objects: "set[str] | None" = None
@@ -348,7 +353,8 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
     if head is None or head.seq < 0:
         return
     fence2.require_nothing_waiting(client, repo_id, base, head.state)
-    if _listed_names(client, repo_id, base, head.state) is None:
+    head, known = _listed_names(client, repo_id, base, head)
+    if known is None:
         report.note("a retired list could not be read, so nothing was forgotten or swept in this run")
         return
     _sweep_lost_entries(client, repo_id, base, head.top, report, before=_recheck(client, repo_id, base, head))          # needs no floor and no clock: a copy of a lost race is never read
@@ -379,10 +385,10 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
         except repolog.OutcomeUnknown as exc:
             report.note(str(exc))
             return
+    head, lists = _listed_names(client, repo_id, base, head, known)
     named = {p.name for p in head.state.packs}
     named |= {n[:-5] + ".idx" for n in named}
     retired_names: set[str] = set()
-    lists = _listed_names(client, repo_id, base, head.state)
     guard = _unread_before(client, repo_id, base, head.state) if lists is not None else 0
     if guard:          # a leak, never a loss, but never silent: it stays for as long as the damaged list is kept (round 9, Opus)
         report.wait(f"uploads that started before entry {guard} are never swept: lists that repair set aside named files nobody can read now")

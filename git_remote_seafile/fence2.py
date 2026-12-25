@@ -195,7 +195,20 @@ def is_marker(name: str) -> bool:
 
 
 def strays(client: SeafileClient, repo_id: str, repo_path: str, taken_in: "tuple[str, ...]" = ()) -> list[str]:
-    """What an older client left where only the marker belongs: files under ``refs/``, or an upgrade's renamed folder the log does not name."""
+    """What an older client left where only the marker belongs: files under ``refs/``, or an upgrade's renamed folder the log does not name.
+
+    *taken_in* is what the head the caller read says; when something is found, the head is read again: another machine may have taken it in since."""
+    from . import repolog          # which imports ``packs``, which imports this module
+
+    found = _strays(client, repo_id, repo_path, taken_in)
+    if found:
+        later = repolog.read_head(client, repo_id, repo_path)
+        if later is not None and later.state.taken_in != taken_in:
+            return _strays(client, repo_id, repo_path, later.state.taken_in)
+    return found
+
+
+def _strays(client: SeafileClient, repo_id: str, repo_path: str, taken_in: "tuple[str, ...]") -> list[str]:
     base = repo_path.rstrip("/")
     found: list[str] = []
     for name in sorted(_names(client, repo_id, f"{base}/refs")):

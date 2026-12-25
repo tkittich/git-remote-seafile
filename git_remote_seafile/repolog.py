@@ -604,6 +604,49 @@ def signs_of_a_log(client: SeafileClient, repo_id: str, repo_path: str) -> "tupl
     return None, aside
 
 
+def head_or_signs(client: SeafileClient, repo_id: str, repo_path: str) -> "tuple[Head | None, str | None, bool]":
+    """``(head, later, aside)``: ``read_head``, and without a log what ``signs_of_a_log`` finds.  Whoever says what "no log" means asks this.
+
+    The log is looked for again once a sign was found: another machine may have made the repository, or finished its upgrade, between the two looks, and "a log was here and is gone" was said
+    of a repository that had just been made.  One more look settles it: entry 0 is there before any file that proves a log (``later``), and an upgrade that set a folder aside and has still no
+    entry is one that is going on or that stopped, which is what is said of it."""
+    head = read_head(client, repo_id, repo_path)
+    if head is not None:
+        return head, None, False
+    later, aside = signs_of_a_log(client, repo_id, repo_path)
+    if (later or aside) and (head := read_head(client, repo_id, repo_path)) is not None:
+        return head, None, False
+    return None, later, aside
+
+
+def names_in(state: State) -> "set[str]":
+    """Every file an entry names, by the last part of its path (packs, indexes, retired lists, the record of the last large-file cleanup)."""
+    lists = [*state.indexes, *([state.seen] if state.seen else [])]
+    return {p.name for p in state.packs} | {r.name for r in state.retired} | {i.name for i in lists}
+
+
+SETTLE_TRIES = 4
+
+
+def settled(client: SeafileClient, repo_id: str, repo_path: str, head: Head, judge: "Callable[[State], set[str]]") -> "tuple[Head, set[str]]":
+    """``(the head that was judged, what is wrong with it)``, where *judge* returns those of a state's files (``names_in``) it finds missing or damaged.
+
+    **The one step between "it is not there" and "it is damaged".**  A cleanup on another machine first writes the entry that no longer names a file and then deletes the file, and a name is
+    used once.  So a file that a head read *after* the judgment still names is really wrong; if that head no longer names it, it was somebody's normal work, and the newer state is judged."""
+    for _try in range(SETTLE_TRIES):
+        wrong = judge(head.state)
+        if not wrong:
+            return head, wrong
+        later = read_head(client, repo_id, repo_path)
+        require_resolved(later)
+        check_not_rolled_back(client, repo_id, repo_path, later, (head.seq, head.digest))
+        assert later is not None          # the check above refuses it
+        if wrong <= names_in(later.state):
+            return head, wrong
+        head = later
+    raise LogError(f"other machines changed the repository {SETTLE_TRIES} times while its files were looked at: run the command again")
+
+
 def void_with_material(client: SeafileClient, repo_id: str, repo_path: str) -> "str | None":
     """For a head with no readable entry (``seq`` -1): the old layout an ``upgrade`` moved aside, else ``None``.  A reader must then say so and never show an empty repository (round 3, F4);
     A moved folder may supply recovery evidence. Its presence or absence never authorizes a write past a damaged tail."""
@@ -871,6 +914,6 @@ def commit(
 
 
 __all__: list[Any] = [
-    "FORMAT", "SHARD_SIZE", "Head", "inflate", "ambiguous_tail", "require_resolved", "writer_head", "void_with_material", "LogDamaged", "LogError", "LogRolledBack", "NewerFormat", "OutcomeUnknown",
+    "FORMAT", "SHARD_SIZE", "Head", "inflate", "ambiguous_tail", "require_resolved", "writer_head", "head_or_signs", "names_in", "settled", "void_with_material", "LogDamaged", "LogError", "LogRolledBack", "NewerFormat", "OutcomeUnknown",
     "FloorPassed", "Listed", "entry_at", "start_of", "Pack", "packs_below_floor", "RETIRED_KINDS", "Retired", "State", "append", "check_not_rolled_back", "commit", "encode", "entry_path", "log_dir", "read_head",
 ]

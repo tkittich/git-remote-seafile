@@ -324,7 +324,7 @@ class SweepAfterTheFloorRoseTests(Base):
 
         def flaky(*args, **kw):
             calls.append(1)
-            return None if len(calls) >= 2 else real(*args, **kw)
+            return (args[3], None) if len(calls) >= 2 else real(*args, **kw)
 
         from unittest.mock import patch
         with patch.object(gc2, "_listed_names", flaky):

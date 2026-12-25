@@ -26,7 +26,7 @@ SITES: "dict[tuple[str, str], tuple[int, str]]" = {
     ('client.py', '_chunk_verdict'): (1, 'not held'),
     ('client.py', '_upload_chunked'): (1, 'not held'),
     ('client.py', 'is_listed_file'): (2, 'not held'),
-    ('doctor2.py', 'check'): (1, 'not held'),
+    ('doctor2.py', 'wrong_files'): (1, 'not held'),
     ('gc2.py', '_delete_batches'): (1, 'nothing'),
     ('gc2.py', '_entry_times'): (1, 'nothing'),
     ('gc2.py', '_sweep_large_files'): (3, 'nothing'),

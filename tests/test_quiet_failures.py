@@ -49,7 +49,7 @@ REVIEWED: dict[tuple[str, str], tuple[int, str]] = {
     ("client.py", "is_listed_file"): (1, "one retry; the second failure is raised"),
     ("client.py", "read"): (1, COSMETIC),
     ("scratch.py", "fetch_and_verify_pack_pair"): (2, CLEANUP),
-    ("gc2.py", "_listed_names"): (1, REPORTED),
+    ("gc2.py", "unreadable"): (1, REPORTED),
     ("git_util.py", "_communicate"): (1, "reaping a killed process; the timeout is raised"),
     ("git_util.py", "_repo_git"): (1, FALLBACK),
     ("git_util.py", "create_packfile"): (1, FALLBACK),

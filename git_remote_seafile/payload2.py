@@ -284,10 +284,7 @@ class Session:
                 continue
             if item.name not in self._retired_cache:          # one download per list for the whole run, not one per missing object
                 try:
-                    self._retired_cache[item.name] = lists2.read_list(self.client, self.repo_id, self.repo_path, item.name, item.sha256)
-                except lists2.DamagedList as exc:          # damaged for good: said, and it cannot hold the run up for ever
-                    sys.stderr.write(f"Warning: a retired list is damaged ({exc}), so copies it names are not looked at\n")
-                    self._retired_cache[item.name] = []
+                    self._retired_cache[item.name] = self._read_retired(item)
                 except (SeafileAPIError, OSError, repolog.LogError) as exc:          # LogError: a list of a newer format (round 10 review, F2) is not read, and not raised
                     sys.stderr.write(f"Warning: the retired list {item.name} could not be read ({exc}), so copies it names are not looked at\n")
                     self.unread[item.name] = str(exc)
@@ -296,6 +293,26 @@ class Session:
                 if path.startswith(prefix) and parse_name(path.rsplit("/", 1)[-1]) is not None:
                     found.append(path.rsplit("/", 1)[-1])
         return found
+
+    def _read_retired(self, item: repolog.Retired) -> "list[str]":
+        """What one retired list names; nothing when it is damaged (said: it cannot hold the run up for ever) or was forgotten since this run began (its files are deleted too)."""
+        assert self.head is not None
+        names: "list[str]" = []
+        why: "list[str]" = []
+
+        def damaged(state: repolog.State) -> "set[str]":
+            if all(r.name != item.name for r in state.retired):
+                return set()
+            try:
+                names[:] = lists2.read_list(self.client, self.repo_id, self.repo_path, item.name, item.sha256)
+            except lists2.DamagedList as exc:
+                why.append(str(exc))
+                return {item.name}
+            return set()
+
+        if repolog.settled(self.client, self.repo_id, self.repo_path, self.head, damaged)[1]:
+            sys.stderr.write(f"Warning: a retired list is damaged ({why[-1]}), so copies it names are not looked at\n")
+        return names
 
     def held(self, wanted: "dict[str, int | None]") -> "dict[str, int]":
         """``{sha: size}`` of the objects among *wanted* (``sha -> expected size or None``) that a listed name holds, and the size it holds.

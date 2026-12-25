@@ -439,7 +439,20 @@ class RemoteHelper:
         if self._log is not None:          # format 2: everything is in the log's head
             remote2.list_refs(self, self._log, for_push)
             return
+        try:
+            self._list_old_layout(for_push)
+        except SeafileAPIError as refused:          # before a line is written
+            # Another machine may have made the repository, or finished its upgrade, since the log was looked for: it is looked for again before anything is called missing.
+            try:
+                self._log = remote2.read_log(self)
+            except (SeafileAPIError, OSError):
+                raise refused from None
+            if self._log is None:
+                raise
+            remote2.list_refs(self, self._log, for_push)
 
+    def _list_old_layout(self, for_push: bool) -> None:
+        """``list`` for a repository with no log: format 1, or nothing yet."""
         # 1. Discover branches and tags.  iter_refs walks recursively, so refs
         # whose names contain a slash ("refs/heads/feature/auth") are included.
         # A single-level listing would hide them -- and a hidden ref is not just
@@ -934,7 +947,10 @@ class RemoteHelper:
         if self._log is not None:
             return True
         # Only the old layout's folder counts: orphans a failed first push left in the log's pack folder are not a repository, and must not make the next push "an old one".
-        return not self._advertised and not check_remote_has_packs(self.client, self.repo_id, self._full_path("objects/pack"))
+        if not self._advertised and not check_remote_has_packs(self.client, self.repo_id, self._full_path("objects/pack")):
+            return True
+        self._log = remote2.read_log(self)          # looked for again before it is called old: another machine may have finished its upgrade since git listed it
+        return self._log is not None
 
     def cmd_fetch(self, fetch_specs: list[str]) -> None:
         """Download remote packfiles to local .git/objects/pack/.

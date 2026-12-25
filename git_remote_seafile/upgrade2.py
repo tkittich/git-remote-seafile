@@ -636,7 +636,7 @@ def git_folder(client: SeafileClient, repo_id: str, base: str) -> "str | None":
 
 def describe(client: SeafileClient, repo_id: str, base: str) -> "tuple[str, list[str]]":
     """``(state, lines)``: ``"upgraded"``, ``"old"``, ``"empty"`` or ``"strays"``, and what to tell the person first."""
-    head = repolog.read_head(client, repo_id, base)
+    head, later, _aside = repolog.head_or_signs(client, repo_id, base)
     if head is not None and (problem := repolog.ambiguous_tail(head)):
         raise UpgradeError("not started: " + problem)
     if head is not None:
@@ -645,7 +645,6 @@ def describe(client: SeafileClient, repo_id: str, base: str) -> "tuple[str, list
             return "strays", [f"This repository is in format 2, and an older version of git-remote-seafile wrote into it ({', '.join(found[:3])})."]
         return "upgraded", ["This repository is already in format 2: nothing to do."]
     if head is None:          # the one answer to "a log was here" (round 12, P5-1): an upgrade must not write entry 0 from the 0.10 refs over a repository whose log was deleted
-        later, _aside = repolog.signs_of_a_log(client, repo_id, base)
         if later:
             raise UpgradeError("not started: " + repolog.LOG_IS_GONE.format(path=base or "the library", sign=later) + "; an upgrade would write the 0.10 branches over every branch pushed since")
     reason = git_folder(client, repo_id, base)
