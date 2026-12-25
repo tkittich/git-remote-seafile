@@ -100,8 +100,8 @@ def _parser() -> argparse.ArgumentParser:
     a = sub.add_parser("free", parents=[common], help="free the space of what is deleted, now (run after run)")
     a.add_argument("--max-time", metavar="DURATION", default="1h", help="stop after this long (default 1h; 30min, 2h)")
     a = sub.add_parser("status", parents=[common], help="how every store is, and what to do next")
-    a.add_argument("--verify", action="store_true")
-    a.add_argument("--deep", action="store_true")
+    a.add_argument("--verify", action="store_true", help="is every stored object listed at its size? (no bytes are read)")
+    a.add_argument("--deep", action="store_true", help="also read the bytes of every object and hash them")
     a.add_argument("--subset", metavar="K/N", default=None, help="verify only the K-th of N parts of the objects (a big store: one part a day)")
     a.add_argument("--repair", action="store_true")
     a.add_argument("--accept-revert", action="store_true")
@@ -136,7 +136,7 @@ VERBS = tuple(COMMANDS)
 
 #: 0.11's verbs that are gone, and what to type now: a script that still uses one is told.
 REMOVED_VERBS = {
-    "verify": "`sfblob status --verify` checks the stored files (add --deep to hash their bytes)",
+    "verify": "`sfblob status --verify` checks that every stored file is listed at its size (add --deep to read and hash its bytes)",
     "gc": "`sfblob free` frees what `sfblob delete` hid, once the wait has passed",
     "pin": "there are no pins: nothing is freed unless you `sfblob delete` it",
     "unpin": "there are no pins: nothing is freed unless you `sfblob delete` it",

@@ -111,7 +111,8 @@ def _subset_of(text: "str | None") -> "tuple[int, int] | None":
 
 
 def _verify(m: Machine, p: Printer, doc: "dict[str, Any]", deep: bool, subset: "tuple[int, int] | None" = None, dry_run: bool = False) -> "list[str]":
-    """Every object a valid layer names **and the keep set still protects** is stored (history and live deletes included, not only the current view), and with ``deep`` hashes right.  An object
+    """Every object a valid layer names **and the keep set still protects** is listed at its size (history and live deletes included, not only the current view); only with ``deep`` are its
+    bytes read and hashed, and only then is it said to be verified.  An object
     only housekeeping's tombstone holds is renamed back first (section 4 (6))."""
     store: Store = doc["_store"]
     st = doc["_st"]
@@ -152,7 +153,10 @@ def _verify(m: Machine, p: Printer, doc: "dict[str, Any]", deep: bool, subset: "
                 store.prove(refs.full(f"sha256:{h}"), present[h])
             except (StoreError, SeafileAPIError) as exc:
                 problems.append(f"{where[h]} ({h[:12]}) does not read back right: {exc}")
-    p.line(f"  verified {_n(len(objs), 'object')}" + (f" (part {subset[0]} of {subset[1]})" if subset else "") + (" (their bytes too)" if deep else "") + (f"; {rescued} brought back from quarantine" if rescued else "") + (f"; {len(problems)} problems" if problems else ""))
+    part = f" (part {subset[0]} of {subset[1]})" if subset else ""
+    looked = (f"verified {_n(len(objs), 'object')}{part} (their bytes too)" if deep else          # never "verified" for a look at the listing (walk-through 2026-12-25, find 13)
+              f"checked {_n(len(objs), 'object')}{part}: names and sizes only, no bytes were read (`sfblob status --verify --deep` reads and hashes them)")
+    p.line(f"  {looked}" + (f"; {rescued} brought back from quarantine" if rescued else "") + (f"; {len(problems)} problems" if problems else ""))
     late = doc["late"]
     if late:
         p.line(f"  {_n(late, 'late layer')} (listed after their deadline: no reader counts them)")
@@ -480,6 +484,7 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 p.line(f"  PROBLEM: {pr}")
             wrong = wrong or bool(problems)
             doc["problems"] = problems
+            doc["checked"] = "bytes" if args.deep else "names-and-sizes"
         if args.repair:
             doc["repaired"] = _repair(m, p, doc, bool(args.yes), bool(args.dry_run))          # first: a lost layer is recorded before anything is written on top of the store
             doc["dismissed"] = _dismiss_late(m, p, doc, bool(args.yes), bool(args.dry_run))          # and puts that were killed after they landed too late

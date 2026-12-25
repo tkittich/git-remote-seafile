@@ -80,7 +80,7 @@ sfblob free                          # frees the space of deletes whose wait is 
 
 **Only `sfblob free` frees space.** No other command deletes anything from the library. After the wait, `status` says how much is `due to free now`, and `sfblob free` frees it, run after run until nothing is due (it stops after an hour by default: `--max-time 2h` to go on longer, `--max-time 20min` to stop sooner, Ctrl-C any time; a delete the server refuses ends it with exit 1; a run that is cut short is taken over by the next). A script or a scheduled task can run `sfblob free --max-time 20min` every day.
 
-A run renames the due objects aside, reads everything again, **brings back any object something now names**, and only then deletes what is left, by exact name. The deleted file goes to the **library's trash**: that is your safety net. The trash lists it by its hash name with a suffix (`<sha>.gc-...`), not by the name you gave it, so do not restore it by hand there: `sfblob get NAME` or `sfblob status --verify` brings it back for you. `get` and `status --verify` look in the trash and restore an object that `free` deleted, and check it against its hash first. An object deleted by hand in the web interface, or as damaged, they do not restore: they say so, and you restore it there (`blobs/<first two letters of the hash>/`), then run `sfblob status --verify`.\n\n**A damaged object, with a good copy of the file on your disk.** `put` says `already there`, because the name and size still match. Delete the object in the web interface, touch the file (so it is read again), and `put` it again.
+A run renames the due objects aside, reads everything again, **brings back any object something now names**, and only then deletes what is left, by exact name. The deleted file goes to the **library's trash**: that is your safety net. The trash lists it by its hash name with a suffix (`<sha>.gc-...`), not by the name you gave it, so do not restore it by hand there: `sfblob get NAME` or `sfblob status --verify` brings it back for you. `get` and `status --verify` look in the trash and restore an object that `free` deleted, and check it against its hash first. An object deleted by hand in the web interface, or as damaged, they do not restore: they say so, and you restore it there (`blobs/<first two letters of the hash>/`), then run `sfblob status --verify --deep`.\n\n**A damaged object, with a good copy of the file on your disk.** `put` says `already there`, because the name and size still match (`sfblob status --verify --deep` is what finds it). Delete the object in the web interface, touch the file (so it is read again), and `put` it again.
 
 For that net to exist, `free` frees nothing unless **all** of these hold, and says which does not:
 
@@ -95,11 +95,13 @@ The owner of the library can empty the trash or shorten its history later, and t
 
 ```
 sfblob status                 # every store of this machine: how it is and what to do next
-sfblob status --verify        # reads the store and says what is missing or damaged
+sfblob status --verify        # is every stored object listed at its size? (names and sizes only, no bytes read)
 sfblob status --verify --deep # re-reads the bytes from the server and hashes them
 sfblob status --verify --deep --subset 3/30   # a big store: only the 3rd of 30 parts (by hash), so day K of N covers every object once
 sfblob status --repair        # records a damaged or gone layer as lost (below), removes records that cannot be read, never one that is well formed but of a later version, and dismisses puts that were killed after they landed too late with one empty layer, so `free` can go on (refused for a copied store); --yes skips the questions
 ```
+
+Plain `--verify` compares the listing with the records: it finds an object that is missing or has another size. It does **not** read any bytes, so an object damaged without a change of size passes it; only `--deep` finds that.
 
 `status` never stops on several stores. It prints the next command to type when something needs doing. After the library was restored to an older state on purpose (a Seafile "restore"), `status --accept-revert` tells this machine to forget the layers it had seen.
 

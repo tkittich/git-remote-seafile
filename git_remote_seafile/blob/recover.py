@@ -165,7 +165,7 @@ def restore_from_trash(store: "Store", sha: str) -> bool:
     back = any(_revert_one(store, folder, sha, hit) for hit in hits[:TRASH_TRIES])        # an entry that does not hash right does not end the search
     if by_hand and not back:
         sys.stderr.write(f"Note: the library's trash holds a file named {sha[:12]}... that was deleted by hand or because it was damaged: restore `blobs/{sha[:2]}/` from the trash "
-                         "in the web interface, then `sfblob status --verify`\n")
+                         "in the web interface, then `sfblob status --verify --deep`\n")
         sys.stderr.flush()
     return back
 

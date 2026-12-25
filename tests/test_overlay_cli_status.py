@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import pathlib
+import re
+import shlex
 import sys
 import unittest
 
@@ -176,9 +178,23 @@ class TheVerify(_Cli):
         self.blob = f"{self.store.root}/blobs/{self.sha[:2]}/{self.sha}"
 
     def test_a_good_store_verifies(self):
-        out = self.ok("status", "--verify")
-        self.assertIn("verified 1 object", out)
+        self.assertIn("checked 1 object", self.ok("status", "--verify"))
         self.assertIn("verified 1 object (their bytes too)", self.ok("status", "--verify", "--deep"))
+
+    def test_verify_without_deep_says_what_it_did_not_look_at(self):
+        """Walk-through 2026-12-25, find 13: "verified 1 object", exit 0, of an object whose bytes were damaged at the same size."""
+        self.stub.files[self.rid][self.blob] = b"ALPHA"          # the same size, other bytes
+        out = self.ok("status", "--verify")
+        self.assertNotIn("verified", out)
+        self.assertIn("checked 1 object: names and sizes only, no bytes were read", out)
+        advised = re.findall(r"`sfblob (status [^`]*)`", out)
+        self.assertEqual([shlex.split(x) for x in advised], [["status", "--verify", "--deep"]], out)
+        code, out, _e = self.sf(*shlex.split(advised[0]))
+        self.assertEqual(code, 1, out)
+        self.assertIn("does not read back right", out)
+        self.assertEqual(json.loads(self.ok("status", "--verify", "--json"))["stores"][0]["checked"], "names-and-sizes")
+        _code, out, _e = self.sf("status", "--deep", "--json")
+        self.assertEqual(json.loads(out)["stores"][0]["checked"], "bytes")
 
     def test_an_object_a_layer_names_that_is_gone_is_a_problem_with_the_path(self):
         del self.stub.files[self.rid][self.blob]

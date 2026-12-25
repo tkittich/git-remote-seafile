@@ -136,7 +136,7 @@ class TheVerifySubset(_Cli):
         for k in range(1, 4):
             out = self.ok("status", "--verify", "--subset", f"{k}/3")
             self.assertIn(f"(part {k} of 3)", out)
-            total += int(out.split("verified ")[1].split(" object")[0])
+            total += int(out.split("checked ")[1].split(" object")[0])
         self.assertEqual(total, 12, "three parts of three cover the twelve objects, each once")
         for bad in ("0/3", "4/3", "x", "3"):
             code, out, err = self.sf("status", "--verify", "--subset", bad)

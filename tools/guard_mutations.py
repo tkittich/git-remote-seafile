@@ -611,6 +611,8 @@ M = [
     ('git_remote_seafile/blob/cli_setup.py', '    if args.dry_run:\n        p.line(f"would forget store', '    if False:\n        p.line(f"would forget store', 'tests.test_overlay_cli.TheStoresThisMachineKnows.test_forgetting_needs_to_be_told_which_and_a_dry_run_forgets_nothing'),
     ('git_remote_seafile/blob/overlay_cli.py', 'unset: "dict[str, Any]" = {"default": argparse.SUPPRESS} if after_the_verb else {}', 'unset: "dict[str, Any]" = {}', 'tests.test_overlay_cli.TheStoresThisMachineKnows.test_the_options_every_command_has_work_before_and_after_it'),
     ('git_remote_seafile/blob/overlay_cli.py', 'typed = _typed_verb(argv)', 'typed = argv[0] if argv else ""', 'tests.test_overlay_cli.TheStoresThisMachineKnows.test_the_options_every_command_has_work_before_and_after_it'),
+    ('git_remote_seafile/blob/cli_status.py', '(their bytes too)" if deep else ', '(their bytes too)" if True else ', 'tests.test_overlay_cli_status.TheVerify.test_verify_without_deep_says_what_it_did_not_look_at'),
+    ('git_remote_seafile/blob/cli_status.py', '"bytes" if args.deep else "names-and-sizes"', '"bytes"', 'tests.test_overlay_cli_status.TheVerify.test_verify_without_deep_says_what_it_did_not_look_at'),
 ]
 
 def main() -> None:
