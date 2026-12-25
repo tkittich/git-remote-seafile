@@ -499,6 +499,17 @@ class TheWayToAHiddenFile(_Cli):
         _code, _out, err = self.sf("put", "d", "--store", "lib")
         self.follow(err, "a.txt")
 
+    def test_the_line_under_a_history_names_the_path_that_was_typed(self):
+        self.write("my c/a.txt", b"one")
+        self.ok("put", "my c")
+        history = self.ok("ls", "--history", "my c")
+        advised = re.findall(r"a version comes back with: sfblob (get .*)", history)
+        self.assertEqual([shlex.split(x) for x in advised], [["get", "my c", "--at", "ID"]], history)
+        (self.home / "my c" / "a.txt").unlink()
+        earlier = re.findall(r"^([0-9a-f]{12}) ", history, re.M)[-1]
+        self.ok(*[earlier if word == "ID" else word for word in shlex.split(advised[0])])
+        self.assertEqual((self.home / "my c" / "a.txt").read_bytes(), b"one")
+
     def test_a_name_that_was_not_there_at_that_time_is_said_with_the_time(self):
         self.write("d/a.txt")
         self.ok("put", "d")

@@ -548,6 +548,6 @@ def _ls_history(m: Machine, p: Printer, entry: "dict[str, Any]", st: Any, name: 
         raise Refusal("not-found", f"no layer has touched {typed}", f"sfblob ls {_quote(typed)}   (searches the names for it)")
     for r in rows:
         p.line(f"{r['layer'][:12]}  {overlay_ops.iso(r['listed'])}  {r['machine']}  {_n(r['files'], 'file')}, {_size(r['bytes'])}")
-    p.line("a version comes back with: sfblob get PATH --at ID")
+    p.line(f"a version comes back with: sfblob get {_quote(typed)} --at ID")
     p.result({"store": name, "history": rows})
     return 0

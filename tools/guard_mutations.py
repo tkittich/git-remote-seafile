@@ -614,6 +614,7 @@ M = [
     ('git_remote_seafile/blob/cli_status.py', '(their bytes too)" if deep else ', '(their bytes too)" if True else ', 'tests.test_overlay_cli_status.TheVerify.test_verify_without_deep_says_what_it_did_not_look_at'),
     ('git_remote_seafile/blob/cli_status.py', '"bytes" if args.deep else "names-and-sizes"', '"bytes"', 'tests.test_overlay_cli_status.TheVerify.test_verify_without_deep_says_what_it_did_not_look_at'),
     ('git_remote_seafile/blob/cli_common.py', '        print()\n        return None', '        print()\n        return False', 'tests.test_overlay_cli.NobodyAnswers'),
+    ('git_remote_seafile/blob/cli_read.py', 'sfblob get {_quote(typed)} --at ID")', 'sfblob get PATH --at ID")', 'tests.test_overlay_cli.TheWayToAHiddenFile.test_the_line_under_a_history_names_the_path_that_was_typed'),
 ]
 
 def main() -> None:
