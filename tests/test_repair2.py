@@ -171,15 +171,18 @@ class Repair2Tests(unittest.TestCase):
         repair2.repair(self.client, self.rid, REPO)
         self.assertGreater(gc2._unread_before(self.client, self.rid, REPO, self.head().state), top)
 
-    def test_repair_stops_if_a_cleanup_took_a_pack_it_counted_on(self):
+    def test_repair_looks_again_if_a_cleanup_took_a_pack_it_counted_on(self):
         """W364: only the damaged packs were looked for in the parent, and a ``gc --full`` in between had moved the older history aside."""
         from dataclasses import replace
         self.lose_the_newest_pack()
-        real = lists2.write_lists
+        real, cleaned = lists2.write_lists, []
 
         def cleanup_meanwhile(*args, **kwargs):
             written = real(*args, **kwargs)
+            if cleaned:
+                return written
             head = self.head()
+            cleaned.append(head.state.packs[0].name)
             repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, packs=s.packs[1:]), started_from=repolog.start_of(head))
             return written
 
@@ -187,13 +190,16 @@ class Repair2Tests(unittest.TestCase):
             before = os.environ.get("GIT_DIR")
             os.environ["GIT_DIR"] = str(self.src / ".git")
             try:
-                with self.assertRaisesRegex(upgrade2.UpgradeError, "run repair again"):
-                    repair2.repair(self.client, self.rid, REPO)
+                self.assertTrue(repair2.repair(self.client, self.rid, REPO).succeeded)
             finally:
                 if before is None:
                     del os.environ["GIT_DIR"]
                 else:
                     os.environ["GIT_DIR"] = before
+        self.assertTrue(cleaned)
+        dst = self.work / f"clone-{self.tag}"
+        run_git(["clone", URL, str(dst)], self.work, self.env)          # with the history that went aside
+        self.assertEqual(run_git(["rev-parse", "HEAD"], dst, self.env).stdout, run_git(["rev-parse", "main"], self.src, self.env).stdout)
 
     def test_a_missing_pack_or_list_folder_is_not_everything_lost(self):
         """W378."""

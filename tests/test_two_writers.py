@@ -19,7 +19,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git  # noqa: E402
 
-from git_remote_seafile import cli, doctor2, fence2, gc2, lists2, payload2, remote2, repolog, upgrade2  # noqa: E402
+from git_remote_seafile import cli, doctor2, fence2, gc2, lists2, payload2, remote2, repair2, repolog, upgrade2  # noqa: E402
 from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
 from git_remote_seafile.helper import RemoteHelper  # noqa: E402
 
@@ -231,6 +231,38 @@ class ACleanupBesideAnotherCommand(_Two):
         repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, packs=(new, *s.packs[1:])))
         for ending in (".pack", ".idx"):
             del self.files[f"{REPO}/objects/pack2/{old.name[:-5]}{ending}"]
+
+    def repair(self, **options) -> repair2.Told:
+        with self.inside(self.src):
+            return repair2.repair(self.client, self.rid, REPO, **options)
+
+    def nothing_was_damaged(self) -> None:
+        self.assertEqual([r for r in self.head().state.retired if r.kind == "damaged"], [])
+
+    def test_repair_calls_nothing_damaged_that_a_cleanup_took(self):
+        cases = {what: (f"/file/?p={self.path(what)}", lambda what=what: self.cleanup(what)) for what in self.lists}
+        cases["a pack"] = (f"/dir/?p={REPO}/objects/pack2", self.replace_a_pack)
+        for name in cases:
+            for dry_run in False, True:
+                with self.subTest(name, dry_run=dry_run):
+                    self.setUp()
+                    # made again: a list has another name each time
+                    request, act = {**{what: (f"/file/?p={self.path(what)}", lambda what=what: self.cleanup(what)) for what in self.lists}, "a pack": cases["a pack"]}[name]
+                    fired = self.at_request(request, 2 if name == "a pack" else 1, act)
+                    told = self.repair(dry_run=dry_run)
+                    self.assertTrue(fired)
+                    self.assertEqual((told.outcome, told), (repair2.CLEAN, told))
+                    self.nothing_was_damaged()
+
+    def test_repair_records_no_damage_for_a_list_dropped_just_before_its_entry(self):
+        for what in self.lists:
+            with self.subTest(what):
+                self.setUp()
+                del self.files[self.path(what)]          # really gone, and named until just before the entry
+                fired = self.at_request(f"/upload-link/?p={REPO}/log/", 1, lambda what=what: self.cleanup(what))
+                self.assertEqual(self.repair().outcome, repair2.CLEAN)
+                self.assertTrue(fired)
+                self.nothing_was_damaged()
 
     def test_a_gc_goes_on_when_another_forgot_a_list(self):
         for step in gc2.forget, gc2.sweep:

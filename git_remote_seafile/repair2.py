@@ -33,6 +33,16 @@ class CannotTell(UpgradeError):
     """The evidence is not enough to call a pack absent or damaged (a transfer failed, a listing disagrees with itself): repair changes nothing and says to run it again."""
 
 
+class _Moved(Exception):
+    """Another machine changed the log so that what this run judged is no longer what the repository rests on: nothing is written from it, and :func:`repair` looks again."""
+
+
+def _no_longer_named(client: SeafileClient, repo_id: str, base: str, names: "set[str]") -> bool:
+    """Whether the log, read now, has let go of one of *names*: a cleanup drops the name first and deletes the file after, so a file that is missing says nothing then (``repolog.settled``)."""
+    later = repolog.read_head(client, repo_id, base)
+    return later is not None and not names <= repolog.names_in(later.state)
+
+
 def _judge_pack(client: SeafileClient, repo_id: str, base: str, pack: repolog.Pack, tmp: Path) -> str:
     """``"ok"``, ``"absent"`` or ``"damaged"`` for one pack the log names; raises :class:`CannotTell` unless the evidence is whole (design 3.8).
 
@@ -91,6 +101,12 @@ def _unreadable(client: SeafileClient, repo_id: str, base: str, lists: "Iterable
     return bad
 
 
+def _wrong_lists(client: SeafileClient, repo_id: str, base: str, head: repolog.Head, pick: "Callable[[repolog.State], Iterable[Any]]") -> "tuple[repolog.Head, list[Any]]":
+    """``_unreadable`` of what *pick* takes from the state, of the newest head that still names them all."""
+    head, wrong = repolog.settled(client, repo_id, base, head, lambda state: {i.name for i in _unreadable(client, repo_id, base, pick(state))})
+    return head, [i for i in pick(head.state) if i.name in wrong]
+
+
 def _listed_folder(client: SeafileClient, repo_id: str, path: str) -> "list[Any]":
     """What a folder that is there holds.  "It is not there" is not "it is empty": an index built from that would leave its files to ``gc`` (W363), and a missing pack folder is not every pack lost (W378)."""
     entries = client.list_dir_checked(repo_id, path, fresh=True)
@@ -127,6 +143,8 @@ def _rebuild_indexes(client: SeafileClient, repo_id: str, base: str, head: repol
         try:
             retired_now |= set(lists2.read_list(client, repo_id, base, item.name, item.sha256))          # whole repository paths: the upgrade retired `payload/objects/ab/<sha>` and the live copy `payload2/ab/<sha>` has the same last part (round 12, P2-1: class P)
         except (SeafileAPIError, ValueError) as exc:
+            if _no_longer_named(client, repo_id, base, {item.name}):
+                raise _Moved from exc
             raise UpgradeError(f"the retired list {item.name} cannot be read ({exc}), so the index is not rebuilt now: nothing it names may be adopted unread; run repair again") from exc
     candidates: "dict[str, dict[str, int]]" = {}          # fan-out folder -> {name: size}
     for prefix in _fan_out_folders(client, repo_id, base):
@@ -151,6 +169,8 @@ def _rebuild_indexes(client: SeafileClient, repo_id: str, base: str, head: repol
 
     def change(parent: "repolog.State | None", seq: int) -> repolog.State:
         assert parent is not None
+        if not gone <= {i.name for i in parent.indexes}:
+            raise _Moved
         keep = tuple(i for i in parent.indexes if i.name not in gone)
         return replace(parent, indexes=keep + tuple(new_indexes), retired=parent.retired + (repolog.Retired(damaged[0], damaged[1], "damaged", seq),))
 
@@ -165,7 +185,9 @@ def _set_aside_seen(client: SeafileClient, repo_id: str, base: str, head: repolo
 
     def change(parent: "repolog.State | None", seq: int) -> repolog.State:
         assert parent is not None
-        return replace(parent, seen=None if parent.seen == gone else parent.seen, retired=parent.retired + (repolog.Retired(damaged[0], damaged[1], "damaged", seq),))
+        if parent.seen != gone:
+            raise _Moved
+        return replace(parent, seen=None, retired=parent.retired + (repolog.Retired(damaged[0], damaged[1], "damaged", seq),))
 
     try:
         return repolog.commit(client, repo_id, base, change, started_from=repolog.start_of(head))
@@ -182,6 +204,8 @@ def _set_aside_retired(client: SeafileClient, repo_id: str, base: str, head: rep
 
     def change(parent: "repolog.State | None", seq: int) -> repolog.State:
         assert parent is not None
+        if not names <= {r.name for r in parent.retired}:          # a gc forgot one meanwhile: it was not damaged, and a damaged list is kept for good and stops the sweep below it
+            raise _Moved
         kept = tuple(r for r in parent.retired if r.name not in names)
         return replace(parent, retired=kept + (repolog.Retired(damaged[0], damaged[1], "damaged", seq),))
 
@@ -210,7 +234,10 @@ def _from_retired(client: SeafileClient, repo_id: str, base: str, state: repolog
             continue
         try:
             names = lists2.read_list(client, repo_id, base, item.name, item.sha256)
-        except SeafileAPIError as exc:          # it only loses a source: said, so that "not in this clone" is not read as "nowhere"
+        except SeafileAPIError as exc:
+            if _no_longer_named(client, repo_id, base, {item.name}):          # forgotten meanwhile: its packs are deleted too
+                continue
+            # It only loses a source: said, so that "not in this clone" is not read as "nowhere"
             say(f"a retired list could not be read ({exc}), so the packfiles it names are not looked through")
             continue
         for name in names:
@@ -279,6 +306,16 @@ def _invalid_note(invalid: set[str]) -> str:
 def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool = False, max_pack_bytes: "int | None" = None,
            say: Callable[[str], None] = lambda text: None) -> Told:
     """Repair what can be repaired from this clone; return what to tell the person.  Raises :class:`UpgradeError` when it cannot judge."""
+    written: list[str] = []          # what a look that was overtaken had set aside already
+    for _look in range(repolog.SETTLE_TRIES):
+        try:
+            return _look_and_repair(client, repo_id, repo_path, written, dry_run=dry_run, max_pack_bytes=max_pack_bytes, say=say)
+        except _Moved:
+            say("Another machine changed the repository while repair looked at it: it is looked at again.")
+    raise UpgradeError("".join(written) + f"Other machines changed the repository each of the {repolog.SETTLE_TRIES} times repair looked at it: run repair again when they are done")
+
+
+def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, written: "list[str]", *, dry_run: bool, max_pack_bytes: "int | None", say: Callable[[str], None]) -> Told:
     base = repo_path.rstrip("/")
     head = repolog.writer_head(client, repo_id, base)
     if head is None or head.seq < 0:
@@ -286,38 +323,41 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
     if not dry_run:
         for what in fence2.put_back(client, repo_id, repo_path):
             say(f"{what} was missing from this repository and has been written again")
-    state = head.state
-    if state.packs:
+    if head.state.packs:
         _present(client, repo_id, base)          # before anything is written: a missing pack folder stops the whole repair, not half of it (W378)
-    index_note = ""
-    broken_retired = _unreadable(client, repo_id, base, list(state.retired))          # every kind: a damaged list that is gone stopped gc for good as well (round 8, R5-8)
+    index_note = "".join(written)
+
+    def wrote(text: str) -> str:
+        written.append(text)
+        return text
+
+    head, broken_retired = _wrong_lists(client, repo_id, base, head, lambda state: state.retired)          # every kind: a damaged list that is gone stopped gc for good as well (round 8, R5-8)
     if broken_retired:          # first: the rebuild below, and every gc, read the retired lists
         if dry_run:
-            index_note = f"{len(broken_retired)} retired list(s) cannot be read ({broken_retired[0].name}); repair would set them aside so that gc can go on. "
+            index_note += f"{len(broken_retired)} retired list(s) cannot be read ({broken_retired[0].name}); repair would set them aside so that gc can go on. "
         else:
             head = _set_aside_retired(client, repo_id, base, head, broken_retired)
-            state = head.state
-            index_note = (f"{len(broken_retired)} retired list(s) could not be read and were set aside (kept, never deleted): what they named stays where it is, "
-                          f"and gc goes on, at entry {head.seq}. ")
-    broken_indexes = _unreadable(client, repo_id, base, state.indexes)
+            index_note += wrote(f"{len(broken_retired)} retired list(s) could not be read and were set aside (kept, never deleted): what they named stays where it is, "
+                                f"and gc goes on, at entry {head.seq}. ")
+    head, broken_indexes = _wrong_lists(client, repo_id, base, head, lambda state: state.indexes)
     if broken_indexes:
         if dry_run:
             index_note += f"{len(broken_indexes)} large-file index file(s) cannot be read ({broken_indexes[0].name}); repair would list again every object the folders hold. "          # += : the retired lists above said theirs (round 10, R10-11)
         else:
             head = _rebuild_indexes(client, repo_id, base, head, broken_indexes)
-            state = head.state
-            adopted_names = {n for ns in payload2.read_listing(client, repo_id, base, state.indexes).names.values() for n in ns}
-            index_note += (f"{len(broken_indexes)} unreadable large-file index file(s) were taken out of use (kept, never deleted) and "
+            adopted_names = {n for ns in payload2.read_listing(client, repo_id, base, head.state.indexes).names.values() for n in ns}
+            index_note += wrote(f"{len(broken_indexes)} unreadable large-file index file(s) were taken out of use (kept, never deleted) and "
                           f"{len(adopted_names)} large-file object(s) are listed again, at entry {head.seq}. Run 'git seafile-snapshot payload verify' to check the objects: "
                           f"one that only the damaged index named and the folders no longer hold cannot be listed. ")
-    if state.seen and _unreadable(client, repo_id, base, (state.seen,)):
+    head, broken_seen = _wrong_lists(client, repo_id, base, head, lambda state: (state.seen,) if state.seen else ())
+    if broken_seen:
         if dry_run:
-            index_note += f"The record of what the last large-file cleanup saw ({state.seen.name}) cannot be read; repair would set it aside. "
+            index_note += f"The record of what the last large-file cleanup saw ({broken_seen[0].name}) cannot be read; repair would set it aside. "
         else:
-            head = _set_aside_seen(client, repo_id, base, head, state.seen)
-            state = head.state
-            index_note += ("The record of what the last large-file cleanup saw could not be read and was set aside (kept, never deleted): the next "
+            head = _set_aside_seen(client, repo_id, base, head, broken_seen[0])
+            index_note += wrote("The record of what the last large-file cleanup saw could not be read and was set aside (kept, never deleted): the next "
                            "'payload gc --payload-delete' cannot tell whether history was rewritten since that cleanup, so read its report before agreeing. ")
+    state = head.state
     folder = f"{base}/{remote2.PACK_FOLDER}"
     bad: list[str] = []
     from .scratch import scratch_needed, scratch_shortfall
@@ -329,6 +369,8 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
         for pack in state.packs:
             if _judge_pack(client, repo_id, base, pack, tmp) != "ok":
                 bad.append(pack.name)              # absent, or whole twice and not what the log recorded: never judged from a listing or one failed transfer
+        if bad and _no_longer_named(client, repo_id, base, set(bad)):          # a gc replaced it: before anything is said of it, in a dry run too
+            raise _Moved
         good_refs = {n: s for n, s in state.refs.items()}
         usable = Walk(client, repo_id, tmp / "u", state.object_format)
         (tmp / "u").mkdir()
@@ -409,9 +451,9 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
         def change(parent: "repolog.State | None", seq: int) -> repolog.State:
             assert parent is not None
             if repolog.packs_below_floor(new_packs, parent.floor):
-                raise UpgradeError("the floor rose above a new pack while this ran (3.6.6); run repair again")
+                raise _Moved          # the floor rose above a new pack (3.6.6)
             if not {p.name for p in state.packs} <= {p.name for p in parent.packs}:          # every pack counted on, not only the damaged ones: a `gc --full` in between moves history aside (W364)
-                raise UpgradeError("another repair or gc took a packfile out of use while this ran; run repair again")
+                raise _Moved
             kept = tuple(p for p in parent.packs if p.name not in damaged)
             retired = parent.retired + lists2.retired(damaged_lists, "damaged", seq)
             # only what this run judged on the values it read: a ref someone has pushed to since is neither cleared nor marked
