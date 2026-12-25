@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import pathlib
 import subprocess
@@ -10,14 +11,17 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from _helpers import remove_tree  # noqa: E402
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
 
-from git_remote_seafile import fence2, repolog  # noqa: E402
-from git_remote_seafile.client import SeafileClient  # noqa: E402
+from git_remote_seafile import backup, diagnose, fence2, repolog, upgrade2  # noqa: E402
+from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
+from git_remote_seafile.listing import entries_of  # noqa: E402
+from git_remote_seafile.snapshot import payload_gc_run  # noqa: E402
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 REPO = "/fmt2"
@@ -67,7 +71,6 @@ class PiecesTests(unittest.TestCase):
             self.assertEqual(subprocess.run(["git", "-C", str(repo), "fsck"], capture_output=True, text=True).returncode, 0)
 
     def test_the_ticket_does_not_run_out(self):
-        import json
         body = json.loads(fence2.ticket_body(1000.0))
         self.assertGreater(body["timestamp"], 1000.0 + 10 * 365 * 86400)
         self.assertTrue(body["holding"])
@@ -235,6 +238,61 @@ class StrayTests(FenceCase):
         repolog.commit(self.client, self.rid, REPO, name_it)
         commit_file(self.src, "c.txt", "three\n", "third", self.env)
         self.push()
+
+
+class AFolderItsParentListsIsNeverReadAsEmpty(FenceCase):
+    """Upgrade review 2026-12-25, finding 5 (class D): one false "not found" made a held lock wait 0 seconds and an older version's waiting branch read as "nothing to do".  Every reader below decides
+    something from "nothing there": one such answer changes nothing, and one that stays is an error."""
+
+    def readers(self):
+        """``{what is asked: (folder whose listing fails, the question)}``."""
+        ticket = {"owner": "x", "holding": True, "timestamp": self.client.get_server_time(), "lease": 900, "nonce": "abc"}
+        self.push()
+        self.files[f"{REPO}/refs/heads/late"] = b"a" * 40 + b"\n"
+        self.files[f"{REPO}/refs/heads/main (SFConflict a 2026-01-01-00-00-00)"] = b"a" * 40 + b"\n"
+        self.files[f"{REPO}/{fence2.TICKET_FOLDER}/abc.json"] = json.dumps(ticket).encode()
+        self.files[f"{REPO}/{fence2.LOCK_FILE}"] = json.dumps(ticket).encode()
+        self.files[f"/{REPO.strip('/')}.pre-0.12/{backup.DONE_FILE}"] = b"done"
+        args = self.client, self.rid, REPO
+        return {
+            "a held ticket": (f"{REPO}/{fence2.TICKET_FOLDER}", lambda: fence2.old_locks(*args).wait > 0),
+            "a held lock file": (REPO, lambda: fence2.take_lock_file(*args)),
+            "a waiting branch": (f"{REPO}/refs/heads", lambda: fence2.strays(*args)),
+            "a waiting folder": (f"{REPO}/refs", lambda: fence2.strays(*args)),
+            "what is copied": (f"{REPO}/refs/heads", lambda: backup.tree(*args)),
+            "the copies there are": ("/", lambda: backup.copies(*args)),
+            "whether a copy is complete": (f"{REPO}.pre-0.12", lambda: backup.copies(*args)),
+            "a push just made": (f"{REPO}/refs/heads", lambda: bool(upgrade2._just_pushed(*args))),
+            "conflict copies": (f"{REPO}/refs/heads", lambda: diagnose.find_conflict_copies(*args)),
+            "copies a cleanup cannot see": (f"{REPO}/refs/heads", lambda: payload_gc_run._refs_the_helper_cannot_see(*args)),
+            "the log": (f"{REPO}/log", lambda: repolog.read_head(*args)),
+            "the newest entries of the log": (f"{REPO}/log/0", lambda: repolog.read_head(*args)),
+            "signs of a log": (f"{REPO}/objects/pack2", lambda: repolog.signs_of_a_log(*args)),
+        }
+
+    def not_found(self, folder: str, times: int):
+        real, left = self.client.list_dir_listing, [times]
+
+        def listing(repo_id, path="/", **options):
+            if "/" + path.strip("/") == folder and left[0] > 0:
+                left[0] -= 1
+                return None
+            return real(repo_id, path, **options)
+        return patch.object(self.client, "list_dir_listing", listing)
+
+    def test_one_false_not_found_changes_no_answer_and_one_that_stays_is_an_error(self):
+        commit_file(self.src, "b.txt", "two\n", "second", self.env)
+        for what, (folder, ask) in self.readers().items():
+            with self.subTest(what=what):
+                true = ask()
+                if folder != "/":          # the library's root has no parent to say it is there: the first such answer is the error
+                    with self.not_found(folder, 1):
+                        self.assertEqual(ask(), true)
+                with self.not_found(folder, 10**6), self.assertRaisesRegex((SeafileAPIError, upgrade2.UpgradeError), "is listed and could not be read"):
+                    ask()
+
+    def test_a_folder_that_is_not_there_is_still_empty(self):
+        self.assertEqual(entries_of(self.client, self.rid, "/no/such/folder"), [])
 
 
 def _export(tag: str, into: pathlib.Path) -> bool:

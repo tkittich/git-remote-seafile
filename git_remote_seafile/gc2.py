@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 from . import fence2, git_util, lists2, numbering, payload2, repolog
 from .client import SeafileClient
+from .listing import entries_of
 from .client_base import NotAFileError, SeafileAPIError
 
 DAY = 86400.0
@@ -257,8 +258,7 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
         key = f"{base}/{folder}" if folder else base
         if key not in listings:
             try:
-                from .upgrade2 import _listed          # a folder its parent lists is never read as empty: the list was forgotten with its files there (W394)
-                listings[key] = {str(e.get("name")) for e in _listed(client, repo_id, key or "/") if isinstance(e, dict)}
+                listings[key] = {str(e.get("name")) for e in entries_of(client, repo_id, key)}          # a folder its parent lists is never read as empty: the list was forgotten with its files there (W394)
             except Exception as exc:
                 report.note(f"{key} could not be listed ({type(exc).__name__}: {exc}); what it held is counted as still there, so the list stays")
                 listings[key] = None

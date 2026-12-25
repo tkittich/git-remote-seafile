@@ -29,6 +29,7 @@ from typing import Any
 
 from . import numbering
 from .client import SeafileClient
+from .listing import entries_of
 
 MARKER_NAME = "UPGRADED do not delete (SFConflict upgrade 2026-12-11-00-00-00)"
 #: The name git gives a pack of no objects: the SHA-1 of an empty object list.
@@ -68,7 +69,7 @@ def ticket_body(now: "float | None" = None) -> bytes:
 
 
 def _names(client: SeafileClient, repo_id: str, folder: str) -> "set[str]":
-    return {e["name"] for e in client.list_dir(repo_id, folder, fresh=True) if isinstance(e, dict)}
+    return {e["name"] for e in entries_of(client, repo_id, folder)}
 
 
 def _ends(lock: "dict[str, Any]") -> float:
@@ -130,7 +131,7 @@ def take_lock_file(client: SeafileClient, repo_id: str, repo_path: str) -> "bool
     """Make the old single lock file the fence's: ``True`` if it was written now, ``False`` if it already was, ``None`` while an old version holds it (nothing is written then).
     A lock nobody holds any more is overwritten; what is written is read back before it is believed.  What the file says is judged by :func:`old_locks`, which is asked first."""
     base = repo_path.rstrip("/")
-    listed = {e["name"]: e.get("size") for e in client.list_dir(repo_id, base or "/", fresh=True) if isinstance(e, dict)}
+    listed = {e["name"]: e.get("size") for e in entries_of(client, repo_id, base)}
     path = f"{base}/{LOCK_FILE}"
     there = LOCK_FILE in listed
     if there:

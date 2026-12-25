@@ -9,7 +9,12 @@ parent named: a cache answered it from before a change (measured, section 10, M6
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+from .client_base import ListedButUnreadableError
+
+if TYPE_CHECKING:
+    from .client import SeafileClient
 
 
 @dataclass(frozen=True)
@@ -23,3 +28,21 @@ class Listing:
 
     def entry(self, name: str) -> "dict[str, Any] | None":
         return next((e for e in self.entries if e.get("name") == name), None)
+
+
+def entries_of(client: "SeafileClient", repo_id: str, folder: str) -> "list[dict[str, Any]]":
+    """The entries of *folder*, asked afresh; empty only when it is empty or its parent does not list it.
+
+    **For every caller that decides something from "nothing there"** (class D).  ``list_dir`` answers a 404 with ``[]``, which is right for a folder nobody has made and wrong for one the parent
+    lists: one false "not found" made a held lock wait 0 seconds, and an older version's waiting branch read as "nothing to do".  A folder its parent lists is asked for once more (another
+    machine may have made it between the two answers), and then it is an error that says so, never "empty"."""
+    path = "/" + folder.strip("/")
+    listed = client.list_dir_checked(repo_id, path, fresh=True)
+    if listed is None and path != "/":
+        parent, _, name = path.rpartition("/")
+        if not any(e.get("name") == name for e in entries_of(client, repo_id, parent or "/")):
+            return []
+        listed = client.list_dir_checked(repo_id, path, fresh=True)
+    if listed is None:          # the library's own root is always there
+        raise ListedButUnreadableError(f"{path} is listed and could not be read: run the command again")
+    return [e for e in listed if isinstance(e, dict)]

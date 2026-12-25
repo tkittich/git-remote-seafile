@@ -27,6 +27,7 @@ from typing import Any, Callable, Iterable
 from . import __version__
 from .client import SeafileAPIError, SeafileClient, status_of
 from .git_util import HEX_SHA_RE
+from .listing import entries_of
 from .packs import is_valid_pack_name
 from .refs import is_valid_ref_name
 from .report import shown
@@ -454,17 +455,17 @@ class _Reader:
         self._shards: dict[int, dict[int, int]] = {}
 
     def shard_numbers(self) -> list[int]:
-        found = self.client.list_dir_checked(self.repo_id, log_dir(self.repo_path), fresh=True)
-        return sorted(int(e["name"]) for e in found or [] if e.get("type") == "dir" and _SHARD_NAME.fullmatch(e["name"]))
+        found = entries_of(self.client, self.repo_id, log_dir(self.repo_path))
+        return sorted(int(e["name"]) for e in found if e.get("type") == "dir" and _SHARD_NAME.fullmatch(e["name"]))
 
     def sizes(self, shard: int) -> dict[int, int]:
         """``{number: listed size}`` of the entries in one folder.  Numbered copies are losers' files."""
         if shard not in self._shards:
             folder = f"{log_dir(self.repo_path)}/{shard}"
-            found = self.client.list_dir_checked(self.repo_id, folder, fresh=True)
+            found = entries_of(self.client, self.repo_id, folder)          # a folder of entries that could not be read is not one a writer has just made: the head before it was given as the current one
             self._shards[shard] = {
                 int(e["name"]): e.get("size", -1)
-                for e in found or []
+                for e in found
                 if e.get("type") != "dir" and _ENTRY_NAME.fullmatch(e["name"]) and int(e["name"]) // SHARD_SIZE == shard
             }
         return self._shards[shard]
@@ -584,12 +585,12 @@ def signs_of_a_log(client: SeafileClient, repo_id: str, repo_path: str) -> "tupl
     ``aside``: a folder an upgrade set aside (``refs.pre2-*``) is beside it: a stopped upgrade has no log yet, and an upgraded repository whose log was deleted has none now, and the two
     cannot be told apart by this alone."""
     base = repo_path.rstrip("/")
-    names = [str(e.get("name")) for e in (client.list_dir_checked(repo_id, base or "/", fresh=True) or []) if isinstance(e, dict)]
+    names = [str(e.get("name")) for e in entries_of(client, repo_id, base)]
     aside = any(n.startswith("refs.pre2-") for n in names)
     for folder, what in (("objects/pack2", "packfiles"), ("lists2", "list files")):
         if folder.split("/")[0] in names or folder == "objects/pack2":
-            for e in client.list_dir_checked(repo_id, f"{base}/{folder}", fresh=True) or []:
-                match = _STARTED_AT.search(str(e.get("name")) if isinstance(e, dict) else "")
+            for e in entries_of(client, repo_id, f"{base}/{folder}"):
+                match = _STARTED_AT.search(str(e.get("name")))
                 if match and int(match.group(1)) > 0:
                     return f"{what} are there that a later writer made (entry {match.group(1)} or later existed)", aside
     return None, aside
@@ -599,7 +600,7 @@ def void_with_material(client: SeafileClient, repo_id: str, repo_path: str) -> "
     """For a head with no readable entry (``seq`` -1): the old layout an ``upgrade`` moved aside, else ``None``.  A reader must then say so and never show an empty repository (round 3, F4);
     A moved folder may supply recovery evidence. Its presence or absence never authorizes a write past a damaged tail."""
     base = repo_path.rstrip("/")
-    found = client.list_dir_checked(repo_id, base or "/", fresh=True) or []
+    found = entries_of(client, repo_id, base)
     aside = sorted(str(e.get("name")) for e in found if str(e.get("name")).startswith("refs.pre2-"))
     return aside[0] if aside else None
 

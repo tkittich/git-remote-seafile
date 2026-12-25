@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from .. import fence2
+from ..listing import entries_of
 from ..refs import is_conflict_copy, is_numbered_copy
 from . import common
 from . import gitrun
@@ -334,7 +335,7 @@ def _refs_the_helper_cannot_see(client: Any, rid: str, repo_path: str) -> list[s
     stack = [f"{repo_path}/refs"]
     while stack:
         directory = stack.pop()
-        for entry in client.list_dir(rid, directory, fresh=True):
+        for entry in entries_of(client, rid, directory):
             name = entry.get("name", "")
             full = f"{directory}/{name}"
             if (is_conflict_copy(name) or is_numbered_copy(name)) and not fence2.is_marker(name):          # the fence's own marker is one on purpose

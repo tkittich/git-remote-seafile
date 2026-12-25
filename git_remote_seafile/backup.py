@@ -9,6 +9,7 @@ import re
 from typing import Any, Callable
 
 from .client import SeafileAPIError
+from .listing import entries_of
 
 SUFFIX = ".pre-0.12"
 #: the copy of a repository or store that is the whole library lives in a folder of this name inside it
@@ -23,7 +24,7 @@ class BackupError(SeafileAPIError):
 
 
 def _listing(client: Any, repo_id: str, folder: str) -> "list[dict[str, Any]]":
-    return [e for e in client.list_dir(repo_id, folder or "/", fresh=True) if isinstance(e, dict) and e.get("name")]
+    return [e for e in entries_of(client, repo_id, folder) if e.get("name")]
 
 
 def tree(client: Any, repo_id: str, folder: str, skip: "tuple[str, ...]" = ()) -> "dict[str, int]":

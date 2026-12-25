@@ -23,6 +23,7 @@ from typing import Any, Callable
 from . import backup, fence2, freshcopy, lists2, payload2, repolog
 from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient, read_listed_text
 from .diagnose import find_conflict_copies
+from .listing import entries_of
 from .scratch import fetch_and_verify_pack_pair, init_scratch, scratch_needed, scratch_shortfall
 from .git_util import HEX_SHA_RE, clean_git_env, lines as git_lines, remove_tree, run_git_checked
 from .packs import is_valid_pack_name
@@ -43,15 +44,12 @@ class UpgradeError(RuntimeError):
 
 
 def _listed(client: SeafileClient, repo_id: str, folder: str) -> "list[dict[str, Any]]":
-    """The entries of *folder*; empty only when its parent does not list it.  A folder that answers "not found" while its parent lists it is a read that failed: read as empty,
-    ``upgrade`` left packs behind, or recorded large files that are there as lost, or dropped them without a word (class D, W370; round 12, P2-4)."""
-    listed = client.list_dir_checked(repo_id, folder, fresh=True)
-    if listed is not None:
-        return listed
-    parent, _, name = folder.rstrip("/").rpartition("/")
-    if name and any(isinstance(e, dict) and e.get("name") == name for e in _listed(client, repo_id, parent or "/")):
-        raise UpgradeError(f"{folder} is listed and could not be read: run the command again")
-    return []
+    """``listing.entries_of``, its refusal said as this module's.  A folder that answers "not found" while its parent lists it, read as empty: ``upgrade`` left packs behind, or recorded large files
+    that are there as lost, or dropped them without a word (class D, W370; round 12, P2-4)."""
+    try:
+        return entries_of(client, repo_id, folder)
+    except ListedButUnreadableError as exc:
+        raise UpgradeError(str(exc)) from exc
 
 
 def _names(client: SeafileClient, repo_id: str, folder: str) -> "dict[str, str]":
@@ -347,9 +345,7 @@ def _just_pushed(client: SeafileClient, repo_id: str, base: str) -> "str | None"
     folders = [f"{base}/refs"]
     while folders:
         folder = folders.pop()
-        for entry in client.list_dir(repo_id, folder, fresh=True):
-            if not isinstance(entry, dict):
-                continue
+        for entry in _listed(client, repo_id, folder):
             if entry.get("type") == "dir":
                 folders.append(f"{folder}/{entry.get('name')}")
             elif isinstance(entry.get("mtime"), (int, float)):

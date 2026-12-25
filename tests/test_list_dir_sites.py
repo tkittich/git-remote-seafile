@@ -8,7 +8,8 @@ that reads absent as empty is a decision, and each is written down here with its
 * ``made``: a folder this code makes first (or has just made); a listing of it is only to see what is in it.
 
 A new site is a new row: the set of sites is checked against the table by function, so adding a listing means choosing which of the three it is, and a site whose answer would decide something
-else (a deletion of what is "absent from the listing", a "complete") uses ``list_dir_checked`` and says what a missing folder means (``PROTOCOL.md``, class D).
+else (a deletion of what is "absent from the listing", a "complete", "no lock is held", "nothing is waiting") uses ``listing.entries_of``, which asks the parent before it believes a missing
+folder, or ``list_dir_checked`` and says what one means (``PROTOCOL.md``, class D).
 """
 
 from __future__ import annotations
@@ -21,15 +22,11 @@ PACKAGE = Path(__file__).resolve().parent.parent / "git_remote_seafile"
 REASONS = ("nothing", "not held", "made")
 
 SITES: "dict[tuple[str, str], tuple[int, str]]" = {
-    ('backup.py', '_listing'): (1, 'nothing'),
     ('blob/store.py', '_list'): (1, 'nothing'),
     ('client.py', '_chunk_verdict'): (1, 'not held'),
     ('client.py', '_upload_chunked'): (1, 'not held'),
     ('client.py', 'is_listed_file'): (2, 'not held'),
-    ('diagnose.py', 'find_conflict_copies'): (1, 'nothing'),
     ('doctor2.py', 'check'): (1, 'not held'),
-    ('fence2.py', '_names'): (1, 'nothing'),
-    ('fence2.py', 'take_lock_file'): (1, 'not held'),
     ('gc2.py', '_delete_batches'): (1, 'nothing'),
     ('gc2.py', '_entry_times'): (1, 'nothing'),
     ('gc2.py', '_sweep_large_files'): (3, 'nothing'),
@@ -46,7 +43,6 @@ SITES: "dict[tuple[str, str], tuple[int, str]]" = {
     ('repair2.py', '_from_retired'): (1, 'not held'),
     ('servertest.py', 'write_once_problem'): (1, 'nothing'),
     ('snapshot/payload_cli.py', 'payload_store_line'): (2, 'nothing'),
-    ('snapshot/payload_gc_run.py', '_refs_the_helper_cannot_see'): (1, 'nothing'),
     ('snapshot/payload_gc_run.py', 'history_fetch_space_problem'): (1, 'nothing'),
     ('snapshot/payload_gc_run.py', 'payload_gc'): (1, 'nothing'),
     ('snapshot/payload_repair.py', 'repair_object'): (3, 'not held'),
@@ -55,7 +51,6 @@ SITES: "dict[tuple[str, str], tuple[int, str]]" = {
     ('snapshot/payload_upload.py', '_unlisted_paths'): (1, 'not held'),
     ('snapshot/placement.py', 'probe_link'): (2, 'made'),
     ('snapshot/placement.py', 'sweep_probe_debris'): (1, 'nothing'),
-    ('upgrade2.py', '_just_pushed'): (1, 'nothing'),
 }
 
 

@@ -14,6 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 from .client_base import SeafileConnectionError, status_of
+from .listing import entries_of
 from .refs import is_conflict_copy
 
 MIB = 1024 * 1024
@@ -42,7 +43,7 @@ def find_conflict_copies(
             return sorted(found), True
         directory = stack.pop()
         listed += 1
-        for entry in client.list_dir(repo_id, directory):
+        for entry in entries_of(client, repo_id, directory):          # a folder that could not be read is not one without copies
             name = entry.get("name", "")
             full = f"{directory.rstrip('/')}/{name}"
             # A folder carrying the marker is reported too (and still walked): the file test
