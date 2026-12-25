@@ -241,6 +241,8 @@ class RefusalTests(Format2Case):
         rid = client.get_repo_id("testlib")
         old = repolog.Retired("removed-0-deadbeef", "0" * 64, "removed", 0)
         going = repolog.Retired("replaced-1-cafebabe", "1" * 64, "deleting", 0)          # a delete that was in flight when the library was restored
+        for item in (old, going):          # an entry names only lists the server holds
+            client.upload_file(rid, f"{REPO}/lists2", item.name, b"x", replace=False)
         repolog.commit(client, rid, REPO, lambda state: replace(state, retired=state.retired + (old, going)))
         run_git(["fetch", "origin"], dst, self.env)
         done = run_helper(["doctor", self.url(), "--accept-rollback"], dst, self.env)
@@ -256,6 +258,7 @@ class RefusalTests(Format2Case):
         dst = self.clone("partly")
         client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
         rid = client.get_repo_id("testlib")
+        client.upload_file(rid, f"{REPO}/lists2", "removed-0-deadbeef", b"x", replace=False)
         repolog.commit(client, rid, REPO, lambda state: replace(state, retired=state.retired + (repolog.Retired("removed-0-deadbeef", "0" * 64, "removed", 0),)))
         run_git(["fetch", "origin"], dst, self.env)
         self.stub.faults["fail_write_n"] = self.stub.write_calls + 1

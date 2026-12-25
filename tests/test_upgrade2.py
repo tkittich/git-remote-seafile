@@ -705,7 +705,7 @@ class TakeInGuards(UpgradeCase):
         self.assertEqual(self.head().seq, before)
 
 
-class AFolderAnsweredMissingOnceTests(UpgradeCase):
+class _AFolderAnsweredMissingOnce(UpgradeCase):
     """W370: every folder listing of a whole upgrade is answered "not found" in turn.  The upgrade stops, or ends as if nothing had happened.
 
     One upgrade for each listing is too long for one worker on a busy machine (W459), so the listings are shared out among subclasses."""
@@ -742,7 +742,7 @@ class AFolderAnsweredMissingOnceTests(UpgradeCase):
                 return count[0], missed[0], False
         return count[0], missed[0], True
 
-    def test_no_listing_answered_missing_changes_what_the_upgrade_makes(self):
+    def check_every_listing_of_this_share(self):
         total, _, done = self.run_with_a_missed_listing(-1)
         self.assertTrue(done)
         sound = self.outcome()[1:]
@@ -755,16 +755,32 @@ class AFolderAnsweredMissingOnceTests(UpgradeCase):
         self.assertEqual(wrong, [])
 
 
-class AFolderAnsweredMissingOnceSecondShare(AFolderAnsweredMissingOnceTests):
+class AFolderAnsweredMissingOnceFirstShare(_AFolderAnsweredMissingOnce):
+    SHARE = 0
+
+    def test_no_listing_answered_missing_changes_what_the_upgrade_makes(self):
+        self.check_every_listing_of_this_share()
+
+
+class AFolderAnsweredMissingOnceSecondShare(_AFolderAnsweredMissingOnce):
     SHARE = 1
 
+    def test_no_listing_answered_missing_changes_what_the_upgrade_makes(self):
+        self.check_every_listing_of_this_share()
 
-class AFolderAnsweredMissingOnceThirdShare(AFolderAnsweredMissingOnceTests):
+
+class AFolderAnsweredMissingOnceThirdShare(_AFolderAnsweredMissingOnce):
     SHARE = 2
 
+    def test_no_listing_answered_missing_changes_what_the_upgrade_makes(self):
+        self.check_every_listing_of_this_share()
 
-class AFolderAnsweredMissingOnceFourthShare(AFolderAnsweredMissingOnceTests):
+
+class AFolderAnsweredMissingOnceFourthShare(_AFolderAnsweredMissingOnce):
     SHARE = 3
+
+    def test_no_listing_answered_missing_changes_what_the_upgrade_makes(self):
+        self.check_every_listing_of_this_share()
 
 
 class UsersDefaultObjectFormatTests(UpgradeCase):

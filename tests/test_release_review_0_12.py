@@ -311,6 +311,7 @@ class FloorGateTests(Base):
         with self.assertRaises(repolog.FloorPassed):
             repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, retired=s.retired + (stale,)))
         fresh = repolog.Retired("removed-5-deadbeef", "0" * 64, "removed", 9)
+        self.client.upload_file(self.rid, f"{REPO}/lists2", fresh.name, b"x", replace=False)
         repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, retired=s.retired + (fresh,)))
 
 
