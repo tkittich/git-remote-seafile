@@ -19,6 +19,7 @@ from . import gitrun
 from . import vault_store
 from . import stage
 from . import mtimes
+from . import payload_guards
 from . import payload_restore
 from . import remote_ops
 from . import restore_only
@@ -402,11 +403,32 @@ def verify_restore(repo: Path, rev: str, skip: "set[str] | None" = None) -> list
     ] + absent + mismatched_symlinks
 
 
-def _resolve_assumed_branch(clone: Path, assumed: str) -> str:
+def _holds_snapshots(clone: Path) -> bool:
+    """Whether any branch of the remote has a commit a snapshot run made: the default message, or the trailer every one has since 0.9."""
+    return bool(gitrun.git(
+        clone / ".git", None,
+        ["log", "--max-count=1", "--format=%H", "--extended-regexp", f"--grep=^{payload_guards.TOOL_TRAILER}: ",
+         "--grep=^snapshot [0-9]{4}-[0-9]{2}-[0-9]{2}T[^ ]+ on ", "--remotes=origin", "--"], cwd=clone).stdout.strip())
+
+
+def _branch_named_by(clone: Path, ref: str) -> "str | None":
+    """The remote's branch that *ref* starts from (``main``, ``main~2``), or ``None``: a clone knows only the remote's HEAD branch by its short name."""
+    name = re.split(r"[~^:]|@\{", ref, maxsplit=1)[0]
+    if not name:
+        return None
+    full = f"refs/remotes/origin/{name}"
+    listed = gitrun.git(clone / ".git", None, ["for-each-ref", "--format=%(refname)", full], cwd=clone).stdout
+    return name if full in git_util.lines(listed) else None          # the pattern matches what is under it as well
+
+
+def _resolve_assumed_branch(clone: Path, assumed: str, remote: str) -> str:
     """The branch to restore when the user did not name one.
 
-    The assumed name wins when the remote has it.  Otherwise a remote with
+    The assumed name wins when the remote has it.  Otherwise a vault with
     exactly one branch is unambiguous; with several, naming them beats guessing.
+    A repository no snapshot was ever pushed to is refused: a drill aimed at the
+    code repository by mistake restored its ``main`` and reported that "the
+    snapshot restores byte-exact", with no backup anywhere.
     """
     proc = gitrun._run(
         ["git", "-C", str(clone), "for-each-ref", "--format=%(refname)", "refs/remotes/origin"],
@@ -424,6 +446,13 @@ def _resolve_assumed_branch(clone: Path, assumed: str) -> str:
     ]
     if assumed in names or not names:
         return assumed
+    if not _holds_snapshots(clone):
+        vault = f" (its vault is usually {remote.rstrip('/')}-vault)" if remote.lower().startswith("seafile://") else ""
+        raise common.SnapshotError(
+            f"{remote} is not a snapshot vault: it has no branch '{assumed}', and no commit in it was made by a snapshot run "
+            f"(branches: {', '.join(sorted(names)[:10])}). Is it the code repository{vault}? "
+            f"To restore a branch of it all the same, name it with --ref {sorted(names)[0]}"
+        )
     if len(names) == 1:
         print(f"Note: the remote has no branch '{assumed}'; restoring its only branch '{names[0]}'")
         return names[0]
@@ -560,7 +589,7 @@ def _restore(
         ["git", "-C", str(into), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE).returncode == 0
     if not branch_explicit and not pinned:
-        branch = _resolve_assumed_branch(into, branch)
+        branch = (_branch_named_by(into, ref) if ref else None) or _resolve_assumed_branch(into, branch, remote)
 
     # A --no-checkout clone has no local branch, so a revision like
     # "snapshot~3" cannot resolve until the branch exists locally.  When the

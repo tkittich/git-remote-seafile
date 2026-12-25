@@ -116,7 +116,7 @@ Defaults are resolved most-specific-first:
 | `--payload-delete` | With `payload gc`, act (take unused objects out of use through the log); default: report only. A push that lands while the run decides stops it with "run again"; nothing is lost. |
 | `restore` | Restore a snapshot instead of taking one; requires `--remote` and `--into` ([section 4](#4-restoring-and-verifying)). |
 | `--into <dir>` | Destination directory for `restore`. |
-| `--ref <rev>` | Which snapshot to restore. Default: the vault branch tip. Only meaningful with `restore` — passing it without one is an error, not a no-op. |
+| `--ref <rev>` | Which snapshot to restore: a branch, a tag, a commit or a revision such as `snapshot~3`. Default: the vault branch tip. Only meaningful with `restore` and `drill` — passing it without one is an error, not a no-op. |
 | `--only <path>` | With `restore`, restore only this file or folder (repeatable). The path is relative to the snapshot's root, written with `/`, and matched literally and by whole components: `raw` does not select `deep/x/raw`, and there are no wildcards. A value that matches nothing is refused before anything is written, with the snapshot's own spelling suggested for a near miss. Only the files named are written and only their payload objects downloaded; the git history still arrives whole. The proof covers the selection. Git normally keeps the other paths in the index as skip-worktree entries. If the volume cannot hold a name, even outside the selection, restore warns and exits 3. Git stages the omitted paths for deletion. Restore detaches HEAD to protect the original branch. Do not commit in that clone. Restore on a volume that supports those names. |
 | `--verify` | With `restore`, also run `git fsck` over the clone. |
 
@@ -229,6 +229,7 @@ which hashes the bytes as they lie on disk. That is the only one of Git's three 
 - **A vault belongs to one source tree.** The vault records the source directory it first saw and refuses a run that points a *different* tree at it — mixing two trees into one linear chain of snapshots is not something a later reader could undo. Give each tree its own vault.
 - **Neither the source nor the vault may live in a Seafile-synced folder.** Checked at startup, before anything is written. The sync client rewrites files underneath whatever lives in a synced folder and competes with Git for every path — the exact problem this tool exists to avoid.
 - **`--code-remote <name>` must name a real remote** of the source. Without this check a typo would fail *after* the snapshot was built, leaving a commit for a run the user reads as failed.
+- **It will not take another repository for a vault.** With no `--branch` and no `--ref`, `restore` and `drill` take the branch `snapshot`, or a vault's only branch when it has another name. A repository with no branch `snapshot` and no commit made by a snapshot run (your code repository, say) is refused: restoring it would prove nothing about your backup. `--ref main` restores a branch of it when that is what you want.
 - **Flags that would otherwise be ignored are errors.** `--ref` without `restore` is the sharp one: a run meant to restore an *old* snapshot would quietly take a *new* one instead. `--no-push` together with `--remote` is contradictory and also refused.
 
 ## 6. Several machines, one vault

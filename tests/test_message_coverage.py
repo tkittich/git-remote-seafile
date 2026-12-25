@@ -101,10 +101,10 @@ class TestSnapshotToolMessages(unittest.TestCase):
         self.assertIn("could not write marker.json", err.getvalue())
 
     def test_a_single_other_branch_is_restored_with_a_note(self):
-        proc = MagicMock(stdout="refs/remotes/origin/HEAD\nrefs/remotes/origin/snapshot\n")
+        proc = MagicMock(returncode=0, stdout="refs/remotes/origin/HEAD\nrefs/remotes/origin/snapshot\n")
         out = io.StringIO()
         with patch.object(snap.gitrun, "_run", return_value=proc), contextlib.redirect_stdout(out):
-            branch = snap._resolve_assumed_branch(pathlib.Path("clone"), "main")
+            branch = snap._resolve_assumed_branch(pathlib.Path("clone"), "main", "vault.git")
         self.assertEqual(branch, "snapshot")
         self.assertIn("restoring its only branch", out.getvalue())
 

@@ -634,6 +634,8 @@ M = [
     ('git_remote_seafile/snapshot/gitrun.py', 'PATH=path_with_helper(saved.get("PATH", ""))', 'PATH=saved.get("PATH", "")', 'tests.test_snapshot_schedule.AJobWithAShortPath.test_the_push_of_the_code_finds_it_too'),
     ('git_remote_seafile/snapshot/gitrun.py', '    if any(_holds_helper(folder) for folder in path.split(os.pathsep)):\n        return path\n', '', 'tests.test_snapshot_schedule.WhereTheHelperIs.test_a_helper_already_on_the_path_is_left_to_win'),
     ('git_remote_seafile/snapshot/gitrun.py', '        yield os.path.dirname(os.path.realpath(started))\n', '        pass\n', 'tests.test_snapshot_schedule.WhereTheHelperIs.test_a_link_is_followed_to_the_real_program', 'posix'),
+    ('git_remote_seafile/snapshot/restore_run.py', '    if not _holds_snapshots(clone):', '    if False:', 'tests.test_snapshot_wrong_address.ARepositoryThatIsNoVault.test_a_drill_does_not_pass_on_it'),
+    ('git_remote_seafile/snapshot/restore_run.py', '(_branch_named_by(into, ref) if ref else None) or ', '', 'tests.test_snapshot_wrong_address.ARepositoryThatIsNoVault.test_an_explicit_ref_may_name_any_branch_and_a_commit_before_it'),
 ]
 
 def main() -> None:
