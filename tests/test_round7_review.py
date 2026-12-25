@@ -62,7 +62,7 @@ class WhatFreezesWithTheRelease(Stubbed):
     def test_an_entry_pruned_by_a_later_version_is_called_pruned_not_put_back(self):
         head = repolog.Head(seq=2000, digest="x", state=repolog.State(log_base=1000), top=2000)
         with self.assertRaises(repolog.LogRolledBack) as refused:          # still refused: it cannot be checked
-            repolog.check_not_rolled_back(self.client, self.rid, REPO, head, (5, "y"))
+            repolog.check_not_rolled_back(self.client, self.rid, REPO, head, (5, "y"), clone="C:/work/clone")
         self.assertIn("were pruned by a newer version, so this clone cannot check", str(refused.exception))
         self.assertNotIn("put back", str(refused.exception))
 
