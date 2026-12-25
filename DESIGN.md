@@ -274,7 +274,7 @@ A list that cannot be read and hash-checked means nothing is forgotten or swept 
 - **Scratch space comes from the system temporary directory** (`TMPDIR`, or `TEMP`/`TMP` on Windows) and is checked before the first download.
 - **Removing a pack from the repository does not reclaim server storage.** Raw reclamation requires the administrator to run `seaf-gc` after the library's history window.
 
-**Repair (`repair`, `repair2.py`)** only **adds**: a pack the log names that is missing, the wrong size or does not hash to its record moves to a `damaged` list (kept, never deleted); a ref that cannot be read to the end is recorded by name. If the objects exist in the local clone, pushing again uploads them under new names.
+**Repair (`repair`, `repair2.py`)** only **adds**: a pack the log names that is missing, the wrong size or does not hash to its record moves to a `damaged` list (kept, never deleted); a ref that cannot be read to the end is recorded by name. The objects a lost pack held are taken from a retired pack the log still keeps, or else from the clone `repair` runs in, and uploaded under new names; a push does not do it, because the log still names the branch at the same commit and git sends nothing.
 
 
 ### 4.6 Git LFS

@@ -428,7 +428,7 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
         if damaged:
             parts.append(f"{len(damaged)} damaged packfile(s) were taken out of use and are kept (never deleted).")
         if still:
-            parts.append(f"{NOT_REPAIRED} {', '.join(still)} (this clone does not have their objects either). Deleting or replacing those branches still works.")
+            parts.append(f"{NOT_REPAIRED} {', '.join(still)} (this clone does not have their objects either). Run repair in a clone that has them; deleting or replacing those branches still works.")
         if invalid:
             parts.append(_invalid_note(invalid))
         return Told(" ".join(parts), PARTIAL if still or invalid else FIXED)

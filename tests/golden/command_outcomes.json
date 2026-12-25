@@ -312,7 +312,7 @@
   "order": "o1",
   "rc": 1,
   "stderr": "",
-  "stdout": "Repaired 0 ref(s): 0 packfile(s) written, log at entry 1. 1 damaged packfile(s) were taken out of use and are kept (never deleted). Not repaired: refs/heads/main (this clone does not have their objects either). Deleting or replacing those branches still works.\n"
+  "stdout": "Repaired 0 ref(s): 0 packfile(s) written, log at entry 1. 1 damaged packfile(s) were taken out of use and are kept (never deleted). Not repaired: refs/heads/main (this clone does not have their objects either). Run repair in a clone that has them; deleting or replacing those branches still works.\n"
  },
  "test_repair_with_a_pack_gone_from_a_clone_that_has_it": {
   "args": "repair <url>",

@@ -110,6 +110,23 @@ class Repair2Tests(unittest.TestCase):
             repair2.repair(self.client, self.rid, REPO)
         self.assertEqual(self.files, before, "nothing was written")
 
+    def test_only_repair_in_a_clone_that_has_the_objects_brings_a_lost_pack_back(self):
+        """RUNBOOK section 3 said to push the branch again: git answers "Everything up-to-date" and sends nothing (walk-through of 2026-12-25, finding 4)."""
+        self.lose_the_newest_pack()
+        before = self.head()
+        self.assertEqual(run_git(["push", "origin", "main"], self.src, self.env).returncode, 0)
+        self.assertEqual(self.head(), before, "a push sent nothing")
+        lacking = init_repo(self.work / f"lacking-{self.tag}", self.env)
+        told = self.repair(cwd=lacking, check=False)
+        self.assertNotEqual(told.returncode, 0)
+        self.assertIn("Run repair in a clone that has them", told.stdout)
+        self.assertEqual(self.repair().returncode, 0, "after a run in a clone that lacked them")
+        run_git(["clone", URL, str(self.work / f"mended-{self.tag}")], self.work, self.env)
+        page = (REPO_ROOT / "RUNBOOK.md").read_text(encoding="utf-8")
+        section = page.split("## 3. Damaged or Missing Packs", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("inside a clone that has the objects", section)
+        self.assertNotIn("then push the branch again", section)
+
     def lose_the_newest_pack(self) -> str:
         pack = self.head().state.packs[-1].name
         del self.files[f"{REPO}/objects/pack2/{pack}"]
