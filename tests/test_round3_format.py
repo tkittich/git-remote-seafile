@@ -257,7 +257,7 @@ class TemporariesLiveInTheirOwnFolder(_Log):
                 files = self.stub.files[self.rid]
                 before = {k for k in files if "grs-tmp" not in k}
                 report = gc2.Report()
-                gc2._sweep_temporaries(self.client, self.rid, base, 5, report)
+                gc2._sweep_temporaries(self.client, self.rid, base, 5, report, before=lambda: None)
                 self.assertEqual({k for k in files if "grs-tmp" not in k}, before, "nothing outside the folder is touched")
                 left = sorted(str(e["name"]) for e in self.client.list_dir(self.rid, temporaries, fresh=True))
                 self.assertEqual(left, ["9-later", "notanumber", "tmp-1-x"])
@@ -265,7 +265,7 @@ class TemporariesLiveInTheirOwnFolder(_Log):
 
     def test_no_temporary_folder_is_nothing_to_do(self):
         report = gc2.Report()
-        gc2._sweep_temporaries(self.client, self.rid, REPO, 5, report)
+        gc2._sweep_temporaries(self.client, self.rid, REPO, 5, report, before=lambda: None)
         self.assertEqual((report.swept, report.notes), (0, None))
 
 
@@ -446,7 +446,7 @@ class DeletesGoAFolderAtATime(unittest.TestCase):
                 return True
 
         report = gc2.Report()
-        sent = gc2._delete_batches(Client(), "r", {"/x/pack2": [f"f{i}" for i in range(250)] + ["adir"]}, report)
+        sent = gc2._delete_batches(Client(), "r", {"/x/pack2": [f"f{i}" for i in range(250)] + ["adir"]}, report, before=lambda: None)
         self.assertEqual((sent, [n for _f, n in calls]), (250, [100, 100, 50]))
 
     def test_a_folder_that_cannot_be_listed_is_said_and_nothing_in_it_is_sent(self):
@@ -460,7 +460,7 @@ class DeletesGoAFolderAtATime(unittest.TestCase):
                 raise AssertionError("must not be called")
 
         report = gc2.Report()
-        self.assertEqual(gc2._delete_batches(Client(), "r", {"/x": ["a"]}, report), 0)
+        self.assertEqual(gc2._delete_batches(Client(), "r", {"/x": ["a"]}, report, before=lambda: None), 0)
         self.assertTrue(report.notes)
 
 

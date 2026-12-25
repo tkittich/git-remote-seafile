@@ -71,7 +71,7 @@ class RealServerRound3(unittest.TestCase):
         self.client.mkdir_p(self.rid, f"{self.base}/batch/adir")
         self.put("batch/adir", "inner", b"z")
         report = gc2.Report()
-        sent = gc2._delete_batches(self.client, self.rid, {f"{self.base}/batch": [f"f{i:03d}" for i in range(120)] + ["adir"]}, report)
+        sent = gc2._delete_batches(self.client, self.rid, {f"{self.base}/batch": [f"f{i:03d}" for i in range(120)] + ["adir"]}, report, before=lambda: None)
         self.assertEqual(sent, 120, report.notes)
         left = self.names("batch")
         self.assertEqual(sorted(left), ["adir"])

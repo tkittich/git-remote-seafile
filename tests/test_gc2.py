@@ -11,7 +11,7 @@ import unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import format1  # noqa: E402
-from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git  # noqa: E402
+from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
 
 from git_remote_seafile import fence2, gc2, lists2, repolog, upgrade2  # noqa: E402
 from git_remote_seafile.client import SeafileClient  # noqa: E402
@@ -88,6 +88,84 @@ class ARestoreUnderARunningGc(Gc2Case):
         with patch.object(gc2, "_old_enough", restore_then_judge), self.assertRaises(repolog.LogRolledBack):
             gc2.forget(self.client, self.rid, REPO, gc2.Report(), now=self.entry_time() + 40 * DAY)
         self.assertEqual({k: v for k, v in self.files.items() if k.startswith(f"{REPO}/objects/")}, {k: v for k, v in before.items() if k.startswith(f"{REPO}/objects/")}, "nothing was deleted")
+
+
+class NothingIsDeletedWhileAnOlderVersionsWorkWaits(Gc2Case):
+    """Upgrade review 2026-12-25, 2: an older version pushed against the old packs, ``gc`` deleted those packs, and the take-in recorded the branch as broken."""
+
+    STRAY = f"{REPO}/refs/heads/topic"
+
+    def older_push(self) -> None:
+        self.files[self.STRAY] = run_git(["rev-parse", "main"], self.src, self.env).stdout.strip().encode() + b"\n"
+
+    def kept(self) -> "dict[str, bytes]":
+        return {k: v for k, v in self.files.items() if k.startswith((f"{REPO}/objects/", f"{REPO}/refs.pre2-", f"{REPO}/lists2/"))}
+
+    def later(self, days: int) -> float:
+        return self.entry_time() + days * DAY
+
+    def test_every_step_refuses_at_its_start_and_changes_nothing(self):
+        orphan = "pack-" + "ab" * 20 + "-0-deadbeef.pack"
+        self.client.upload_file(self.rid, f"{REPO}/objects/pack2", orphan, b"orphan", replace=False)
+        self.older_push()
+        before = dict(self.files)
+        steps = {
+            "forget": lambda: gc2.forget(self.client, self.rid, REPO, gc2.Report(), now=self.later(40)),
+            "sweep": lambda: gc2.sweep(self.client, self.rid, REPO, gc2.Report(), now=self.later(100)),
+            "merge": lambda: gc2.merge_small(self.client, self.rid, REPO, gc2.Report(), threshold=1, freeze_bytes=10 ** 9),
+            "full": lambda: gc2.full(self.client, self.rid, REPO, gc2.Report()),
+            "gc": lambda: gc2.gc(self.client, self.rid, REPO, now=self.later(100)),
+        }
+        for name, step in steps.items():
+            with self.subTest(step=name), self.assertRaisesRegex(fence2.WorkWaiting, r"refs/heads/topic.*and it may need what looks unused here"):
+                step()
+            self.assertEqual(self.files, before, name)
+
+    def test_a_push_that_lands_while_forget_or_sweep_runs_stops_it_before_the_next_delete(self):
+        from unittest.mock import patch
+        orphan = "pack-" + "ab" * 20 + "-0-deadbeef.pack"
+        self.client.upload_file(self.rid, f"{REPO}/objects/pack2", orphan, b"orphan", replace=False)
+
+        def then_a_push(real):
+            def call(*args, **kwargs):
+                done = real(*args, **kwargs)
+                self.older_push()
+                return done
+            return call
+        for name, module, attr, step in (
+                ("forget", gc2.repolog, "commit", lambda: gc2.forget(self.client, self.rid, REPO, gc2.Report(), now=self.later(40))),
+                ("sweep", gc2, "_unread_before", lambda: gc2.sweep(self.client, self.rid, REPO, gc2.Report(), now=self.later(100)))):
+            self.files.pop(self.STRAY, None)
+            before = {k: v for k, v in self.kept().items() if "/lists2/" not in k}
+            with self.subTest(step=name), patch.object(module, attr, then_a_push(getattr(module, attr))), self.assertRaises(fence2.WorkWaiting):
+                step()
+            self.assertEqual({k: v for k, v in self.kept().items() if "/lists2/" not in k}, before, name)
+
+    def test_after_the_take_in_the_same_gc_goes_on(self):
+        self.older_push()
+        upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None)
+        self.assertEqual(self.head().state.broken, ())
+        gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 40 * DAY)
+        self.assertIn("refs/heads/topic-from-old-client", self.head().state.refs)
+        self.assertEqual(self.old_files(), [])
+        self.clone_ok()
+
+    def test_the_command_says_so_and_fails(self):
+        self.older_push()
+        before = dict(self.files)
+        done = run_helper(["gc", URL], self.work, self.env, check=False)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("run 'git-remote-seafile upgrade <url>' to take it in, then run again", done.stderr)
+        self.assertEqual(self.files, before)
+
+    def test_a_look_that_fails_deletes_nothing(self):
+        from unittest.mock import patch
+
+        from git_remote_seafile.client import SeafileAPIError
+        before = dict(self.files)
+        with patch.object(gc2.fence2, "strays", side_effect=SeafileAPIError("HTTP 503")), self.assertRaises(SeafileAPIError):
+            gc2.gc(self.client, self.rid, REPO, now=self.later(100))
+        self.assertEqual(self.files, before)
 
 
 class ForgetIsNotGuessing(Gc2Case):
@@ -500,6 +578,19 @@ class MergeTests(unittest.TestCase):
         self.assertTrue(any("already replaced some of these packs" in note for note in report.notes), report.notes)
         self.assertNotIn(gone[0], {p.name for p in self.head().state.packs})
 
+    def test_a_push_of_an_older_version_that_lands_meanwhile_takes_nothing_out_of_use(self):
+        """Upgrade review 2026-12-25, 2: asked again just before the entry."""
+        from unittest.mock import patch
+        real = lists2.write_list
+
+        def then_a_push(*args, **kwargs):
+            self.files[f"{REPO}/refs/heads/topic"] = run_git(["rev-parse", "main"], self.src, self.env).stdout.strip().encode() + b"\n"
+            return real(*args, **kwargs)
+        before = self.head().seq
+        with patch.object(gc2.lists2, "write_list", then_a_push), self.assertRaises(fence2.WorkWaiting):
+            gc2.gc(self.client, self.rid, REPO, threshold=3, freeze_bytes=10 ** 9)
+        self.assertEqual(self.head().seq, before)
+
     def test_five_small_packs_become_one_and_nothing_is_lost(self):
         self.assertEqual(len(self.head().state.packs), 5)
         report = gc2.gc(self.client, self.rid, REPO, threshold=3, freeze_bytes=10 ** 9)
@@ -662,6 +753,19 @@ class FullTests(unittest.TestCase):
         self.assertEqual(run_git(["rev-parse", "HEAD"], dst, self.env).stdout.strip(), run_git(["rev-parse", "main"], self.src, self.env).stdout.strip())
         self.assertNotEqual(run_git(["cat-file", "-e", self.side_tip], dst, self.env, check=False).returncode, 0, "the deleted branch's commit is not served")
         run_git(["fsck", "--connectivity-only"], dst, self.env)
+
+    def test_a_push_of_an_older_version_that_lands_meanwhile_takes_nothing_out_of_use(self):
+        """Upgrade review 2026-12-25, 2: asked again just before the entry."""
+        from unittest.mock import patch
+        real = lists2.write_list
+
+        def then_a_push(*args, **kwargs):
+            self.files[f"{REPO}/refs/heads/topic"] = run_git(["rev-parse", "main"], self.src, self.env).stdout.strip().encode() + b"\n"
+            return real(*args, **kwargs)
+        before = self.head().seq
+        with patch.object(gc2.lists2, "write_list", then_a_push), self.assertRaises(fence2.WorkWaiting):
+            gc2.gc(self.client, self.rid, REPO, full_run=True)
+        self.assertEqual(self.head().seq, before)
 
     def test_a_new_pack_that_reads_back_wrong_moves_nothing(self):
         """Surviving mutation M7 of the second round: the read-back hash of every new pack is checked before the entry that names it."""

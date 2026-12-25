@@ -110,6 +110,63 @@ def found() -> "collections.Counter[tuple[str, str, str]]":
     return out
 
 
+#: Every function that deletes for a cleanup, or takes something out of use so that a later one deletes it, and whether it is given the check to run before each delete (``before``) or asks
+#: ``fence2.require_nothing_waiting`` itself (``asks``).  What an older version wrote and nobody took in may need any of it (upgrade review 2026-12-25, 2).
+DELETERS = {
+    ("gc2.py", "_delete"): "before", ("gc2.py", "_delete_batches"): "before", ("gc2.py", "_recheck.check"): "asks", ("gc2.py", "forget"): "asks", ("gc2.py", "full"): "asks", ("gc2.py", "gc"): "asks",
+    ("gc2.py", "full.change"): "asks", ("gc2.py", "merge_small"): "asks", ("gc2.py", "merge_small.change"): "asks", ("gc2.py", "sweep"): "asks", ("gc2.py", "_sweep_large_files"): "before",
+    ("gc2.py", "_sweep_lost_entries"): "before", ("gc2.py", "_sweep_temporaries"): "before",
+    ("snapshot/payload_gc_run.py", "payload_gc"): "asks", ("snapshot/payload_gc_run.py", "payload_gc.change"): "asks",
+    ("upgrade2.py", "upgrade"): "takes it in", ("upgrade2.py", "_take_in.change"): "takes it in",
+}
+
+
+def _own_calls(function: ast.AST) -> "list[ast.Call]":
+    """The calls of *function*, those of a function inside it left out."""
+    out, todo = [], list(ast.iter_child_nodes(function))
+    while todo:
+        node = todo.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        out += [node] if isinstance(node, ast.Call) else []
+        todo += ast.iter_child_nodes(node)
+    return out
+
+
+def _name(call: ast.Call) -> str:
+    return getattr(call.func, "id", "") or getattr(call.func, "attr", "")
+
+
+def deleters() -> "dict[tuple[str, str], str]":
+    """``{(file, function): how it asks}`` of every function that puts a name on a *removed* or *replaced* list, or deletes in ``gc2``; ``"NOT ASKED"`` when it does not."""
+    out: "dict[tuple[str, str], str]" = {}
+    for path in sorted(PACKAGE.rglob("*.py")):
+        rel = path.relative_to(PACKAGE).as_posix()
+
+        def walk(node: ast.AST, name: str, rel: str = rel) -> None:
+            for child in ast.iter_child_nodes(node):
+                inner = name
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    inner = f"{name}.{child.name}".lstrip(".")
+                    calls = _own_calls(child)
+                    retires = any(_name(c) == "retired" and any(isinstance(a, ast.Constant) and a.value in ("removed", "replaced") for a in c.args) for c in calls)
+                    wraps = [c for c in calls if rel == "gc2.py" and _name(c) in ("_delete", "_delete_batches")]
+                    sends = [c for c in calls if rel == "gc2.py" and _name(c) in KINDS]
+                    asks = any(_name(c) == "require_nothing_waiting" for c in calls)
+                    if retires or wraps or sends or asks and rel != "fence2.py":
+                        given = any(_name(c) == "before" for c in calls) if sends else bool(wraps) and all(any(k.arg == "before" for k in c.keywords) for c in wraps)
+                        out[(rel, inner)] = "asks" if asks else "takes it in" if rel == "upgrade2.py" else "before" if given else "NOT ASKED"
+                walk(child, inner)
+
+        walk(ast.parse(path.read_text(encoding="utf-8")), "")
+    return out
+
+
+class EveryDeleterAsksWhatIsWaiting(unittest.TestCase):
+    def test_the_code_and_the_list_agree(self):
+        self.assertEqual(deleters(), DELETERS, "a deleter changed: it asks fence2.require_nothing_waiting at its start and again before each delete")
+
+
 class EveryDeleteIsListed(unittest.TestCase):
     def test_the_code_and_the_list_agree(self):
         self.assertEqual(dict(found()), {key: row[0] for key, row in INVENTORY.items()},

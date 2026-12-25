@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from .. import fence2
+from ..client import SeafileAPIError
 from ..listing import entries_of
 from ..refs import is_conflict_copy, is_numbered_copy
 from . import common
@@ -498,12 +499,12 @@ def payload_gc(
             "'git-remote-seafile upgrade <url>' once (after updating every machine that uses it)"
         )
     state = head.state
-    strays = payload_upload._api(lambda: fence2.strays(client, rid, repo_path, state.taken_in), "looking for what an older version wrote")
-    if strays:
-        raise common.SnapshotError(
-            f"an older version of git-remote-seafile wrote into this repository ({', '.join(strays[:3])}); a snapshot reachable only from there would look "
-            "unreferenced: run 'git-remote-seafile upgrade <url>' to take it in, then run again"
-        )
+    try:
+        fence2.require_nothing_waiting(client, rid, repo_path, state)
+    except fence2.WorkWaiting as exc:
+        raise common.SnapshotError(str(exc)) from None
+    except (SeafileAPIError, OSError, ValueError) as exc:          # "don't know" is not "nothing"
+        raise common.SnapshotError(f"looking for what an older version wrote failed: {type(exc).__name__}: {exc}") from None
     recorded = payload_upload._api(lambda: lists2.read_seen(client, rid, repo_path, state.seen),
                                    "reading what the last cleanup saw (if it cannot be read, 'git-remote-seafile repair <url>' sets it aside)")
     unknown_record = None if from_vault or state.seen is not None else payload_upload._api(
@@ -632,6 +633,7 @@ def payload_gc(
     def change(parent: "repolog.State | None", seq: int) -> "repolog.State":
         if parent is None or parent.refs != state.refs or parent.indexes != state.indexes or parent.seen != state.seen or parent.lost != state.lost:
             raise _Changed()
+        fence2.require_nothing_waiting(client, rid, repo_path, parent)          # again, just before the entry that takes files out of use
         retired = parent.retired + lists2.retired(removed, "removed", seq) + lists2.retired(replaced, "replaced", seq)
         return replace(parent, indexes=tuple(new_indexes), retired=retired, seen=new_seen)
 
@@ -643,7 +645,7 @@ def payload_gc(
         ) from None
     except repolog.OutcomeUnknown as exc:
         raise common.SnapshotError(f"{exc}; nothing is deleted until a later `gc` reads which") from None
-    except repolog.LogError as exc:          # a newer repository, a floor that rose, a log put back: the cleanup stops and says so (round 10, R10-7)
+    except (repolog.LogError, fence2.WorkWaiting) as exc:          # a newer repository, a floor that rose, a log put back: the cleanup stops and says so (round 10, R10-7)
         raise common.SnapshotError(f"{exc}; nothing was taken out of use") from None
     print(f"took {len(unused)} unused object(s), {total(unused)}, out of use; `gc` deletes them a month later "
           f"(quota is released then, disk after the library's history expires and the server's GC runs)")

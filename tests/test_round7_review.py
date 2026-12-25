@@ -143,7 +143,7 @@ class SizeAndQuiet(unittest.TestCase):
         client = MagicMock()
         client.delete_file_checked.side_effect = SeafileAPIError("HTTP 502")
         report = gc2.Report()
-        self.assertFalse(gc2._delete(client, "r", "/repo/objects/pack2/x.pack", report))
+        self.assertFalse(gc2._delete(client, "r", "/repo/objects/pack2/x.pack", report, before=lambda: None))
         self.assertIn("could not be deleted and stays for the next gc", " ".join(report.notes or []))
 
 
@@ -183,12 +183,12 @@ class TheHuntOnTheseFixes(Stubbed):
         self.client.upload_file(self.rid, f"{REPO}/objects/pack2", "x.pack", b"x", replace=False)
         self.stub.faults["fail_write_n"] = self.stub.write_calls + 1
         report = gc2.Report()
-        self.assertFalse(gc2._delete(self.client, self.rid, path, report))
+        self.assertFalse(gc2._delete(self.client, self.rid, path, report, before=lambda: None))
         self.assertIn("could not be deleted", " ".join(report.notes or []))
         self.assertIn(path, self.files)
         self.client.delete_file_checked(self.rid, path)          # already gone counts, and nothing is said
         report = gc2.Report()
-        self.assertTrue(gc2._delete(self.client, self.rid, path, report))
+        self.assertTrue(gc2._delete(self.client, self.rid, path, report, before=lambda: None))
         self.assertIsNone(report.notes)
 
     def test_a_push_puts_no_ref_value_on_a_command_line(self):

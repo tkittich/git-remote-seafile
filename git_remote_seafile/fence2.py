@@ -25,11 +25,14 @@ from dataclasses import dataclass
 import struct
 import sys
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import numbering
 from .client import SeafileClient
 from .listing import entries_of
+
+if TYPE_CHECKING:
+    from . import repolog
 
 MARKER_NAME = "UPGRADED do not delete (SFConflict upgrade 2026-12-11-00-00-00)"
 #: The name git gives a pack of no objects: the SHA-1 of an empty object list.
@@ -207,4 +210,23 @@ def strays(client: SeafileClient, repo_id: str, repo_path: str, taken_in: "tuple
     return found
 
 
-__all__ = ["MARKER_NAME", "PLACEHOLDER_STEM", "empty_index", "empty_pack", "is_marker", "put_back", "strays", "ticket_body"]
+class WorkWaiting(RuntimeError):
+    """An older version wrote something the log does not know: until it is taken in, nothing is known to be unused."""
+
+
+def waiting_text(found: "list[str]") -> str:
+    """The one sentence for what :func:`strays` found."""
+    return f"an older version of git-remote-seafile wrote into this repository ({', '.join(found[:3])})"
+
+
+def require_nothing_waiting(client: SeafileClient, repo_id: str, repo_path: str, state: "repolog.State") -> None:
+    """Raise :class:`WorkWaiting` when an older version left work the log does not know.  A listing that fails raises too: "don't know" deletes nothing.
+
+    **Every deleter asks this, at its start and again right before each delete or each entry that takes something out of use** (upgrade review 2026-12-25, 2).  An older version pushes a thin pack
+    against the packs in ``objects/pack``, which are the very ones a cleanup deletes a month after the upgrade: its waiting branch then loses its history, and the take-in records it as broken."""
+    found = strays(client, repo_id, repo_path, state.taken_in)
+    if found:
+        raise WorkWaiting(f"{waiting_text(found)}, and it may need what looks unused here: run 'git-remote-seafile upgrade <url>' to take it in, then run again")
+
+
+__all__ = ["MARKER_NAME", "PLACEHOLDER_STEM", "WorkWaiting", "empty_index", "empty_pack", "is_marker", "put_back", "require_nothing_waiting", "strays", "ticket_body", "waiting_text"]

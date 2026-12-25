@@ -138,10 +138,12 @@ def _listed_names(client: SeafileClient, repo_id: str, base: str, state: repolog
 
 
 def _recheck(client: SeafileClient, repo_id: str, base: str, observed: repolog.Head) -> Callable[[], None]:
-    """A restore between requests invalidates the decision even inside one folder (R13-01)."""
+    """A restore between requests invalidates the decision even inside one folder (R13-01), and so does what an older version writes meanwhile."""
     def check() -> None:
         current = repolog.writer_head(client, repo_id, base)
         repolog.check_not_rolled_back(client, repo_id, base, current, (observed.seq, observed.digest))
+        assert current is not None          # a log that is gone was refused above
+        fence2.require_nothing_waiting(client, repo_id, base, current.state)
 
     return check
 
@@ -159,6 +161,7 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
     head = repolog.writer_head(client, repo_id, base)
     if head is None or head.seq < 0 or not head.state.retired:
         return
+    fence2.require_nothing_waiting(client, repo_id, base, head.state)
     lists = _listed_names(client, repo_id, base, head.state)
     if lists is None:
         report.note("a retired list could not be read, so nothing was forgotten or swept in this run")
@@ -297,7 +300,7 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
 DELETE_BATCH = 100
 
 
-def _delete_batches(client: SeafileClient, repo_id: str, batches: "dict[str, list[str]]", report: Report, *, before: "Callable[[], object] | None" = None) -> int:
+def _delete_batches(client: SeafileClient, repo_id: str, batches: "dict[str, list[str]]", report: Report, *, before: "Callable[[], object]") -> int:
     """Delete the named files of each folder a batch at a time.  Only names a fresh listing shows as **files** are sent (a folder of that name would go with its tree), and nothing here says what
     is gone: the caller lists every folder again and a list is dropped only when its names are absent from that listing."""
     sent = 0
@@ -310,8 +313,7 @@ def _delete_batches(client: SeafileClient, repo_id: str, batches: "dict[str, lis
         wanted = [n for n in leaves if n in files]
         for start in range(0, len(wanted), DELETE_BATCH):
             chunk = wanted[start:start + DELETE_BATCH]
-            if before is not None:
-                before()
+            before()
             try:
                 client.batch_delete_files(repo_id, folder, chunk)
                 sent += len(chunk)
@@ -320,10 +322,9 @@ def _delete_batches(client: SeafileClient, repo_id: str, batches: "dict[str, lis
     return sent
 
 
-def _delete(client: SeafileClient, repo_id: str, path: str, report: "Report", *, before: "Callable[[], None] | None" = None) -> bool:
+def _delete(client: SeafileClient, repo_id: str, path: str, report: "Report", *, before: "Callable[[], None]") -> bool:
     """Delete one file, or one ``refs.pre2-`` folder; ``True`` when it is gone (a name that was already gone counts).  A delete that fails is said in *report*, once."""
-    if before is not None:
-        before()          # outside the delete error handler: rollback stops the entire run
+    before()          # outside the delete error handler: rollback stops the entire run
     try:
         if path.endswith("/"):
             client.delete_entry(repo_id, path.rstrip("/"))
@@ -346,6 +347,7 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
     head = repolog.writer_head(client, repo_id, base)
     if head is None or head.seq < 0:
         return
+    fence2.require_nothing_waiting(client, repo_id, base, head.state)
     if _listed_names(client, repo_id, base, head.state) is None:
         report.note("a retired list could not be read, so nothing was forgotten or swept in this run")
         return
@@ -413,7 +415,7 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
 _NUMBERED_ENTRY = re.compile(r"(\d{10}) \([1-9][0-9]*\)")
 
 
-def _sweep_lost_entries(client: SeafileClient, repo_id: str, base: str, top: int, report: Report, *, before: "Callable[[], None] | None" = None) -> None:
+def _sweep_lost_entries(client: SeafileClient, repo_id: str, base: str, top: int, report: Report, *, before: "Callable[[], None]") -> None:
     """Delete ``0000000012 (1)``: the copy a writer leaves in the log when it lost the race for entry 12 (round 12, P1-10).  No reader opens a numbered name and no list names one, and the
     plain entry it copies is there (a number above the head is left alone).  Only the newest two folders are looked at: a lost race is at the head."""
     shard = top // repolog.SHARD_SIZE
@@ -437,7 +439,7 @@ def _sweep_lost_entries(client: SeafileClient, repo_id: str, base: str, top: int
 _TEMPORARY = re.compile(r"(\d+)-[0-9a-zA-Z._-]+")
 
 
-def _sweep_temporaries(client: SeafileClient, repo_id: str, base: str, floor: int, report: Report, *, before: "Callable[[], None] | None" = None) -> None:
+def _sweep_temporaries(client: SeafileClient, repo_id: str, base: str, floor: int, report: Report, *, before: "Callable[[], None]") -> None:
     """Delete the temporaries of a copy that did not finish (``payload2.copy_under_new_names``) whose start is below the floor: no entry can name a file in one, and the name is never used again."""
     folder_path = f"{base}/{payload2.TEMP_FOLDER}"
     try:
@@ -454,7 +456,7 @@ def _sweep_temporaries(client: SeafileClient, repo_id: str, base: str, floor: in
             report.swept += 1
 
 
-def _sweep_large_files(client: SeafileClient, repo_id: str, base: str, state: "repolog.State", retired_names: "set[str]", report: Report, guard: int = 0, *, before: "Callable[[], None] | None" = None) -> None:
+def _sweep_large_files(client: SeafileClient, repo_id: str, base: str, state: "repolog.State", retired_names: "set[str]", report: Report, guard: int = 0, *, before: "Callable[[], None]") -> None:
     """Delete large-file uploads and index files that no entry names and that started below the floor (3.6.6)."""
     try:
         named = {n for names in payload2.read_listing(client, repo_id, base, state.indexes).names.values() for n in names}
@@ -509,6 +511,7 @@ def merge_small(client: SeafileClient, repo_id: str, repo_path: str, report: Rep
     movable = [p for p in head.state.packs if p.size < freeze_bytes]
     if len(movable) < threshold:
         return
+    fence2.require_nothing_waiting(client, repo_id, base, head.state)
     folder = f"{base}/{remote2.PACK_FOLDER}"
     from .scratch import scratch_needed, scratch_shortfall
     short = scratch_shortfall(scratch_needed(sum(p.size for p in movable), max(p.size for p in movable)))
@@ -558,6 +561,7 @@ def merge_small(client: SeafileClient, repo_id: str, repo_path: str, report: Rep
 
         def change(state: "repolog.State | None", seq: int) -> repolog.State:
             assert state is not None
+            fence2.require_nothing_waiting(client, repo_id, base, state)
             if not old <= {p.name for p in state.packs}:
                 raise RuntimeError("another gc has already replaced some of these packs")          # 3.6.1: what is replaced must still be named by the parent
             if repolog.packs_below_floor(new, state.floor):
@@ -567,7 +571,7 @@ def merge_small(client: SeafileClient, repo_id: str, repo_path: str, report: Rep
 
         try:
             repolog.commit(client, repo_id, base, change, started_from=repolog.start_of(head))
-        except (repolog.NewerFormat, repolog.LogRolledBack):
+        except (repolog.NewerFormat, repolog.LogRolledBack, fence2.WorkWaiting):
             raise          # a newer repository or a restored library is not a note about this merge: the run stops and says it (round 9, Opus)
         except RuntimeError as exc:
             report.note(str(exc))
@@ -601,6 +605,7 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
     state = head.state
     if not state.packs:
         return
+    fence2.require_nothing_waiting(client, repo_id, base, state)
     folder = f"{base}/{remote2.PACK_FOLDER}"
     from .scratch import scratch_needed, scratch_shortfall
     short = scratch_shortfall(scratch_needed(sum(p.size for p in state.packs)))
@@ -677,6 +682,7 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
 
         def change(parent: "repolog.State | None", seq: int) -> repolog.State:
             assert parent is not None
+            fence2.require_nothing_waiting(client, repo_id, base, parent)
             if not old <= {p.name for p in parent.packs}:
                 raise RuntimeError("another gc has already replaced some of these packs")
             if {p.name for p in parent.packs} - old:
@@ -689,7 +695,7 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
 
         try:
             repolog.commit(client, repo_id, base, change, started_from=repolog.start_of(head))
-        except (repolog.NewerFormat, repolog.LogRolledBack):
+        except (repolog.NewerFormat, repolog.LogRolledBack, fence2.WorkWaiting):
             raise          # as in the merge above
         except RuntimeError as exc:
             report.note(str(exc))
@@ -709,6 +715,7 @@ def gc(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callable[[st
     if head is not None and head.seq >= 0:
         for what in fence2.put_back(client, repo_id, repo_path):
             say(f"{what} was missing from this repository and has been written again")
+        fence2.require_nothing_waiting(client, repo_id, repo_path, head.state)          # the whole run or none of it: each step asks again
     forget(client, repo_id, repo_path, report, now=now, say=say, folders=folders)
     sweep(client, repo_id, repo_path, report, now=now, folders=folders)
     if full_run:

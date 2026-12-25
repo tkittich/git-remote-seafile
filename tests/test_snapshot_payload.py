@@ -3172,6 +3172,25 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertNotEqual(rc, 0, out + err)
         self.assertIn("changed while the cleanup", out + err)
 
+    def test_a_cleanup_stops_when_an_older_version_writes_meanwhile(self):
+        """Upgrade review 2026-12-25, 2: asked at the start only, and a fetch of the whole history lies between that and the entry."""
+        from unittest.mock import patch
+
+        from git_remote_seafile import lists2
+        self.assertEqual(self.snapshot()[0], 0)
+        self.orphan()
+        real = lists2.write_lists
+
+        def then_a_push(*args, **kwargs):
+            self.stub.files[REPO_ID][self.base[: -len("/payload")] + "/refs/heads/older"] = b"a" * 40 + b"\n"
+            return real(*args, **kwargs)
+        before = self.head().seq
+        with patch.object(lists2, "write_lists", then_a_push):
+            rc, out, err = self.gc("--payload-delete")
+        self.assertNotEqual(rc, 0, out + err)
+        self.assertIn("older version of git-remote-seafile wrote into this repository (refs/heads/older)", out + err)
+        self.assertEqual(self.head().seq, before, "nothing was taken out of use")
+
     def test_a_run_with_more_uploads_than_one_index_holds_hands_over_all_of_them(self):
         from unittest.mock import patch
 

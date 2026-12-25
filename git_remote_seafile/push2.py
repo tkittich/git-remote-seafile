@@ -162,7 +162,7 @@ def _judge(helper: Any, head: "repolog.Head | None", specs: list[str], reported:
     elif head is not None:
         found = fence2.strays(helper.client, helper.repo_id, helper.repo_path, head.state.taken_in)
         if found:
-            refusal = (f"an older version of git-remote-seafile wrote into this repository ({', '.join(found[:3])}); "
+            refusal = (f"{fence2.waiting_text(found)}; "
                        "it has to be taken in before anything else is pushed: run 'git-remote-seafile upgrade <url>'")
     if refusal is not None:
         for spec in specs:
