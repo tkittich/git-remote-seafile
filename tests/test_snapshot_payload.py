@@ -4337,6 +4337,25 @@ class AListingThatMissesAFile(_PayloadFixture):
         self.assertEqual(self.aside(key), [key])
 
 
+class AnOldWriteWhileTheCleanupWorks(_PayloadFixture):
+    def test_it_is_seen_again_just_before_the_entry_that_takes_files_out_of_use(self):
+        """An older version pushed after the cleanup's first look (upgrade review 2026-12-25, 2): what looked unused may be what its branch needs."""
+        from git_remote_seafile import payload2
+        self.assertEqual(self.snapshot()[0], 0)
+        key = self.orphan()
+        real = payload2.write_indexes
+
+        def pushes_meanwhile(*args, **kwargs):
+            self.stub.files[REPO_ID]["/pvault/refs/heads/late"] = b"a" * 40 + b"\n"
+            return real(*args, **kwargs)
+
+        with unittest.mock.patch.object(payload2, "write_indexes", pushes_meanwhile):
+            rc, out, err = self.gc("--payload-delete")
+        self.assertNotEqual(rc, 0, out + err)
+        self.assertIn("an older version of git-remote-seafile wrote into this repository", err)
+        self.assertEqual(self.aside(key), [], "nothing was taken out of use")
+
+
 class KeptBranchTests(_PayloadFixture):
     """What a run sets aside because another machine got there first goes to the remote with its large files (round 7, W82): the advice to push it by hand could not work."""
 
