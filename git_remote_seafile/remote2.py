@@ -180,10 +180,8 @@ def read_log(helper: Any) -> "repolog.Head | None":
         later, aside = repolog.signs_of_a_log(client, repo_id, repo_path)
         if later:
             raise repolog.LogDamaged(repolog.LOG_IS_GONE.format(path=repo_path, sign=later))
-        if aside:          # round 12, P5-3: a stopped upgrade and a deleted log look the same from here, so both are said (and `upgrade` refuses the second)
-            raise repolog.LogDamaged(f"{repo_path} holds an upgrade to the 0.12 format that started and did not finish, or its log/ folder was deleted after it finished (a folder the upgrade set aside is beside it, and no log). "
-                                     "Nothing will be written over it. Run 'git-remote-seafile upgrade <url>' to finish an upgrade that stopped (nothing is lost; it refuses when files of a later writer show that the log existed); "
-                                     "otherwise restore the log/ folder from the library's trash, then run the command again")
+        if aside:
+            raise repolog.LogDamaged(repolog.UNFINISHED_UPGRADE_OR_LOG_GONE.format(path=repo_path))
     git_dir = _clone_dir()
     seen = None if git_dir is None else load_seen(git_dir, repo_id, repo_path)
     if seen is not None:

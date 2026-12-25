@@ -35,7 +35,6 @@ SITES: "dict[tuple[str, str], tuple[int, str]]" = {
     ('gc2.py', '_sweep_large_files'): (3, 'nothing'),
     ('gc2.py', 'sweep'): (1, 'nothing'),
     ('helper.py', '_remote_packs'): (1, 'not held'),
-    ('helper.py', 'cmd_list'): (1, 'nothing'),
     ('lfs.py', '_classify'): (1, 'not held'),
     ('lfs.py', '_drop_part'): (1, 'nothing'),
     ('packs.py', 'check_remote_has_packs'): (1, 'not held'),

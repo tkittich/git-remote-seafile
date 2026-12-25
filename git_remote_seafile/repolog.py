@@ -565,6 +565,13 @@ def recent_writers(client: SeafileClient, repo_id: str, repo_path: str, entries:
 LOG_IS_GONE = ("{path} has no log, and {sign}: a log was here and is gone (the log/ folder deleted or moved in the library's web interface?). "
                "This is not an empty repository, and nothing will be written over it: restore the log/ folder from the library's trash, then run the command again")
 
+#: the words for an upgrade that stopped before it wrote the log; the failure sweep tells this state from any other failed clone by them
+UNFINISHED_UPGRADE = "holds an upgrade to the 0.12 format that started and did not finish"
+#: round 12, P5-3: a stopped upgrade and a deleted log look the same from a reader, so both are said (and ``upgrade`` refuses the second)
+UNFINISHED_UPGRADE_OR_LOG_GONE = ("{path} " + UNFINISHED_UPGRADE + ", or its log/ folder was deleted after it finished (a folder the upgrade set aside is beside it, and no log). "
+                                  "Nothing will be written over it. Run 'git-remote-seafile upgrade <url>' to finish an upgrade that stopped (nothing is lost; it refuses when files of a later writer show that the log existed); "
+                                  "otherwise restore the log/ folder from the library's trash, then run the command again")
+
 _STARTED_AT = re.compile(r"-(\d+)-[0-9a-f]{8}(?:\.pack|\.idx)?$")
 
 

@@ -8,11 +8,13 @@ new one is covered when it is written.
 * **broken**: the result is neither the old one nor the new one.
 * **wedged**: a rerun without the fault does not reach the clean result.
 
-``python tests/failure_sweep.py [scenario ...]`` runs them in full (minutes each); ``test_failure_sweep.py`` runs a small part of them.
+``python tests/failure_sweep.py [-j N] [scenario ...]`` runs them in full, side by side; ``test_failure_sweep.py`` runs a small part of them.
 """
 
 from __future__ import annotations
 
+import argparse
+import concurrent.futures
 import copy
 import hashlib
 import os
@@ -21,6 +23,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from typing import Any, Callable
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -31,6 +34,7 @@ from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, ru
 
 #: the tree whose helper is swept: this one, or another checkout (a released version, to see that the sweep finds what was wrong with it)
 from git_remote_seafile.client import SeafileClient  # noqa: E402
+from git_remote_seafile.repolog import UNFINISHED_UPGRADE as UNFINISHED  # noqa: E402
 
 ROOT = pathlib.Path(os.environ.get("SWEEP_ROOT") or pathlib.Path(__file__).resolve().parent.parent)
 URL = "seafile://testlib/sweep"
@@ -78,8 +82,6 @@ def _remove(folder: pathlib.Path) -> None:
     shutil.rmtree(folder, onerror=writable)
 
 
-#: what a clone says of a repository an upgrade stopped half way through
-UNFINISHED = "did not finish: run 'git-remote-seafile upgrade"
 
 
 def _refs(world: World) -> str:
@@ -218,7 +220,7 @@ def restore(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
 
 #: scenario -> may this be left by a failed run, to be continued by the same command?  A restore leaves part of the files; an upgrade
 #: leaves a repository that says so to whoever reads it
-MAY_BE_LEFT: "dict[str, Callable[[str], bool]]" = {"restore": lambda got: True, "upgrade": lambda got: got == UNFINISHED}
+MAY_BE_LEFT: "dict[str, Callable[[str], bool]]" = {"restore": lambda got: True, "sfblob_get": lambda got: True, "upgrade": lambda got: got == UNFINISHED}
 def _with_doctor(world: World, result: "Callable[[], str]") -> "Callable[[], str]":
     """A result that also holds what ``doctor`` says: a state that a reader calls broken (or healthy) when it is not shows."""
     def both() -> str:
@@ -254,11 +256,66 @@ def gc_full(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
     return lambda: run_helper(["gc", URL, "--full"], world.work, world.env, check=False).returncode, _with_doctor(world, lambda: _refs(world))
 
 
-SCENARIOS = {"upgrade": upgrade, "repair": repair, "snapshot": snapshot, "restore": restore, "push": push, "new_branch": new_branch, "delete_branch": delete_branch, "clone": clone, "gc": gc, "take_in": take_in, "gc_full": gc_full}
+def _sfblob(world: World, *args: str) -> "subprocess.CompletedProcess[str]":
+    """``sfblob`` as a user of a home inside the folder that is put back (its settings and cache are part of the state)."""
+    user = world.work / "user"
+    env = dict(world.env, HOME=str(user), USERPROFILE=str(user), APPDATA=str(user / "appdata"), LOCALAPPDATA=str(user / "localappdata"),
+               XDG_CONFIG_HOME=str(user / "config"), XDG_CACHE_HOME=str(user / "cache"), XDG_STATE_HOME=str(user / "state"))
+    code = f"import sys; sys.path.insert(0, {str(ROOT)!r}); from git_remote_seafile.blob.overlay_cli import main; sys.exit(main())"
+    return subprocess.run([sys.executable, "-c", code, *args], cwd=str(user), env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=600)
 
 
-def sweep(name: str, modes: "tuple[str, ...]" = MODES, every: int = 1, say: Callable[[str], None] = lambda text: None) -> "list[str]":
-    """Run scenario *name*; the list of violations.  *every*: fail only each n-th request (for the quick test)."""
+def _a_store(world: World) -> pathlib.Path:
+    world.stub.faults["listing_ids"] = world.stub.faults["replace_copies"] = 1          # as Seafile answers: a folder's own id, and a numbered copy
+    docs = world.work / "user" / "docs"
+    docs.mkdir(parents=True)
+    (docs / "a.txt").write_text("one\n", encoding="utf-8")
+    (docs / "b.txt").write_text("two\n", encoding="utf-8")
+    for args in (("init", "seafile://testlib/store"), ("put", "docs")):
+        done = _sfblob(world, *args)
+        assert done.returncode == 0, done.stdout + done.stderr
+    return docs
+
+
+def _stored(world: World) -> str:
+    """What `sfblob get` of everything gives now."""
+    into = world.work / "user" / "look"
+    if into.exists():
+        _remove(into)
+    done = _sfblob(world, "get", "/", "-o", str(into))
+    return _tree(into) if done.returncode == 0 else "cannot get"
+
+
+def sfblob_put(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
+    docs = _a_store(world)
+    (docs / "a.txt").write_text("changed\n", encoding="utf-8")
+    (docs / "c.txt").write_text("three\n", encoding="utf-8")
+    return lambda: _sfblob(world, "put", "docs").returncode, lambda: _stored(world)
+
+
+def sfblob_delete(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
+    _a_store(world)
+    return lambda: _sfblob(world, "delete", "docs/a.txt", "--yes").returncode, lambda: _stored(world)
+
+
+def sfblob_undo(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
+    _a_store(world)
+    assert _sfblob(world, "delete", "docs/a.txt", "--yes").returncode == 0
+    return lambda: _sfblob(world, "undo", "docs/a.txt").returncode, lambda: _stored(world)
+
+
+def sfblob_get(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
+    _a_store(world)
+    into = world.work / "user" / "into"
+    return lambda: _sfblob(world, "get", "/", "-o", str(into)).returncode, lambda: _tree(into)
+
+
+SCENARIOS = {"upgrade": upgrade, "repair": repair, "snapshot": snapshot, "restore": restore, "push": push, "new_branch": new_branch, "delete_branch": delete_branch, "clone": clone, "gc": gc, "take_in": take_in, "gc_full": gc_full,
+             "sfblob_put": sfblob_put, "sfblob_delete": sfblob_delete, "sfblob_undo": sfblob_undo, "sfblob_get": sfblob_get}
+
+
+def sweep(name: str, modes: "tuple[str, ...]" = MODES, every: int = 1, say: Callable[[str], None] = lambda text: None, first: int = 1) -> "list[str]":
+    """Run scenario *name*; the list of violations.  *every*: fail only each n-th request from *first* (the quick test, or one share of a parallel run)."""
     world = World()
     try:
         act, result = SCENARIOS[name](world)
@@ -272,7 +329,7 @@ def sweep(name: str, modes: "tuple[str, ...]" = MODES, every: int = 1, say: Call
         say(f"{name}: {count} requests")
         found: "list[str]" = []
         for mode in modes:
-            for n in range(1, count + 1, every):
+            for n in range(first, count + 1, every):
                 world.put_back()
                 world.stub.requests, world.stub.sweep_at, world.stub.sweep_mode, world.stub.swept = 0, n, mode, ""
                 code = act()
@@ -294,9 +351,32 @@ def sweep(name: str, modes: "tuple[str, ...]" = MODES, every: int = 1, say: Call
         world.close()
 
 
+#: shares of one scenario and mode, each a job: the longest job no longer decides how long a full run takes
+SHARES = 4
+
+
+def _one(job: "tuple[str, str, int]") -> "tuple[str, str, int, list[str], float]":
+    name, mode, share = job
+    started = time.monotonic()
+    return name, mode, share, sweep(name, modes=(mode,), every=SHARES, first=share), time.monotonic() - started
+
+
+def main(argv: "list[str]") -> int:
+    """``failure_sweep.py [-j N] [scenario ...]``: each share of a scenario and mode is a process of its own."""
+    parser = argparse.ArgumentParser(description=main.__doc__)
+    parser.add_argument("-j", type=int, default=24, help="processes at once")
+    parser.add_argument("scenarios", nargs="*", choices=[[], *SCENARIOS], metavar="scenario")
+    args = parser.parse_args(argv)
+    jobs = [(name, mode, share) for name in args.scenarios or SCENARIOS for mode in MODES for share in range(1, SHARES + 1)]
+    total = 0
+    with concurrent.futures.ProcessPoolExecutor(max_workers=args.j) as pool:
+        for done in concurrent.futures.as_completed([pool.submit(_one, job) for job in jobs]):
+            name, mode, share, found, seconds = done.result()          # a job that raised stops the run, loudly
+            total += len(found)
+            print("\n".join([f"{name} [{mode} {share}/{SHARES}]: {len(found)} violation(s), {seconds:.0f}s", *found]), flush=True)
+    print(f"{total} violation(s)")
+    return 1 if total else 0
+
+
 if __name__ == "__main__":
-    total: "list[str]" = []
-    for scenario in sys.argv[1:] or list(SCENARIOS):
-        total += sweep(scenario, say=lambda text: print(text, flush=True))
-    print(f"{len(total)} violation(s)")
-    sys.exit(1 if total else 0)
+    sys.exit(main(sys.argv[1:]))

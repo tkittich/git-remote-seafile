@@ -57,6 +57,9 @@ class TheSweep(unittest.TestCase):
     def test_a_new_branch_survives_every_request_that_does_nothing(self):
         self.assertEqual(failure_sweep.sweep("new_branch", modes=("lie",)), [])
 
+    def test_a_file_store_delete_survives_every_request_that_does_nothing(self):
+        self.assertEqual(failure_sweep.sweep("sfblob_delete", modes=("lie",)), [])
+
 
 if __name__ == "__main__":
     unittest.main()
