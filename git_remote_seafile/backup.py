@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from typing import Any, Callable
 
-from .client import SeafileAPIError
+from .client import SeafileAPIError, SeafileClient
 from .listing import entries_of
 
 SUFFIX = ".pre-0.12"
@@ -78,6 +78,33 @@ def copies(client: Any, repo_id: str, folder: str) -> "list[tuple[str, bool]]":
     return found
 
 
+#: what a push, a gc or an upgrade makes at the top of a repository, and a copy is made without (``upgrade`` skips the first two; a repository with a ``log`` is not copied)
+_MADE_BY_USE = (".git-lock.d", ".git-lock.json", "log")
+
+
+def used(client: SeafileClient, repo_id: str, copied: str, folder: "str | None" = None) -> bool:
+    """Whether *folder* (the copy itself, or a repository inside the copy of a whole library) was written to since the copy was made.  A listing that fails raises.
+
+    **Going back is using the copy** (``steps``), so a name alone never says that a folder is only a backup: ``upgrade --all`` left out a repository people push to, and ``doctor`` said to delete
+    it (upgrade review 2026-12-25, 3).  The copy's own note is its newest file when it is made; one without that note is what a stopped run left, and only what use leaves behind speaks for it."""
+    top = _listing(client, repo_id, copied)
+    made = next((e.get("mtime") for e in top if e["name"] == DONE_FILE), None)
+    where = copied if folder is None else folder
+    if where == copied and any(e["name"] in _MADE_BY_USE for e in top):
+        return True
+    if not isinstance(made, (int, float)):
+        return False
+    stack = [where]
+    while stack:
+        path = stack.pop()
+        for entry in _listing(client, repo_id, path):
+            if entry.get("type") == "dir":
+                stack.append(f"{path}/{entry['name']}")
+            elif isinstance(entry.get("mtime"), (int, float)) and entry["mtime"] > made:
+                return True
+    return False
+
+
 def existing(client: Any, repo_id: str, folder: str) -> "str | None":
     """The newest complete copy of *folder* an earlier run made, or ``None``."""
     return next((path for path, complete in reversed(copies(client, repo_id, folder)) if complete), None)
@@ -100,7 +127,10 @@ def copy(client: Any, repo_id: str, folder: str, *, skip: "tuple[str, ...]" = ()
         n += 1
     target = f"{parent}/{_places(folder, n)[1]}"
     for earlier, complete in copies(client, repo_id, folder):
-        say(f"A {'copy' if complete else 'partial copy'} from an earlier run is at '{earlier.strip('/')}'; it counts against the quota: delete it when you do not need it.")
+        if used(client, repo_id, earlier):
+            say(f"The copy from an earlier run at '{earlier.strip('/')}' was written to since it was made: it is a repository in use, so it is left alone.")
+        else:
+            say(f"A {'copy' if complete else 'partial copy'} from an earlier run is at '{earlier.strip('/')}'; it counts against the quota: delete it when you do not need it.")
     say(f"Copying the folder as it is to {target} (inside the library; no data is sent)...")
     client.mkdir_p(repo_id, target)
     names = sorted({p.split("/", 1)[0] for p in before})

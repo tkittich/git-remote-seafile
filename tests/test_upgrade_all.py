@@ -56,6 +56,72 @@ class TwoRepositories(UpgradeCase):
     def all_of_it(self, *options: str, check: bool = True):
         return run_helper(["upgrade", ALL, "--all", *options], self.src, self.env, check=check)
 
+class ACopySomebodyWentBackTo(TwoRepositories):
+    """Upgrade review 2026-12-25, 3: going back is using the copy, and ``--all`` left it out by its name without a word."""
+
+    def setUp(self):
+        super().setUp()
+        for name in [n for n in self.files if n.startswith("/old.pre-0.12/")]:
+            del self.files[name]
+        self.upgrade()
+        self.copied = f"{REPO}.pre-0.12"
+        self.stub.mtimes[(self.rid, f"{self.copied}/{backup.DONE_FILE}")] = 2_000_000_000
+        for name in [n for n in self.files if n.startswith(f"{self.copied}/") and backup.DONE_FILE not in n]:
+            self.stub.mtimes[(self.rid, name)] = 1_999_999_999
+
+    def push_to(self, name: str) -> None:
+        self.files[f"{self.copied}/{name}"] = self.sha("side").encode() + b"\n"
+        self.stub.mtimes[(self.rid, f"{self.copied}/{name}")] = 2_000_000_100
+
+    def test_a_copy_nobody_wrote_to_is_named_and_left_alone(self):
+        done = self.all_of_it("--yes")
+        self.assertIn(f"{ALL}{self.copied}: left alone, a backup copy nobody wrote to since it was made", done.stdout)
+        self.assertIsNone(repolog.read_head(self.client, self.rid, self.copied))
+        self.assertIn("bytes of the quota): delete it when you are satisfied", run_helper(["doctor", URL], self.src, self.env, check=False).stdout)
+
+    def test_a_copy_an_older_version_pushed_to_is_converted_like_the_others_and_never_called_deletable(self):
+        self.push_to("refs/heads/after")
+        said = run_helper(["doctor", URL], self.src, self.env, check=False).stdout
+        self.assertIn("it is a repository of its own now, so do not delete it", said)
+        self.assertNotIn("delete it when", said)
+        done = self.all_of_it("--yes")
+        self.assertIn("2 of 2 converted.", done.stdout)
+        head = repolog.read_head(self.client, self.rid, self.copied)
+        assert head is not None
+        self.assertIn("refs/heads/after", head.state.refs)
+        self.assertIn(f"{ALL}{self.copied}: already converted", self.all_of_it("--yes").stdout)
+
+    def test_each_trace_of_use_counts_and_none_does_not(self):
+        self.assertFalse(backup.used(self.client, self.rid, self.copied))
+        for name in ("refs/tags/v2", "objects/pack/pack-" + "b" * 40 + ".pack", ".git-lock.d/x.json", "log/0/0000000000"):
+            with self.subTest(name=name):
+                self.push_to(name)
+                self.assertTrue(backup.used(self.client, self.rid, self.copied))
+                del self.files[f"{self.copied}/{name}"]
+                del self.stub.mtimes[(self.rid, f"{self.copied}/{name}")]
+                for left in (".git-lock.d", "log", "log/0"):
+                    self.stub.dirs.get(self.rid, set()).discard(f"{self.copied}/{left}")
+                self.assertFalse(backup.used(self.client, self.rid, self.copied))
+
+    def test_the_next_upgrade_does_not_call_a_copy_in_use_deletable(self):
+        self.push_to("refs/heads/after")
+        said: "list[str]" = []
+        backup.copy(self.client, self.rid, REPO, say=said.append)
+        self.assertIn("it is a repository in use, so it is left alone", " ".join(said))
+        self.assertNotIn("delete it", " ".join(said))
+
+    def test_a_repository_in_the_copy_of_a_whole_library_is_judged_by_its_own_files(self):
+        whole = f"/{backup.ROOT_NAME}"
+        for name in [n for n in self.files if n.startswith(f"{OTHER}/")]:
+            self.files[whole + name] = self.files[name]
+            self.stub.mtimes[(self.rid, whole + name)] = 1_999_999_999
+        self.files[f"{whole}/{backup.DONE_FILE}"] = b"x"
+        self.stub.mtimes[(self.rid, f"{whole}/{backup.DONE_FILE}")] = 2_000_000_000
+        self.assertEqual((f"{whole}{OTHER}" in upgrade_all.find(self.client, self.rid).copies), True)
+        self.stub.mtimes[(self.rid, f"{whole}{OTHER}/refs/heads/main")] = 2_000_000_100
+        self.assertIn(f"{whole}{OTHER}", upgrade_all.find(self.client, self.rid).repositories)
+
+
 class WholeLibrary(TwoRepositories):
     def test_a_repository_whose_upgrade_stopped_after_the_refs_were_moved_is_found(self):
         """Review of the classes D (W159): no ``refs/`` and no ``log/`` yet, and ``upgrade --all`` said "1 of 1 converted" without looking at it."""
@@ -145,7 +211,7 @@ class WhatGoesWrongInTheMiddle(TwoRepositories):
         with patch.object(upgrade2, "upgrade", side_effect=upgrade2.UpgradeError("boom")), patch.object(repolog, "has_entries", side_effect=SeafileAPIError("HTTP 503")):
             failed, said = self.run_all()
         self.assertEqual(failed, 2)
-        self.assertIn(f"{ALL}{REPO} stopped, and it cannot be told whether it was converted: boom", said)
+        self.assertIn(f"{ALL}{REPO} stopped, and it cannot be told whether it was converted (HTTP 503): boom", said)
         self.assertIn("0 of 2 converted. Not known: ", said)
 
     def test_late_work_that_was_not_taken_in_is_not_called_not_converted(self):

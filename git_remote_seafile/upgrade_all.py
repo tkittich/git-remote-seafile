@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from . import backup, doctor2, repolog, upgrade2
-from .client import SeafileClient
+from .client import SeafileAPIError, SeafileClient
 from .url import with_url
 
 #: folders looked into before the search gives up: a library of code holds far fewer
@@ -26,6 +26,7 @@ class Found:
     repositories: "list[str]"          # folder paths ("" is the library itself)
     stores: "list[str]"
     skipped: "list[tuple[str, str]]"          # folders that look like a repository and are git's own, with the reason
+    copies: "list[str]"          # repositories and stores in a backup copy that nobody wrote to since it was made
 
 
 def _folders(entries: "list[dict[str, Any]]") -> "set[str]":
@@ -33,25 +34,26 @@ def _folders(entries: "list[dict[str, Any]]") -> "set[str]":
 
 
 def _is_copy(name: str) -> bool:
-    """A backup an upgrade made: never upgraded itself."""
+    """The name of a backup an upgrade made.  Whether it is only that, ``backup.used`` says: going back is using the copy."""
     stem, _, number = name.rpartition("-")
     return name.startswith(backup.ROOT_NAME) or name.endswith(backup.SUFFIX) or (number.isdigit() and stem.endswith(backup.SUFFIX))
 
 
 def find(client: Any, repo_id: str, start: str = "") -> Found:
-    """The repositories and stores under *start*; neither is looked into, and backup copies are left out."""
-    found = Found([], [], [])
+    """The repositories and stores under *start*; neither is looked into.  What is in a backup copy counts when somebody wrote to it since (upgrade review 2026-12-25, 3); else it is listed apart."""
+    found = Found([], [], [], [])
     upgrade2.require_folder(client, repo_id, start.rstrip("/"))
-    queue, looked = [start.rstrip("/")], 0
+    queue: "list[tuple[str, str | None]]" = [(start.rstrip("/"), None)]          # (folder, the backup copy it is in)
+    looked = 0
     while queue:
-        folder = queue.pop(0)
+        folder, copied = queue.pop(0)
         looked += 1
         if looked > MAX_FOLDERS:
             raise upgrade2.UpgradeError(f"more than {MAX_FOLDERS:,} folders under {start or 'the library'}: name a folder, as in upgrade seafile://<library>/<folder> --all")
         entries = [e for e in upgrade2._listed(client, repo_id, folder or "/") if isinstance(e, dict)]          # one that cannot be read stops the search: left out, it was never said (W384)
         names, folders = {str(e.get("name")) for e in entries}, _folders(entries)
         if ".seafile-store" in names:
-            found.stores.append(folder)
+            (found.stores if copied is None or backup.used(client, repo_id, copied, folder) else found.copies).append(folder)
             continue
         if "objects" in folders and (folders & {"refs", "log"} or any(n.startswith("refs.pre2-") for n in folders)):          # refs moved aside, and the run stopped before the log: half upgraded, and the single upgrade finishes it
             inside = _folders([e for e in upgrade2._listed(client, repo_id, f"{folder}/objects") if isinstance(e, dict)])
@@ -60,11 +62,14 @@ def find(client: Any, repo_id: str, start: str = "") -> Found:
                 if reason:
                     found.skipped.append((folder, reason))
                     continue
+                if copied is not None and not backup.used(client, repo_id, copied, folder):
+                    found.copies.append(folder)
+                    continue
                 found.repositories.append(folder)
                 if folder != start.rstrip("/"):          # the folder named, or the library itself, may hold others beside its own files
                     continue
                 folders = {n for n in folders if n not in _INSIDE and not n.startswith("refs.pre2-")}
-        queue.extend(f"{folder}/{name}" for name in sorted(folders) if not _is_copy(name) and name != ".git-lock.d")
+        queue.extend((f"{folder}/{name}", copied or (f"{folder}/{name}" if _is_copy(name) else None)) for name in sorted(folders) if name != ".git-lock.d")
     return found
 
 
@@ -91,12 +96,48 @@ def _dry_run(client: SeafileClient, repo_id: str, url: str, old: "list[str]", sa
     return failed
 
 
-def _has_log(client: Any, repo_id: str, folder: str) -> "bool | None":
-    """Whether *folder* is converted, by its log and not by how the run ended; ``None`` when that cannot be read."""
+def _what_stopped(client: SeafileClient, repo_id: str, url: str, folder: str, exc: Exception, late: bool) -> "tuple[str, str]":
+    """``(which list of the summary, what to say)`` of an upgrade that raised.  Whether it was converted is what its log says, not how the run ended (upgrade review 2026-12-25, 1)."""
+    if late:
+        return "Not taken in", f"Error: {url}{folder} was converted before, and what an older version wrote into it since was not taken in: {exc}"
     try:
-        return repolog.has_entries(client, repo_id, folder)
-    except Exception:          # noqa: BLE001 - "cannot tell" is said as that
-        return None
+        converted = repolog.has_entries(client, repo_id, folder)
+    except (SeafileAPIError, OSError) as unread:
+        return "Not known", f"Error: {url}{folder} stopped, and it cannot be told whether it was converted ({unread}): {exc}"
+    if converted:
+        return "Converted, but to be checked", f"Error: {url}{folder} was converted, and then something failed ({exc}): run 'git-remote-seafile doctor {url}{folder}'"
+    return "Not converted", f"Error: {url}{folder} was not converted: {exc}"
+
+
+def _convert(client: SeafileClient, repo_id: str, url: str, old: "list[str]", late: "set[str]", failed: "list[str]", unlooked: int, *, say: Callable[[str], None],
+             confirm: "Callable[[str], bool] | None", no_backup: bool) -> int:
+    """Convert each of *old* and say how it went; the number that needs a person, those in *failed* already (they could not be looked at) included."""
+    unchecked: "list[str]" = []          # converted, and the look afterwards failed or found something wrong
+    lists: "dict[str, list[str]]" = {"Not converted": failed, "Not taken in": [], "Not known": [], "Converted, but to be checked": unchecked}
+    for number, folder in enumerate(old, 1):
+        say_here = _named(say, url + folder)          # an advised command names this repository
+        say(f"[{number}/{len(old)}] {url}{folder}")
+        converted_it = False
+        try:
+            say_here(upgrade2.upgrade(client, repo_id, folder, say=say_here, confirm=confirm, no_backup=no_backup))
+            converted_it = True
+            checked = doctor2.check(client, repo_id, folder)          # ``None``: there is no log, so nothing was converted (the single ``upgrade`` calls that an error)
+            bad = ["it has no log after the upgrade"] if checked is None else [text for level, text in checked if level == "FAIL"]
+            if bad:
+                unchecked.append(url + folder)
+                say_here(f"Error: {url}{folder} was converted and then did not check: {bad[0]}")
+        except Exception as exc:          # noqa: BLE001 - said, counted, and the next one still runs
+            if converted_it:          # only the look after it failed: not "was not converted" (W392)
+                unchecked.append(url + folder)
+                say(f"Error: {url}{folder} was converted, but could not be checked afterwards ({exc}): run 'git-remote-seafile doctor {url}{folder}'")
+            else:
+                what, text = _what_stopped(client, repo_id, url, folder, exc, folder in late)
+                lists[what].append(url + folder)
+                say_here(text)
+    converted = len(old) - sum(1 for what in ("Not converted", "Not taken in", "Not known") for name in lists[what] if name[len(url):] in old)
+    again = " Run the same command again when that is put right." if any(lists.values()) else ""
+    say(f"{converted} of {len(old) + unlooked} converted.{_unlooked_note(unlooked)}" + "".join(f" {what}: {', '.join(names)}." for what, names in lists.items() if names) + again)
+    return sum(len(names) for names in lists.values())
 
 
 def run(client: Any, repo_id: str, url: str, start: str, *, say: Callable[[str], None], confirm: "Callable[[str], bool] | None",
@@ -136,6 +177,8 @@ def run(client: Any, repo_id: str, url: str, start: str, *, say: Callable[[str],
         say(f"  {url}{folder}: left alone, a git folder copied into the library ({reason})")
     for folder in found.stores:
         say(f"  {url}{folder}: a file store, converted with: sfblob init {at(folder)} ; sfblob upgrade")
+    for folder in found.copies:
+        say(f"  {url}{folder}: left alone, a backup copy nobody wrote to since it was made. If an older version uses it, convert it by its address, without --all")
     if not found.repositories:
         say("No repository was found.")
     if not old:
@@ -155,41 +198,4 @@ def run(client: Any, repo_id: str, url: str, start: str, *, say: Callable[[str],
         return len(failed)
     if confirm is not None and not confirm(f"Convert {len(old)} repositories? Every machine that uses them must be on 0.12 first."):
         raise upgrade2.UpgradeError("not started: nothing was changed (answer y, or add --yes to run it without a terminal)")
-    unchecked: "list[str]" = []          # converted, and the look afterwards failed or found something wrong
-    untaken: "list[str]" = []          # converted by an earlier run, and what an older version wrote since is still outside the log
-    unknown: "list[str]" = []          # stopped, and whether it is converted could not be looked at
-    for number, folder in enumerate(old, 1):
-        say_here = _named(say, url + folder)
-        say(f"[{number}/{len(old)}] {url}{folder}")
-        converted_it = False
-        try:
-            say_here(upgrade2.upgrade(client, repo_id, folder, say=say_here, confirm=confirm, no_backup=no_backup))
-            converted_it = True
-            checked = doctor2.check(client, repo_id, folder)          # ``None``: there is no log, so nothing was converted (the single ``upgrade`` calls that an error)
-            bad = ["it has no log after the upgrade"] if checked is None else [text for level, text in checked if level == "FAIL"]
-            if bad:
-                unchecked.append(url + folder)
-                say_here(f"Error: {url}{folder} was converted and then did not check: {bad[0]}")
-        except Exception as exc:          # noqa: BLE001 - said, counted, and the next one still runs
-            if converted_it:          # only the look after it failed: not "was not converted" (W392)
-                unchecked.append(url + folder)
-                say(f"Error: {url}{folder} was converted, but could not be checked afterwards ({exc}): run 'git-remote-seafile doctor {url}{folder}'")
-            else:
-                done = _has_log(client, repo_id, folder)          # what stopped it does not say where: the log does
-                if folder in late:
-                    untaken.append(url + folder)
-                    say_here(f"Error: {url}{folder} was converted before, and what an older version wrote into it since was not taken in: {exc}")
-                elif done is None:
-                    unknown.append(url + folder)
-                    say_here(f"Error: {url}{folder} stopped, and it cannot be told whether it was converted: {exc}")
-                elif done:
-                    unchecked.append(url + folder)
-                    say_here(f"Error: {url}{folder} was converted, and then something failed ({exc}): run 'git-remote-seafile doctor {url}{folder}'")
-                else:
-                    failed.append(url + folder)
-                    say_here(f"Error: {url}{folder} was not converted: {exc}")
-    converted = len(old) - sum(1 for name in failed if name[len(url):] in old) - len(untaken) - len(unknown)
-    lists = [("Not converted", failed), ("Not taken in", untaken), ("Not known", unknown), ("Converted, but to be checked", unchecked)]
-    again = " Run the same command again when that is put right." if any(names for _, names in lists) else ""
-    say(f"{converted} of {len(old) + unlooked} converted.{_unlooked_note(unlooked)}" + "".join(f" {what}: {', '.join(names)}." for what, names in lists if names) + again)
-    return sum(len(names) for _, names in lists)
+    return _convert(client, repo_id, url, old, late, failed, unlooked, say=say, confirm=confirm, no_backup=no_backup)

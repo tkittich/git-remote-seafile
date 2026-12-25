@@ -18,7 +18,8 @@ git-remote-seafile upgrade seafile://<library> --all
 
 - **The dry run changes nothing.** It says which are old or already converted, what would stop one, how much quota the backup copies need in all, and which machines take snapshots into each vault.
 - **One that cannot be converted does not stop the others.** They are named at the end; run the same command again when that is put right.
-- **A repository is a folder with `objects/pack` and `refs/` or `log/`.** Other folders are not touched, backup copies are left alone, and nothing inside a repository or store is searched.
+- **A repository is a folder with `objects/pack` and `refs/` or `log/`.** Other folders are not touched, and nothing inside a repository or store is searched.
+- **A backup copy is left alone and named**, unless somebody went back to it: a copy that was written to since it was made is a repository in use, and is converted like the others.
 - **`sfblob` stores are listed, not converted:** run `sfblob upgrade` for each on the machine that used it.
 - **Name a folder** (`seafile://<library>/<folder>`) to do only what is under it.
 - There is no command for all your libraries at once: a shared library may be in use by someone who has not updated.

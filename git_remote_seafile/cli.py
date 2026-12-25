@@ -353,6 +353,10 @@ def _mention_backup(helper: RemoteHelper, report: CommandReport) -> None:
 
     try:
         for copied, complete in backup.copies(helper.client, helper.repo_id, helper.repo_path):
+            if backup.used(helper.client, helper.repo_id, copied):
+                report.note(f"the copy from before the upgrade at '{copied.strip('/')}' was written to since it was made: it is a repository of its own now, so do not delete it. "
+                            "What is pushed there does not come here; if an older version uses it, 'git-remote-seafile upgrade' with its address converts it.")
+                continue
             size = backup.total(backup.tree(helper.client, helper.repo_id, copied))
             what = "the copy from before the upgrade is still" if complete else "a partial copy that a stopped upgrade left is"
             report.note(f"{what} at '{copied.strip('/')}' ({size:,} bytes of the quota): delete it when you are satisfied (not if you went back and an older version now uses that folder).")
