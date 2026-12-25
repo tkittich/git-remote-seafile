@@ -164,15 +164,22 @@ def _put_in_flight(store: Store, st: Any) -> bool:
     return any(pf.obj["for"] == "put" and now <= pf.mtime + pf.obj["ttl"] + ov.DRIFT for pf in st.pending)
 
 
-def _hides(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan") -> "list[str]":
-    """A folder put is complete for its folder: what the view holds there and this put does not is hidden from the view (still shown by ``ls --at``).  Said when it is half or more."""
+def _way_back(path: str, store: str) -> str:
+    """How to get back what a put hid: the puts that touched *path* have ids, and ``--at`` takes one.  Never an age: a time before the earlier put finds nothing.  *store* is the typed
+    ``--store``, repeated."""
+    return (f"`sfblob ls --history {_quote(path)}{store}` lists the puts, newest first, and `sfblob get {_quote(path)} --at ID -o DIR/{store}` "
+            "writes into DIR what an earlier one held")
+
+
+def _hides(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan", store: str) -> "list[str]":
+    """A folder put is complete for its folder: what the view holds there and this put does not is hidden from the view (still in the history).  Said when it is half or more."""
     out = []
     for c in sorted(set(plan.complete)):
         stored = {x for x in view if x == c or x.startswith(c + "/")}
         mine = {sp.path for sp in plan.specs if sp.path == c or sp.path.startswith(c + "/")}
         gone = stored - mine
         if gone and len(gone) * 2 >= len(stored):
-            out.append(f"{c}: this put hides {len(gone)} of {len(stored)} stored paths of {c} from the view; they are still there: sfblob ls PATH --at 30d")
+            out.append(f"{c}: this put hides {len(gone)} of {len(stored)} stored paths of {c} from the view; they are still stored: {_way_back(c, store)}")
     return out
 
 
@@ -197,7 +204,7 @@ def _volume_folds_case(m: Any, sources: "list[Path | None] | None" = None) -> bo
     return usual
 
 
-def _left_out_hidden(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan", fold: bool) -> "list[str]":
+def _left_out_hidden(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan", fold: bool, store: str) -> "list[str]":
     """A stored file a folder put hides because it *left it out*, not because it is gone: the person still has it, so it is said by name whatever share of the folder it is (W167)."""
     def key(path: str) -> str:
         return _nfc(path).casefold() if fold else _nfc(path)
@@ -212,7 +219,7 @@ def _left_out_hidden(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan
         if hidden:
             more = f" and {len(hidden) - 5} more" if len(hidden) > 5 else ""
             out.append(f"{', '.join(hidden[:5])}{more}: stored before and now {why}, so this put hides {'it' if len(hidden) == 1 else 'them'} from the view; "
-                       "still stored: sfblob ls PATH --at 30d")
+                       f"still stored{'' if len(hidden) == 1 else ' (the same for each)'}: {_way_back(hidden[0], store)}")
     return out
 
 
@@ -392,7 +399,8 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 old = _store_made_by_011(store)
                 if old:
                     p.note(f"Note: this store was made by 0.11 ({old}): its objects have no names here yet, and this put is the first name; `sfblob upgrade` names them (nothing of theirs is lost or changed)")
-            for w in (*_left_out_hidden(view0, plan, _volume_folds_case(m, [sp.source for sp in plan.specs])), *_hides(view0, plan)):
+            typed_store = f" --store {name}" if args.store else ""
+            for w in (*_left_out_hidden(view0, plan, _volume_folds_case(m, [sp.source for sp in plan.specs]), typed_store), *_hides(view0, plan, typed_store)):
                 p.note(f"Warning: {w}")
             try:                                                            # say whose version this put replaces (told, not blocked): two machines of one account stay silent, another account is named
                 for w in replaced_versions(store, st0, plan.specs, _me(store), known=known):

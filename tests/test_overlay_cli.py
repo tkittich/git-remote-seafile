@@ -7,6 +7,8 @@ import io
 import json
 import os
 import pathlib
+import re
+import shlex
 import sys
 import unittest
 from unittest.mock import patch
@@ -449,6 +451,60 @@ class ARefusedDeleteIsNotNothingDue(_Cli):
             code, out, err = self.sf("free")
         self.assertEqual(code, 1, (out, err))
         self.assertIn("a delete was refused, so something that was to go is still there", out + err)
+
+
+class TheWayToAHiddenFile(_Cli):
+    """Walk-through 2026-12-25, find 5: the "this put hides" warnings named `ls --at 30d`, a time before the store existed, which finds nothing.  Every advised command is run as printed."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ok("init", ADDRESS)
+
+    def follow(self, said: str, lost: str) -> None:
+        looks = re.findall(r"`sfblob (ls [^`]*)`", said)
+        self.assertEqual(len(looks), 1, said)
+        history = self.ok(*shlex.split(looks[0]))
+        earlier = re.findall(r"^([0-9a-f]{12}) ", history, re.M)[-1]          # newest first: the last line is the put that held it
+        gets = re.findall(r"`sfblob (get [^`]*)`", said)
+        self.assertEqual(len(gets), 1, said)
+        self.ok(*[{"ID": earlier, "DIR/": str(self.elsewhere / "back") + "/"}.get(word, word) for word in shlex.split(gets[0])])
+        self.assertTrue(list((self.elsewhere / "back").rglob(lost)), "the advised commands did not bring the file back")
+
+    def test_the_advice_of_a_put_that_hides_most_of_a_folder_brings_the_files_back(self):
+        for name in ("a.txt", "b.txt", "c.txt"):
+            self.write(f"my c/{name}", name.encode())
+        self.ok("put", "my c")
+        for name in ("a.txt", "b.txt"):
+            (self.home / "my c" / name).unlink()
+        code, _out, err = self.sf("put", "my c")
+        self.assertEqual(code, 0, err)
+        self.assertIn("this put hides 2 of 3", err)
+        self.follow(err, "a.txt")
+
+    def test_the_advice_for_a_file_a_put_left_out_brings_it_back(self):
+        for name in ("a.txt", "b.txt", "c.txt"):
+            self.write(f"d/{name}", name.encode())
+        self.ok("put", "d")
+        code, _out, err = self.sf("put", "d", "--exclude", "a.txt")
+        self.assertEqual(code, 0, err)
+        self.assertIn("left out by --exclude, so this put hides it", err)
+        self.follow(err, "a.txt")
+
+    def test_the_advice_names_the_store_that_was_typed(self):
+        self.ok("init", "seafile://other/store")
+        for name in ("a.txt", "b.txt"):
+            self.write(f"d/{name}", name.encode())
+        self.ok("put", "d", "--store", "lib")
+        (self.home / "d" / "a.txt").unlink()
+        _code, _out, err = self.sf("put", "d", "--store", "lib")
+        self.follow(err, "a.txt")
+
+    def test_a_name_that_was_not_there_at_that_time_is_said_with_the_time(self):
+        self.write("d/a.txt")
+        self.ok("put", "d")
+        code, _out, err = self.sf("ls", "d", "--at", "30d")
+        self.assertEqual(code, 1)
+        self.assertIn("d is not in the store as it was at 30d", err)
 
 
 class NobodyToAsk(unittest.TestCase):

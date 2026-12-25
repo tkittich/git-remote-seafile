@@ -599,6 +599,9 @@ M = [
     ('git_remote_seafile/blob/cli_change.py', 'if paths and not yes and _under(', 'if False and _under(', 'tests.test_overlay_cli_delete.TheDeleteAndUndo.test_a_file_put_into_the_folder_while_the_question_is_open_is_not_deleted'),
     ('git_remote_seafile/git_util.py', '    env["GIT_CONFIG_PARAMETERS"] = "\'core.hookspath=/dev/null\'"\n', '', 'tests.test_hostile_config'),
     ('git_remote_seafile/client.py', '        self.floor = mp.pad_used + 1\n', '        self.floor = 0\n', 'tests.test_upload_body_length.AgainstTheServersRuleTests'),
+    ('git_remote_seafile/blob/cli_put.py', 'sfblob ls --history {_quote(path)}{store}`', 'sfblob ls {_quote(path)} --at 30d{store}`', 'tests.test_overlay_cli.TheWayToAHiddenFile'),
+    ('git_remote_seafile/blob/cli_put.py', 'typed_store = f" --store {name}" if args.store else ""', 'typed_store = ""', 'tests.test_overlay_cli.TheWayToAHiddenFile.test_the_advice_names_the_store_that_was_typed'),
+    ('git_remote_seafile/blob/cli_read.py', 'tgt = _resolve(m, entry, known, typed, args.at)\n            base', 'tgt = _resolve(m, entry, known, typed)\n            base', 'tests.test_overlay_cli.TheWayToAHiddenFile.test_a_name_that_was_not_there_at_that_time_is_said_with_the_time'),
 ]
 
 def main() -> None:

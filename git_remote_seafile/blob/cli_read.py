@@ -472,7 +472,7 @@ def cmd_ls(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         base = ""
     else:
         try:
-            tgt = _resolve(m, entry, known, typed)
+            tgt = _resolve(m, entry, known, typed, args.at)
             base = tgt.name
             top = tgt.top
         except Refusal as exc:
