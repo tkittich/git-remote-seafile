@@ -14,7 +14,7 @@ import unittest.mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-from test_snapshot_payload import _PayloadFixture, snap  # noqa: E402
+from test_snapshot_payload import _git, _PayloadFixture, snap  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 HELPER = "git-remote-seafile"
@@ -191,6 +191,20 @@ class TheRecipesOfTheGuide(unittest.TestCase):
         done = subprocess.run(["/bin/sh", "-c", command], env={"HOME": str(self.home), "PATH": "/usr/bin:/bin"}, capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, 3, done.stdout + done.stderr)
         self.assertIn("myproject with --exit-warnings", (self.home / "snapshot-myproject.log").read_text())
+
+
+class WhatASnapshotLeavesOut(_PayloadFixture):
+    def test_the_projects_own_git_folder_is_not_in_it_and_every_introduction_says_so(self):
+        """A new user took the snapshot for a backup of the repository, and nothing said that it holds no commit, branch or stash."""
+        self.assertEqual(self.snapshot()[0], 0)
+        captured = _git(self.vault, "ls-tree", "-r", "--name-only", "snapshot").splitlines()
+        self.assertIn("small.txt", captured)
+        self.assertEqual([name for name in captured if name.split("/")[0] == ".git"], [])
+        for page, start in (("README.md", "### Whole-tree snapshots"), ("USER_GUIDE.md", "## 15. Whole-Tree"), ("SNAPSHOT_GUIDE.md", "## 2. Capturing"),
+                            ("SNAPSHOT.md", "# SNAPSHOT.md"), ("git_remote_seafile/snapshot/cli_args.py", "_DESCRIPTION = (")):
+            with self.subTest(page=page):
+                text = (ROOT / page).read_text(encoding="utf-8")
+                self.assertRegex(text[text.index(start):], r"(?i)own `?\.git\b")
 
 
 if __name__ == "__main__":

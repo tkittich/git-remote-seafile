@@ -954,6 +954,7 @@ These are the places where the tool, Git, or Seafile stops short. None is hidden
 | No retention or pruning | Every snapshot is kept forever; pruning would rewrite history. Choose the remote knowing it only grows. |
 | Secrets are permanent | `.env` and keys are captured by design and Git history is forever. Every run lists the credential-shaped paths; push only to a library only you can read. |
 | File modes and symlinks on Windows | The executable bit is not reliably recorded; symlinks restore as text files unless `core.symlinks` is enabled. The snapshot tool's restore reports each such link in a `Warning:` and verifies everything else; any other mismatch stops it. |
+| The project's own `.git` | Not in a snapshot: commits, branches, tags and stashes are backed up by pushing the repository (`git push`, or `--code-remote origin` on the snapshot run). |
 | Embedded git repositories | The files are captured (ignored ones too); the nested `.git` (history, branches, stashes) is not, so back that up separately. |
 | Timestamps and empty directories | Empty directories are not captured. File times are recorded since 0.9.2 (a run that pushes to a `seafile://` remote, or `--record-mtimes`) in `.seafile-payload/mtimes.json` and applied by a restore; touching a git-stored file without changing it makes no new snapshot, but a **payload** file's time is part of its manifest entry, so touching one does make a new snapshot (it uploads nothing; the snapshot id printed is unchanged because it digests path, size, mode and hash only). Older snapshots and `--no-record-mtimes` restore the checkout time. Directory times are not recorded. |
 | Touching a file produces no commit | A heartbeat record of "a backup ran" is not available. |
@@ -969,7 +970,7 @@ The full snapshot caveat list, with the reasoning, is in [SNAPSHOT.md](SNAPSHOT.
 
 ## 15. Whole-Tree Snapshots (`git seafile-snapshot`)
 
-This chapter has its own guide: **[SNAPSHOT_GUIDE.md](SNAPSHOT_GUIDE.md)**. A file your `.gitignore` excludes never enters a commit, so no remote helper can carry it (`.env`, a local database, build output); `git seafile-snapshot` captures the working tree as it lies on disk, ignored files and all, into byte-exact, versioned snapshots in a Seafile library. It ships in the same package and version as the helper. The first run needs one argument and later runs none:
+This chapter has its own guide: **[SNAPSHOT_GUIDE.md](SNAPSHOT_GUIDE.md)**. A file your `.gitignore` excludes never enters a commit, so no remote helper can carry it (`.env`, a local database, build output); `git seafile-snapshot` captures the working tree as it lies on disk, ignored files and all, into byte-exact, versioned snapshots in a Seafile library. It does **not** hold the project's own `.git` (commits, branches, stashes): push the repository as well. It ships in the same package and version as the helper. The first run needs one argument and later runs none:
 
 ```bash
 cd ~/code/myproject

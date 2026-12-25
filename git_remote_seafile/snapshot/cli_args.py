@@ -236,7 +236,8 @@ OPERAND = {
 _DESCRIPTION = (
     "Snapshot a working tree (gitignored files included) into a separate "
     "vault repository and push it to Seafile. The source directory is "
-    "never modified.\n\n"
+    "never modified. Its own .git (commits, branches, stashes) is not in the "
+    "snapshot: push the repository too, or have --code-remote do it.\n\n"
     "Every option has a default, so a bare run works: the source is the "
     "current directory, the vault is '<source>-vault' beside it, and the "
     "remote, branch and exclusions are remembered in the vault after the "

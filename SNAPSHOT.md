@@ -177,6 +177,10 @@ has too few git-stored paths for the comparison and gets the Note.
 
 ### Exclusions are never silent
 
+**The source's own `.git` is never captured**, nor that of a repository nested in it: a
+snapshot is of the working tree, and commits, branches and stashes are backed up by
+pushing the repository (`--code-remote` does it in the same run).
+
 **There is no default exclude list.** "All files" is the point of a snapshot,
 and the failure that cannot be forgiven is a backup that quietly omitted the
 file that mattered — `node_modules` is reproducible, `.env` is not, and the tool
