@@ -154,11 +154,13 @@ def _who_wrote(store: Store, st: Any, path: str, h: str) -> "tuple[str, str, int
     return None
 
 
-def _ask_on_a_terminal(question: str) -> bool:
+def _ask_on_a_terminal(question: str) -> "bool | None":
+    """The answer, or ``None`` when none can be had."""
     try:
         return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
-    except EOFError:          # Windows reports the NUL device as a terminal: no answer is a no (W361)
-        return False
+    except EOFError:          # Windows reports the NUL device as a terminal (W361): nobody is there, which is not the same as a no
+        print()
+        return None
 
 
 @dataclass
@@ -180,7 +182,7 @@ class Machine:
     dry_run: bool = False                    # set by ``run`` from the command line; every store opened gets it
     open_caches: "list[MetaCache]" = field(default_factory=list)  # the record caches a command opened: closed when it ends (a locked file on Windows otherwise)
     no_cache: str = ""                       # why a cache this machine should have could not be had at all
-    confirm: "Callable[[str], bool] | None" = None                # asks one yes/no question; ``None``: no terminal, so ``--yes`` is required
+    confirm: "Callable[[str], bool | None] | None" = None         # asks one yes/no question (``None``: no answer); unset: no terminal, so ``--yes`` is required
     libraries: "Callable[[], list[str]] | None" = None            # the names of the libraries the login can see (``init`` with no address)
 
     @property
@@ -305,9 +307,10 @@ def _candidates(m: Machine, entry: "dict[str, Any]", typed: str) -> "list[str]":
 def _ask(m: Machine, question: str, yes: bool) -> None:
     if yes:
         return
-    if m.confirm is None:
+    answer = None if m.confirm is None else m.confirm(question)
+    if answer is None:
         raise Refusal("needs-yes", "this asks a question and there is no terminal to answer it", "run it again with --yes")
-    if not m.confirm(question):
+    if not answer:
         raise Refusal("declined", "nothing was changed")
 
 

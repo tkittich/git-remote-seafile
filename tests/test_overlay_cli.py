@@ -621,14 +621,44 @@ class TheStoresThisMachineKnows(_Cli):
 
 
 class NobodyToAsk(unittest.TestCase):
-    def test_an_end_of_input_is_a_no(self):
+    def test_an_end_of_input_is_no_answer(self):
         """W361: Windows calls the NUL device a terminal, and the prompt ended in a traceback."""
         with patch("builtins.input", side_effect=EOFError):
             try:
                 said = cli_common._ask_on_a_terminal("Go?")
             except EOFError:
-                self.fail("the end of input was not taken as a no")
-        self.assertFalse(said)
+                self.fail("the end of input was not taken as no answer")
+        self.assertIsNone(said)
+
+
+class NobodyAnswers(_Cli):
+    """Walk-through 2026-12-25: on Windows the NUL device counts as a terminal, so `delete` with no terminal said only "nothing was changed" and never named --yes."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.machine.cache_dir = self.work / "meta"          # so that --accept-revert has something to forget, and asks
+        self.ok("init", ADDRESS)
+        self.write("a.txt")
+        self.ok("put", "a.txt")
+
+    def test_without_an_answer_the_refusal_names_yes_however_the_terminal_is_missing(self):
+        for how, confirm in (("no terminal", None), ("end of input", cli_common._ask_on_a_terminal)):
+            for argv in (("delete", "a.txt"), ("status", "--accept-revert")):
+                with self.subTest(how=how, argv=argv), patch("builtins.input", side_effect=EOFError), patch("sys.stdout", io.StringIO()):
+                    self.machine.confirm = confirm
+                    code, _out, err = self.sf(*argv)
+                    self.assertEqual(code, 1)
+                    self.assertIn("there is no terminal to answer it", err)
+                    self.assertIn("Hint: run it again with --yes", err)
+        self.assertIn("a.txt", self.ok("ls"), "nothing was deleted")
+        self.ok("delete", "a.txt", "--yes")
+
+    def test_a_typed_no_is_still_a_no(self):
+        self.machine.confirm = lambda question: False
+        code, _out, err = self.sf("delete", "a.txt")
+        self.assertEqual(code, 1)
+        self.assertIn("nothing was changed", err)
+        self.assertNotIn("--yes", err)
 
 
 class OutsideHome(_Cli):

@@ -613,6 +613,7 @@ M = [
     ('git_remote_seafile/blob/overlay_cli.py', 'typed = _typed_verb(argv)', 'typed = argv[0] if argv else ""', 'tests.test_overlay_cli.TheStoresThisMachineKnows.test_the_options_every_command_has_work_before_and_after_it'),
     ('git_remote_seafile/blob/cli_status.py', '(their bytes too)" if deep else ', '(their bytes too)" if True else ', 'tests.test_overlay_cli_status.TheVerify.test_verify_without_deep_says_what_it_did_not_look_at'),
     ('git_remote_seafile/blob/cli_status.py', '"bytes" if args.deep else "names-and-sizes"', '"bytes"', 'tests.test_overlay_cli_status.TheVerify.test_verify_without_deep_says_what_it_did_not_look_at'),
+    ('git_remote_seafile/blob/cli_common.py', '        print()\n        return None', '        print()\n        return False', 'tests.test_overlay_cli.NobodyAnswers'),
 ]
 
 def main() -> None:
