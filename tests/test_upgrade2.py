@@ -706,7 +706,11 @@ class TakeInGuards(UpgradeCase):
 
 
 class AFolderAnsweredMissingOnceTests(UpgradeCase):
-    """W370: every folder listing of a whole upgrade is answered "not found" in turn.  The upgrade stops, or ends as if nothing had happened."""
+    """W370: every folder listing of a whole upgrade is answered "not found" in turn.  The upgrade stops, or ends as if nothing had happened.
+
+    One upgrade for each listing is too long for one worker on a busy machine (W459), so the listings are shared out among subclasses."""
+
+    SHARE, SHARES = 0, 4
 
     def outcome(self):
         state = self.head().state
@@ -744,11 +748,23 @@ class AFolderAnsweredMissingOnceTests(UpgradeCase):
         sound = self.outcome()[1:]
         self.assertEqual(sound[1], ())
         wrong = []
-        for miss in range(total):
+        for miss in range(self.SHARE, total, self.SHARES):
             _, path, done = self.run_with_a_missed_listing(miss)
             if done and self.outcome()[1:] != sound:
                 wrong.append((miss, path, self.outcome()[1:]))
         self.assertEqual(wrong, [])
+
+
+class AFolderAnsweredMissingOnceSecondShare(AFolderAnsweredMissingOnceTests):
+    SHARE = 1
+
+
+class AFolderAnsweredMissingOnceThirdShare(AFolderAnsweredMissingOnceTests):
+    SHARE = 2
+
+
+class AFolderAnsweredMissingOnceFourthShare(AFolderAnsweredMissingOnceTests):
+    SHARE = 3
 
 
 class UsersDefaultObjectFormatTests(UpgradeCase):

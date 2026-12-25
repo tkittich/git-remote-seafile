@@ -165,6 +165,11 @@ class Outcomes(unittest.TestCase):
 
     # -- helpers ----------------------------------------------------------------------
 
+    def lfs_switched_on(self) -> None:
+        """What ``git lfs install`` writes, in this repository: the record must not depend on what the machine's own configuration holds."""
+        for name, value in (("process", "git-lfs filter-process"), ("clean", "git-lfs clean -- %f"), ("smudge", "git-lfs smudge -- %f")):
+            run_git(["config", f"filter.lfs.{name}", value], self.src, self.env)
+
     def make_format_2(self) -> None:
         commit_file(self.src, "a.txt", "one\n", "first", self.env)
         run_git(["remote", "add", "origin", URL], self.src, self.env)
@@ -351,6 +356,7 @@ class Outcomes(unittest.TestCase):
     @unittest.skipUnless(shutil.which("git-lfs"), "no git-lfs on this machine: the command adds a line saying so")
     def test_lfs_setup_twice_has_nothing_to_change(self):
         self.make_format_2()
+        self.lfs_switched_on()
         run_helper(["lfs-setup", URL], self.src, self.env)
         self.run_command("lfs-setup", URL)
 
@@ -380,6 +386,7 @@ class Outcomes(unittest.TestCase):
     @unittest.skipUnless(shutil.which("git-lfs"), "no git-lfs on this machine: the command adds a line saying so")
     def test_lfs_setup_in_a_repository(self):
         self.make_format_2()
+        self.lfs_switched_on()
         self.run_command("lfs-setup", URL)
 
     def test_lfs_transfer_with_a_url_split_in_two(self):

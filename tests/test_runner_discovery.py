@@ -226,6 +226,13 @@ class PlanTests(unittest.TestCase):
         plan = _load_runner()._plan(self.BY_CLASS, "auto", {})
         self.assertEqual(plan, [(k, False) for k in sorted(self.BY_CLASS)])
 
+    def test_with_no_record_a_large_class_runs_as_single_tests(self):
+        runner = _load_runner()
+        many = [f"m.Large.test_{i}" for i in range(runner._SPLIT_TESTS + 1)]
+        plan = runner._plan({"m.Large": many, "m.Small": many[: runner._SPLIT_TESTS]}, "auto", {})
+        self.assertEqual({t for t, split in plan if split}, set(many))
+        self.assertIn(("m.Small", False), plan)
+
     def test_a_heavy_class_runs_as_single_tests_and_the_longest_go_first(self):
         runner = _load_runner()
         timings = {"m.Short": 5.0, "m.Heavy": 600.0, "m.Middle": 90.0}

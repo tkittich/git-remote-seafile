@@ -723,6 +723,7 @@ M = [
     ("git_remote_seafile/snapshot/vault_store.py", 'return last in ("true", "yes", "on", "1")', 'return "true" if last in ("true", "yes", "on", "1") else "false"', "tests.test_snapshot_capture.SmallNoteTests.test_a_setting_is_read_as_a_yes_or_a_no"),
     ("tests/_helpers.py", '"--cached", "--others", "--exclude-standard", ', "", "tests.test_repository_documents.TheDocumentsOfTheRepository.test_an_ignored_note_is_left_out_and_a_file_not_yet_added_is_in"),
     ("tests/_helpers.py", '    if "README.md" not in names:\n', '    if False:\n', "tests.test_repository_documents.TheDocumentsOfTheRepository.test_an_answer_that_lacks_the_readme_is_not_believed"),
+    ('tools/run_tests_parallel.py', '(len(tests) > _SPLIT_TESTS if took is None else took > _SPLIT_SECONDS)', '(took is not None and took > _SPLIT_SECONDS)', 'tests.test_runner_discovery.PlanTests.test_with_no_record_a_large_class_runs_as_single_tests'),
 ]
 
 def main() -> None:

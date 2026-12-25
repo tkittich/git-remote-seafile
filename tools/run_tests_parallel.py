@@ -113,6 +113,9 @@ _TIMINGS = _ROOT / ".test-timings.json"
 #: which the heavy classes can afford: their cost is in each test (see the
 #: docstring's measurements), and one of them was the run's whole critical path.
 _SPLIT_SECONDS = 120.0
+#: With no record of a class (a fresh clone: CI, the Linux gate's copy), one with more tests than this is run one test per worker too: the two largest classes ran past the 30-minute
+#: limit of one worker there and were killed, with no failure among their tests (W459).
+_SPLIT_TESTS = 30
 
 
 def _ensure_importable() -> None:
@@ -216,7 +219,7 @@ def _plan(by_class: dict[str, list[str]], granularity: str,
     for klass, tests in sorted(by_class.items()):
         took = timings.get(klass)
         split = granularity == "test" or (
-            granularity == "auto" and len(tests) > 1 and took is not None and took > _SPLIT_SECONDS
+            granularity == "auto" and len(tests) > 1 and (len(tests) > _SPLIT_TESTS if took is None else took > _SPLIT_SECONDS)
         )
         if split:
             share = (took or 0.0) / len(tests)
