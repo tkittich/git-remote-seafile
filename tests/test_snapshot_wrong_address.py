@@ -127,7 +127,8 @@ class NothingAtTheAddress(_PayloadFixture):
                 into = self.case / "back"
                 rc, out, err = self.run_tool("restore", "--remote", self.remote, "--into", into, *option)
                 self.assertEqual(rc, 1, out + err)
-                self.assertIn(f"Nothing was written to {into}", err)
+                # Resolved: a Windows runner's temporary folder is a short (8.3) path, and the message names the long one.
+                self.assertIn(f"Nothing was written to {into.resolve()}", err)
                 self.assertFalse(into.exists())
 
     def test_a_folder_that_got_a_file_is_not_touched(self):

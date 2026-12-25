@@ -274,7 +274,9 @@ class DivergentValues(UpgradeCase):
                 self.assertTrue(side.startswith("refs/tags/"))
                 self.assertNotIn(side, taken)
                 self.assertLessEqual(len((side.split("/")[-1] + ".lock").encode()), 255)
-                run_git(["update-ref", side, self.sha("HEAD")], self.src, self.env)
+                # The name's bytes, as this process can pass them: the C locale's encoding cannot hold the Thai letters.
+                argument = side.encode("utf-8").decode(sys.getfilesystemencoding(), "surrogateescape")
+                run_git(["update-ref", argument, self.sha("HEAD")], self.src, self.env)
                 taken.add(side)
 
     def test_three_sources_with_the_same_name(self):
