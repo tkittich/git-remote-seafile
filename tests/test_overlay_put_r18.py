@@ -192,8 +192,8 @@ class TheSettings(_Base):
         self.assertIn("2 hours", settings.refusal("wait", 0))                                  # round 19, D64: a wait below the drift makes the chain false
         self.assertIn("2 hours", settings.refusal("wait", 3600))
         self.assertEqual(settings.refusal("wait", 7200), "")
-        self.assertIn("report-only", settings.refusal("housekeeping", "free"))
-        self.assertEqual(settings.refusal("housekeeping", "off"), "")
+        for value in ("off", "report-only", "tombstone", "auto"):
+            self.assertIn("setting is gone", settings.refusal("housekeeping", value))
 
     def test_a_put_uses_the_fixed_lease_whatever_an_older_setting_says(self):
         w = op.OverlayWriter(self.store, "m1", now=lambda: float(self.stub.clock or 0))

@@ -1,4 +1,4 @@
-"""B1 on a real server (round 25; a **throwaway** CI container, CE or Pro, see ``tools/realserver_ci.py``): an ``auto`` run tombstones a due object and deletes the tombstone in the same run;
+"""B1 on a real server (round 25; a **throwaway** CI container, CE or Pro, see ``tools/realserver_ci.py``): a run tombstones a due object and deletes the tombstone in the same run;
 the object is then gone from ``blobs/``, the server's trash holds the tombstone, and ``restore_from_trash`` brings the exact bytes back.  Time is compressed as in ``probe_slice2.py``."""
 import hashlib
 import os
@@ -39,7 +39,6 @@ ov.Store.fates = lambda self, drift=0: _fates(self, drift=0)                   #
 ov.DRIFT = 1
 gc.BUDGET = 3
 w = op.OverlayWriter(st, "drill", now=time.time)
-w.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "5" * 16, "name": "housekeeping", "value": "auto", "machine": "drill"})
 data = b"precious bytes " * 50
 f = work / "a.txt"
 f.write_bytes(data)
@@ -61,7 +60,7 @@ def listed():
     return sorted(str(e.get("name")) for e in (client.list_dir_checked(rid, f"{ROOT}/blobs/{sha[:2]}", fresh=True) or []))
 
 
-rep = hk.Housekeeper(st, "drill", local_now=time.time, writer=w).report()
+rep = hk.Housekeeper(st, "drill", local_now=time.time, writer=w).free()
 print("run:", "decided" if rep.decided else rep.refused, "| tombstoned", len(rep.tombstoned), "| deleted", rep.deleted, "| notes", rep.notes)
 check("the run tombstoned the object and deleted the tombstone in the same run", rep.tombstoned == [sha] and rep.deleted == [f"{sha}.gc-{rep.run}00"], rep.deleted)
 check("blobs/ holds nothing of it", listed() == [], listed())

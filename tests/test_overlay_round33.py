@@ -89,7 +89,7 @@ class PinsStopFreeing(_Old):
                 root = hk.writer.fresh_root()
             return real(hk, root)
 
-        report = overlay_hk.Housekeeper.report
+        report = overlay_hk.Housekeeper.free
         if adoption:
             path = f"{self.store.root}/blobs/{h[:2]}/{h}"
             old = path + ".gc-1234567890abcdef00"
@@ -115,7 +115,7 @@ class PinsStopFreeing(_Old):
             return result
 
         with unittest.mock.patch.object(overlay_hk.Housekeeper, "pins_held", pin_then_look), \
-                unittest.mock.patch.object(overlay_hk.Housekeeper, "report", slow_report):
+                unittest.mock.patch.object(overlay_hk.Housekeeper, "free", slow_report):
             code, out, err = self.sf("free", "--max-time", "1h", "--json")
         self.assertGreaterEqual(len(calls), 2, "the run must have reached its re-read")
         self.assertIn(h, self.objects())

@@ -1,9 +1,7 @@
-"""Housekeeping slice 3a (mode ``auto``; git_remote_seafile/blob/overlay_gc.py (see ``_delete_own`` and the adoption in ``quarantine``); DESIGN_REVIEW_TRIAGE_R22.md D124, Opus Cut 2.1): delete by exact name the tombstones of
+"""Housekeeping slice 3a (git_remote_seafile/blob/overlay_gc.py (see ``_delete_own`` and the adoption in ``quarantine``); DESIGN_REVIEW_TRIAGE_R22.md D124, Opus Cut 2.1): delete by exact name the tombstones of
 finished runs a grace old, behind the audit and the 20-object / 20 MiB limit.  Run with ``unittest``, not pytest."""
 
 from __future__ import annotations
-
-import os
 
 import pathlib
 import sys
@@ -23,66 +21,44 @@ from git_remote_seafile.blob import overlay_put as op  # noqa: E402
 class _Auto(_Slice2):
     def setUp(self) -> None:
         super().setUp()
-        self.stub.clock = (self.stub.clock or 0) + 2                    # the newer setting wins (the newest listed time, then the id)
-        self.writer.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "6" * 16, "name": "housekeeping", "value": "auto", "machine": "m1"})
+        self.allow_deletes()
         self.stub.faults["keep_days"] = -1                              # full history: the guard passes
 
     def after_a_grace(self) -> None:
         self.stub.clock = (self.stub.clock or 0) + hk.GRACE + 100
 
-    def mode(self, value: str) -> None:
-        self.stub.clock = (self.stub.clock or 0) + 2
-        self.writer.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": os.urandom(8).hex(), "name": "housekeeping", "value": value, "machine": "m1"})
-
     def leave(self) -> "hk.Report":
-        """One run in the ``tombstone`` mode (it leaves its tombstones), then ``auto`` again."""
-        self.mode("tombstone")
-        r = self.hk.report()
-        self.mode("auto")
+        """One run whose deletes the server refuses: it finishes and leaves its tombstones."""
+        self.refuse_deletes()
+        r = self.hk.free()
+        self.allow_deletes()
         return r
 
     def first_run(self, name: str = "a.txt", data: bytes = b"alpha") -> "tuple[str, hk.Report]":
-        """A run that leaves its tombstone (the ``tombstone`` mode: since round 25 (B1) an ``auto`` run deletes its own at once), then ``auto`` again: the leftovers the later slices clean up."""
-        self.mode("tombstone")
+        """A finished run that left its tombstone: the leftovers the next run cleans up."""
         h = self.put_and_delete(name, data)
         self.due_time()
-        r = self.hk.report()
+        r = self.leave()
         self.assertEqual(r.tombstoned, [h], (r.refused, r.notes))
-        self.mode("auto")
         return h, r
 
 
 class TheDelete(_Auto):
-    def test_the_tombstone_of_a_finished_run_is_adopted_and_deleted_by_the_next_auto_run_at_once(self):
-        """Round 26, ONE: no grace.  What a ``tombstone`` run left is adopted by the next ``auto`` run (renamed to its own suffix), goes through its re-read, and is deleted by exact name."""
+    def test_the_tombstone_of_a_finished_run_is_adopted_and_deleted_by_the_next_run_at_once(self):
+        """Round 26, ONE: no grace.  What a finished run left is adopted by the next run (renamed to its own suffix), goes through its re-read, and is deleted by exact name."""
         h, first = self.first_run()
         self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{first.run}00"])
-        second = self.hk.report()
+        second = self.hk.free()
         self.assertTrue(second.decided, second.refused)
         self.assertEqual(second.adopted, [h])
         self.assertEqual(second.deleted, [f"{h}.gc-{second.run}00"])
         self.assertEqual(second.freed_bytes, 5)
         self.assertEqual(self.names_in(h), [], "the bytes are gone: no name of the object is left")
 
-    def test_a_tombstone_mode_run_does_not_adopt_what_an_earlier_run_left(self):
-        h, first = self.first_run()
-        self.mode("tombstone")
-        second = self.hk.report()
-        self.assertEqual((second.adopted, second.deleted), ([], []))
-        self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{first.run}00"])
-
-    def test_the_tombstone_mode_deletes_nothing_and_an_auto_run_deletes_its_own_at_once(self):
-        """Round 25, B1: ``tombstone`` leaves its tombstones; ``auto`` deletes, by exact name, the ones it made once its re-read and rescue are done (the server's trash holds them)."""
-        self.mode("tombstone")
+    def test_a_run_deletes_the_tombstone_it_made_in_the_same_run(self):
         h = self.put_and_delete()
         self.due_time()
-        r = self.hk.report()
-        self.assertEqual((r.tombstoned, r.deleted), ([h], []))
-
-    def test_an_auto_run_deletes_the_tombstone_it_made_in_the_same_run(self):
-        h = self.put_and_delete()
-        self.due_time()
-        r = self.hk.report()
+        r = self.hk.free()
         self.assertEqual(r.tombstoned, [h], (r.refused, r.notes))
         self.assertEqual(r.deleted, [f"{h}.gc-{r.run}00"])
         self.assertEqual(self.names_in(h), [], "its tombstone went to the server's trash in the same run")
@@ -100,7 +76,7 @@ class TheDelete(_Auto):
 
         gc._delete_own = spy
         try:
-            r = self.hk.report()
+            r = self.hk.free()
         finally:
             gc._delete_own = real
         self.assertEqual(r.deleted, [])
@@ -111,7 +87,7 @@ class TheDelete(_Auto):
         h, first = self.first_run()
         self.after_a_grace()
         self.writer.write_pending(99, [h], 100)                         # an unexpired pending file names the object: it is in the keep set
-        second = self.hk.report()
+        second = self.hk.free()
         self.assertTrue(second.decided, second.refused)
         self.assertEqual(second.deleted, [])
         self.assertEqual(self.names_in(h), [h], "nothing was deleted: the run's own rescue brought the object back under its name")
@@ -123,7 +99,7 @@ class TheDelete(_Auto):
         again = self.work / "again.txt"
         again.write_bytes(b"alpha")
         self.writer.put([op.FileSpec("docs/again.txt", again, 1)])      # the object is named by a visible entry and listed under its own name again
-        second = self.hk.report()
+        second = self.hk.free()
         self.assertTrue(second.decided, second.refused)
         self.assertEqual(second.deleted, [f"{h}.gc-{second.run}00"], "adopted to this run's suffix, then deleted as a duplicate")
         self.assertEqual(second.duplicates_deleted, [f"{h}.gc-{second.run}00"])
@@ -141,7 +117,7 @@ class TheDelete(_Auto):
         again = self.work / "again.txt"
         again.write_bytes(b"beta")
         self.writer.put([op.FileSpec("docs/again.txt", again, 1)])      # beta is named and listed again
-        second = self.hk.report()
+        second = self.hk.free()
         self.assertEqual(sorted(second.deleted), sorted([f"{ha}.gc-{second.run}00", f"{hb}.gc-{second.run}00"]), second.notes)
         self.assertEqual(second.duplicates_deleted, [f"{hb}.gc-{second.run}00"])
         self.assertEqual(self.names_in(hb), [hb])
@@ -153,7 +129,7 @@ class TheDelete(_Auto):
         again.write_bytes(b"alpha")
         self.writer.put([op.FileSpec("docs/again.txt", again, 1)])
         self.stub.files[self.rid][self.blob(h)] = b"alphX"             # the listed twin is other bytes (another file id): nothing proves it is the tombstone's copy
-        second = self.hk.report()
+        second = self.hk.free()
         self.assertEqual(second.deleted, [])
         self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{second.run}00"], "adopted, and left: nothing proves the listed twin is the tombstone's copy")
 
@@ -166,9 +142,46 @@ class TheDelete(_Auto):
         self.stub.birth[(self.rid, f"{self.store.root}/gc/runs/{dead}.json")] = 1000
         self.stub.birth[(self.rid, self.blob(h) + f".gc-{dead}")] = 1000
         self.after_a_grace()
-        r = self.hk.report()
+        r = self.hk.free()
         self.assertEqual(r.deleted, [f"{h}.gc-{r.run}00"], "no done file: it is adopted to this run's suffix first, then deleted with the run's own after the re-read")
         self.assertEqual(r.adopted, [h])
+
+
+class AStoredHousekeepingSetting(_Auto):
+    """An earlier 0.12 candidate stored a mode in the store.  It is still a valid record and decides nothing: a freeing run does the same whatever it says."""
+
+    VALUES = ("off", "report-only", "tombstone", "auto", "on")          # the last was never a mode
+
+    def store_setting(self, value: str, seq: int = 1) -> None:
+        self.writer.write_record("setting", {"v": 1, "kind": "setting", "seq": seq, "nonce": f"{seq:016x}", "name": "housekeeping", "value": value, "machine": "m1"})
+
+    def test_a_run_frees_what_is_due_and_nothing_else_whatever_the_store_holds(self):
+        kept = self.work / "kept.txt"
+        kept.write_bytes(b"still named")
+        live = self.writer.put([op.FileSpec("docs/kept.txt", kept, 1)]).objects[0]
+        for seq, value in enumerate(self.VALUES, 1):
+            with self.subTest(value=value):
+                self.store_setting(value, seq)
+                h = self.put_and_delete(f"{value}.txt", value.encode())
+                early = self.hk.free()
+                self.assertEqual((early.refused, early.due, early.deleted), ("", [], []), "inside the wait nothing goes")
+                self.assertEqual(self.names_in(h), [h])
+                self.stub.clock = (self.stub.clock or 0) + 100 + ov.DRIFT + 10
+                r = self.hk.free()
+                self.assertEqual((r.refused, r.blocked, r.deleted), ("", False, [f"{h}.gc-{r.run}00"]))
+                self.assertEqual(self.names_in(live), [live])
+
+    def test_every_guard_holds_whatever_the_store_holds(self):
+        h = self.put_and_delete()
+        self.due_time()
+        self.stub.faults["keep_days"] = 3
+        for seq, value in enumerate(self.VALUES, 1):
+            with self.subTest(value=value):
+                self.store_setting(value, seq)
+                r = self.hk.free()
+                self.assertTrue(r.blocked)
+                self.assertEqual((r.due, r.tombstoned, r.deleted), ([h], [], []))
+                self.assertEqual(self.names_in(h), [h])
 
 
 class TheLimits(_Auto):
@@ -181,7 +194,7 @@ class TheLimits(_Auto):
             self.leave()
             self.stub.clock += 60
         self.after_a_grace()
-        report = self.hk.report()
+        report = self.hk.free()
         self.assertEqual(len(report.deleted), 20)
 
     def test_a_run_deletes_at_most_twenty_mib(self):
@@ -192,7 +205,7 @@ class TheLimits(_Auto):
         real = gc.BATCH_BYTES
         gc.BATCH_BYTES = 6                                              # each tombstone is 6 bytes ("data 0"): the first, then no more
         try:
-            report = self.hk.report()
+            report = self.hk.free()
         finally:
             gc.BATCH_BYTES = real
         self.assertEqual(len(report.deleted), 1)
@@ -201,13 +214,13 @@ class TheLimits(_Auto):
         for i in range(45):
             self.put_and_delete(f"f{i}.txt", f"data {i}".encode())
         self.due_time()
-        report = self.hk.report()
+        report = self.hk.free()
         self.assertEqual((len(report.tombstoned), len(report.deleted)), (45, 45))
 
     def test_an_object_over_twenty_mib_is_freed(self):
         h = self.put_and_delete("big.bin", b"x" * (21 * 2 ** 20))
         self.due_time()
-        report = self.hk.report()
+        report = self.hk.free()
         self.assertEqual([n.split('.gc-')[0] for n in report.deleted], [h])
         self.assertEqual(self.tombstones_of(h), [])
 
@@ -239,7 +252,7 @@ class TheBudget(_Auto):
         deleted = 0
         for day in range(10):
             extra["t"] = 0.0
-            rep = self.hk.report()
+            rep = self.hk.free()
             self.assertFalse(rep.dead, (day, rep.refused))
             deleted += len(rep.deleted)
             self.stub.clock += 86400
@@ -275,7 +288,7 @@ class TheBudget(_Auto):
         deleted = 0
         for day in range(6):
             extra["t"] = 0.0
-            rep = self.hk.report()
+            rep = self.hk.free()
             self.assertFalse(rep.dead, (day, rep.refused))
             deleted += len(rep.deleted)
             self.stub.clock += 86400
@@ -310,7 +323,7 @@ class TheBudget(_Auto):
             return real_earlier(*a, **k)
         gc._earlier = slow_earlier
         self.addCleanup(setattr, gc, "_earlier", real_earlier)
-        rep = self.hk.report()
+        rep = self.hk.free()
         self.assertEqual((rep.tombstoned, rep.deleted), ([], []))
         self.assertTrue(any("nothing was freed: 8 object(s) are due" in n for n in rep.notes), rep.notes)
 
@@ -331,7 +344,7 @@ class TheBudget(_Auto):
             return real_settle(*a, **k)
         gc._settle = counting
         self.addCleanup(setattr, gc, "_settle", real_settle)
-        rep = self.hk.report()
+        rep = self.hk.free()
         self.assertLess(len(rep.tombstoned), 40)
         self.assertEqual(calls["n"], 1, "one settle: the second and third rounds sent nothing")
         import json
@@ -348,13 +361,13 @@ class TheBudget(_Auto):
             extra["t"] += 1.0
             return real_rename(*a, **k)
         self.hk.client.rename_entry_result = slow
-        rep = self.hk.report()
+        rep = self.hk.free()
         body = json.loads(self.stub.files[self.rid][f"{self.store.root}/gc/runs/{rep.run}.done"])
         self.assertTrue(body.get("more"), body)
         for _ in range(8):                                              # finish the delete
             extra["t"] = 0.0
             self.stub.clock += 86400
-            rep = self.hk.report()
+            rep = self.hk.free()
             if not rep.due and not rep.tombstoned:
                 break
         body = json.loads(self.stub.files[self.rid][f"{self.store.root}/gc/runs/{rep.run}.done"])
@@ -373,13 +386,13 @@ class TheBudget(_Auto):
         self.due_time()
         self.stub.batch_deletes = 0
         self.stub.faults["delete_keeps_copy"] = ".gc-"                   # the first tombstone the server is asked to delete is answered 200 and kept
-        rep = self.hk.report()
+        rep = self.hk.free()
         self.assertEqual(len(rep.tombstoned), 12)
         self.assertEqual(len(rep.deleted), 11, "the listing, not the answer, decides")
         self.assertEqual(len([k for k in self.stub.files[self.rid] if ".gc-" in k and "/blobs/" in k]), 1)
         self.assertLessEqual(self.stub.batch_deletes, 12, "one request per folder, never one per tombstone and a look")
         self.stub.clock += 86400
-        rep2 = self.hk.report()
+        rep2 = self.hk.free()
         self.assertEqual(len(rep2.deleted), 1)
         self.assertEqual([k for k in self.stub.files[self.rid] if ".gc-" in k and "/blobs/" in k], [])
 
@@ -397,7 +410,7 @@ class TheBudget(_Auto):
             self.assertTrue(self.writer.put(specs).stored)
             self.delete(f"p{workers}")
         self.due_time()
-        rep = self.hk.report()
+        rep = self.hk.free()
         self.assertEqual((len(rep.tombstoned), len(rep.deleted)), (40, 40))
 
 
@@ -406,7 +419,7 @@ class TheGuards(_Auto):
         h, first = self.first_run()
         self.after_a_grace()
         self.stub.faults["keep_days"] = 3                               # the library keeps 3 days of history: the wait plus the grace does not fit
-        report = self.hk.report()
+        report = self.hk.free()
         self.assertEqual(report.deleted, [])
         self.assertTrue(report.blocked)
         self.assertEqual(len(self.tombstones_of(h)), 1)
@@ -417,17 +430,17 @@ class TheGuards(_Auto):
         real = ov.Store.candidates_in_use
         ov.Store.candidates_in_use = lambda self, cand, now, drift=ov.DRIFT: ["f" * 64]        # type: ignore[method-assign,assignment]
         try:
-            report = self.hk.report()
+            report = self.hk.free()
         finally:
             ov.Store.candidates_in_use = real                                # type: ignore[method-assign]
         self.assertEqual(report.deleted, [])
         self.assertTrue(report.disagreement)
         self.assertEqual(len(self.tombstones_of(h)), 1)
 
-    def test_a_report_in_auto_mode_has_a_space_date(self):
+    def test_a_run_has_a_space_date(self):
         self.put_and_delete()
         self.due_time()
-        row = self.hk.report().dates[0]
+        row = self.hk.free().dates[0]
         self.assertIsNotNone(row["space_back"])
 
 
@@ -446,7 +459,7 @@ class TheInterleavings(_Auto):
             return real(repo, parent, names, *a, **k)
 
         self.hk.client.batch_delete_files = rescued_first               # type: ignore[method-assign]
-        report = self.hk.report()
+        report = self.hk.free()
         self.assertTrue(report.decided, report.refused)
         self.assertEqual(self.names_in(h), [h], "the object is under its own name: the delete found nothing and the bytes are kept")
 
@@ -454,7 +467,7 @@ class TheInterleavings(_Auto):
         h, first = self.first_run()
         self.after_a_grace()
         other = hk.Housekeeper(self.store, "m2", local_now=self.now)
-        a, b = self.hk.report(), other.report()
+        a, b = self.hk.free(), other.free()
         self.assertEqual(len(a.deleted) + len(b.deleted), 1, (a.deleted, b.deleted))
         self.assertEqual(self.names_in(h), [])
 

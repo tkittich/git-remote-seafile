@@ -1,4 +1,4 @@
-"""Housekeeping slice 1 (git_remote_seafile/blob/overlay_hk.py): read, verdict, report.  It writes only ``gc/runs/``; run with ``unittest``, not pytest."""
+"""A freeing run's first half (git_remote_seafile/blob/overlay_hk.py): read, verdict, decide; run with ``unittest``, not pytest."""
 
 from __future__ import annotations
 
@@ -46,14 +46,14 @@ class TheReport(_WithAStore):
         digest = r.objects[0]
         self.delete("docs/a.txt")
         self.stub.clock = 1050
-        before = self.hk.report()
+        before = self.hk.free()
         self.assertTrue(before.decided, before.refused)
         self.assertEqual(before.due, [])
         self.assertEqual(len(before.dates), 1)
         undo_until = before.dates[0]["undo_until"]
         self.assertEqual(before.dates[0]["bytes_may_go"], undo_until + 2 * ov.DRIFT)      # the undo date is a drift before the record's free-after
         self.stub.clock = undo_until + 2 * ov.DRIFT + 5
-        after = self.hk.report()
+        after = self.hk.free()
         self.assertTrue(after.decided, after.refused)
         self.assertEqual(after.due, [digest])
         self.assertEqual(after.bytes_due, 5)
@@ -66,17 +66,20 @@ class TheReport(_WithAStore):
         self.delete("docs/a.txt")
         hk_ahead = hk.Housekeeper(self.store, "m1", local_now=lambda: self.now() + 5000)       # inside the clock sanity bound, past the object's date
         self.stub.clock = 1000 + 100 + ov.DRIFT - 200
-        report = hk_ahead.report()
+        report = hk_ahead.free()
         self.assertTrue(report.decided, report.refused)
         self.assertNotIn(digest, report.due, "the run was judged by this machine's clock")
 
-    def test_it_writes_only_under_gc_runs_and_renames_and_deletes_nothing(self):
-        self.writer.put([self.spec])
+    def test_a_blocked_run_writes_only_under_gc_runs_and_renames_and_deletes_nothing(self):
+        digest = self.writer.put([self.spec]).objects[0]
+        self.stub.faults["keep_days"] = 3                               # shorter than the wait and a week: the history guard blocks the run
         self.delete("docs/a.txt")
         self.stub.clock = 1000 + 100 + ov.DRIFT + 10
         before = self.files()
-        report = self.hk.report()
+        report = self.hk.free()
         self.assertTrue(report.decided)
+        self.assertTrue(report.blocked)
+        self.assertEqual(report.due, [digest], "what is due is still said")
         new = self.files() - before
         self.assertEqual(len(new), 2)
         self.assertTrue(all("/gc/runs/" in f for f in new), new)
@@ -99,7 +102,7 @@ class TheReport(_WithAStore):
         dead = op.OverlayWriter(self.store, "m2", ttl=100, now=self.now)
         w, _ = dead.write_pending(99, ["c" * 64], 100)
         self.stub.clock = w.listed + 100 + ov.DRIFT + 5
-        report = self.hk.report()
+        report = self.hk.free()
         self.assertTrue(report.decided, report.refused)
         self.assertIn("c" * 64, report.due)
         self.assertIn("c" * 64, report.dead_puts)
@@ -111,18 +114,10 @@ class TheRefusals(_WithAStore):
         name = f"{self.store.root}/layers/0/0000000001-{'b' * 64}"
         self.stub.files[self.rid][name] = b"junk"
         before = self.files()
-        report = self.hk.report()
+        report = self.hk.free()
         self.assertIn("layers/", report.refused)
         self.assertEqual(self.files(), before)
         self.assertEqual(report.run, "")
-
-    def test_housekeeping_off_refuses_without_a_run_file(self):
-        self.writer.put([self.spec])
-        self.writer.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "1" * 16, "name": "housekeeping", "value": "off", "machine": "m1"})
-        before = self.files()
-        report = self.hk.report()
-        self.assertIn("off", report.refused)
-        self.assertEqual(self.files(), before)
 
     def test_a_copied_store_refuses_before_any_run_file_and_needs_no_cache_to_notice(self):
         self.writer.put([self.spec])
@@ -130,14 +125,14 @@ class TheRefusals(_WithAStore):
             self.stub.birth[(self.rid, key)] = 9_000_000               # the whole store was re-uploaded: every layer lists after its expires
         self.stub.clock = 9_000_100
         before = self.files()
-        report = self.hk.report()
+        report = self.hk.free()
         self.assertIn("listed after their expires", report.refused)
         self.assertEqual(self.files(), before)
 
     def test_a_server_clock_that_stepped_back_refuses_after_the_run_file_and_still_writes_the_done_file(self):
         self.writer.put([self.spec])
         self.stub.clock = 500                                          # the run file will be listed before the newest file
-        report = self.hk.report()
+        report = self.hk.free()
         self.assertIn("stepped back", report.refused)
         self.assertTrue(any(p.endswith(".json") for p in report.wrote))
         self.assertTrue(any(p.endswith(".done") for p in report.wrote))

@@ -121,7 +121,7 @@ class Commands(_Cli):
         self.assertIn("run the same command again", err)
 
     def test_ctrl_c_in_free_is_130(self):
-        with mock.patch.object(overlay_hk.Housekeeper, "report", side_effect=KeyboardInterrupt):
+        with mock.patch.object(overlay_hk.Housekeeper, "free", side_effect=KeyboardInterrupt):
             code, out, err = self.sf("free")
         self.assertEqual(code, 130, (out, err))
 

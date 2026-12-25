@@ -40,7 +40,7 @@ class TheSweep(_Auto):
     def test_a_tombstone_whose_run_left_no_file_is_adopted_to_the_runs_own_suffix(self):
         h, gone = self.orphan()
         self.stub.clock += 60
-        r = self.hk.report()
+        r = self.hk.free()
         self.assertTrue(r.decided, r.refused)
         self.assertEqual(r.orphans_adopted, [f"{h}.gc-{gone}00"])
         self.assertEqual(r.adopted, [h])
@@ -56,7 +56,7 @@ class TheSweep(_Auto):
         self.stub.files[self.rid][path] = json.dumps({"tombstones": {h[:2]: [h]}, "adopted": []}).encode()      # no mark: a sweep is due
         self.stub.clock += 100 + ov.DRIFT + 10
         self.stub.faults["keep_days"] = 3                               # the library's history is too short: the run is blocked
-        r = self.hk.report()
+        r = self.hk.free()
         self.assertTrue(r.blocked, r.notes)
         self.assertNotIn("swept", self.done_body(r.run))
 
@@ -65,7 +65,7 @@ class TheSweep(_Auto):
         path = f"{self.store.root}/gc/runs/{first.run}.done"
         self.stub.files[self.rid][path] = json.dumps({"tombstones": {h[:2]: [h]}, "adopted": []}).encode()      # a done body without the mark: a sweep is due
         self.stub.clock += 60
-        r = self.hk.report()
+        r = self.hk.free()
         self.assertEqual(r.orphans_adopted, [], "its run has files: not an orphan")
         self.assertEqual(r.adopted, [h], "round 26, ONE: a finished run's leftover is adopted as a dead run's is")
         self.assertEqual(self.tombstones_of(h), [])
@@ -75,7 +75,7 @@ class TheSweep(_Auto):
         h, gone = self.orphan()
         self.writer.write_pending(99, [h], 100)                         # an unexpired pending file names it
         self.stub.clock += 60
-        r = self.hk.report()
+        r = self.hk.free()
         self.assertEqual(r.orphans_adopted, [f"{h}.gc-{gone}00"])
         self.assertEqual(r.rescued, [h])
         self.assertEqual(self.names_in(h), [h], "the object is under its own name again")
@@ -83,15 +83,15 @@ class TheSweep(_Auto):
     def test_a_sweep_runs_once_a_grace(self):
         h, gone = self.orphan()
         self.stub.clock += 60
-        first = self.hk.report()
+        first = self.hk.free()
         self.assertEqual(len(first.orphans_adopted), 1)
         h2, gone2 = self.orphan("b.txt", b"beta")                       # a second orphan inside the grace of the sweep
         self.stub.clock += 60
-        second = self.hk.report()
+        second = self.hk.free()
         self.assertEqual(second.orphans_adopted, [], "the sweep is not due: a done file within the grace says it swept")
         self.assertEqual(self.tombstones_of(h2), [f"{h2}.gc-{gone2}00"])
         self.stub.clock += hk.GRACE + 100
-        third = self.hk.report()
+        third = self.hk.free()
         self.assertEqual(third.orphans_adopted, [f"{h2}.gc-{gone2}00"])
 
     @limited(20)
@@ -106,22 +106,14 @@ class TheSweep(_Auto):
             self.stub.files[self.rid][path] = f"x{i}".encode()
             self.stub.birth[(self.rid, path)] = 1000
         self.stub.clock += 60
-        first = self.hk.report()
+        first = self.hk.free()
         self.assertTrue(first.decided, first.refused)
         self.assertEqual(len(first.orphans_adopted), 20)
         self.assertNotIn("swept", self.done_body(first.run))
         self.stub.clock += 60
-        second = self.hk.report()
+        second = self.hk.free()
         self.assertEqual(len(second.orphans_adopted), 5)
         self.assertEqual(self.done_body(second.run)["swept"], True)
-
-    def test_report_only_and_a_run_that_refuses_adopt_nothing(self):
-        h, gone = self.orphan()
-        self.stub.clock += 2
-        self.writer.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "7" * 16, "name": "housekeeping", "value": "report-only", "machine": "m1"})
-        r = self.hk.report()
-        self.assertEqual(r.orphans_adopted, [])
-        self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{gone}00"])
 
 
 if __name__ == "__main__":

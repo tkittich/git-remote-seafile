@@ -1,4 +1,4 @@
-"""The race probe (round 27; B6/D80's precondition in DECISIONS: "100 rename/DELETE races on a real server"): a housekeeper run in ``auto`` and a ``put`` of the same bytes at the same time.
+"""The race probe (round 27; B6/D80's precondition in DECISIONS: "100 rename/DELETE races on a real server"): a freeing run and a ``put`` of the same bytes at the same time.
 
 Against a **throwaway** CI container (CE or Pro, ``tools/realserver_ci.py``).  Time is compressed as in ``probe_auto.py`` (drift 1 s).  ``N`` files (default 100) are put, deleted and left until their
 objects are due.  Then, at once, thread A runs the housekeeper (it renames each due object to ``<sha>.gc-<run>``, re-reads, rescues what something names, deletes the rest) while thread B puts the
@@ -76,7 +76,7 @@ def check(label: str, ok: bool, detail: object = "") -> None:
 
 #: what **every** housekeeper of this process did, by thread: ``put`` and ``delete`` run one themselves, so counting the probe's own runs alone read "nothing was freed" when a put's run had freed it
 EVERY: "list[tuple[str, int, int]]" = []
-_report = hk.Housekeeper.report
+_report = hk.Housekeeper.free
 
 
 def _counted(self: "hk.Housekeeper") -> "hk.Report":
@@ -85,7 +85,7 @@ def _counted(self: "hk.Housekeeper") -> "hk.Report":
     return rep
 
 
-hk.Housekeeper.report = _counted                                                # type: ignore[method-assign]
+hk.Housekeeper.free = _counted                                                # type: ignore[method-assign]
 
 
 def blob_names() -> "list[str]":
@@ -106,8 +106,6 @@ for m in (A, B):
     code, out, err = sf(m, "init", address)
     check(f"init on {m.label}", code == 0, (out + err).strip()[:80])
 w = overlay_cli.OverlayWriter(st, "drill", now=time.time)
-def housekeeping(value: str, seq: int) -> None:
-    w.write_record("setting", {"v": 1, "kind": "setting", "seq": seq, "nonce": f"{seq:016x}", "name": "housekeeping", "value": value, "machine": "drill"})
 w.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "6" * 16, "name": "wait", "value": 3, "machine": "drill"})
 client.set_history_limit(rid, -1)
 
@@ -120,11 +118,9 @@ for rnd in range(ROUNDS):
         pb = pathlib.Path(B.home) / rel
         pb.parent.mkdir(parents=True, exist_ok=True)
         pb.write_bytes(data)
-    housekeeping("report-only", 2 * rnd + 1)                                    # nothing may be freed before the race: a run at the end of ``delete`` used up the due objects (rc7, Pro, round 2)
     check(f"round {rnd}: put {N} files", sf(A, "put", f"race/r{rnd}")[0] == 0)
     check(f"round {rnd}: delete them", sf(A, "delete", f"race/r{rnd}", "--yes")[0] == 0)
     time.sleep(6)                                                               # past the wait, the drift and the daily gate: every object is due
-    housekeeping("auto", 2 * rnd + 2)
     outcome: "dict[str, Any]" = {"hk": []}
     gate = threading.Barrier(2)
     done = threading.Event()
@@ -135,7 +131,7 @@ for rnd in range(ROUNDS):
         while True:                                                             # runs back to back while the puts go on (a run the folder changed under refuses: that is the proved-root rule at work)
             hk_store = open_store(address)
             at = time.monotonic()
-            rep = hk.Housekeeper(hk_store, "race-hk", local_now=time.time, writer=overlay_cli.OverlayWriter(hk_store, "race-hk", now=time.time, cache=hk_cache)).report()
+            rep = hk.Housekeeper(hk_store, "race-hk", local_now=time.time, writer=overlay_cli.OverlayWriter(hk_store, "race-hk", now=time.time, cache=hk_cache)).free()
             outcome["hk"].append((len(rep.tombstoned), len(rep.deleted), len(rep.rescued), rep.refused[:40], (rep.blocked_why or "")[:80], len(rep.due)))
             if len(outcome["hk"]) <= 12 or rep.tombstoned or rep.refused:           # what each run did: a round that freed nothing could not be explained without it
                 print(f"      run {len(outcome['hk'])} at {time.monotonic() - began:.0f}s ({time.monotonic() - at:.1f}s): due {len(rep.due)}, tombstoned {len(rep.tombstoned)}, deleted {len(rep.deleted)}, "
@@ -197,7 +193,7 @@ for rnd in range(ROUNDS):
     code, out, err = sf(A, "status", "--verify")
     check(f"round {rnd}: status --verify exits 0", code == 0, (out + err).strip().splitlines()[-1:] if code else "")
     # one more run settles what a killed or interleaved run left
-    hk.Housekeeper(open_store(address), "race-hk2", local_now=time.time).report()
+    hk.Housekeeper(open_store(address), "race-hk2", local_now=time.time).free()
     tombs = [n for n in blob_names() if ".gc-" in n]
     check(f"round {rnd}: no tombstone is left after one more run", not tombs, tombs[:3])
 

@@ -28,21 +28,21 @@ class TheRunFiles(_Auto):
     def test_a_finished_run_whose_tombstones_are_all_deleted_loses_its_two_files(self):
         h, first = self.first_run()
         self.assertEqual(self.run_files(first.run), [f"{first.run}.done", f"{first.run}.json"])
-        second = self.hk.report()
+        second = self.hk.free()
         self.assertEqual(second.deleted, [f"{h}.gc-{second.run}00"])
         self.assertEqual(second.removed_runs, [first.run])
         self.assertEqual(self.run_files(first.run), [])
 
     def test_the_own_run_keeps_its_files_and_the_adopted_run_loses_them(self):
         h, first = self.first_run()
-        second = self.hk.report()
+        second = self.hk.free()
         self.assertEqual(second.removed_runs, [first.run])
         self.assertEqual(len(self.run_files(second.run)), 2)
 
     def test_a_run_whose_tombstone_a_reading_names_is_adopted_and_the_object_comes_back(self):
         h, first = self.first_run()
         self.writer.write_pending(99, [h], 100)                         # a reading names the object and only the tombstone holds it: the rescue brings it back
-        second = self.hk.report()
+        second = self.hk.free()
         self.assertEqual((second.deleted, second.rescued), ([], [h]))
         self.assertEqual(self.names_in(h), [h])
         self.assertEqual(self.run_files(first.run), [], "its tombstone is under this run's suffix no more: nothing of it is left to adopt")
@@ -54,7 +54,7 @@ class TheRunFiles(_Auto):
         again = self.work / "again.txt"
         again.write_bytes(b"alpha")
         self.writer.put([op.FileSpec("docs/again.txt", again, 1)])
-        second = self.hk.report()
+        second = self.hk.free()
         self.assertEqual(second.removed_runs, [first.run])
         self.assertEqual(self.run_files(first.run), [])
 
@@ -66,11 +66,11 @@ class TheRunFiles(_Auto):
         real = gc.BATCH_BYTES
         gc.BATCH_BYTES = 6
         try:
-            second = self.hk.report()
+            second = self.hk.free()
             self.assertEqual(len(second.deleted), 1)
             self.assertEqual(len(second.adopted), 3, "all three were adopted; the byte limit stopped the delete")
-            third = self.hk.report()                                     # the next runs adopt what is left and delete it
-            fourth = self.hk.report()
+            third = self.hk.free()                                     # the next runs adopt what is left and delete it
+            fourth = self.hk.free()
         finally:
             gc.BATCH_BYTES = real
         self.assertEqual(len(second.deleted) + len(third.deleted) + len(fourth.deleted), 3)
@@ -86,11 +86,11 @@ class TheRunFiles(_Auto):
             raise SeafileAPIError("down")
 
         self.hk.client.batch_delete_files = failing                       # type: ignore[method-assign]
-        second = self.hk.report()
+        second = self.hk.free()
         self.assertEqual(second.deleted, [])
         self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{second.run}00"], "adopted by this run, whose done body lists it: the next run finds it")
         self.hk.client.batch_delete_files = real                          # type: ignore[method-assign]
-        third = self.hk.report()
+        third = self.hk.free()
         self.assertEqual(third.deleted, [f"{h}.gc-{third.run}00"])
         self.assertEqual(self.tombstones_of(h), [])
 
@@ -104,7 +104,7 @@ class TheRunFiles(_Auto):
             return real(repo, path, *a, **k)
 
         self.hk.client.delete_file_checked = watching                     # type: ignore[method-assign]
-        self.hk.report()
+        self.hk.free()
         mine = [n for n in order if n.startswith(first.run)]
         self.assertEqual(mine, [f"{first.run}.json", f"{first.run}.done"], "a run file alone looks dead; a done file alone does not")
 
@@ -113,7 +113,7 @@ class ARefusedDeleteInFree(_Auto):
     def test_it_is_counted_and_said(self):
         h, first = self.first_run()
         with unittest.mock.patch.object(self.hk.client, "delete_file_checked", side_effect=SeafileAPIError("HTTP 403")):
-            report = self.hk.report()
+            report = self.hk.free()
         self.assertEqual(report.removed_runs, [])
         self.assertGreaterEqual(report.refused_deletes, 1, report.notes)
         self.assertIn("a closed run's files were not removed", "\n".join(report.notes))
@@ -131,7 +131,7 @@ class TheExpiredPendingFiles(_Auto):
         self.dead_put()
         self.assertEqual(len(self.pending_names()), 1)
         self.stub.clock += 100 + hk.ov.DRIFT + hk.GRACE + 10
-        report = self.hk.report()
+        report = self.hk.free()
         self.assertTrue(report.decided, report.refused)
         self.assertEqual(len(report.pending_deleted), 1)
         self.assertEqual(self.pending_names(), [])
@@ -154,34 +154,26 @@ class TheExpiredPendingFiles(_Auto):
         self.writer.write_pending(50, shas, 100)
         self.stub.clock += 100 + ov.DRIFT + 10
         for k in range(8):
-            self.hk.report()
+            self.hk.free()
             self.stub.clock += hk.GRACE + 100 if k in (0, 2) else 60
         left = [x for x in shas if any(k.endswith("/" + x) for k in self.stub.files[self.rid])]
         self.assertEqual(left, [], "every object of the dead put was quarantined and then freed")
         self.stub.clock += hk.GRACE + 100
-        self.hk.report()
+        self.hk.free()
         self.stub.clock += 60
-        self.hk.report()
+        self.hk.free()
         self.assertEqual(self.pending_names(), [], "the pending file goes once nothing it names is waiting")
 
     def test_before_the_grace_it_stays_and_an_unexpired_one_is_never_touched(self):
         self.dead_put()
         self.stub.clock += 100 + hk.ov.DRIFT + 10                         # expired, the grace not yet over
-        self.assertEqual(self.hk.report().pending_deleted, [])
+        self.assertEqual(self.hk.free().pending_deleted, [])
         self.assertEqual(len(self.pending_names()), 1)
 
-    def test_an_undo_pending_file_and_other_modes_are_left(self):
+    def test_an_undo_pending_file_is_left(self):
         self.writer.write_pending(98, ["d" * 64], 100, kind="undo")
         self.stub.clock += 100 + hk.ov.DRIFT + hk.GRACE + 10
-        self.assertEqual(self.hk.report().pending_deleted, [])
-        self.assertEqual(len(self.pending_names()), 1)
-
-    def test_a_tombstone_mode_run_deletes_nothing(self):
-        self.stub.clock += 2
-        self.writer.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "8" * 16, "name": "housekeeping", "value": "tombstone", "machine": "m1"})
-        self.dead_put()
-        self.stub.clock += 100 + hk.ov.DRIFT + hk.GRACE + 10
-        self.assertEqual(self.hk.report().pending_deleted, [])
+        self.assertEqual(self.hk.free().pending_deleted, [])
         self.assertEqual(len(self.pending_names()), 1)
 
     @limited(20)
@@ -189,7 +181,7 @@ class TheExpiredPendingFiles(_Auto):
         for i in range(25):
             self.writer.write_pending(100 + i, [f"{i:064x}"], 100)
         self.stub.clock += 100 + hk.ov.DRIFT + hk.GRACE + 10
-        self.assertEqual(len(self.hk.report().pending_deleted), 20)
+        self.assertEqual(len(self.hk.free().pending_deleted), 20)
         self.assertEqual(len(self.pending_names()), 5)
 
 
@@ -207,11 +199,11 @@ class TheRound23Fixes(_Auto):
         self.stub.birth[(self.rid, self.blob(h) + f".gc-{dead}")] = 1000
         self.after_a_grace()
         self.stub.faults["rename_lost"] = f".gc-{dead}"                  # the adoption rename is answered and moves nothing, once
-        r = self.hk.report()
+        r = self.hk.free()
         self.assertEqual(self.names_in(h), [f"{h}.gc-{dead}"], "setup: the rename did not land")
         self.assertIn(dead, runs.runs(self.store), "the dead run's files stay while its tombstone is under its suffix")
         self.after_a_grace()
-        r2 = self.hk.report()                                           # a later run adopts it again
+        r2 = self.hk.free()                                           # a later run adopts it again
         self.assertEqual(r2.adopted, [h], (r.notes, r2.notes))
         self.assertNotIn(dead, runs.runs(self.store))
 
@@ -235,7 +227,7 @@ class TheRound23Fixes(_Auto):
 
         gc._inventory_whole = wrapped
         try:
-            second = self.hk.report()
+            second = self.hk.free()
         finally:
             gc._inventory_whole = real
             self.stub.lag.clear()
@@ -261,7 +253,7 @@ class TheRound23Fixes(_Auto):
         real = gc.BUDGET
         gc.BUDGET = -1                                                   # already over budget when the delete loop starts
         try:
-            second = self.hk.report()
+            second = self.hk.free()
         finally:
             gc.BUDGET = real
         self.assertEqual(second.deleted, [])
@@ -287,16 +279,6 @@ class TheHeldReadChecksAgain(_Auto):
 
         self.hk.writer.write_named = wrapped                              # type: ignore[method-assign]
 
-    def test_a_housekeeping_off_that_lands_after_the_first_read_stops_the_run(self):
-        h = self.put_and_delete()
-        self.due_time()
-        self.inject_when_the_run_file_is_written(lambda: self.other().write_record(
-            "setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "9" * 16, "name": "housekeeping", "value": "off", "machine": "m2"}))
-        report = self.hk.report()
-        self.assertFalse(report.decided)
-        self.assertIn("off", report.refused)
-        self.assertEqual(self.names_in(h), [h], "nothing was renamed")
-
     def test_a_longer_wait_that_lands_after_the_first_read_blocks_the_free(self):
         self.stub.faults["keep_days"] = 15
         self.put_and_delete()
@@ -308,7 +290,7 @@ class TheHeldReadChecksAgain(_Auto):
             o.write_record("delete", {"v": 1, "kind": "delete", "nonce": "8" * 16, "seq": seq, "wait": 30 * 86400, "machine": "m2", "path": "docs/other", "layer": None})
 
         self.inject_when_the_run_file_is_written(long_wait)
-        report = self.hk.report()
+        report = self.hk.free()
         self.assertTrue(report.blocked, report.notes)
 
     def test_a_folder_inside_a_shard_is_counted_as_an_invalid_file_by_the_held_read(self):
@@ -326,12 +308,13 @@ class TheHeldReadChecksAgain(_Auto):
         """Round 23, B3: ``read_proved`` reads through the root; a folder served from before a change is a ``NotFresh``, never a store with a record missing."""
         from git_remote_seafile.blob import freshness
         self.put_and_delete()
+        self.writer.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "6" * 16, "name": "wait", "value": 7200, "machine": "m1"})
         st = self.writer.read_store()
         root = self.writer.fresh_root()
         proved = self.writer.read_proved(root)
         self.assertEqual(sorted(x.id for x in proved.layers), sorted(x.id for x in st.layers))
         self.assertEqual(sorted(x.id for x in proved.deletes), sorted(x.id for x in st.deletes))
-        self.assertEqual(proved.setting("housekeeping").obj["value"], "auto")
+        self.assertEqual(proved.setting("wait").obj["value"], 7200)
         before = self.stub.snapshot()
         self.put_and_delete("b.txt", b"beta")
         folder = f"{self.store.root}/layers/0"

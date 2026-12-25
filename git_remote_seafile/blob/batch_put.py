@@ -7,7 +7,7 @@ reports as it always did.  So any failure of any request only ends the batching.
 * each part is read into memory once, hashed, compared with the digest the put took first, and **that buffer** is sent (a source edited in place cannot get a name);
 * over plain http (``verify_by_download``) what landed in staging is read back by zip and only the bytes that hash to their name are moved (STORE.md D8);
 * a name is moved only when listed in staging at its size; a taken destination is numbered by the server, and a ``<sha> (N)`` copy is left for ``free`` (it sets the copy aside under a name of its own and decides it from a proved listing: ISSUES_0.12 A10);
-* the staging folder is removed when the batch ends, also on an error; what a killed put leaves is the housekeeper's (``sweep_staging``, in ``housekeeping auto`` only).
+* the staging folder is removed when the batch ends, also on an error; what a killed put leaves is ``sfblob free``'s (``_sweep_staging``).
 """
 
 from __future__ import annotations

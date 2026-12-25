@@ -1,17 +1,17 @@
-"""The report-only rollout week on a real server (round 27, triage E4; ``RELEASE_CHECKLIST_0.12.md`` section 6).
+"""The rollout week that frees nothing, on a real server (round 27, triage E4; ``RELEASE_CHECKLIST_0.12.md`` section 6).
 
 ``GRS_ROLLOUT_LIBRARY=<name>`` is the scratch library; the login is the desktop client's (``SeafileClient()``), no token is handled here.  State, the machine's config and the log live in
 ``GRS_ROLLOUT_DIR`` (default ``~/grs-rollout-week-state``); nothing of that is in the repository.  One fresh ``grs-rollout-*`` folder of the library is used.
 
   start    put a small tree, set the wait to its minimum (2 hours), delete a few files; set the library's history to full (``-1``) so the guard does not block, remembering the old value
-  daily    ``status`` (it runs the daily housekeeper in ``report-only``), then one put and one delete so that something is due every day, then ``status --verify``, then the **cold-cache
+  daily    ``status``, then one put and one delete so that something is due every day, then ``status --verify``, then the **cold-cache
            measurement** (a fresh cache folder: ``ls`` and ``status``, then ``ls`` again warm: requests and seconds, one line each in ``measure.txt``; the number that decides whether the cache's
            stage 2, the ``zip-task`` cold fill, is ever built);
-           a line that says ``brought back`` is a FAILURE (a run found an object that something still names).  In ``report-only`` nothing runs by itself (the daily run is for ``tombstone`` and ``auto``):
+           a line that says ``brought back`` is a FAILURE (an object something still names had been set aside).  Nothing frees by itself:
            what the week reads is the ``due to free now`` line that ``status`` computes
   finish   put the library's history back and delete the folder and the local files
 
-The housekeeping mode is never changed here: it stays ``report-only``, so nothing is ever freed by this script.  Run it from a frozen copy of the code (the scheduled task does)."""
+This script never runs ``sfblob free``, so nothing is ever freed by it.  Run it from a frozen copy of the code (the scheduled task does)."""
 from __future__ import annotations
 
 import io

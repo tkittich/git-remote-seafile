@@ -1,4 +1,4 @@
-"""The first real ``auto`` run (round 25): the commands of two machines against a **throwaway** CI container (CE or Pro, see ``tools/realserver_ci.py``), housekeeping ``auto`` from the start.
+"""The first real freeing run (round 25): the commands of two machines against a **throwaway** CI container (CE or Pro, see ``tools/realserver_ci.py``).
 
 Time is compressed as in ``probe_b1.py`` (drift 1 s, a 5 s wait, the daily housekeeper at most every 2 s, so a "day" is about 3 s).  Each round two machines put, one puts a file nobody puts
 again and the next round deletes it, one undoes a delete.  After every round the whole view is restored and hashed and ``status --verify`` must exit 0.  At the end: bytes were freed (the
@@ -108,7 +108,6 @@ for m in (A, B):
     code, out, err = sf(m, "init", address)
     check(f"init on {m.label}", code == 0, (out + err).strip()[:80])
 _w = overlay_cli.OverlayWriter(st, "drill", now=time.time)                      # the commands take whole days: the settings are written as records, with the compressed values
-_w.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "5" * 16, "name": "housekeeping", "value": "auto", "machine": "drill"})
 _w.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "6" * 16, "name": "wait", "value": 5, "machine": "drill"})
 ever: "set[str]" = set()
 
@@ -158,7 +157,7 @@ for _ in range(2):                                                              
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_bytes(os.urandom(64))
     sf(A, "put", "docs/last.txt")
-rep = hk.Housekeeper(open_store(address), "drill", local_now=time.time).report()
+rep = hk.Housekeeper(open_store(address), "drill", local_now=time.time).free()
 print("final explicit run:", "decided" if rep.decided else rep.refused, "| tombstoned", len(rep.tombstoned), "| deleted", len(rep.deleted), "| notes", rep.notes)
 verify_view(ROUNDS)
 names = blob_names()

@@ -297,7 +297,7 @@ def cmd_free(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     refused = 0
     try:
         while True:
-            report = hk_mod.Housekeeper(store, m.label, local_now=clock, writer=writer, mode="auto").report()
+            report = hk_mod.Housekeeper(store, m.label, local_now=clock, writer=writer).free()
             deleted = len(report.deleted)
             total_objects += deleted
             total_bytes += report.freed_bytes
@@ -376,7 +376,7 @@ def cmd_config(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         p.result({"store": name, "settings": docs})
         return 0
     if args.name == "housekeeping":
-        raise Refusal("removed-setting", "the housekeeping setting is gone: no command frees space by itself", "sfblob free   (frees what `sfblob status` says is due)")
+        raise Refusal("removed-setting", settings_mod.refusal(args.name, args.value), "sfblob free   (frees what `sfblob status` says is due)")
     if args.name not in STORE_SETTINGS:
         why = settings_mod.refusal(args.name, args.value)
         raise Refusal("unknown-setting", why or f"{args.name!r} is not a setting of a store", "sfblob config   (lists the settings)")

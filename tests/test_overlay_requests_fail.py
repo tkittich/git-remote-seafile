@@ -38,7 +38,6 @@ class ARunWithOneRequestFailing(_WithAStore):
             src.write_bytes(name.encode() * 30)
             specs.append(op.FileSpec(f"docs/{name}.bin", src, 1))
         self.assertTrue(self.writer.put(specs).stored)
-        self.writer.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "b" * 16, "name": "housekeeping", "value": "auto", "machine": "m1"})
         self.delete("docs/gone.bin")
         # ``back`` is deleted and undone: only the undo record keeps it, so a read that loses that one file would free it (round 34, Gemini D1)
         self.delete("docs/back.bin", wait=3 * ov.DRIFT, nonce="e" * 16)                   # an undo needs a wait longer than the drift
@@ -71,7 +70,7 @@ class ARunWithOneRequestFailing(_WithAStore):
         run = hk.Housekeeper(self.store, "m1", local_now=self.now, writer=op.OverlayWriter(self.store, "m1", now=self.now))
         with mock.patch.object(requests.adapters.HTTPAdapter, "send", send), mock.patch("time.sleep"):
             try:
-                run.report()
+                run.free()
             except Exception:                       # noqa: BLE001 - a run that dies is allowed; what it may not do is lose
                 pass
 
@@ -88,7 +87,7 @@ class ARunWithOneRequestFailing(_WithAStore):
             return real(adapter, request, **kwargs)
 
         with mock.patch.object(requests.adapters.HTTPAdapter, "send", counting):
-            control = hk.Housekeeper(self.store, "m1", local_now=self.now, writer=op.OverlayWriter(self.store, "m1", now=self.now)).report()
+            control = hk.Housekeeper(self.store, "m1", local_now=self.now, writer=op.OverlayWriter(self.store, "m1", now=self.now)).free()
         self.assertEqual(len(control.deleted), 1, (control.refused, control.notes))
         self.assertGreater(count[0], 15)
         lost: "list[str]" = []

@@ -83,7 +83,6 @@ st.check_root(create=True)
 st.lock()                                   # as ``init`` leaves a store it makes: without it nothing is freed (round 34)
 check("init", sf("init", address)[0] == 0)
 w = overlay_cli.OverlayWriter(st, "drill", now=time.time)
-w.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "5" * 16, "name": "housekeeping", "value": "auto", "machine": "drill"})
 w.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "6" * 16, "name": "wait", "value": 5, "machine": "drill"})
 (home / "big").mkdir()
 sha: "list[str]" = []
@@ -101,7 +100,7 @@ rows = []
 for day in range(int(os.environ.get("RUNS", "40"))):
     store_hk = open_store(address)
     t1 = time.time()
-    rep = hk.Housekeeper(store_hk, "budget-hk", local_now=time.time, writer=overlay_cli.OverlayWriter(store_hk, "budget-hk", now=time.time, cache=hk_cache)).report()
+    rep = hk.Housekeeper(store_hk, "budget-hk", local_now=time.time, writer=overlay_cli.OverlayWriter(store_hk, "budget-hk", now=time.time, cache=hk_cache)).free()
     took = time.time() - t1
     total += len(rep.deleted)
     rows.append((day, len(rep.due), len(rep.tombstoned), len(rep.adopted), len(rep.deleted), rep.dead, round(took, 1)))

@@ -18,7 +18,7 @@ from git_remote_seafile.blob import freshness, pins, refs  # noqa: E402
 from git_remote_seafile.blob import overlay as ov  # noqa: E402
 from git_remote_seafile.blob import overlay_hk as hk  # noqa: E402
 from git_remote_seafile.blob import overlay_put as op  # noqa: E402
-from git_remote_seafile.blob import store  # noqa: E402
+from git_remote_seafile.blob import settings, store  # noqa: E402
 
 
 class AListedRecordThatCannotBeRead(_WithAStore):
@@ -28,7 +28,6 @@ class AListedRecordThatCannotBeRead(_WithAStore):
         super().setUp()
         r = self.writer.put([self.spec])
         self.assertTrue(r.stored, r.why)
-        self.writer.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "b" * 16, "name": "housekeeping", "value": "auto", "machine": "m1"})
         self.delete("docs/a.txt")
         self.stub.clock += 100 + ov.DRIFT + 10                 # the object is due: the control run below frees it
 
@@ -42,7 +41,7 @@ class AListedRecordThatCannotBeRead(_WithAStore):
 
         writer = op.OverlayWriter(self.store, "m2", now=self.now)
         with mock.patch.object(self.store.client, "get_file_bytes", side_effect=gone):
-            return hk.Housekeeper(self.store, "m2", local_now=self.now, writer=writer).report()
+            return hk.Housekeeper(self.store, "m2", local_now=self.now, writer=writer).free()
 
     def objects(self) -> "set[str]":
         return {k for k in self.files() if "/blobs/" in k}
@@ -76,7 +75,6 @@ class AStoreThat011MayWriteIsNeverFreedFrom(_WithAStore):
 
     def due_object(self) -> "set[str]":
         self.assertTrue(self.writer.put([self.spec]).stored)
-        self.writer.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "b" * 16, "name": "housekeeping", "value": "auto", "machine": "m1"})
         self.delete("docs/a.txt")
         self.stub.clock += 100 + ov.DRIFT + 10
         return {k for k in self.files() if "/blobs/" in k}
@@ -92,7 +90,7 @@ class AStoreThat011MayWriteIsNeverFreedFrom(_WithAStore):
     def test_without_the_lock_nothing_is_renamed_or_deleted_and_it_is_said(self):
         before = self.due_object()
         self.unlock()
-        rep = hk.Housekeeper(self.store, "m1", local_now=self.now).report()
+        rep = hk.Housekeeper(self.store, "m1", local_now=self.now).free()
         self.assertEqual((rep.tombstoned, rep.deleted), ([], []))
         self.assertTrue(rep.blocked)
         self.assertIn("sfblob upgrade", rep.blocked_why)
@@ -178,16 +176,21 @@ class TheNewestSetting(_WithAStore):
 
 class TheRunFileIsProved(_WithAStore):
     """No test held this (found by the mutation check, 2026-12-03): a replica from before the run file answers the whole chain consistently; only the run file it lacks shows it.
-    A run that frees is stopped a second time (the quarantine asks for the run file too); a report-only run has only this."""
+    The quarantine asks for the run file too, but only after the expired pending files are gone: this is what stops a delete decided from an old replica."""
 
-    def test_a_report_only_run_decides_nothing_from_a_replica_from_before_it_started(self):
+    def test_a_run_decides_and_deletes_nothing_from_a_replica_from_before_it_started(self):
         self.assertTrue(self.writer.put([self.spec]).stored)
-        self.assertTrue(hk.Housekeeper(self.store, "m1", local_now=self.now).report().decided)
+        self.stub.clock += 10
+        dead, _ = self.writer.write_pending(99, ["c" * 64], 100)         # a put that never finished
+        self.assertTrue(hk.Housekeeper(self.store, "m1", local_now=self.now).free().decided)
+        self.stub.clock += 100 + ov.DRIFT + settings.PENDING_MARGIN + 10
         snapshot = self.stub.snapshot()
         run = hk.Housekeeper(self.store, "m2", local_now=self.now)
         rep = self.run_lagging(run, snapshot)
         self.assertFalse(rep.decided, rep)
         self.assertIn("run file", rep.refused)
+        self.assertIn(f"{self.store.root}/{dead.path}", self.files(), "deleted by a decision no listing proved")
+        self.assertEqual(hk.Housekeeper(self.store, "m2", local_now=self.now).free().pending_deleted, [dead.path], "the control: a proved run deletes it")
 
     def run_lagging(self, run: "hk.Housekeeper", snapshot: "dict") -> "hk.Report":
         real = run.writer.write_named
@@ -199,16 +202,15 @@ class TheRunFileIsProved(_WithAStore):
             return written
 
         with mock.patch.object(run.writer, "write_named", side_effect=then_lag):
-            rep = run.report()
+            rep = run.free()
         self.stub.lag.clear()
         return rep
 
     def test_a_run_that_reads_a_replica_from_before_it_started_renames_nothing(self):
         self.assertTrue(self.writer.put([self.spec]).stored)
-        self.writer.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "b" * 16, "name": "housekeeping", "value": "auto", "machine": "m1"})
         self.delete("docs/a.txt")
         self.stub.clock += 100 + ov.DRIFT + 10
-        self.assertTrue(hk.Housekeeper(self.store, "m1", local_now=self.now).report().deleted)      # gc/runs exists, and the control: a due object is freed
+        self.assertTrue(hk.Housekeeper(self.store, "m1", local_now=self.now).free().deleted)      # gc/runs exists, and the control: a due object is freed
         self.src.write_bytes(b"beta")
         self.assertTrue(self.writer.put([self.spec]).stored)
         self.delete("docs/a.txt", nonce="e" * 16)
@@ -227,10 +229,9 @@ class ARunRefusedBecauseTheStoreWasMoving(_WithAStore):
 
     def test_it_says_there_is_more_so_the_next_try_is_soon(self):
         self.assertTrue(self.writer.put([self.spec]).stored)
-        self.writer.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "b" * 16, "name": "housekeeping", "value": "auto", "machine": "m1"})
         run = hk.Housekeeper(self.store, "m1", local_now=self.now)
         with mock.patch.object(run, "_attempt", side_effect=freshness.NotFresh("another machine wrote")):
-            rep = run.report()
+            rep = run.free()
         self.assertTrue(rep.refused and rep.moved, rep)
         body = json.loads(self.stub.files[self.rid][f"{self.store.root}/gc/runs/{rep.run}.done"])
         self.assertIs(body.get("more"), True)

@@ -32,10 +32,11 @@ class TheDates(_WithAStore):
         self.assertGreaterEqual(row["space_back"], row["undo_until"] + 2 * ov.DRIFT)
 
     def test_a_run_that_frees_nothing_prints_no_date_for_space_coming_back(self):
-        """Round 21 (GLM F4, D85): a report-only run does not free, so it does not promise when space comes back; the undo date and the date the bytes may go are still true."""
+        """Round 21 (GLM F4, D85): a run that a guard blocks does not free, so it does not promise when space comes back; the undo date and the date the bytes may go are still true."""
         self.writer.put([self.spec])
         self.delete("docs/a.txt")
-        row = self.hk.report().dates[0]
+        self.stub.faults["keep_days"] = 3                               # the history guard blocks the run
+        row = self.hk.free().dates[0]
         self.assertIsNone(row["space_back"])
         self.assertIsNone(row["last_space_back"])
         self.assertIsNotNone(row["bytes_may_go"])
@@ -47,7 +48,7 @@ class TheDates(_WithAStore):
         self.delete("docs/a.txt", wait=100, nonce="a" * 16)
         self.stub.clock = 1000 + 400
         self.delete("docs/b.txt", wait=100, nonce="b" * 16)
-        report = self.hk.report()
+        report = self.hk.free()
         self.assertTrue(report.decided, report.refused)
         rows = {r["path"]: r for r in report.dates}
         later = 1400 + 100 + ov.DRIFT
@@ -62,7 +63,7 @@ class TheDates(_WithAStore):
         self.delete("docs/a.txt", wait=100, nonce="a" * 16)
         self.writer.put([self.spec])
         self.delete("docs/a.txt", wait=500, nonce="b" * 16)
-        report = self.hk.report()
+        report = self.hk.free()
         self.assertTrue(report.decided, report.refused)
         self.assertEqual(len(report.dates), 1)
         row = report.dates[0]
@@ -76,7 +77,7 @@ class TheDates(_WithAStore):
         self.writer.put([self.spec, twin])
         self.delete("docs/a.txt")
         self.stub.clock = 1000 + 100 + ov.DRIFT + 10
-        report = self.hk.report()
+        report = self.hk.free()
         self.assertEqual(report.due, [])
         self.assertEqual(len(report.dates), 1)
         self.assertEqual((report.dates[0]["objects"], report.dates[0]["bytes"]), (0, 0))
@@ -88,7 +89,7 @@ class TheDates(_WithAStore):
         self.src.write_bytes(b"alpha two")
         self.writer.put([op.FileSpec("docs/a.txt", self.src, 1)])
         self.delete("docs/a.txt", wait=300, nonce="b" * 16)
-        report = self.hk.report()
+        report = self.hk.free()
         self.assertEqual(len(report.dates), 1)
         self.assertEqual(report.dates[0]["objects"], 2)
         self.assertEqual(report.dates[0]["undo_until"], 1000 + 100 - ov.DRIFT)
@@ -100,7 +101,7 @@ class TheDates(_WithAStore):
         seq = self.writer.read_store().next_seq()
         self.writer.write_record("delete", {"v": 1, "kind": "delete", "nonce": "e" * 16, "seq": seq, "wait": 100, "machine": "person", "path": None, "layer": r.layer.id})
         self.delete("docs/a.txt", wait=900, nonce="f" * 16)
-        report = self.hk.report()
+        report = self.hk.free()
         self.assertEqual([(x["path"], x["layer"]) for x in report.dates], [(None, r.layer.id)])
         self.assertEqual(report.dates[0]["undo_until"], 1000 + 100 - ov.DRIFT)
 
@@ -111,7 +112,7 @@ class TheDates(_WithAStore):
         st = self.writer.read_store()
         d = st.deletes[0]
         self.writer.write_record("undo", {"v": 1, "kind": "undo", "nonce": "3" * 16, "seq": st.next_seq(), "cancels": d.id, "paths": ["docs/a.txt"], "expires": 10 ** 9, "machine": "m1"})
-        report = self.hk.report()
+        report = self.hk.free()
         self.assertEqual(report.dates, [])
 
     def test_the_presence_of_the_objects_is_proved_once_not_once_per_row(self):
@@ -121,7 +122,7 @@ class TheDates(_WithAStore):
 
         def blob_listings() -> int:
             self.stub.log.clear()
-            self.hk.report()
+            self.hk.free()
             return sum(1 for m, p in self.stub.log if m == "GET" and "/dir/?p=" in p and "/blobs" in p)
 
         self.delete("docs/f0.txt", nonce="1" * 16)
@@ -137,7 +138,7 @@ class TheHistoryGuard(_WithAStore):
         """Gemini H3 (round 18, never built): ``or [0]`` ignored the wait the next ``delete`` will write."""
         self.writer.put([self.spec])
         self.stub.faults["keep_days"] = 10                              # the default wait (7 days) plus the grace (7 days) needs 14
-        report = self.hk.report()
+        report = self.hk.free()
         self.assertTrue(report.decided, report.refused)
         self.assertTrue(any("history" in n for n in report.notes), report.notes)
 
@@ -148,7 +149,7 @@ class TheHistoryGuard(_WithAStore):
         d = st.deletes[0]
         self.writer.write_record("undo", {"v": 1, "kind": "undo", "nonce": "3" * 16, "seq": st.next_seq(), "cancels": d.id, "paths": ["docs/a.txt"], "expires": 10 ** 9, "machine": "m1"})
         self.stub.faults["keep_days"] = 20                              # ... but it is cancelled: the default (14 days) is what counts
-        report = self.hk.report()
+        report = self.hk.free()
         self.assertFalse(any("history" in n for n in report.notes), report.notes)
 
 

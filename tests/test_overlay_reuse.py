@@ -36,7 +36,7 @@ class TheRestoreRecord(_Auto):
         self.due_time()
         newest = max(x.mtime for x in (*self.writer.read_store().layers, *self.writer.read_store().deletes))
         self.history(newest - 100)
-        r = self.hk.report()
+        r = self.hk.free()
         self.assertTrue(r.blocked)
         self.assertTrue(any("the library was restored to an older state" in n for n in r.notes), r.notes)
         self.assertEqual(r.deleted, [], "nothing is deleted while a restore is recent")
@@ -49,7 +49,7 @@ class TheRestoreRecord(_Auto):
         self.due_time()
         newest = max(x.mtime for x in (*self.writer.read_store().layers, *self.writer.read_store().deletes))
         self.history(newest - hk.GRACE - 1000)
-        r = self.hk.report()
+        r = self.hk.free()
         self.assertFalse(r.blocked, r.notes)
         self.assertEqual(r.tombstoned, [h])
 
@@ -77,7 +77,7 @@ class TheRestoreRecord(_Auto):
         self.due_time()
         real = self.store.client._json_or_none
         self.store.client._json_or_none = lambda path, **_kw: None if "/history/" in path else real(path)      # type: ignore[method-assign]
-        r = self.hk.report()
+        r = self.hk.free()
         self.assertTrue(r.blocked)
         self.assertTrue(any("gave no answer" in n for n in r.notes), r.notes)
         self.assertEqual(r.deleted, [])

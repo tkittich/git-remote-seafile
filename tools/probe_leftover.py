@@ -1,6 +1,6 @@
-"""ONE on a real server (round 26): what a ``tombstone`` run left is adopted and deleted by the next ``auto`` run, with no grace; the server's trash brings the bytes back.
+"""ONE on a real server (round 26): what a finished run left is adopted and deleted by the next run, with no grace; the server's trash brings the bytes back.
 
-A ``tombstone`` run renames a due object and stops; the setting is then changed to ``auto`` and the next run adopts the tombstone (a rename to its own suffix), re-reads, and deletes it by exact
+The first run renames a due object and has its delete refused (here, before it reaches the server); the next run adopts the tombstone (a rename to its own suffix), re-reads, and deletes it by exact
 name.  Time is compressed as in ``probe_auto.py`` (drift 1 s).  ``GRS_AUTO_REAL=<library>`` uses the desktop client's login and a fresh ``grs-leftover-*`` folder (deleted at the end), with
 ``GRS_AUTO_HISTORY=-1`` for the run (the old value is put back); otherwise a throwaway CI container is used (``tools/realserver_ci.py``)."""
 import hashlib
@@ -23,7 +23,7 @@ from git_remote_seafile.blob import overlay_gc as gc  # noqa: E402
 from git_remote_seafile.blob import overlay_hk as hk  # noqa: E402
 from git_remote_seafile.blob import overlay_put as op  # noqa: E402
 from git_remote_seafile.blob import recover, store  # noqa: E402
-from git_remote_seafile.client import SeafileClient  # noqa: E402
+from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
 
 os.environ.setdefault("NO_PROXY", "127.0.0.1")
 session = requests.Session()
@@ -60,15 +60,14 @@ def check(label, ok, detail=""):
     bad += 0 if ok else 1
 
 
-def setting(n, name, value):
-    w.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": str(n) * 16, "name": name, "value": value, "machine": "drill"})
+def refused(*_a, **_k):
+    raise SeafileAPIError("refused by the drill")
 
 
 def listed(sha):
     return sorted(str(e.get("name")) for e in (client.list_dir_checked(rid, f"{ROOT}/blobs/{sha[:2]}", fresh=True) or []))
 
 
-setting(5, "housekeeping", "tombstone")
 data = b"leftover bytes " * 50
 f = work / "a.txt"
 f.write_bytes(data)
@@ -76,14 +75,14 @@ sha = w.put([op.FileSpec("docs/a.txt", f, 1)]).objects[0]
 seq = w.read_store().next_seq()
 w.write_record("delete", {"v": 1, "kind": "delete", "nonce": "1" * 16, "seq": seq, "wait": 0, "machine": "drill", "path": "docs/a.txt", "layer": None})
 time.sleep(2)
-first = hk.Housekeeper(st, "drill", local_now=time.time, writer=w).report()
-check("the tombstone run renamed the object and deleted nothing", first.tombstoned == [sha] and first.deleted == [], (first.tombstoned, first.deleted, first.notes))
+client.batch_delete_files = refused                                         # type: ignore[method-assign]
+first = hk.Housekeeper(st, "drill", local_now=time.time, writer=w).free()
+del client.batch_delete_files
+check("the first run renamed the object and deleted nothing", first.tombstoned == [sha] and first.deleted == [], (first.tombstoned, first.deleted, first.notes))
 check("only the tombstone is left in blobs/", listed(sha) == [f"{sha}.gc-{first.run}00"], listed(sha))
 time.sleep(2)
-setting(6, "housekeeping", "auto")
-time.sleep(2)
-second = hk.Housekeeper(st, "drill", local_now=time.time, writer=w).report()
-check("the next auto run adopted it", second.adopted == [sha], (second.adopted, second.notes, second.refused))
+second = hk.Housekeeper(st, "drill", local_now=time.time, writer=w).free()
+check("the next run adopted it", second.adopted == [sha], (second.adopted, second.notes, second.refused))
 check("and deleted it, by its own suffix, in the same run", second.deleted == [f"{sha}.gc-{second.run}00"], second.deleted)
 check("blobs/ holds nothing of it", listed(sha) == [], listed(sha))
 check("the first run's files are gone (adopted to the last tombstone)", first.run not in __import__("git_remote_seafile.blob.runs", fromlist=["runs"]).runs(st))

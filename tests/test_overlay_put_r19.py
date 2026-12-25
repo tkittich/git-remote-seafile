@@ -133,7 +133,7 @@ class TheObjectsOfAPutThatDied(_Base):
         self.assertEqual([pf.obj["for"] for pf in st.pending], ["put"])
         self.store.put = real                                            # type: ignore[method-assign]
         self.stub.clock = 1000 + 100 + 3600 + 10                         # past the file's expires and the drift
-        report = hk.Housekeeper(self.store, "m1", local_now=lambda: float(self.stub.clock or 0)).report()
+        report = hk.Housekeeper(self.store, "m1", local_now=lambda: float(self.stub.clock or 0)).free()
         self.assertTrue(report.decided, report.refused)
         self.assertIn(digest, report.due)
         self.assertIn(digest, report.dead_puts)

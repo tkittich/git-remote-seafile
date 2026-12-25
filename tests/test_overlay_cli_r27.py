@@ -244,7 +244,7 @@ class TheFreeVerb(_Cli):
         from git_remote_seafile.client import SeafileAPIError, SeafileClient
         self._deleted_folder(5)
         real_delete = SeafileClient.batch_delete_files
-        real_report = hk_mod.Housekeeper.report
+        real_report = hk_mod.Housekeeper.free
         calls: list[int] = []
 
         def first_goes_the_rest_is_refused(self_, repo_id, parent, names):
@@ -258,7 +258,7 @@ class TheFreeVerb(_Cli):
             self.stub.clock += 3700                                     # a run "took" more than the hour the limit allows
             return out
 
-        with patch.object(SeafileClient, "batch_delete_files", first_goes_the_rest_is_refused), patch.object(hk_mod.Housekeeper, "report", slow_report):
+        with patch.object(SeafileClient, "batch_delete_files", first_goes_the_rest_is_refused), patch.object(hk_mod.Housekeeper, "free", slow_report):
             code, out, err = self.sf("free", "--max-time", "1h")
         if len(calls) < 2:
             self.skipTest("this fixture frees everything in one delete: no refusal to meet")
@@ -269,14 +269,14 @@ class TheFreeVerb(_Cli):
         self._deleted_folder(30)
         self._with_a_limit(10)
         from git_remote_seafile.blob import overlay_hk as hk_mod
-        real_report = hk_mod.Housekeeper.report
+        real_report = hk_mod.Housekeeper.free
 
         def slow_report(hk):
             out = real_report(hk)
             self.stub.clock += 3700                                     # a run "took" more than the hour the limit allows
             return out
-        hk_mod.Housekeeper.report = slow_report                          # type: ignore[method-assign]
-        self.addCleanup(setattr, hk_mod.Housekeeper, "report", real_report)
+        hk_mod.Housekeeper.free = slow_report                          # type: ignore[method-assign]
+        self.addCleanup(setattr, hk_mod.Housekeeper, "free", real_report)
         code, out, err = self.sf("free", "--max-time", "1h", "--json")
         doc = json.loads(out)
         self.assertEqual(len(doc["runs"]), 1)

@@ -35,21 +35,21 @@ class Cost(_Auto):
         hits = lambda: len(self.stub.log)                                   # noqa: E731  (every request: method and path)
         self.stub.clock += 100
         before = hits()
-        rep = self.hk.report()
+        rep = self.hk.free()
         print(f"N={N} objects in {puts} layers: a run with nothing due: {hits() - before} requests (decided={rep.decided}, due={len(rep.due)})")
         self.stub.clock += 100
         before = hits()
-        rep = self.hk.report()
+        rep = self.hk.free()
         print(f"   the next run, still nothing due: {hits() - before} requests")
         for i in range(20):                                                 # twenty deletes, past their wait: a batch is due
             self.delete(f"data/f{i}.bin", nonce=f"{i:016d}")
         self.stub.clock += 100 + 2 * 3600                                    # past the delete's wait and the drift
         before = hits()
-        rep = self.hk.report()
+        rep = self.hk.free()
         print(f"   a run with {len(rep.due)} due, {len(rep.tombstoned)} renamed aside and {len(rep.deleted)} deleted in the same run: {hits() - before} requests")
         self.stub.clock += 100
         before = hits()
-        rep = self.hk.report()
+        rep = self.hk.free()
         print(f"   the run after it, nothing due again: {hits() - before} requests")
 
 

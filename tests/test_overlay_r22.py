@@ -50,7 +50,7 @@ class F1_AFailureAfterTheFirstTombstoneWritesADoneFile(_Slice2):
 
         self.hk.client.rename_entry_result = rename          # type: ignore[method-assign]
         self.hk.writer.fresh_root = root                     # type: ignore[method-assign]
-        report = self.hk.report()
+        report = self.hk.free()
         self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{report.run}00"], "precondition: the tombstone exists")
         body = done_body(self, report.run)
         self.assertIsNone(body, f"FINDING F1: a run that made a tombstone and never re-read wrote a done file {body!r}; "
@@ -88,7 +88,7 @@ class F2_TheOwnRescueTrustsAnUnprovedListing(_Slice2):
         self.hk.client.rename_entry_result = rename           # type: ignore[method-assign]
         gc._read_through = read_then_lag                      # type: ignore[assignment]
         try:
-            report = self.hk.report()
+            report = self.hk.free()
         finally:
             gc._read_through = real_read                      # type: ignore[assignment]
             self.stub.lag.clear()
@@ -104,10 +104,11 @@ class F3_ADeadRunIsAdoptedEveryRunForever(_Slice2):
     None (every fan-out folder) and the adoption inventory lists every folder again: two full inventories per run, for ever."""
 
     def test_the_cost_of_one_dead_run(self):
+        self.allow_deletes()
         self.put_and_delete()
         self.due_time()
         dead = "d" * 16
-        self.stub.files[self.rid][f"{self.store.root}/gc/runs/{dead}.json"] = b'{"run":"dddddddddddddddd","due":[],"mode":"tombstone"}'
+        self.stub.files[self.rid][f"{self.store.root}/gc/runs/{dead}.json"] = b'{"run":"dddddddddddddddd","due":[],"mode":"auto"}'
         self.stub.birth[(self.rid, f"{self.store.root}/gc/runs/{dead}.json")] = 1000
         for i in range(30):                                        # 30 more fan-out folders with an object each (nothing due in them)
             self.stub.files[self.rid][f"{self.store.root}/blobs/{i:02x}/{i:02x}" + "0" * 62] = b"x"
@@ -115,7 +116,7 @@ class F3_ADeadRunIsAdoptedEveryRunForever(_Slice2):
         counts = []
         for _ in range(3):
             self.stub.log.clear()
-            r = self.hk.report()
+            r = self.hk.free()
             self.assertTrue(r.decided, r.refused)
             counts.append(sum(1 for m, p in self.stub.log if m == "GET" and "/dir/" in p and f"p={self.store.root}/blobs" in p))
             self.stub.clock += 3600
@@ -193,7 +194,7 @@ class F4b_TheHousekeeperDecidesFromTheSameHole(_Slice2):
             return real(rel)
 
         w._listing = listing                                   # type: ignore[method-assign]
-        report = self.hk.report()
+        report = self.hk.free()
         self.assertNotIn(h, report.due, "FINDING F4b: an object a valid layer names was decided due (the read missed layer 2 and the proved root did not catch it)")
         self.assertTrue(report.decided, report.refused)                 # round 22, D122: it decides from the read plus what the proved root showed, it does not refuse
         self.assertEqual(report.tombstoned, [], "nothing was renamed")
@@ -219,7 +220,7 @@ class TheReReadIsNotAClockCheck(_Slice2):
             return out
 
         self.hk.client.rename_entry_result = rename_then_a_later_put  # type: ignore[method-assign]
-        report = self.hk.report()
+        report = self.hk.free()
         self.assertTrue(report.decided, report.refused)
         self.assertEqual(report.rescued, [h], "only the object a reading names goes back")
         self.assertFalse(any("re-read refused" in n for n in report.notes), report.notes)
@@ -243,7 +244,7 @@ class TheHeldRead(_Slice2):
             return out
 
         self.hk.writer.write_named = write_then_a_put_lands            # type: ignore[method-assign]
-        report = self.hk.report()
+        report = self.hk.free()
         self.assertTrue(landed["r"].stored)
         self.assertTrue(report.decided, report.refused)
         self.assertEqual(report.tombstoned, [h], "the due object is still quarantined: the put did not name it")
@@ -261,7 +262,7 @@ class TheHeldRead(_Slice2):
             return out
 
         self.hk.writer.write_named = write_then_a_put_of_the_same_bytes  # type: ignore[method-assign]
-        report = self.hk.report()
+        report = self.hk.free()
         self.assertTrue(report.decided, report.refused)
         self.assertNotIn(h, report.due, "the held read includes the landed layer, which names the object")
         self.assertEqual(self.names_in(h), [h])
@@ -278,7 +279,7 @@ class TheRowsAndTheRunFiles(_Slice2):
     def test_the_undo_date_is_a_drift_before_the_records_free_after(self):
         h = self.put_and_delete()
         self.due_time()
-        row = self.hk.report().dates[0]
+        row = self.hk.free().dates[0]
         self.assertEqual(row["undo_until"], 1000 + 100 - ov.DRIFT, "an undo record counts only if listed a drift before free-after (D102)")
         self.assertIsNotNone(h)
 
@@ -290,28 +291,32 @@ class TheRowsAndTheRunFiles(_Slice2):
         self.writer.put([op.FileSpec("docs/a.txt", a, 1), op.FileSpec("docs/b.txt", twin, 1)])
         self.delete("docs/a.txt")                                       # b.txt still holds the same bytes
         self.due_time()
-        row = self.hk.report().dates[0]
+        row = self.hk.free().dates[0]
         self.assertEqual((row["objects"], row["bytes"]), (0, 0))
         for k in ("bytes_may_go", "last_bytes_may_go", "space_back", "last_space_back"):
             self.assertIsNone(row[k], k)
 
-    def test_a_tombstone_run_that_left_nothing_is_pruned_a_grace_later(self):
+    def test_a_run_that_left_nothing_is_pruned_a_grace_later(self):
         self.writer.put([self.spec])
-        first = self.hk.report()                                        # nothing due: a body of no tombstones
+        first = self.hk.free()                                        # nothing due: a body of no tombstones
         self.assertEqual(done_body(self, first.run), {"tombstones": {}, "adopted": [], "swept": True})
         self.stub.clock += gc_mod.GRACE + 100
-        second = self.hk.report()
+        second = self.hk.free()
         self.assertTrue(second.decided, second.refused)
         self.assertNotIn(first.run, runs.runs(self.store))
 
-    def test_a_tombstone_run_that_left_a_tombstone_keeps_its_files(self):
+    def test_a_run_that_left_a_tombstone_keeps_its_files_until_a_run_adopts_it(self):
         h = self.put_and_delete()
         self.due_time()
-        first = self.hk.report()
+        first = self.hk.free()
         self.assertEqual(first.tombstoned, [h])
         self.stub.clock += 7 * 86400 + 100
-        self.hk.report()
-        self.assertIn(first.run, runs.runs(self.store), "its tombstone needs its run file until slice 3 deletes it")
+        self.stub.faults["keep_days"] = 3                               # a blocked run adopts nothing a finished run left
+        self.assertTrue(self.hk.free().blocked)
+        self.assertIn(first.run, runs.runs(self.store), "its tombstone needs its run file")
+        self.stub.faults.pop("keep_days")
+        self.assertEqual(self.hk.free().adopted, [h])
+        self.assertNotIn(first.run, runs.runs(self.store))
 
 
 class TheDeadRunsAreClosed(_Slice2):
@@ -324,7 +329,7 @@ class TheDeadRunsAreClosed(_Slice2):
             h = self.put_and_delete(f"f{i}.txt", f"data {i}".encode())
             hashes.append(h)
         self.due_time()
-        self.stub.files[self.rid][f"{self.store.root}/gc/runs/{dead}.json"] = b'{"run":"dddddddddddddddd","due":[],"mode":"tombstone"}'
+        self.stub.files[self.rid][f"{self.store.root}/gc/runs/{dead}.json"] = b'{"run":"dddddddddddddddd","due":[],"mode":"auto"}'
         self.stub.birth[(self.rid, f"{self.store.root}/gc/runs/{dead}.json")] = listed
         for h in hashes:
             self.stub.files[self.rid][self.blob(h) + f".gc-{dead}"] = self.stub.files[self.rid].pop(self.blob(h))
@@ -333,13 +338,14 @@ class TheDeadRunsAreClosed(_Slice2):
         return dead, hashes
 
     def test_adopted_to_the_last_tombstone_it_is_named_and_never_adopted_again(self):
+        self.allow_deletes()                                            # a refused delete is a leftover of this run, adopted again by the next
         dead, hashes = self.dead_with(2)
-        first = self.hk.report()
+        first = self.hk.free()
         self.assertEqual(sorted(first.adopted), sorted(hashes))
         self.assertEqual(done_body(self, first.run)["adopted"], [dead])
         self.stub.clock += 60
         self.stub.log.clear()
-        second = self.hk.report()
+        second = self.hk.free()
         self.assertTrue(second.decided, second.refused)
         self.assertEqual(second.adopted, [], "the dead run is closed")
         folders = {p.split(f"p={self.store.root}/blobs/")[1].split("&")[0] for m, p in self.stub.log if m == "GET" and "/dir/" in p and f"p={self.store.root}/blobs/" in p}
@@ -347,12 +353,13 @@ class TheDeadRunsAreClosed(_Slice2):
 
     @limited(20)
     def test_a_dead_run_with_more_than_a_batch_is_not_closed_until_the_last_one(self):
+        self.allow_deletes()
         dead, hashes = self.dead_with(20 + 3)
-        first = self.hk.report()
+        first = self.hk.free()
         self.assertEqual(len(first.adopted), 20)
         self.assertEqual(done_body(self, first.run)["adopted"], [], "three tombstones are left under the dead run's suffix")
         self.stub.clock += 60
-        second = self.hk.report()
+        second = self.hk.free()
         self.assertEqual(len(second.adopted), 3)
         self.assertEqual(done_body(self, second.run)["adopted"], [dead])
 
@@ -364,7 +371,7 @@ class TheLimitsAndTheBudget(_Slice2):
         real = gc.BATCH_BYTES
         gc.BATCH_BYTES = 3                                            # "alpha" is 5 bytes
         try:
-            report = self.hk.report()
+            report = self.hk.free()
         finally:
             gc.BATCH_BYTES = real
         self.assertEqual(report.tombstoned, [])
@@ -386,7 +393,7 @@ class TheLimitsAndTheBudget(_Slice2):
             return out
 
         self.hk.client.rename_entry_result = rename_then_late         # type: ignore[method-assign]
-        report = self.hk.report()
+        report = self.hk.free()
         self.assertTrue(report.dead, report.refused)
         self.assertFalse(any(p.endswith(".done") for p in report.wrote))
         self.assertEqual(len(self.tombstones_of(h)), 1, "a later run adopts it")
@@ -396,7 +403,7 @@ class TheLimitsAndTheBudget(_Slice2):
         self.due_time()
         self.stub.faults["rename_lost"] = h[:8]
         self.stub.faults["rename_lost_twice"] = 1
-        report = self.hk.report()
+        report = self.hk.free()
         self.assertIn(h[:2], done_body(self, report.run)["tombstones"])
 
 

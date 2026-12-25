@@ -28,7 +28,6 @@ class _Busy(_WithAStore):
             src.write_bytes(f"object number {i}".encode() * 7)
             specs.append(op.FileSpec(f"docs/f{i}.bin", src, 1))
         self.assertTrue(self.writer.put(specs).stored)
-        self.writer.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "b" * 16, "name": "housekeeping", "value": "auto", "machine": "m1"})
         self.delete("docs")
         self.stub.clock += 100 + ov.DRIFT + 10
         self.root = self.store.root.rstrip("/")
@@ -45,7 +44,7 @@ class _Busy(_WithAStore):
             return real(repo_id, path, *a, **k)
 
         with mock.patch.object(self.store.client, "list_dir_listing", side_effect=listing):
-            return hk.Housekeeper(self.store, "m1", local_now=self.now, writer=op.OverlayWriter(self.store, "m1", now=self.now)).report()
+            return hk.Housekeeper(self.store, "m1", local_now=self.now, writer=op.OverlayWriter(self.store, "m1", now=self.now)).free()
 
 
 class AWriterInOtherFolders(_Busy):
@@ -106,13 +105,13 @@ class TheWitnessFilesGoWithTheirRun(_Busy):
     FILES = 3
 
     def test_a_finished_run_leaves_no_witness_behind_once_pruned(self):
-        first = hk.Housekeeper(self.store, "m1", local_now=self.now).report()
+        first = hk.Housekeeper(self.store, "m1", local_now=self.now).free()
         self.assertTrue(first.deleted, first.refused)
         witness = f"settle-{first.run}-"
         self.assertTrue(any(witness in k for k in self.files()))
         for _ in range(3):
             self.stub.clock += 8 * 86400
-            hk.Housekeeper(self.store, "m1", local_now=self.now).report()
+            hk.Housekeeper(self.store, "m1", local_now=self.now).free()
         self.assertEqual([k for k in self.files() if witness in k or f"/gc/runs/{first.run}." in k], [])
 
 
@@ -122,7 +121,7 @@ class ARunTooShortForTheStore(_Busy):
     def test_it_does_not_promise_that_a_later_run_goes_on(self):
         """Round 34, sift 2: when the reads use the whole budget every run ends the same way; the note must say so."""
         with mock.patch.object(hk.overlay_gc, "BUDGET", -1):
-            rep = hk.Housekeeper(self.store, "m1", local_now=self.now).report()
+            rep = hk.Housekeeper(self.store, "m1", local_now=self.now).free()
         self.assertEqual(rep.deleted, [])
         self.assertTrue(any("reading this store takes longer than a run is allowed" in n for n in rep.notes), rep.notes)
 
@@ -167,7 +166,7 @@ class ARunWhoseObjectsAnotherRunTook(_Busy):
             return real(repo_id, path, new_name)
 
         with mock.patch.object(client, "rename_entry_result", side_effect=taken):
-            rep = hk.Housekeeper(self.store, "m1", local_now=self.now).report()
+            rep = hk.Housekeeper(self.store, "m1", local_now=self.now).free()
         self.assertTrue(rep.dropped, rep.notes)
         self.assertFalse(any("longer than a run is allowed" in n for n in rep.notes), rep.notes)
 

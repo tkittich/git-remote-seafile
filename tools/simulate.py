@@ -80,7 +80,6 @@ class World(_WithAStore):
         other = store_mod.Store(SeafileClient(server_url=self.stub.base_url, token="t"), self.rid, self.store.root, cache_mod.Cache(self.work / "cache-b"))
         self.machines = {"A": self.store, "B": other}
         self.stub._httpd.handle_error = lambda *_a: None         # a request cut by a simulated death is not news
-        self.writer.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "b" * 16, "name": "housekeeping", "value": "auto", "machine": "A"})
         self.late: "list[list]" = []
         self.old: "list[dict]" = []
         self.stale_for = 0
@@ -206,7 +205,7 @@ class World(_WithAStore):
                 n = cli_status._repair(None, _Quiet(), {"invalid": invalid, "_writer": writer, "_store": self.machines[who]}, True) if invalid else 0      # type: ignore[arg-type]
                 self.log.append(f"    {len(invalid)} unreadable, {n} deleted")
             else:
-                report = hk.Housekeeper(self.machines[who], who, local_now=self.now, writer=writer).report()
+                report = hk.Housekeeper(self.machines[who], who, local_now=self.now, writer=writer).free()
                 self.log.append(f"    tombstoned {len(report.tombstoned)}, deleted {len(report.deleted)}, due {len(report.due)}; {report.refused[:90]} {report.blocked_why[:90] if report.blocked else ''}")
         except Killed:
             if inside:

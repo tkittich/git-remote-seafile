@@ -67,7 +67,7 @@ def _store_status(m: Machine, name: str, entry: "dict[str, Any]") -> "dict[str, 
     keep, due_now = st.keep_set(int(now))                               # what a run would free now, from the records already read
     sizes = {h: size for layer in st.valid_layers() for h, size, _m, _x in ov.entries_of(layer).values()}
     due = {h: sizes[h] for h in due_now if h in sizes}
-    try:                                                                # the records say an object is due for ever, so what an ``auto`` run already deleted is dropped: only objects still listed under their own name are due
+    try:                                                                # the records say an object is due for ever, so what a run already deleted is dropped: only objects still listed under their own name are due
         present: "set[str]" = set()
         for xx in sorted({h[:2] for h in due}):
             listing = store._listing(f"{store.root}/blobs/{xx}", fresh=True)

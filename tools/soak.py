@@ -1,10 +1,11 @@
-"""Round 25, DeepSeek, Cut 2 item 6: the soak that must pass before the first real `auto` run.
+"""Round 25, DeepSeek, Cut 2 item 6: the soak that must pass before the first real freeing run.
 
     python tools/soak.py [days]
 
 Two machines, two accounts, one store; the commands go through `overlay_cli.run` (the real command
-paths), the housekeeper through `Housekeeper.report()` (the only way to run one today: no command calls
-it).  The stub's clock is moved a day at a time, so 22 simulated days take seconds.
+paths), the freeing runs through `Housekeeper.free()`, one a day (what `sfblob free` calls until nothing
+is due).  Unless `SOAK_CLEAN` is set, the first four days have none and the server refuses the deletes
+of the next eight, so runs that finish with leftovers are in it.  The stub's clock is moved a day at a time, so 22 simulated days take seconds.
 
 After **every** step (not only every day) it asserts:
   A1 every object a valid layer names is present under its own name, or (a tombstone: allowed only
@@ -44,10 +45,11 @@ sys.path.insert(0, str(ROOT / "tests"))
 from test_overlay_hk import _WithAStore  # noqa: E402
 
 from git_remote_seafile.blob import overlay_cli, overlay_gc, overlay_hk, recover  # noqa: E402
+from git_remote_seafile.client import SeafileAPIError  # noqa: E402
 
 ADDRESS = "seafile://lib/store"
 DAY = 86400
-AUTO_ONLY = bool(os.environ.get("SOAK_AUTO"))                 # housekeeping is ``auto`` from day 0: no tombstone phase, so none may be left (the evidence for removing adoption, the duplicate rule and the sweep)
+CLEAN = bool(os.environ.get("SOAK_CLEAN"))                    # a freeing run every day and no refused delete: no tombstone may be left (the evidence for removing adoption, the duplicate rule and the sweep)
 BATCH = int(os.environ.get("SOAK_BATCH") or 0)                   # a per-run limit of objects for the whole soak (the shipped default is none): the leftover-and-batch paths run every day
 BURST = int(os.environ.get("SOAK_BURST") or 0)                 # N files put on day 8 and all deleted on day 9: one run has N objects due at once (no delete limit: round 27)
 KILL = bool(os.environ.get("SOAK_KILL"))                      # a housekeeper run is killed at a random request in three of five runs (round 26: the evidence for demoting the orphan sweep)
@@ -94,7 +96,7 @@ class Soak(_WithAStore):
                         raise _Killed()
                 return real_request(sess, *a, **k)
 
-            real_report = overlay_hk.Housekeeper.report
+            real_report = overlay_hk.Housekeeper.free
 
             def report(hk_):
                 self.active, self.count = True, 0
@@ -108,9 +110,9 @@ class Soak(_WithAStore):
                     self.active = False
 
             requests.Session.request = request                            # type: ignore[method-assign,assignment]
-            overlay_hk.Housekeeper.report = report                        # type: ignore[method-assign]
+            overlay_hk.Housekeeper.free = report                        # type: ignore[method-assign]
             self.addCleanup(setattr, requests.Session, "request", real_request)
-            self.addCleanup(setattr, overlay_hk.Housekeeper, "report", real_report)
+            self.addCleanup(setattr, overlay_hk.Housekeeper, "free", real_report)
 
     def machine(self, home, label, store) -> overlay_cli.Machine:
         return overlay_cli.Machine(home=str(home), config_dir=self.work / ("cfg-" + label), cwd=lambda: str(home), env={}, label=label,
@@ -188,8 +190,8 @@ class Soak(_WithAStore):
         for h in self.must_exist(state, now):
             if fates.get(h, 0) <= now:
                 problems.append(f"A7 the bodies keep {h[:12]} but Store.fates says it may go")
-        # A8: after a clean explicit run in ``auto``, no tombstone belongs to a run that has a done file (a finished run leaves nothing: ONE)
-        if not BATCH and (when == "after the run" and self.day >= 12 or when == "after the run" and AUTO_ONLY):          # (with a per-run limit a finished run may leave leftovers by design: the next run adopts them)
+        # A8: after a run whose deletes the server took, no tombstone belongs to a run that has a done file (a finished run leaves nothing: ONE)
+        if not BATCH and when == "after the run" and (CLEAN or self.day >= 12):          # (with a per-run limit a finished run may leave leftovers by design: the next run adopts them)
             runs_dir = self.store.root + "/gc/runs/"
             done = {k[len(runs_dir):].split(".")[0] for k in self.stub.files.get(self.rid, {}) if k.startswith(runs_dir) and k.endswith(".done")}
             for h, names in present.items():
@@ -218,6 +220,10 @@ class Soak(_WithAStore):
             self.failures.extend(f"day {self.day} {when}: {p}" for p in problems[:6])
         return problems
 
+    @staticmethod
+    def refuse(*_a: object, **_k: object) -> None:
+        raise SeafileAPIError("HTTP 403")
+
     # -- one day ----------------------------------------------------------------------------------------------------
     def step(self, text: str, m, *argv) -> None:
         code, out, err = self.sf(m, *argv)
@@ -229,16 +235,9 @@ class Soak(_WithAStore):
         self.sf(self.m_a, "init", ADDRESS)
         self.sf(self.m_b, "init", ADDRESS)
         t0 = time.time()
-        mode = "report-only"
         self.sf(self.m_a, "config", "wait", "2d")                      # a short wait, so the soak frees bytes: with the default 7 days nothing was ever due
         for d in range(days):
             self.day = d
-            if d == 0 and AUTO_ONLY:
-                mode = "auto"
-            if d == 4 and not AUTO_ONLY:
-                mode = "tombstone"
-            if d == 12 and not AUTO_ONLY:
-                mode = "auto"
             # two machines, a few operations a day; only paths that exist are named
             made = getattr(self, "made", set())
             if BURST and d == 8:
@@ -273,18 +272,26 @@ class Soak(_WithAStore):
             if d % 5 == 3 and old:
                 (self.home_b / old).unlink(missing_ok=True)
                 self.step("get", self.m_b, "get", old)
-            # the housekeeper: no command runs one, so the soak calls it (Cut 2 item 6)
-            hk = overlay_hk.Housekeeper(self.store, "hk", local_now=self.now, mode=mode)
+            if d < 4 and not CLEAN:                                      # days on which nobody runs ``sfblob free``
+                self.check("without a run")
+                self.stub.clock += DAY
+                continue
+            refused = d < 12 and not CLEAN
+            hk = overlay_hk.Housekeeper(self.store, "hk", local_now=self.now)
+            if refused:
+                self.store.client.batch_delete_files = self.refuse       # type: ignore[method-assign]
             try:
-                rep = hk.report()
+                rep = hk.free()
             except _Killed:
                 self.kills += 1
                 print(f"  d{d:02d} -- the explicit housekeeper run was killed at request {self.count}")
                 self.check("after a killed run")
                 self.stub.clock += DAY
                 continue
+            finally:
+                self.store.client.__dict__.pop("batch_delete_files", None)
             self.freed += rep.freed_bytes
-            print(f"  d{d:02d} -- {mode:11s} run {rep.run or '(none)':8s} decided={rep.decided} due={len(rep.due)} "
+            print(f"  d{d:02d} -- {'refused' if refused else '':7s} run {rep.run or '(none)':8s} decided={rep.decided} due={len(rep.due)} "
                   f"tombstoned={len(rep.tombstoned)} deleted={len(rep.deleted)} rescued={len(rep.rescued)} "
                   f"adopted={len(rep.adopted)} dup={len(rep.duplicates_deleted)} orphans={len(rep.orphans_adopted)} "
                   f"freed={rep.freed_bytes}B refused={rep.refused[:60]!r}")
@@ -296,7 +303,7 @@ class Soak(_WithAStore):
             print("  " + f)
         print(f"\nrequests: {len(self.stub.raw_hits)}; files left: {len(self.blobs())}")
         left = sorted(n for names in self.named().values() for n in names if TOMB.match(n))
-        print(f"tombstones left at the end: {len(left)}; bytes freed by the explicit housekeeper runs: {self.freed} (in an auto soak the daily hook of put and delete frees almost everything, so this is usually 0)")
+        print(f"tombstones left at the end: {len(left)}; bytes freed: {self.freed}")
         print(f"objects ever stored: {len(self.ever)}; still stored: {len(self.named())}; gone from the store by the end: {len(self.ever) - len(self.named())}; tombstones ever seen between steps: {len(self.tombs_seen)}")
         if KILL:
             print(f"housekeeper runs killed: {self.kills}")
@@ -304,10 +311,10 @@ class Soak(_WithAStore):
                 self.failures.append(f"kill soak: {len(left)} tombstone(s) left after six clean days: {left[:3]}")
             if self.kills == 0:
                 self.failures.append("kill soak: nothing was killed, so it proves nothing")
-        if AUTO_ONLY and not KILL and self.tombs_seen:
-            self.failures.append(f"auto only: {len(self.tombs_seen)} tombstone(s) were visible between two steps: {sorted(self.tombs_seen)[:3]}")
-        if AUTO_ONLY and len(self.ever) == len(self.named()):
-            self.failures.append("auto only: nothing was freed, so the soak proves nothing")
+        if CLEAN and not KILL and self.tombs_seen:
+            self.failures.append(f"clean soak: {len(self.tombs_seen)} tombstone(s) were visible between two steps: {sorted(self.tombs_seen)[:3]}")
+        if CLEAN and len(self.ever) == len(self.named()):
+            self.failures.append("clean soak: nothing was freed, so the soak proves nothing")
         self.assertEqual(self.failures, [])
 
 

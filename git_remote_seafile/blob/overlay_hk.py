@@ -1,17 +1,21 @@
-"""Housekeeping of the overlay store, **slice 1: read, verdict, report** (BLOB_FOR_A_PERSON.md draft 11 section 4 (6) and section 7; DESIGN_REVIEW_TRIAGE_R17.md K27, K28).
+"""One freeing run of the overlay store: **read, verdict, decide**, then ``overlay_gc.quarantine`` (BLOB_FOR_A_PERSON.md draft 11 section 4 (6) and section 7; DESIGN_REVIEW_TRIAGE_R17.md K27, K28).
 
-``Housekeeper.report()`` is *report-only as the only mode*: it writes a run file and a done file under ``gc/runs/`` and **nothing else**; it renames nothing and deletes nothing.
-It answers, with proofs: may this store be freed from at all (``Store.verdict``, the history guard, the owner check, the setting), what would be freed (the candidates by ``keep_set``,
-checked against what a reading still returns: the run refuses and names the object when a candidate is in use), how many bytes that is, and for every
+``Housekeeper.free()`` is what ``sfblob free`` calls, run after run, and nothing else in the package calls it.  **There is one kind of run**: it frees what is due, or it is refused or
+blocked and says why.  A ``housekeeping`` setting that an earlier 0.12 candidate stored (off, report-only, tombstone, auto) is still read as a valid record and decides nothing; what a
+``tombstone`` run left is adopted like any finished run's leftovers.
+
+It answers, with proofs: may this store be freed from at all (``Store.verdict``, the history guard, the owner check), what is due (the candidates by ``keep_set``,
+checked against what a reading still returns: the run frees nothing and names the object when a candidate is in use), how many bytes that is, and for every
 pending delete its two dates (the undo date, and the date the bytes may go: ``drift`` later).
 
 The steps are the draft's, in the code's order:
-0. the owner check (F24), the ``housekeeping`` setting, the history guard (``-1`` is full history and passes), the pre-run ``verdict(None)``: **a refusal here leaves no run file**;
+0. the owner check (F24), the pre-run ``verdict(None)``, the history guard (``-1`` is full history and passes): **a refusal here leaves no run file**;
 1. the run file, written as a record is (upload, list, require it at its size); its listed time is this run's ``now``; ``due: []``;
 2. every folder and shard it decides from, **proved** through one root listing; a record the read did not see means the read was stale: refuse;
 3. ``verdict(now, ...)`` with the run file's time (a run file listed before the newest file, or far from the local clock, refuses);
 4. the candidates by both routes, their sizes from proved fan-out listings;
-5. the done file (also after a refusal past step 1: the run ended normally and made no tombstone, so there is nothing to adopt).
+5. to 8. ``overlay_gc``: the renames, the re-read, the rescue and the run's own delete;
+9. the done file (also after a refusal past step 1: the run ended normally and made no tombstone, so there is nothing to adopt).
 """
 
 from __future__ import annotations
@@ -35,7 +39,6 @@ from ..client import SeafileAPIError
 from ..units import parse_iso_time
 from .store import Store, StoreError
 
-FREEING = frozenset({"auto"})         # the modes in which a run frees bytes (slice 3a): a run that frees nothing prints no date for when space comes back
 DAY = settings.DAY
 
 
@@ -53,7 +56,6 @@ class Report:
     refused: str = ""                        # why nothing was decided ("" when the run decided)
     run: str = ""
     now: "int | None" = None
-    mode: str = "report-only"
     due: "list[str]" = field(default_factory=list)          # the objects both routes call candidates, sorted
     bytes_due: int = 0
     disagreement: "list[str]" = field(default_factory=list)  # objects one route calls a candidate and the other does not
@@ -87,12 +89,6 @@ class Report:
     @property
     def decided(self) -> bool:
         return not self.refused
-
-    def as_json(self) -> "dict[str, Any]":
-        return {"schema": 1, "mode": self.mode, "run": self.run, "refused": self.refused, "now": self.now, "candidates": len(self.due), "bytes": self.bytes_due,
-                "tombstoned": len(self.tombstoned), "rescued": len(self.rescued), "adopted": len(self.adopted), "deleted": len(self.deleted), "freed_bytes": self.freed_bytes,
-                "removed_runs": len(self.removed_runs), "pending_deleted": len(self.pending_deleted), "duplicates_deleted": len(self.duplicates_deleted), "orphans_adopted": len(self.orphans_adopted),
-                "disagreement": self.disagreement, "dates": self.dates, "from_puts_that_never_finished": len(self.dead_puts), "notes": self.notes}
 
 
 REVERT_PREFIX = "Reverted library to status at"          # the description Seafile gives the commit of a library restore (measured on CE and Pro 13.0.29, tools/probe_reuse2.py)
@@ -165,32 +161,14 @@ def history_allows(days: "int | None", wait_seconds: int) -> "tuple[bool, str]":
 
 class Housekeeper:
     def __init__(self, store: Store, machine: str, *, local_now: "Callable[[], float]" = time.time, actor: "str | None" = None,
-                 writer: "OverlayWriter | None" = None, mode: "str | None" = None) -> None:
+                 writer: "OverlayWriter | None" = None) -> None:
         self.store = store
-        self.mode = mode                                                 # what ``sfblob free`` asks for; None reads the store's own (older) setting
         self.local_now = local_now
         self.writer = writer or OverlayWriter(store, machine, now=local_now, actor=actor)
         self.client = store.client
         self.repo = store.repo_id
         self.swept = False                                              # the last run's sweep for orphan tombstones reached the end (its done body says so)
         self.held: "ov.Store | None" = None                             # the store the last attempt decided from when it had to take in records its root showed
-
-    def _judge(self, st: ov.Store, report: Report) -> bool:
-        """The mode the store's newest ``housekeeping`` setting names; True when the run must stop (and ``report.refused`` says why).  It runs on the first read and again on the
-        held one: a setting that lands between the two is honoured."""
-        if self.mode is not None:
-            report.mode = self.mode
-            return False
-        setting = st.setting("housekeeping")
-        mode = str(setting.obj["value"]) if setting is not None else "report-only"
-        if mode == "off":
-            report.refused = "freeing was switched off for this store; `sfblob free` frees it"
-            return True
-        if mode not in ("report-only", "tombstone", "auto"):               # fail closed: an unknown value is not a mode
-            report.refused = f"the housekeeping setting is {mode!r}, which this version does not know: nothing is decided"
-            return True
-        report.mode = mode
-        return False
 
     def _history(self, st: ov.Store, report: Report, now: "int | None" = None) -> None:
         """The history guard for the live waits of *st* (and the store's own wait); on the held read again, so a longer wait that landed between the reads is checked."""
@@ -200,15 +178,15 @@ class Housekeeper:
         wait_setting = st.setting("wait")                           # the store's own wait is what the next ``delete`` will write: the library must keep history for it too
         waits = [d.obj["wait"] for d in live] + [int(wait_setting.obj["value"]) if wait_setting is not None and isinstance(wait_setting.obj["value"], int) else DEFAULT_WAIT]
         ok, why = history_allows(self.client.get_history_limit(self.repo), max(waits))
-        if ok and report.mode == "auto" and not recover.trash_answers(self.store):
+        if ok and not recover.trash_answers(self.store):
             ok, why = False, "the library's trash did not answer: it is the safety net of every delete, so bytes are not freed until it does (D12)"
         report.blocked = not ok
         if not ok:
             report.blocked_why = why
         if not ok and why not in report.notes:
-            report.notes.append(why)                                # a report-only run reports; the free path refuses *to free* and still writes its report
+            report.notes.append(why)                                # a blocked run frees nothing and still says what is due
         # "Now" for the quiet week after a library restore: the run file's listed time when there is one, else the server's time as far as it is known (round 27, Gemini 6.3: the newest *record*
-        # never moves on a quiet store, so a restore stayed "recent" for ever and ``auto`` was blocked 15 days later).
+        # never moves on a quiet store, so a restore stayed "recent" for ever and freeing was blocked 15 days later).
         newest = now if now is not None else overlay_ops.server_now(self.store, st)
         try:
             reverted = last_revert(self.client, self.repo, since=newest - RESTORE_QUIET)
@@ -247,9 +225,7 @@ class Housekeeper:
                 report.refused = "this is not an overlay store (`layers/` and `pending/` are not listed): nothing is decided (`sfblob init`, or `upgrade`)"
                 return None
             st = self.writer.read_store(dirs=False)                      # the housekeeper decides to free: it lists every folder itself (bodies may come from the cache)
-            verdict, why = st.verdict(None, layers_seen=st.layers_seen)       # the mode comes first, as it did: a store that is off or in an unknown mode says so before anything else
-            if self._judge(st, report):
-                return None
+            verdict, why = st.verdict(None, layers_seen=st.layers_seen)
             if verdict == "refuse":
                 report.refused = why
                 return None
@@ -260,7 +236,8 @@ class Housekeeper:
         return st
 
     # ---- the run -----------------------------------------------------------------------------------------------------------------------------------
-    def report(self) -> Report:
+    def free(self) -> Report:
+        """One run: free what is due (the caller is ``sfblob free``)."""
         report = Report()
         self.swept = False
         st = self._pre(report)
@@ -268,7 +245,7 @@ class Housekeeper:
             return report
         run = os.urandom(8).hex()
         report.run = run
-        body = json.dumps({"due": [], "mode": report.mode, "run": run}, sort_keys=True).encode("utf-8")
+        body = json.dumps({"due": [], "mode": "auto", "run": run}, sort_keys=True).encode("utf-8")      # ``mode`` is a constant of the file's format: nothing here reads it
         try:
             run_file = self.writer.write_named("gc/runs", f"{run}.json", body)
         except (StoreError, SeafileAPIError) as exc:                    # nothing is on the server (or only a file nobody can read as a run): a refusal, never a traceback
@@ -282,7 +259,7 @@ class Housekeeper:
         closed: "list[str]" = []
         try:
             self._decide(st, report, run_file, now)                     # an exception leaves **no** done file: the run died and its tombstones are adopted
-            if report.decided and report.mode in ("tombstone", "auto"):
+            if report.decided:
                 left, closed = self._quarantine(self.held or st, report, now)
         except overlay_gc.DeadRun as exc:                               # after the first tombstone an exception is a dead run: no done file, a later run adopts what it made
             report.refused, report.dead = str(exc), True
@@ -292,12 +269,12 @@ class Housekeeper:
                 report.refused, report.dead = f"{exc} (after the first rename: this run ends here and a later run adopts its tombstones)", True
                 return report
             report.refused = str(exc)
-        if report.decided and report.mode in ("tombstone", "auto") and report.due and not report.refused and not report.blocked and not (report.tombstoned or report.deleted or report.rescued or report.adopted or report.dropped):
+        if report.decided and report.due and not report.blocked and not (report.tombstoned or report.deleted or report.rescued or report.adopted or report.dropped):
             report.notes.append(f"nothing was freed: {len(report.due)} object(s) are due, and this run had spent its share of the time budget before its first rename (if this repeats, reading this store takes longer than a run is allowed: please report it)")      # a run must never be silent about that
         if report.renamed and report.started and self.local_now() - report.started > overlay_gc.BUDGET:
             report.notes.append("this run used its whole time budget: what it could not delete is listed in its done file and the next run adopts it")      # it finishes, it does not die:
                                                                         # every phase has returned, and the tombstones left are named in the done body (a dead run would be adopted whole, and the gate would never close)
-        more = report.mode == "auto" and (bool(any(left.values())) or len(report.due) > len(report.tombstoned) and not report.blocked) or (report.mode == "auto" and report.moved)      # tombstones left, or due objects this run did not reach
+        more = bool(any(left.values())) or len(report.due) > len(report.tombstoned) and not report.blocked or report.moved      # tombstones left, or due objects this run did not reach
         body = json.dumps({"tombstones": left, "adopted": sorted(closed), **({"swept": True} if self.swept else {}), **({"more": True} if more else {})}, sort_keys=True).encode("utf-8")      # the tombstones this run leaves, by folder: the next run's inventory (a 0.11 done file has no body)
         try:
             done = self.writer.write_named("gc/runs", f"{run}.done", body)   # only on a normal exit: decided, or refused past the run file
@@ -335,7 +312,7 @@ class Housekeeper:
         return out.left, out.closed
 
     def _left_nothing(self, name: str) -> bool:
-        """A ``tombstone`` run whose done body lists no tombstone and adopted no run holds nothing: its two files go with the report-only ones, ``PRUNE_AFTER`` later."""
+        """A run whose done body lists no tombstone holds nothing: its files go ``PRUNE_AFTER`` later."""
         body = self.client.get_file_bytes(self.repo, self.writer._folder(f"gc/runs/{name}.done"), max_bytes=fmt.MAX_COMPRESSED)
         try:
             info = json.loads(body.decode("utf-8")) if body else None
@@ -344,9 +321,9 @@ class Housekeeper:
         return isinstance(info, dict) and isinstance(info.get("tombstones"), dict) and not any(info["tombstones"].values())      # a run that adopted a dead run holds nothing too: that run's files went with its done file
 
     def _prune(self, report: Report, run: str) -> None:
-        """Remove the files of every earlier **report-only** run ``PRUNE_AFTER`` old (round 21, GLM F2: ``gc/runs/`` takes two files per run and nothing removed them; a flat folder past
-        5,000 entries stops listing whole).  Only a run whose run file says it made no tombstone (``mode`` present and ``due`` empty: a 0.11 run file has no ``mode``) is touched, so
-        a tombstone never loses its run file; a finished run's files are removed ``PRUNE_AFTER`` past its done file, and only once it left nothing."""
+        """Remove the files of every earlier finished run that left nothing, ``PRUNE_AFTER`` past its done file (round 21, GLM F2: ``gc/runs/`` takes two files per run and nothing removed
+        them; a flat folder past 5,000 entries stops listing whole).  Only a run whose run file has an empty ``due`` and whose done body lists no tombstone is touched, so a tombstone never
+        loses its run file."""
         try:
             for name in sorted(runs_mod.deletable(self.store, run, PRUNE_AFTER)):
                 body = self.client.get_file_bytes(self.repo, self.writer._folder(f"gc/runs/{name}.json"), max_bytes=fmt.MAX_COMPRESSED)
@@ -354,7 +331,7 @@ class Housekeeper:
                     info = json.loads(body.decode("utf-8")) if body else None
                 except ValueError:
                     info = None
-                if not (isinstance(info, dict) and info.get("due") == [] and self._left_nothing(name)):             # the run file's mode is the mode at its start; the done body is what the run left
+                if not (isinstance(info, dict) and info.get("due") == [] and self._left_nothing(name)):             # the done body is what the run left
                     continue
                 try:
                     for leaf in runs_mod.files_of(self.store, name):
@@ -400,9 +377,7 @@ class Housekeeper:
             verdict, why = st.verdict(None, layers_seen=st.layers_seen)      # structure only: a record newer than the run file is not a clock that stepped back
             if verdict == "refuse":
                 return {"refused": why}
-            if self._judge(st, report):                                 # a setting or a longer wait that landed between the two reads
-                return {"refused": report.refused}
-            self._history(st, report, now)
+            self._history(st, report, now)                              # a longer wait that landed between the two reads
             self.held = st                                              # the quarantine and the pending-file delete use the store this run decided from
         keep, cand = st.keep_set(now)
         notes: list[str] = []
@@ -416,7 +391,7 @@ class Housekeeper:
             report.blocked_why = UNLOCKED
             notes.append(UNLOCKED)
         disagreement: list[str] = st.candidates_in_use(cand, now)      # a cheap structural check; the dumb second route stays as the test oracle only
-        if disagreement:                                # report-only prints the disagreement and goes on (nothing is freed); a run that frees refuses
+        if disagreement:                                # said, and nothing is freed
             notes.append(f"this run found a disagreement in its own bookkeeping ({len(disagreement)} object(s), e.g. {disagreement[0][:12]}) and frees nothing; nothing was lost, please report this line")
         folders: "dict[str, dict[str, int]]" = {}       # the fan-out folders this root listed: one proof per root, whoever asks
 
@@ -430,7 +405,7 @@ class Housekeeper:
         if disagreement:
             due = []                                    # a run that doubts its own keep set renames nothing either: an object the view names must not become a tombstone
         expired = {h for pf in st.pending if pf.obj["for"] == "put" and now > pf.mtime + pf.obj["ttl"] + ov.DRIFT for h in pf.obj["objects"]}
-        dates = self._dates(st, sizes_of, now, space=report.mode in FREEING and not report.blocked)
+        dates = self._dates(st, sizes_of, now, space=not report.blocked)
         return {"runs": [dict(e) for e in runs.entries], "keep": frozenset(keep), "due": due, "sizes": {h: sizes[h] for h in due}, "bytes_due": sum(sizes[h] for h in due), "dead_puts": sorted(set(due) & expired), "dates": dates, "disagreement": disagreement, "notes": notes}
 
     @staticmethod
@@ -442,7 +417,7 @@ class Housekeeper:
         14 days" for an object a later delete of a second name kept four days longer).  An object is counted once, in the row of the entry that frees it last (ties: the
         smaller key); one that a visible entry or an unexpired pending file still names has no date and is counted nowhere; and only an object **listed in the store** counts
         (``objects`` and ``bytes``), so a row never promises bytes that are already gone.  A layer a ``delete --at`` removed is governed by that delete alone, and a record cancelled
-        for everything it hides prints nothing.  ``space=False`` prints no ``space_back``: the mode does not free, and the date would be a promise nothing keeps."""
+        for everything it hides prints nothing.  ``space=False`` prints no ``space_back``: a guard stops the freeing, and the date would be a promise nothing keeps."""
         undos, index = st._undos_by_record(), st._path_deletes()
         gone = st.gone_layers()
         fates = st.fates()
@@ -492,7 +467,7 @@ class Housekeeper:
             listed = [h for h in mine[key] if h in sizes]
             out.append({"record": min(r["records"], key=lambda i: (r["records"][i], i)), "path": r["path"], "layer": r["layer"], "undo_until": undo_until,
                         "bytes_may_go": first, "last_bytes_may_go": last,
-                        "space_back": first if space and first is not None else None,           # a rename frees no quota (F10): since round 25 (B1) an auto run deletes at once, and housekeeping runs about once a day, so the bytes go at the first daily run after the date
+                        "space_back": first if space and first is not None else None,           # a rename frees no quota (F10): since round 25 (B1) a run deletes at once, so the bytes go at the first `sfblob free` after the date
                         "last_space_back": last if space and last is not None else None,
                         "objects": len(listed), "bytes": sum(sizes[h] for h in listed)})
         return out

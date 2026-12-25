@@ -1,8 +1,8 @@
-"""Housekeeping of the overlay store: **tombstone, re-read, rescue, and in ``auto`` the run's own delete** (BLOB_FOR_A_PERSON.md draft 11 section 4 (6) steps (5) to (8); DESIGN_REVIEW_TRIAGE_R21.md D108; since round 26 (ONE) there is no grace between a tombstone and its delete).
+"""A freeing run's second half: **tombstone, re-read, rescue, and the run's own delete** (BLOB_FOR_A_PERSON.md draft 11 section 4 (6) steps (5) to (8); DESIGN_REVIEW_TRIAGE_R21.md D108; since round 26 (ONE) there is no grace between a tombstone and its delete).
 
-``quarantine`` runs after the report has decided (step (4): the candidates, their sizes from proved fan-out listings) and in the modes ``tombstone`` and ``auto``.  It
+``quarantine`` runs after the report has decided (step (4): the candidates, their sizes from proved fan-out listings) in every run.  It
 *renames* a batch of due objects to ``<sha>.gc-<run>`` beside where they were: a rename frees no quota (F10), keeps the bytes and the listed time (F15), and is undone by renaming back.
-``tombstone`` stops there; ``auto`` then **deletes, by exact name, the tombstones this run made or adopted** once its re-read and rescue are done (``_delete_own``: the library's trash holds
+It then **deletes, by exact name, the tombstones this run made or adopted** once its re-read and rescue are done (``_delete_own``: the library's trash holds
 them; a duplicate, the object listed beside the tombstone with the same file id, goes whatever the keep set says).  The steps, in the order the requests are made:
 
 5. rename every object of the batch, one request each, back to back (an answer is a hint: F6); then **one new root listing after the last rename**, through which ``blobs/`` and each
@@ -14,7 +14,7 @@ them; a duplicate, the object listed beside the tombstone with the same file id,
    (the folders the earlier runs' ``.done`` bodies list, and every folder when one has no body) is **outside** the chain: it only drives the rescue and the adoption, and a stale one
    postpones a rescue (``get`` and ``verify`` rescue meanwhile), never loses bytes.
 7. the ``.done``, written by the caller, **only after the re-read and the rescue**; its body lists the tombstones the run leaves, by folder.
-8. adoption: a run with a run file and no done file whose run file was listed at least the budget plus a drift before this run's is **provably dead**, and (``auto``, round 26) a finished run whose
+8. adoption: a run with a run file and no done file whose run file was listed at least the budget plus a drift before this run's is **provably dead**, and (round 26) a finished run whose
    done body lists a tombstone, or cannot be read, left something: their tombstones are renamed to this run's suffix and take part in the re-read, the rescue and the delete like the batch.
 
 A run that cannot prove its re-read (a chain that does not match three roots in a row) **gives its tombstones back and ends normally**: renaming back is always
@@ -117,10 +117,10 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
         return lambda: over_budget() or hk.local_now() - begun > BUDGET * share
 
     # ---- the expired pending files (what a finished run quarantined is adopted below, round 26: there is no grace to wait for any more) -----------------------------------
-    if report.mode == "auto" and not report.blocked and not report.disagreement:
+    if not report.blocked and not report.disagreement:
         _delete_expired_pending(hk, st, out, now, set(report.due), share_clock(1 / 6))      # at most a sixth of the budget
         _sweep_staging(hk, out, share_clock(1 / 6))
-    elif report.mode == "auto" and not report.blocked:                  # (a blocked run's reason is already a note: said once, round 28, Gemini 5.1)
+    elif not report.blocked:                  # (a blocked run's reason is already a note: said once, round 28, Gemini 5.1)
         out.notes.append("this run frees nothing: the run's own check of its work found something wrong")
 
     # ---- the batch -------------------------------------------------------------------------------------------------------------------------------
@@ -141,10 +141,10 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
     # ---- what the earlier runs left, and which of them are closed -------------------------------------------------------------------------------------
     folders, closed, leftovers = _earlier(hk, run, batch)               # ``folders``: where tombstones may be (``None``: anywhere); ``closed``: runs a finished run adopted to the last tombstone
 
-    # ---- (8) the adoption of a provably dead run's tombstones, and (``auto``) of a finished run's leftovers ---------------------------------------
+    # ---- (8) the adoption of a provably dead run's tombstones, and of a finished run's leftovers ---------------------------------------
     dead = sorted(r for r in runs_mod.adoptable(store, run, BUDGET + ov.DRIFT) if r not in closed)
     dead_only = bool(dead)
-    if report.mode == "auto" and not report.blocked and not report.disagreement:
+    if not report.blocked and not report.disagreement:
         dead = sorted(set(dead) | leftovers)                            # one rule, no grace: what a finished run left goes through this run's re-read and its own delete
     adopted: list[tuple[str, str]] = []                                # (fan-out folder, sha)
     sends: "dict[str, int]" = out.sends                              # how many renames of each object this run has sent: each gets a name of its own
@@ -161,8 +161,8 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
                 sweep = False                                         # none proved: no orphan is judged this time
             else:
                 known = known | alive
-        collected = not (sweep and report.mode == "auto" and (report.blocked or report.disagreement))          # a run that was to look at the numbered copies and was blocked did not sweep: its done body must not say so (round 12, F6)
-        if sweep and report.mode == "auto" and not report.blocked and not report.disagreement:
+        collected = not (sweep and (report.blocked or report.disagreement))          # a run that was to look at the numbered copies and was blocked did not sweep: its done body must not say so (round 12, F6)
+        if sweep and not report.blocked and not report.disagreement:
             collected = _collect_copies(hk, report, out, inventory, share_clock(1 / 3))      # BACKLOG 11e, in the weekly sweep
             if report.refused:                                   # no follow-up quarantine on an unproved move
                 return out
@@ -290,8 +290,6 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
     # ``now < newest`` read as "the server's clock stepped back" and sent every tombstone back).  Those checks were made at step (3), on the read the decision came from.
     verdict, why = st2.verdict(None, layers_seen=st.layers_seen)
     keep = _reread_keep(st2, now)
-    setting2 = st2.setting("housekeeping")
-    still_auto = hk.mode == "auto" or (setting2 is not None and setting2.obj["value"] == "auto")      # a mode that was changed between the decision and this re-read is honoured: the delete below happens in this run
     everything = verdict == "refuse" or bool(pinned)                    # a re-read that cannot be trusted (or that shows a 0.11 pin) names nothing it can free: every tombstone of this run goes back
     if verdict == "refuse":
         out.notes.append(f"the re-read refused ({why}): this run's tombstones go back")
@@ -331,7 +329,7 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
     rescued = set(out.rescued)
     left = [h for h in wanted_all if h not in rescued]
     extras = [h for h in wanted_all if h in rescued and len(state[h].tombs) > 1]       # a numbered second tombstone of a rescued object is still there: the body must list it
-    if report.mode == "auto" and still_auto and not report.blocked and not report.disagreement and not everything:
+    if not report.blocked and not report.disagreement and not everything:
         left = _delete_own(hk, report, out, state, left, keep, over_budget)
     left = left + extras
     out.left = _group(left)
@@ -344,7 +342,7 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
 
 def _delete_own(hk: "Housekeeper", report: "Report", out: Outcome, state: Settled, left: "list[str]", keep: Reread,
                 over_budget: "Callable[[], bool]") -> "list[str]":
-    """**In ``auto`` mode a run deletes, by exact name, the tombstones it made (or adopted) once its re-read and rescue are done**; the server's trash then holds them
+    """**A run deletes, by exact name, the tombstones it made (or adopted) once its re-read and rescue are done**; the server's trash then holds them
     (``recover.restore_from_trash`` brings one back, measured on CE and Pro 13.0.29: ``tools/probe_trash.py``).  Three reviewers, and a model run (one housekeeper, grace 0 and 1: SAFE;
     two housekeepers, grace 0, 1, 2: SAFE), found the week-long quarantine bought nothing the library's own history does not.  A tombstone is left when a reading names its object, when
     the object is listed under its own name with another file id, or when it is not a file.  **A duplicate** (the object listed under its own name beside the tombstone with the same file id, in the proved settle listing) goes at once, whatever the keep set says: the bytes stay under the own name.  Returns what is left, for the done body."""
@@ -867,13 +865,13 @@ def _earlier(hk: "Housekeeper", run: str, batch: "list[str]") -> "tuple[list[str
         if name in bodies:
             continue
         bodies[name] = _body(hk, e)
-    leftovers: set[str] = set()                                         # finished runs whose done body lists a tombstone: the ``auto`` run adopts them
+    leftovers: set[str] = set()                                         # finished runs whose done body lists a tombstone: the next run adopts them
     for name, info in bodies.items():
         if name == run:
             continue
         if info is None:
             folders = None
-            leftovers.add(name)                                         # a finished run whose body cannot be read may hold tombstones anywhere: the ``auto`` run lists every folder and adopts its names
+            leftovers.add(name)                                         # a finished run whose body cannot be read may hold tombstones anywhere: the next run lists every folder and adopts its names
         elif folders is not None:
             folders |= set(info["tombstones"])
         if info is not None:

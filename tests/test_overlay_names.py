@@ -63,7 +63,7 @@ class ALateSendAndALiveRunsTombstone(_Auto):
         c_result: list = []
 
         def run_c():
-            c_result.append(C.report())
+            c_result.append(C.free())
 
         t = threading.Thread(target=run_c)
         real_earlier = overlay_gc._earlier
@@ -77,7 +77,7 @@ class ALateSendAndALiveRunsTombstone(_Auto):
         with mock.patch.object(c_store.client, "rename_entry_result", side_effect=c_rename), \
              mock.patch.object(overlay_gc, "_delete_own", delete_own), \
              mock.patch.object(overlay_gc, "_earlier", earlier):
-            B.report()
+            B.free()
             p_store, p_writer = self.machine("mP")
             src = self.work / "b.txt"
             src.write_bytes(b"alpha")
@@ -129,7 +129,7 @@ class TheSweepAndALiveRun(_Auto):
             return real(hk_, run, batch)
 
         with mock.patch.object(overlay_gc, "_earlier", earlier):
-            r = self.hk.report()
+            r = self.hk.free()
         self.assertNotIn(f"{hb}.gc-{live}", r.orphans_adopted, "a live run's tombstone was adopted as an orphan")
 
 

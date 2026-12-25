@@ -26,7 +26,6 @@ class ARenameThatLandsAfterItsRunLookedAway(_WithAStore):
         r = self.writer.put([self.spec])
         self.assertTrue(r.stored, r.why)
         self.x = r.objects[0]
-        self.writer.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "b" * 16, "name": "housekeeping", "value": "auto", "machine": "m1"})
         self.delete("docs/a.txt")
         self.stub.clock += 100 + ov.DRIFT + 10                  # X is due
         self.root = self.store.root.rstrip("/")
@@ -90,7 +89,7 @@ class ARenameThatLandsAfterItsRunLookedAway(_WithAStore):
              mock.patch.object(overlay_gc, "_settle", side_effect=settle), \
              mock.patch.object(overlay_gc, "_root_showing", side_effect=root_showing), \
              mock.patch.object(run, "pins_held", side_effect=pins):
-            rep = run.report()
+            rep = run.free()
         self.stub.lag.clear()
         return rep, put_result
 
@@ -117,7 +116,6 @@ class APendingFileThatVanishesUnderAStaleListing(_WithAStore):
         r = self.writer.put([self.spec])
         self.assertTrue(r.stored, r.why)
         self.x = r.objects[0]
-        self.writer.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "b" * 16, "name": "housekeeping", "value": "auto", "machine": "m1"})
         self.delete("docs/a.txt")
         self.stub.clock += 100 + ov.DRIFT + 10
         self.root = self.store.root.rstrip("/")
@@ -191,7 +189,7 @@ class APendingFileThatVanishesUnderAStaleListing(_WithAStore):
              mock.patch.object(overlay_gc, "_settle", side_effect=settle), \
              mock.patch.object(overlay_gc, "_root_showing", side_effect=root_showing), \
              mock.patch.object(run, "pins_held", side_effect=pins):
-            rep = run.report()
+            rep = run.free()
         self.stub.lag.clear()
         go.set()
         return rep, result

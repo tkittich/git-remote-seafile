@@ -37,7 +37,7 @@ class TheNumberedCopies(_Left):
         from git_remote_seafile.blob import overlay_gc as gc
         from git_remote_seafile.blob import overlay_hk as hk
         h = hk.Housekeeper(self.store, "m1", local_now=self.now)
-        report = hk.Report(run="0a1b2c3d", mode="auto")
+        report = hk.Report(run="0a1b2c3d")
         report.keep = frozenset(keep)
         if not any(p.endswith("/0a1b2c3d.json") for p in self.stub.files[self.rid]):
             h.writer.write_named("gc/runs", "0a1b2c3d.json", b"{}")           # the run's witness
@@ -135,7 +135,7 @@ class TheNumberedCopies(_Left):
         self.seed(self.key(sha) + " (1)", b"alpha")
         h = hk.Housekeeper(self.store, "m1", local_now=self.now)
         h.writer.write_named("gc/runs", "ffffffff.json", b"{}")               # another run's: an old root would show it too
-        report = hk.Report(run="0a1b2c3d", mode="auto")
+        report = hk.Report(run="0a1b2c3d")
         report.keep = frozenset({sha})
         self.assertFalse(gc._collect_copies(h, report, gc.Outcome(), gc._inventory(h, None), lambda: False))
         self.assertIn(self.key(sha) + " (1)", self.stub.files[self.rid])
@@ -146,7 +146,7 @@ class TheNumberedCopies(_Left):
         sha = hashlib.sha256(b"alpha").hexdigest()
         self.seed(self.key(sha) + " (1)", b"alpha")
         h = hk.Housekeeper(self.store, "m1", local_now=self.now)
-        report = hk.Report(run="0a1b2c3d", mode="auto")
+        report = hk.Report(run="0a1b2c3d")
         self.assertFalse(gc._collect_copies(h, report, gc.Outcome(), gc._inventory(h, None), lambda: True))
 
     def test_the_weekly_sweep_of_an_auto_run_says_how_many_are_left(self):
@@ -288,8 +288,8 @@ class ProvedCopyMoves(_Left):
         self.stub.clock += 100 * 86400
         copy = self.move_aside(".dup-0000aaaa-7")
         self.stub.faults["rename_lost"] = ".dup-"
-        run = hk.Housekeeper(self.store, "m1", mode="auto", local_now=self.now)
-        report = run.report()
+        run = hk.Housekeeper(self.store, "m1", local_now=self.now)
+        report = run.free()
         self.assertIn(hashlib.sha256(b"bravo").hexdigest(), report.due)
         self.assertIn("could not confirm", report.refused)
         self.assertFalse(run.swept)
