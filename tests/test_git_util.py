@@ -31,6 +31,8 @@ from git_remote_seafile.git_util import (
     get_git_dir,
     get_git_timeout,
     get_objects_to_push,
+    get_trusted_git_config_bool,
+    get_trusted_git_config_int,
     has_promisor_remote,
     install_packfile,
     is_ancestor,
@@ -942,14 +944,43 @@ class TheConfigInjectionIsScrubbedForScratchGitOnly(unittest.TestCase):
         self.assertNotIn("GIT_CONFIG_COUNT", module._REPO_ENV_VARS)
 
     def test_a_value_that_is_not_a_boolean_is_said_and_the_default_used(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["git", "init", "-q", tmp], check=True)
+            subprocess.run(["git", "-C", tmp, "config", "seafile.x", "maybe"], check=True)
+            err, value = self._read_in(tmp, {}, lambda: get_git_config_bool("seafile.x", default=True))
+        self.assertTrue(value)
+        self.assertIn("seafile.x is not a boolean; using True", err)
+
+    def _read_in(self, folder, env, read):
         import contextlib
         import io
         from unittest import mock
-        with mock.patch("git_remote_seafile.git_util.run_git", return_value=(b"", b"fatal: bad boolean config value 'maybe'", 128)):
-            err = io.StringIO()
-            with contextlib.redirect_stderr(err):
-                self.assertTrue(get_git_config_bool("seafile.x", default=True))
-        self.assertIn("is not a boolean; using True", err.getvalue())
+        before, err = os.getcwd(), io.StringIO()
+        os.chdir(folder)
+        try:
+            with mock.patch.dict(os.environ, env), contextlib.redirect_stderr(err):
+                value = read()
+                return err.getvalue(), value
+        finally:
+            os.chdir(before)
+
+    def test_a_repository_git_cannot_read_does_not_hide_the_settings_of_the_account(self):
+        """Walk-through of 2026-12-25: under a ``.git`` file that points nowhere every ``git config`` ends with 128, and doctor warned that a setting nobody had made "is not a boolean"."""
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, ".git").write_text("gitdir: Z:/nowhere/at/all\n", encoding="utf-8")
+            settings = Path(tmp, "gitconfig")
+            settings.write_text("[seafile]\n\tskipsafetychecks = yes\n\tgittimeout = 77\n\tbad = maybe\n", encoding="utf-8")
+            env = {"GIT_CONFIG_GLOBAL": str(settings), "GIT_CONFIG_NOSYSTEM": "1"}
+            err, values = self._read_in(tmp, env, lambda: (
+                get_trusted_git_config_bool("seafile.skipsafetychecks"), get_trusted_git_config_bool("seafile.unset"), get_git_config_bool("seafile.unset", default=True),
+                get_git_config("seafile.gittimeout"), get_trusted_git_config_int("seafile.gittimeout", 5)))
+            self.assertEqual(values, (True, False, True, "77", 77))
+            self.assertEqual(err, "")
+            err, _value = self._read_in(tmp, env, lambda: get_trusted_git_config_bool("seafile.bad"))
+            self.assertIn("seafile.bad is not a boolean; using False", err)
+            settings.write_text("[seafile\n", encoding="utf-8")
+            err, _value = self._read_in(tmp, env, lambda: get_trusted_git_config_bool("seafile.bad"))
+            self.assertIn("Warning: git could not read the setting seafile.bad (", err)
 
 
 class SnapshotEnvScrubListTests(unittest.TestCase):

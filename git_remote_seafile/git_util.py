@@ -1042,9 +1042,23 @@ def install_packfile(
         remove_tree(staging_dir)
 
 
+def _config_get(key: str, *options: str) -> "tuple[bytes, bytes, int]":
+    """``git config <options> --get <key>``, the one way a setting is read.
+
+    ``git config`` looks for the repository of the folder it runs in even when it is asked for ``--global``, and one it cannot
+    read (a ``.git`` file that points nowhere) ends it with status 128 before any file is read.  That is no answer
+    about the setting: it was taken for "not a boolean" by one reader and for "unset" by the others.  So when git cannot read
+    the repository, it is asked again without one, which leaves the settings of the account and the machine."""
+    args = ["config", *options, "--get", key]
+    out, err, code = run_git(args)
+    if code not in (0, 1) and run_git(["rev-parse", "--git-dir"])[2] != 0:
+        out, err, code = run_git(["--git-dir", os.path.join(tempfile.gettempdir(), "grs-no-repository"), *args])
+    return out, err, code
+
+
 def get_git_config(key: str, default: str | None = None) -> str | None:
     """Read a git configuration value."""
-    out, _, code = run_git(["config", "--get", key])
+    out, _, code = _config_get(key)
     if code != 0 or not out:
         return default
     return out.decode("utf-8").strip()
@@ -1058,7 +1072,7 @@ def _trusted_config_value(key: str) -> str | None:
     config is never read.
     """
     for scope in ("--global", "--system"):
-        out, _, code = run_git(["config", scope, "--get", key])
+        out, _, code = _config_get(key, scope)
         if code == 0 and out:
             return out.decode("utf-8").strip()
     return None
@@ -1069,11 +1083,14 @@ def _git_bool(scopes: "tuple[str, ...]", key: str, default: bool) -> bool:
     :func:`get_git_config_bool` and :func:`get_trusted_git_config_bool`: a hand-rolled list of true words read a valueless key as unset (round 8, W167).  A value that is not a boolean is said and
     ignored.  *scopes* are tried in order (``("--global", "--system")``) or ``("",)`` for every scope."""
     for scope in scopes:
-        out, _, code = run_git(["config", *([scope] if scope else []), "--type=bool", "--get", key])
+        out, err, code = _config_get(key, *([scope] if scope else []), "--type=bool")
         if code == 0:
             return out.decode("utf-8").strip() == "true"
-        if code != 1:          # 1 is "unset" in this scope; anything else is a value git cannot read as a boolean
-            sys.stderr.write(f"Warning: {key} is not a boolean; using {default}.\n")
+        if code != 1:          # 1 is "unset" in this scope; a value that can be read without the type is one git cannot read as a boolean
+            if _config_get(key, *([scope] if scope else []))[2] == 0:
+                sys.stderr.write(f"Warning: {key} is not a boolean; using {default}.\n")
+            else:
+                sys.stderr.write(f"Warning: git could not read the setting {key} ({err.decode('utf-8', 'replace').strip()}); using {default}.\n")
             sys.stderr.flush()
             return default
     return default

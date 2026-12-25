@@ -263,7 +263,7 @@ M = [
     ('git_remote_seafile/lfs_setup.py', '_set(f"{AGENT}.direction", own_direction or "both"),', '_set(f"{AGENT}.direction", "both"),', 'tests.test_lfs_setup.TestLfsSetup.test_a_direction_set_by_hand_is_kept_as_the_path_is'),
     ('git_remote_seafile/blob/cli_setup.py', '    if len(failed) > before:', '    if False:', 'tests.test_overlay_migrate.TheMigration.test_a_naming_pass_after_the_lock_that_failed_is_said_and_name_all_finishes_it'),
     ('git_remote_seafile/snapshot/stage.py', '    return str(pattern), isinstance(pattern, prewrite.AnchoredExclude)', '    return str(pattern), False', 'tests.test_snapshot_tool.AnExcludeThatDidNothingTests.test_an_anchored_pattern_that_matched_does_not_hide_the_plain_one_that_did_not'),
-    ('git_remote_seafile/git_util.py', '["config", *([scope] if scope else []), "--type=bool", "--get", key]', '["config", *([scope] if scope else []), "--get", key]', 'tests.test_git_util.TestGitUtilWithRealGit.test_git_config_helpers'),
+    ('git_remote_seafile/git_util.py', '*([scope] if scope else []), "--type=bool")', '*([scope] if scope else []))', 'tests.test_git_util.TestGitUtilWithRealGit.test_git_config_helpers'),
     ('git_remote_seafile/snapshot/status.py', '    if tip is None and _ref_is_there(git_dir, branch):', '    if False:', 'tests.test_snapshot_tool.AStatusOfADamagedBranch'),
     ('git_remote_seafile/blob/putlog.py', '        if problems is not None:\n            problems.append', '        if False:\n            problems.append', 'tests.test_overlay_migrate.TheMigration.test_a_put_log_that_cannot_be_read_is_said_not_taken_for_no_names'),
     ('git_remote_seafile/repolog.py', '        if gone:', '        if False:', 'tests.test_round3_format.ACommitNamesOnlyPacksTheServerHolds'),
@@ -653,6 +653,8 @@ M = [
     ('git_remote_seafile/lfs_setup.py', '            scoped, warnings = _select_for(ours)\n', '            scoped = False\n', 'tests.test_lfs_setup.TestLfsSetup.test_beside_another_remote_only_the_seafile_ones_are_given_the_agent'),
     ('git_remote_seafile/lfs_setup.py', '        if own and own != SCOPE:', '        if False:', 'tests.test_lfs_setup.TestLfsSetup.test_an_lfs_address_that_wins_over_the_agent_is_named'),
     ('git_remote_seafile/lfs_setup.py', 'SCOPE = "https://seafile.invalid"', 'SCOPE = "https://seafile.example.com/"', 'tests.test_lfs_setup.TestLfsSetup.test_beside_another_remote_only_the_seafile_ones_are_given_the_agent'),
+    ('git_remote_seafile/git_util.py', '    if code not in (0, 1) and run_git(["rev-parse", "--git-dir"])[2] != 0:', '    if False:', 'tests.test_git_util.TheConfigInjectionIsScrubbedForScratchGitOnly.test_a_repository_git_cannot_read_does_not_hide_the_settings_of_the_account'),
+    ('git_remote_seafile/git_util.py', '            if _config_get(key, *([scope] if scope else []))[2] == 0:', '            if True:', 'tests.test_git_util.TheConfigInjectionIsScrubbedForScratchGitOnly.test_a_repository_git_cannot_read_does_not_hide_the_settings_of_the_account'),
 ]
 
 def main() -> None:
