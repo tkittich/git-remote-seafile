@@ -19,6 +19,10 @@ from .url import mask_url
 _URL_KEY = re.compile(r"^remote\.(.+)\.(url|pushurl)$")
 USAGE = "git-remote-seafile lfs-setup [<seafile://url>]"
 AGENT = "lfs.customtransfer.seafile"
+#: The LFS address given to the seafile:// remotes of a repository that has others too.  Git LFS can select an agent for one remote only by that remote's LFS address
+#: (``lfs.<url>.standalonetransferagent``), and it has no usable one for a seafile:// URL: it makes ``https://seafile///<library>...`` of it, so the key the guide advised, with the
+#: server's own address, never matched and pushes failed (measured with git-lfs 3.8.1).  With an agent selected the address is never asked for anything; ``.invalid`` never resolves (RFC 2606).
+SCOPE = "https://seafile.invalid"
 
 
 def _git(*args: str) -> tuple[str, int]:
@@ -68,6 +72,25 @@ def url_from_args(args: str) -> str:
     if len(rest) >= 2 and rest[0] == rest[-1] == '"':
         rest = rest[1:-1]
     return rest
+
+
+def _select_for(names: "list[str]") -> "tuple[bool, list[str]]":
+    """Select the agent for the remotes *names* and no other.  ``(changed, warnings)``; an LFS address set by hand is kept and named."""
+    changed, warnings = _set(f"lfs.{SCOPE}.standalonetransferagent", "seafile"), []
+    for name in names:
+        own, _ = _git("config", "--local", "--get", f"remote.{name}.lfsurl")
+        if own and own != SCOPE:
+            warnings.append(f"remote.{name}.lfsurl is {mask_url(own)}, so the large files of '{name}' go there and not to Seafile; "
+                            f"if that is not meant, run 'git config --unset remote.{name}.lfsurl' and lfs-setup again")
+            continue
+        changed = _set(f"remote.{name}.lfsurl", SCOPE) or changed
+    top, _ = _git("rev-parse", "--show-toplevel")
+    for key in ("lfs.url", "lfs.pushurl"):          # these win over a remote's own address, for every remote
+        value = _git("config", "--get", key)[0] or (_git("config", "--file", f"{top}/.lfsconfig", "--get", key)[0] if top else "")
+        if value:
+            warnings.append(f"{key} is {mask_url(value)} (git's settings or .lfsconfig), and Git LFS uses it for every remote, so large files go there and not to Seafile; "
+                            "to send those of every remote to Seafile instead, run 'git config lfs.standalonetransferagent seafile'")
+    return changed, warnings
 
 
 def stale_lfs_destination() -> tuple[str, list[str]] | None:
@@ -143,13 +166,18 @@ def run_lfs_setup(rest: list[str]) -> int:
             _set(f"{AGENT}.args", agent_args(url)),
             _set(f"{AGENT}.direction", own_direction or "both"),
         ]
-        others = sorted({f"{n} ({mask_url(u)})" for n, u in remotes if not u.lower().startswith("seafile://")})
-        select = not others
-        if select:
-            agent, _ = _git("config", "--local", "--get", "lfs.standalonetransferagent")
-            if agent and agent != "seafile":
-                report.note(f"lfs.standalonetransferagent was {agent}; it is now seafile.")
+        ours = sorted({n for n, u in remotes if u.lower().startswith("seafile://")})
+        others = sorted({f"{n} ({mask_url(u)})" for n, u in remotes if n not in ours})
+        mixed = sorted({f"{n} ({mask_url(u)})" for n, u in remotes if n in ours and not u.lower().startswith("seafile://")})
+        everywhere, _ = _git("config", "--local", "--get", "lfs.standalonetransferagent")
+        warnings: "list[str]" = []
+        if not others:
+            if everywhere and everywhere != "seafile":
+                report.note(f"lfs.standalonetransferagent was {everywhere}; it is now seafile.")
             changed.append(_set("lfs.standalonetransferagent", "seafile"))
+        elif ours:
+            scoped, warnings = _select_for(ours)
+            changed.append(scoped)
     except RuntimeError as ex:
         report.error(f"{ex}")
         return report.finish()
@@ -162,24 +190,28 @@ def run_lfs_setup(rest: list[str]) -> int:
         if any(changed) else
         f"Git LFS in this repository already stores large files in {mask_url(url)}; nothing to change."
     )
-    if not select:
-        already, _ = _git("config", "--local", "--get", "lfs.standalonetransferagent")
-        if already == "seafile":
-            report.warn(
-                "lfs.standalonetransferagent is already 'seafile' here, and this repository also has "
-                + ", ".join(others)
-                + ", so their large files go to Seafile too (a clone from there could not resolve them); "
-                "scope the agent to a server instead (User Guide, section 11.1)."
-            )
-        else:
-            report.warn(
-                "lfs.standalonetransferagent was not set, because this repository also has "
-                + ", ".join(others)
-                + ", and setting it would send their large files to Seafile too (a clone from there "
-                "could not resolve them). If Seafile is the only LFS destination, run "
-                "'git config lfs.standalonetransferagent seafile'; otherwise scope the agent to a server "
-                "(User Guide, section 11.1)."
-            )
+    for text in warnings if everywhere != "seafile" else []:          # an agent selected for every remote wins over all of these
+        report.warn(text)
+    if mixed:
+        report.warn(f"a remote with a seafile:// URL has another address too, {', '.join(mixed)}. Git LFS has one destination for a remote: its large files go to Seafile only, and a clone from "
+                    "the other address could not resolve them. To keep them apart, give each address a remote of its own and run lfs-setup again")
+    if others and everywhere == "seafile":
+        report.warn(
+            "lfs.standalonetransferagent is 'seafile' here, which is for every remote, and this repository also has "
+            + ", ".join(others)
+            + ", so their large files go to Seafile too (a clone from there could not resolve them); "
+            + ("to keep them apart, run 'git config --unset lfs.standalonetransferagent' (User Guide, section 11.1)."
+               if ours else "to stop that, run 'git config --unset lfs.standalonetransferagent'.")
+        )
+    elif others and ours:
+        report.say(f"This is for the remote(s) {', '.join(ours)} only: the large files of {', '.join(others)} go where they went before.")
+    elif others:
+        report.warn(
+            "nothing is sent to Seafile yet: Git LFS was not told to use the agent, because this repository has no seafile:// remote and has "
+            + ", ".join(others)
+            + ". Add the seafile:// remote and run lfs-setup again, or, if Seafile is to hold the large files of every remote, run "
+            "'git config lfs.standalonetransferagent seafile' (User Guide, section 11.1)."
+        )
     if shutil.which("git-remote-seafile") is None:
         report.warn(
             "git-remote-seafile is not on your PATH, so Git LFS cannot start the transfer "

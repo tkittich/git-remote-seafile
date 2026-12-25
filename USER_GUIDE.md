@@ -642,7 +642,7 @@ git push origin main
 ```
 
 > [!WARNING]
-> **If you also use Git LFS, a dual remote splits your objects.** `lfs.standalonetransferagent` is not scoped to a remote, so large files keep going to Seafile while the commits go wherever you push — leaving LFS pointers on GitHub with no objects behind them. See §11.1 for the scoped form that fixes it.
+> **If you also use Git LFS, a remote with two addresses splits your objects.** Git LFS has one destination for a remote, so the large files go to Seafile only and GitHub gets LFS pointers with no objects behind them. Give each address a remote of its own and run `git-remote-seafile lfs-setup`: each then keeps its own large files (§11.1).
 
 ---
 
@@ -753,7 +753,7 @@ A push that stores a file over 100 MiB in git itself (not through LFS) says so a
 **Keep an independently verified copy.** An upload can reuse an object with the expected name and size without reading it back. A damaged object of the same size can therefore survive a successful push. Downloads check the content hash. For a recovery check, fetch the affected objects into a separate empty LFS cache and compare the bytes with the expected object IDs. If they differ, preserve the good local copy and the damaged store. Recover from verified backup data or use a separate destination. Repeating the push may skip the same object again.
 
 ### 11.1 Configure Git LFS in Your Repository
-**The easy way:** in the repository, run `git-remote-seafile lfs-setup`. It reads the library from the repository's `seafile://` remote (or from a URL you pass), writes the settings below, and is safe to run again, which is also how you repoint LFS after the remote moves. If the repository has other remotes it leaves `lfs.standalonetransferagent` alone and warns (see the warning below); `git config lfs.standalonetransferagent seafile` sets it if you mean that. It also warns when `git-remote-seafile` is not on `PATH` or Git LFS is not installed, and `doctor`, run inside the repository, warns when the LFS settings still name a library the repository's remote no longer does.
+**The easy way:** in the repository, run `git-remote-seafile lfs-setup`. It reads the library from the repository's `seafile://` remote (or from a URL you pass), writes the settings below, and is safe to run again, which is also how you repoint LFS after the remote moves. If the repository has other remotes it selects the agent for the `seafile://` ones only (see the warning below); `git config lfs.standalonetransferagent seafile` sends the large files of every remote to Seafile, if you mean that. It also warns when `git-remote-seafile` is not on `PATH` or Git LFS is not installed, and `doctor`, run inside the repository, warns when the LFS settings still name a library the repository's remote no longer does.
 
 By hand, in your local repository:
 ```bash
@@ -775,12 +775,12 @@ git commit -m "chore: configure Git LFS for Seafile"
 > [!WARNING]
 > **`lfs.standalonetransferagent` applies to *every* remote, and the destination library is a second setting.** That one line tells Git LFS to use `seafile://code/myproject` for all LFS transfers in this repository, regardless of which Git remote you are pushing to. In a dual-remote setup (§8.5), `git push github main` sends the commits to GitHub and the **large files to Seafile** — so the GitHub side holds LFS pointers whose objects it does not have, and a clone from GitHub cannot resolve them.
 >
-> If this repository has more than one remote, scope the agent to the Seafile server rather than applying it unconditionally:
+> If this repository has more than one remote, run `git-remote-seafile lfs-setup`: it selects the agent for the `seafile://` remotes only, and the others keep their own LFS. By hand, for a remote named `origin` (instead of `lfs.standalonetransferagent`, so unset that one):
 > ```bash
-> # Use the Seafile agent only when the LFS API URL matches; other remotes keep their own LFS.
-> git config lfs.https://seafile.example.com/.standalonetransferagent seafile
+> git config remote.origin.lfsurl https://seafile.invalid
+> git config lfs.https://seafile.invalid.standalonetransferagent seafile
 > ```
-> The URL is matched with `git config --get-urlmatch`, so it is the **LFS API server URL**, not the remote's name. Leave the `lfs.customtransfer.seafile.*` settings in place — they define the agent this scoped key selects.
+> Git LFS selects an agent for one remote by that remote's **LFS address**, and a `seafile://` remote has none, so the first line gives it one. It is a label: nothing is ever sent to it (`.invalid` never resolves), and your Seafile server's own address there does not work. An `lfs.url` (also in `.lfsconfig`) wins over it for every remote; `lfs-setup` warns about one. Leave the `lfs.customtransfer.seafile.*` settings in place: they define the agent this key selects.
 >
 > Two things the snippet above does not say. First, `lfs.customtransfer.seafile.args` names the destination library a **second** time, so changing the push remote does not update it; a stale library name there surfaces only when a large file is actually transferred. Second, `lfs.customtransfer.seafile.concurrent` defaults to `true`, so Git LFS runs several agent processes at once — safe here, because each process gets its own scratch directory and transfers a disjoint set of objects, and the LFS path takes no repository lock.
 
@@ -945,7 +945,7 @@ These are the places where the tool, Git, or Seafile stops short. None is hidden
 | Push options, signed pushes, `followtags` | Not supported; git refuses them before the push. (`--atomic` is supported; the one push option taken is the snapshot tool's own.) |
 | `--force-with-lease` | Supported (from the release after 0.9.1; 0.9.1 and earlier rejected it as non-fast-forward). The helper accepts git's `cas` option, so a push may rewrite history over exactly the value you last saw and is refused as `stale info` if the remote moved. |
 | Shallow (`--depth`) or partial (`--filter`) clones | The helper installs every remote pack whatever git asked for, so these options do not reduce what is downloaded. |
-| `git lfs` | Supported through the custom transfer agent; `lfs.standalonetransferagent` is not scoped per remote, so a dual-remote setup splits objects (see §8.5 and §11.1). |
+| `git lfs` | Supported through the custom transfer agent; with several remotes, `lfs-setup` selects it for the `seafile://` ones only; one remote with two addresses splits objects (see §8.5 and §11.1). |
 | Hostile repository config | `seafile.gittimeout` is read only from system/global git config and the environment; a repository's own config cannot weaken it. |
 
 #### Whole-tree snapshots (`git seafile-snapshot`)

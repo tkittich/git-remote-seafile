@@ -286,7 +286,7 @@ A list that cannot be read and hash-checked means nothing is forgotten or swept 
 - **An upload is proven before git-lfs is told it is complete.** After the upload the object's directory is listed and the object must be there at its size; otherwise the event fails (`the server accepted the upload but lists ...`) and git-lfs retries or reports it. A 2xx alone is not proof: a proxy can acknowledge a failed upload, and git-lfs then records the object as pushed, so `git lfs prune` could remove the only copy. An object is uploaded as `<oid>.part-<token>` and renamed onto its oid, so two machines uploading one object leave no `(SFConflict ...)` copy; the folder is listed once after the rename: a `<oid> (1)` copy beside an object of the right size is removed, a wrong-size object under the oid is replaced by it, and a failed publish removes its part file (a push killed mid-way can leave one, harmless).
 - A JSON line that is not an object is skipped with a warning, as a malformed line is; neither stops the agent.
 
-A dual-remote configuration (GitHub plus Seafile) is a supported topology, but note the interaction: with `lfs.standalonetransferagent seafile` set, LFS objects route to Seafile **even when the Git remote being pushed is not Seafile**. See [USER_GUIDE.md](USER_GUIDE.md) §11.
+A dual-remote configuration (GitHub plus Seafile) is a supported topology, but note the interaction: with `lfs.standalonetransferagent seafile` set, LFS objects route to Seafile **even when the Git remote being pushed is not Seafile**; so beside other remotes `lfs-setup` selects the agent through an LFS address (`remote.<name>.lfsurl`) given to the `seafile://` remotes only. See [USER_GUIDE.md](USER_GUIDE.md) §11.
 
 ### 4.7 Pre-flight Safety Guardrails (`safety.py`)
 

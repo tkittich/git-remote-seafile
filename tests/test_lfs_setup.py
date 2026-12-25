@@ -5,12 +5,15 @@ from __future__ import annotations
 import io
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from git_remote_seafile.lfs_setup import run_lfs_setup, stale_lfs_destination
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from git_remote_seafile.lfs_setup import run_lfs_setup, stale_lfs_destination  # noqa: E402
 
 
 def git(repo, *args):
@@ -134,24 +137,63 @@ class TestLfsSetup(_Repo):
         self.assertEqual(rc, 0, err)
         self.assertEqual(self.cfg("lfs.customtransfer.seafile.args"), "lfs-transfer seafile://big/assets")
 
-    def test_another_remote_stops_the_selector_and_says_how_to_set_it_by_hand(self):
+    def test_beside_another_remote_only_the_seafile_ones_are_given_the_agent(self):
+        """Walk-through of 2026-12-25, finding 8: the agent was not selected at all, and the key the guide gave for one server could never match a seafile:// remote."""
         git(self.repo, "remote", "add", "origin", "seafile://code/proj")
         git(self.repo, "remote", "add", "github", "https://github.com/x/y.git")
         rc, out, err = self.setup_lfs()
         self.assertEqual(rc, 0, err)
         self.assertEqual(self.cfg("lfs.standalonetransferagent"), "")
-        self.assertIn("lfs.standalonetransferagent was not set, because this repository also has", out)
+        self.assertEqual(self.cfg("lfs.https://seafile.invalid.standalonetransferagent"), "seafile")
+        self.assertEqual(self.cfg("remote.origin.lfsurl"), "https://seafile.invalid")
+        self.assertEqual(self.cfg("remote.github.lfsurl"), "")
         self.assertEqual(self.cfg("lfs.customtransfer.seafile.args"), "lfs-transfer seafile://code/proj")
-        self.assertIn("git config lfs.standalonetransferagent seafile", out)
+        self.assertIn("This is for the remote(s) origin only: the large files of github (https://github.com/x/y.git) go where they went before", out)
+        rc, out, err = self.setup_lfs()
+        self.assertIn("nothing to change", out)
         rc, out, err = self.setup_lfs("--all-remotes")
         self.assertEqual(rc, 2, "the option is gone: 0.12 keeps one way, git config")
 
-    def test_a_selector_set_earlier_beside_another_remote_is_called_out(self):
+    def test_with_no_seafile_remote_it_says_that_nothing_goes_to_seafile_yet(self):
+        git(self.repo, "remote", "add", "github", "https://github.com/x/y.git")
+        rc, out, err = self.setup_lfs("seafile://code/proj")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.cfg("lfs.standalonetransferagent"), "")
+        self.assertIn("nothing is sent to Seafile yet", out)
+        self.assertIn("git config lfs.standalonetransferagent seafile", out)
+
+    def test_a_selector_set_earlier_beside_another_remote_is_called_out_and_the_advice_keeps_them_apart(self):
+        git(self.repo, "remote", "add", "origin", "seafile://code/proj")
+        self.setup_lfs()
+        git(self.repo, "remote", "add", "github", "https://github.com/x/y.git")
+        rc, out, err = self.setup_lfs()
+        self.assertIn("is 'seafile' here, which is for every remote", out)
+        self.assertIn("'git config --unset lfs.standalonetransferagent'", out)
+        git(self.repo, "config", "--unset", "lfs.standalonetransferagent")
+        rc, out, err = self.setup_lfs()
+        self.assertIn("nothing to change", out)
+        self.assertIn("This is for the remote(s) origin only", out)
+
+    def test_an_lfs_address_that_wins_over_the_agent_is_named(self):
         git(self.repo, "remote", "add", "origin", "seafile://code/proj")
         git(self.repo, "remote", "add", "github", "https://github.com/x/y.git")
-        git(self.repo, "config", "--local", "lfs.standalonetransferagent", "seafile")
+        git(self.repo, "config", "remote.origin.lfsurl", "https://user:pw@lfs.example.com/x")
+        git(self.repo, "config", "--file", ".lfsconfig", "lfs.url", "https://lfs.example.com/all")
         rc, out, err = self.setup_lfs()
-        self.assertIn("is already 'seafile' here", out)
+        self.assertEqual(self.cfg("remote.origin.lfsurl"), "https://user:pw@lfs.example.com/x", "set by hand: kept")
+        self.assertIn("remote.origin.lfsurl is https://lfs.example.com/x, so the large files of 'origin' go there and not to Seafile", out)
+        self.assertIn("lfs.url is https://lfs.example.com/all (git's settings or .lfsconfig), and Git LFS uses it for every remote", out)
+        git(self.repo, "config", "lfs.standalonetransferagent", "seafile")
+        rc, out, err = self.setup_lfs()
+        self.assertNotIn("Git LFS uses it for every remote", out, "the agent of every remote wins over an address")
+
+    def test_one_remote_with_two_addresses_has_one_destination(self):
+        git(self.repo, "remote", "add", "origin", "seafile://code/proj")
+        git(self.repo, "remote", "set-url", "--add", "--push", "origin", "seafile://code/proj")
+        git(self.repo, "remote", "set-url", "--add", "--push", "origin", "https://github.com/x/y.git")
+        rc, out, err = self.setup_lfs()
+        self.assertEqual(self.cfg("lfs.standalonetransferagent"), "seafile")
+        self.assertIn("a remote with a seafile:// URL has another address too, origin (https://github.com/x/y.git)", out)
 
     def test_no_seafile_remote_asks_for_the_url(self):
         rc, out, err = self.setup_lfs()
@@ -199,6 +241,55 @@ class TestLfsSetup(_Repo):
         with patch("git_remote_seafile.lfs_setup._git", side_effect=fake):
             rc, out, err = self.setup_lfs()
         self.assertIn("Git LFS itself is not installed", out)
+
+
+class RealGitLfs(unittest.TestCase):
+    """What git-lfs itself does with the settings: a push to each remote, and where its large file lands."""
+
+    def test_each_remote_gets_its_own_large_files(self):
+        from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper
+        if subprocess.run(["git", "lfs", "version"], capture_output=True, check=False).returncode != 0:
+            self.skipTest("no git-lfs on this machine")
+        tmp = tempfile.TemporaryDirectory(prefix="grs-lfs2-", ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        stub = SeafileStub().start()
+        self.addCleanup(stub.stop)
+        env = make_helper_env(root / "bin", stub.base_url, Path(__file__).resolve().parents[1])
+        env.update(GIT_CONFIG_GLOBAL=str(root / "home" / ".gitconfig"), GIT_CONFIG_NOSYSTEM="1")
+        run_git(["lfs", "install", "--skip-repo"], root, env)
+        other = root / "other.git"
+        run_git(["init", "-q", "--bare", str(other)], root, env)
+        repo = init_repo(root / "repo", env)
+        run_git(["remote", "add", "origin", "seafile://testlib/proj"], repo, env)
+        run_git(["remote", "add", "other", other.as_uri()], repo, env)
+        run_helper(["lfs-setup"], repo, env)
+        run_git(["lfs", "track", "*.bin"], repo, env)
+        run_git(["lfs", "install", "--local"], repo, env)
+
+        def large(name: str) -> str:
+            import hashlib
+            commit_file(repo, name, f"large {name}", name, env)
+            return hashlib.sha256(f"large {name}".encode()).hexdigest()
+
+        def on_seafile(sha: str) -> bool:
+            return any(sha in path for files in stub.files.values() for path in files)
+
+        run_git(["add", ".gitattributes"], repo, env)
+        first = large("one.bin")
+        run_git(["push", "origin", "main"], repo, env)
+        self.assertTrue(on_seafile(first))
+        self.assertEqual(list(other.rglob(first)), [])
+        run_git(["checkout", "-q", "-b", "side"], repo, env)
+        second = large("two.bin")
+        run_git(["push", "other", "side"], repo, env)
+        self.assertFalse(on_seafile(second), "the large files of the other remote stay with it")
+        self.assertEqual(len(list(other.rglob(second))), 1)
+        run_git(["-c", "filter.lfs.smudge=", "-c", "filter.lfs.process=", "-c", "filter.lfs.required=false", "clone", "seafile://testlib/proj", str(root / "copy")], root, env)
+        run_git(["remote", "add", "other", other.as_uri()], root / "copy", env)
+        run_helper(["lfs-setup"], root / "copy", env)
+        run_git(["lfs", "pull"], root / "copy", env)
+        self.assertEqual((root / "copy" / "one.bin").read_text(encoding="utf-8"), "large one.bin")
 
 
 class TestStaleLfsDestination(_Repo):

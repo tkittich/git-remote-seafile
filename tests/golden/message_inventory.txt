@@ -227,9 +227,11 @@ lfs_setup.py:run_lfs_setup | Note | stdout | lfs.standalonetransferagent was {};
 lfs_setup.py:run_lfs_setup | Note | stdout | the LFS destination was {};
 lfs_setup.py:run_lfs_setup | Warning | stdout | Git LFS is installed but
 lfs_setup.py:run_lfs_setup | Warning | stdout | Git LFS itself is not
+lfs_setup.py:run_lfs_setup | Warning | stdout | a remote with a seafile://
 lfs_setup.py:run_lfs_setup | Warning | stdout | git-remote-seafile is not on your
-lfs_setup.py:run_lfs_setup | Warning | stdout | lfs.standalonetransferagent is already 'seafile' here,
-lfs_setup.py:run_lfs_setup | Warning | stdout | lfs.standalonetransferagent was not set, because
+lfs_setup.py:run_lfs_setup | Warning | stdout | lfs.standalonetransferagent is 'seafile' here, which
+lfs_setup.py:run_lfs_setup | Warning | stdout | nothing is sent to Seafile
+lfs_setup.py:run_lfs_setup | Warning | stdout | {}
 login.py:_store_in_git | Error | stderr | git's credential store did not
 login.py:_store_in_git | Error | stderr | the config file {} could
 login.py:_store_in_git | Error | stderr | {}; nothing was saved.

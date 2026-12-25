@@ -650,6 +650,9 @@ M = [
     ('git_remote_seafile/remote2.py', '        raise repolog.LogError(f"nothing was accepted: ', '        return (f"nothing was accepted: ', 'tests.test_helper_log.RefusalTests.test_accepting_in_a_clone_that_has_seen_nothing_fails_and_says_where_to_run_it'),
     ('git_remote_seafile/helper.py', '            self.nothing_here = self._what_is_there()\n', '', 'tests.test_helper_log.AnAddressWithNoRepository'),
     ('git_remote_seafile/cli.py', '            if helper.nothing_here:          #', '            if False:          #', 'tests.test_doctor_old_format.DoctorOnAnOldRepository.test_a_new_repository_is_still_told_to_push'),
+    ('git_remote_seafile/lfs_setup.py', '            scoped, warnings = _select_for(ours)\n', '            scoped = False\n', 'tests.test_lfs_setup.TestLfsSetup.test_beside_another_remote_only_the_seafile_ones_are_given_the_agent'),
+    ('git_remote_seafile/lfs_setup.py', '        if own and own != SCOPE:', '        if False:', 'tests.test_lfs_setup.TestLfsSetup.test_an_lfs_address_that_wins_over_the_agent_is_named'),
+    ('git_remote_seafile/lfs_setup.py', 'SCOPE = "https://seafile.invalid"', 'SCOPE = "https://seafile.example.com/"', 'tests.test_lfs_setup.TestLfsSetup.test_beside_another_remote_only_the_seafile_ones_are_given_the_agent'),
 ]
 
 def main() -> None:
