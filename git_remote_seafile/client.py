@@ -577,7 +577,7 @@ class _PatientAdapter(HTTPAdapter):
     #: A request path whose 500 is an answer, not a hiccup: the session's three retries of a GET 500 cost 28 requests and about 12 s for one missing name in a zip task of 80 (round 29).
     ONE_TRY_PATHS = ("/zip-task/",)
 
-    #: Set by ``SeafileClient.wait_out_throttles``.  Off by default: the git helper renews a 60-second lock lease with these requests, and a minute's patience could outlast it (round 33).
+    #: Set by ``SeafileClient.wait_out_throttles``.  Off by default: a person is waiting at `git push`, and a minute's silent patience reads as a hang (round 33).
     patient = False
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:

@@ -537,27 +537,6 @@ class TestRefReadsRenewTheCallersLease(unittest.TestCase):
         def dir_exists(self, repo_id, path):
             return True
 
-    def test_the_lease_is_renewed_between_batches_and_never_beside_a_read(self):
-        client = self.Counting(200)
-        calls: list[int] = []
-
-        def renew() -> None:
-            calls.append(client.in_flight)
-
-        got = list(iter_refs(client, "rid", "/r", "refs/heads", renew=renew))
-        self.assertEqual(len(got), 200)
-        self.assertEqual(client.reads, 200)
-        # 200 refs, 8 workers x 8 per batch = 4 batches, plus the listing
-        self.assertGreaterEqual(len(calls), 4, calls)
-        self.assertEqual(set(calls), {0}, "renewal ran while a read was in flight")
-
-    def test_a_single_threaded_walk_renews_before_each_read(self):
-        client = self.Counting(5)
-        calls: list[int] = []
-        list(iter_refs(client, "rid", "/r", "refs/heads", max_workers=1,
-                       renew=lambda: calls.append(1)))
-        self.assertGreaterEqual(len(calls), 5)
-
-    def test_no_callback_changes_nothing(self):
+    def test_a_wide_namespace_is_read_whole(self):
         client = self.Counting(20)
         self.assertEqual(len(list(iter_refs(client, "rid", "/r", "refs/heads"))), 20)

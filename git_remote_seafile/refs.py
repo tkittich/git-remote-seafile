@@ -21,7 +21,7 @@ from __future__ import annotations
 import concurrent.futures
 import re
 import sys
-from typing import Callable, Iterator
+from typing import Iterator
 
 from .client import SeafileAPIError, SeafileClient, throttle_answers
 
@@ -207,7 +207,6 @@ def iter_refs(
     *,
     strict: bool = False,
     strict_listing: bool = False,
-    renew: Callable[[], None] | None = None,
     unreadable: list[str] | None = None,
 ) -> Iterator[tuple[str, str]]:
     """Yield ``(ref_name, sha)`` for every ref under ``namespace``.
@@ -215,12 +214,6 @@ def iter_refs(
     *unreadable*, when given, collects the name of every listed ref whose content could not be
     read (it is still warned about and left out); a caller that knows what was advertised before
     can refuse instead (AA39).
-
-    *renew*, when given, is called before every directory listing and between
-    batches of ref reads, never while a read is in flight.  A caller that holds
-    the push lock passes its lease renewal: reading is ~33 ms a ref on a real
-    server, so a few thousand refs outlast a 60 s lease that nothing renewed
-    (REVIEW.sonnet-5.5-v0.9.14 B5).
 
     ``namespace`` is a git ref prefix such as ``refs/heads``.  The walk is
     recursive, so a nested ref is yielded under its full name
@@ -286,8 +279,6 @@ def iter_refs(
                 sys.stderr.flush()
                 depth_capped = True
             continue
-        if renew is not None:
-            renew()
         for entry in _listing(
             client, repo_id, dir_path, known_dir=known, strict=strict or strict_listing
         ):
@@ -395,8 +386,6 @@ def iter_refs(
 
     if len(ref_entries) == 1 or max_workers <= 1:
         for item in ref_entries:
-            if renew is not None:
-                renew()
             ref_name, sha = _fetch_ref(item)
             if sha:
                 yield ref_name, sha
@@ -411,9 +400,7 @@ def iter_refs(
         # concurrent work strictly read-only; do not widen it to calls that
         # mutate session state (cookies, auth, headers).
         #
-        # The reads go out in batches so that *renew* (an upload) runs between
-        # them, with no read in flight, rather than beside them on the shared
-        # session.  Results still come back in sorted order.
+        # The reads go out in batches, with no read in flight between them.  Results still come back in sorted order.
         #
         # Adapt, do not tune (AA23): the server throttles a user's total request rate (about
         # 100 requests/s on CE 13.0.29 is fine, 140/s is refused for 10 s), so a batch that was
@@ -423,8 +410,6 @@ def iter_refs(
         ceiling = workers
         start = 0
         while start < len(ref_entries):
-            if renew is not None:
-                renew()
             batch = workers * 8
             before = throttle_answers()
             with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
