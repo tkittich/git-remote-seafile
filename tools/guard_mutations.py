@@ -574,7 +574,7 @@ M = [
     ('git_remote_seafile/blob/overlay_put.py', 'known=self.cache is not None and self.cache.seen_layers()[0] > 0', 'known=False', 'tests.test_overlay_put.AStoreThatIsNoLongerThere'),
     ('git_remote_seafile/upgrade_all.py', 'upgrade2._listed(client, repo_id, f"{folder}/objects")', 'client.list_dir(repo_id, f"{folder}/objects", fresh=True)', 'tests.test_upgrade_all.AFolderThatCannotBeRead'),
     ('git_remote_seafile/backup.py', '    if not before:          # an empty copy', '    if False:          # an empty copy', 'tests.test_upgrade_all.AnEmptyCopy'),
-    ('git_remote_seafile/blob/overlay_put.py', 'folders=("layers", "deletes"))', 'folders=("deletes",))', 'tests.test_overlay_put.AnOvertakenPut'),
+    ('git_remote_seafile/blob/overlay_put.py', 'folders=("layers", "deletes"), proved=', 'folders=("deletes",), proved=', 'tests.test_overlay_put.AnOvertakenPut'),
     ('git_remote_seafile/blob/overlay_ops.py', '            if not out:\n                raise\n', '            raise\n', 'tests.test_overlay_cli_delete.APartialDeleteOrUndo'),
     ('git_remote_seafile/blob/overlay_ops.py', 'writer.notes.append(f"Note: {res.target} is back', 'raise StoreError(f"Note: {res.target} is back', 'tests.test_overlay_cli_delete.APartialDeleteOrUndo'),
     ('git_remote_seafile/blob/cli_status.py', 'if args.accept_revert and len(chosen) > 1:', 'if False:', 'tests.test_overlay_cli_status.TheRevertOfOneStore'),

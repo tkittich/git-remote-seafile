@@ -564,15 +564,19 @@ class OverlayWriter:
         return proof.again(lambda: fn(holder[0]), between=witnessed_again)
 
     def stale_reads(self, st: ov.Store, root: "freshness.Listing | None" = None, folders: "tuple[str, ...]" = ("pending", "layers", "deletes", "settings"),
-                    all_shards: bool = False, own: "frozenset[str]" = frozenset()) -> "list[str]":
+                    all_shards: bool = False, own: "frozenset[str]" = frozenset(), proved: "dict[str, freshness.Listing] | None" = None) -> "list[str]":
         """Names in these folders, listed **through the root that showed the pending file** (or run file), that the read of ``st`` did not see: the read was stale (the claim of
         ``seq`` and the ``parents`` came from it).  An empty list is a fresh read.
 
         The read kept the id of every folder it listed.  A folder whose entry in the proved root carries the same id has not changed since,
         so it is not listed again; one whose id differs is listed (proved against its parent), and so is each shard whose id differs, **in any shard** (the top-two-shards window of
         round 20 missed a layer a long put claimed early: Opus P2).  A read without ids (a ``Store`` built by hand) lists the top two shards, or every shard with *all_shards*.
-        The entries of the names found are kept in ``self._missing`` (a restart or the after-read reads their bodies)."""
+        The entries of the names found are kept in ``self._missing`` (a restart or the after-read reads their bodies).  *proved*: listings the caller has already proved through this very
+        root, by folder (``layers``, ``layers/3``); they are not asked for again."""
         root = root if root is not None else self.fresh_root()
+        proved = dict(proved or {})
+        if root is self.last_root and self._pending_listing is not None:
+            proved["pending"] = self._pending_listing                       # the witness proved it through this very root (D77)
         known = {x.id for x in (*st.layers, *st.deletes, *st.undos, *st.pending, *st.settings)}
         unreadable = {path for path, _, _ in st.invalid_files}                  # seen, and counting for no reader: not a record the read missed
         known |= own                                                            # this put's own pending files (the claim's read was taken before they were written)
@@ -593,17 +597,14 @@ class OverlayWriter:
                 continue
             if ids is not None and ids.get(top) is not None and ids[top] == top_entry.get("id"):
                 continue                                               # the same folder the read listed: nothing in it changed since
-            if top == "pending" and root is self.last_root and self._pending_listing is not None:
-                listing = self._pending_listing                       # the witness already proved it through this very root: no second request
-            else:
-                listing = freshness._child(self.store, root, top, f"the {top} folder")
+            listing = proved.get(top) or freshness._child(self.store, root, top, f"the {top} folder")
             shards = sorted((str(e["name"]) for e in listing.entries if e.get("type") == "dir" and str(e["name"]).isdigit()), key=int)
             if ids is None:
                 scan = shards if all_shards else shards[-2:]
             else:
                 scan = [x for x in shards if ids.get(f"{top}/{x}") is None or ids[f"{top}/{x}"] != (listing.entry(x) or {}).get("id")]
             for shard in scan:
-                inner = freshness._child(self.store, listing, shard, f"{top}/{shard}")
+                inner = proved.get(f"{top}/{shard}") or freshness._child(self.store, listing, shard, f"{top}/{shard}")
                 for e in inner.entries:
                     note(top, e, shard)
             for e in listing.entries:                              # a flat folder (pending/, settings/): the files are in the listing itself
@@ -1002,10 +1003,11 @@ class OverlayWriter:
 
         def look() -> ov.Store:
             root = self.fresh_root()
-            inner = freshness._child(self.store, freshness._child(self.store, root, "layers", "the layers folder"), shard, f"layers/{shard}")
+            layers = freshness._child(self.store, root, "layers", "the layers folder")
+            inner = freshness._child(self.store, layers, shard, f"layers/{shard}")
             if name not in inner.names() and not any(c.rpartition("/")[2] in inner.names() for c in layer.copies):
                 raise freshness.NotFresh("the layers folder does not show the layer written a moment ago")
-            self.stale_reads(st, root, folders=("layers", "deletes"))
+            self.stale_reads(st, root, folders=("layers", "deletes"), proved={"layers": layers, f"layers/{shard}": inner})
             return self._with_missing(st)
 
         return proof.again(look)
