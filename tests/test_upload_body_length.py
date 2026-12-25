@@ -46,9 +46,9 @@ class FramingTests(unittest.TestCase):
         size = _size_for_residue_2()
         plain = StreamingMultipartFile(FIELDS, "file", NAME, io.BytesIO(b"x" * size), size, boundary=_default_length_boundary())
         self.assertEqual(plain.total_len % 4096, 2)          # the length the server refuses, with a boundary of the usual length
-        framed = StreamingMultipartFile(FIELDS, "file", NAME, io.BytesIO(b"x" * size), size)
+        framed = StreamingMultipartFile(FIELDS, "file", NAME, io.BytesIO(b"x" * size), size, base_boundary=plain.boundary)
         self.assertNotEqual(framed.total_len % 512, 2)
-        self.assertGreater(len(framed.boundary), len(plain.boundary) - 1)
+        self.assertGreater(len(framed.boundary), len(plain.boundary))
         data = framed.read(-1)
         self.assertEqual(len(data), framed.total_len)          # what is sent is as long as what was announced
         self.assertTrue(data.endswith(f"--{framed.boundary}--\r\n".encode()))
@@ -138,13 +138,21 @@ class AgainstTheServersRuleTests(unittest.TestCase):
         with self.assertRaises(SeafileAPIError):
             self.client.upload_file(self.rid, "/d", "obj.bin", b"x" * 100, replace=True)
 
-    def test_each_attempt_is_framed_with_a_longer_boundary(self):
-        lengths = []
-        for pad in range(3):
-            body = StreamingMultipartFile(FIELDS, "file", NAME, io.BytesIO(b"x" * 100), 100, boundary_pad=pad)
-            lengths.append(len(body.boundary))
-        self.assertEqual(lengths[1] - lengths[0], 1)
-        self.assertEqual(lengths[2] - lengths[1], 1)
+    def test_a_retry_never_has_the_length_of_the_attempt_before(self):
+        """W416: each framing drew a random boundary length of its own, so a retry could be exactly as long as the refused attempt and hit the same reads."""
+        sent: "list[str]" = []
+        real = self.client._xfer
+
+        def recording(method, url, **kwargs):
+            sent.append(kwargs["headers"]["Content-Length"])
+            return real(method, url, **kwargs)
+
+        drawn = iter(["----GRSBoundary" + uuid.uuid4().hex[:n] for n in (21, 20, 20)])          # the second draw, padded once, is as long as the first
+        self.stub.faults["upload_400_once"] = 1
+        with patch.object(client_mod, "_new_boundary", lambda: next(drawn)), patch.object(self.client, "_xfer", recording):
+            self.client.upload_file(self.rid, "/d", "obj.bin", io.BytesIO(os.urandom(5000)), replace=True)
+        self.assertEqual(len(sent), 2)
+        self.assertNotEqual(sent[0], sent[1])
 
     def test_the_stub_really_refuses_that_length_so_these_tests_can_fail(self):
         size = _size_for_residue_2("obj.bin")

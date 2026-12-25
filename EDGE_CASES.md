@@ -992,6 +992,7 @@ Review at `d694b34`. See the specs review `reviews/0.12/round13/report.md` and i
 | W412 | H8 (D) · a file whose change time Windows would not give was keyed by its creation time, which never moves, so a same-size rewrite with the time put back was vouched for. Fixed: 0, which the racy-clock guards doubt. | Fixed. |
 | W413 | FS-del (B) · `sfblob delete FOLDER` hid files another run put there while the question was open. Fixed: the names are read again after the answer, and a change refuses. | Fixed. |
 | W414 | DR-env (E) · a user's global `init.templateDir` or `core.hooksPath` with a `reference-transaction` hook ran in the helper's scratch repositories and stopped `gc`, `repair` and `upgrade` at `git init`. Fixed: scratch git uses no templates and no hooks; a test runs the commands under a hostile global config. | Fixed. |
+| W416 | own suite (E) · each upload framing drew a random boundary length of its own, so since W368 a retry could be exactly as long as the refused attempt. Fixed: one base for each upload, padded above the last. | Fixed. |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 

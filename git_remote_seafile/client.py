@@ -231,8 +231,9 @@ class StreamingMultipartFile:
         boundary: str | None = None,
         progress_callback: Any = None,
         boundary_pad: int = 0,
+        base_boundary: str | None = None,
     ):
-        base_boundary = boundary or _new_boundary()
+        base_boundary = boundary or base_boundary or _new_boundary()
         self.boundary = base_boundary
         self.file_obj = file_obj
         self.file_size = file_size
@@ -423,6 +424,20 @@ UPLOAD_LINK_MAX_AGE = 2700.0
 def _leave_the_request_alone(request: Any) -> Any:
     """An ``auth`` that changes nothing: its being set keeps requests from reading ``.netrc``."""
     return request
+
+
+class UploadFraming:
+    """The framings of one upload's attempts: one boundary base, each attempt padded above the last, so no two are the same length and none repeats the read splits of a refused one
+    (W368, W416).  The base is drawn per upload, so the same command run again differs too."""
+
+    def __init__(self) -> None:
+        self.base = _new_boundary()
+        self.floor = 0
+
+    def multipart(self, **kwargs: Any) -> StreamingMultipartFile:
+        mp = StreamingMultipartFile(base_boundary=self.base, boundary_pad=self.floor, **kwargs)
+        self.floor = mp.pad_used + 1
+        return mp
 
 
 class _ScopedSession(requests.Session):
@@ -1425,10 +1440,11 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
         link = self._adjust_url(resp.text.strip().strip('"'))
         url = f"{link}{'&' if '?' in link else '?'}head={quote(head, safe='')}"
         attempt, throttled = 0, 0
+        framing = UploadFraming()
         while attempt < 2:
-            mp = StreamingMultipartFile(
+            mp = framing.multipart(
                 fields={"target_file": clean_path}, file_field="file", filename=filename,
-                file_obj=io.BytesIO(content), file_size=len(content), boundary_pad=attempt,
+                file_obj=io.BytesIO(content), file_size=len(content),
             )
             sent = self._xfer(
                 "post", url, data=mp, headers={"Content-Type": mp.content_type, "Content-Length": str(len(mp))},
@@ -1573,7 +1589,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
         up_resp = None
         last_error = ""
         fresh_link_retry = 1
-        pad_floor = 0
+        framing = UploadFraming()
         wrong_last = False          # the last attempt was answered 200 with a stored size other than the one sent
         attempt = -1
         throttled = 0
@@ -1597,16 +1613,14 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
 
             try:
                 if hasattr(payload, "read") and hasattr(payload, "seek"):
-                    mp = StreamingMultipartFile(
+                    mp = framing.multipart(
                         fields={"parent_dir": clean_parent, "replace": "1" if replace else "0"},
                         file_field="file",
                         filename=filename,
                         file_obj=payload,
                         file_size=file_size,
                         progress_callback=progress_callback,
-                        boundary_pad=pad_floor,          # a retry is framed with a longer boundary: other read splits
                     )
-                    pad_floor = mp.pad_used + 1
                     headers = {
                         "Content-Type": mp.content_type,
                         "Content-Length": str(len(mp)),
@@ -1616,16 +1630,14 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                     )
                 elif isinstance(payload, (bytes, bytearray)):          # also without a progress callback: one framing, one length rule
                     bio = io.BytesIO(payload)
-                    mp = StreamingMultipartFile(
+                    mp = framing.multipart(
                         fields={"parent_dir": clean_parent, "replace": "1" if replace else "0"},
                         file_field="file",
                         filename=filename,
                         file_obj=bio,
                         file_size=len(payload),
                         progress_callback=progress_callback,
-                        boundary_pad=pad_floor,
                     )
-                    pad_floor = mp.pad_used + 1
                     headers = {
                         "Content-Type": mp.content_type,
                         "Content-Length": str(len(mp)),
@@ -1827,7 +1839,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
             last_error = ""
             if refresh_url is not None and time.monotonic() - issued > UPLOAD_LINK_MAX_AGE:
                 renew()
-            pad_floor = 0
+            framing = UploadFraming()
             attempts, _attempt, throttled = UPLOAD_CHUNK_ATTEMPTS, -1, 0
             while _attempt + 1 < attempts:
                 _attempt += 1
@@ -1845,16 +1857,14 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                         except Exception:
                             pass
 
-                mp = StreamingMultipartFile(
+                mp = framing.multipart(
                     fields={"parent_dir": parent_dir, "replace": "1" if replace else "0"},
                     file_field="file",
                     filename=filename,
                     file_obj=fh,
                     file_size=length,
                     progress_callback=chunk_progress,
-                    boundary_pad=pad_floor,          # a chunk that was refused is framed with a longer boundary
                 )
-                pad_floor = mp.pad_used + 1
                 headers = {
                     "Content-Type": mp.content_type,
                     "Content-Length": str(len(mp)),
