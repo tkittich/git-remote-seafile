@@ -18,7 +18,7 @@ import tempfile
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from . import backup, fence2, freshcopy, lists2, payload2, repolog
 from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient, read_listed_text
@@ -233,6 +233,27 @@ def _side_name(name: str, taken: "set[str]") -> str:
 def _survey_refs(client: SeafileClient, repo_id: str, base: str, folders: list[str]) -> dict[str, dict[str, str]]:
     """Retain the source identity even when several old clients wrote the same ref."""
     return {folder: _refs_of(_tree(client, repo_id, f"{base}/{folder}")) for folder in folders}
+
+
+def _moved_aside(client: SeafileClient, repo_id: str, base: str, root: "Iterable[str]") -> "list[str]":
+    """The ``refs.pre2-`` folders that hold branch files.  An empty one says nothing about where the branches are: a person moved them back, and the repository was used again since."""
+    return sorted(n for n in root if n.startswith("refs.pre2-") and _tree(client, repo_id, f"{base}/{n}"))
+
+
+def _way_back(client: SeafileClient, repo_id: str, base: str) -> "tuple[str | None, str | None]":
+    """``(the backup copy that holds every branch and packfile that is here now, else None; an earlier copy that does not)``: the copy of a run that stopped is offered as the way back only
+    while it is one (upgrade review 2026-12-25, 4)."""
+    there = backup.existing(client, repo_id, base)
+    if there is None:
+        return None, None
+
+    def holds(folder: str, *, moved: bool) -> "tuple[set[tuple[str, str]], set[str]]":
+        root = _names(client, repo_id, folder)
+        refs = (["refs"] if "refs" in root else []) + (_moved_aside(client, repo_id, folder, root) if moved else [])
+        return {item for found in _survey_refs(client, repo_id, folder, refs).values() for item in found.items()}, set(_packs(client, repo_id, f"{folder}/objects/pack")[0])
+
+    (refs, packs), (kept_refs, kept_packs) = holds(base, moved=True), holds(there, moved=False)
+    return (there, None) if refs == kept_refs and packs <= kept_packs else (None, there)
 
 
 def _after_move(client: SeafileClient, repo_id: str, base: str, folders: list[str], moved: str | None,
@@ -468,7 +489,7 @@ def room_needed(client: SeafileClient, repo_id: str, base: str, no_backup: bool)
     root = _names(client, repo_id, base)
     if "payload" in root:
         needed += sum(_old_payload_sizes(client, repo_id, base).values())
-    if not no_backup and not any(n.startswith("refs.pre2-") for n in root):
+    if not no_backup and not _moved_aside(client, repo_id, base, root):
         needed += backup.total(backup.tree(client, repo_id, base, (fence2.TICKET_FOLDER, fence2.LOCK_FILE)))
     return needed
 
@@ -666,12 +687,20 @@ def _lockout_note(client: SeafileClient, repo_id: str, base: str, *, own: bool, 
     ticket = f"{base}/{fence2.TICKET_FOLDER}/{fence2.TICKET_NONCE}.json"
     lead = ("Older versions stay locked out of this repository until the upgrade is run again" if own else
             "If an earlier upgrade stopped, and no other machine is upgrading this repository now, older versions are locked out of it: run the upgrade again")
-    if refs_moved and not backup:          # the branches are in refs.pre2-*; only finishing brings them into the log
-        return f"{lead}. Do not delete {ticket}: the branch files were moved to {base}/refs.pre2-* and no complete backup copy is beside the repository, so only finishing the upgrade puts them in the log"
-    if refs_moved:
-        lift = (f"to let older versions in without finishing, restore the branches by moving the files in {base}/refs.pre2-* back into {base}/refs (they are the branches as they were when older versions were stopped; the backup copy beside the repository may be older), then delete {ticket} in the library's web interface")
+    root = _names(client, repo_id, base)
+    held = _moved_aside(client, repo_id, base, root)
+    markers = [n for n in sorted(fence2._names(client, repo_id, f"{base}/refs/heads")) if fence2.is_marker(n)]
+    locks = [ticket] + ([f"{base}/{fence2.LOCK_FILE}"] if fence2.LOCK_FILE in root else [])
+    if refs_moved or held:          # the branches are in refs.pre2-*
+        why = ("no complete backup copy of the repository as it is now is beside it" if not backup else
+               "they cannot be put back by one rename" if len(held) != 1 or "refs" in root and _tree(client, repo_id, f"{base}/refs") else "")
+        if why:
+            return f"{lead}. Do not delete {ticket}: the branch files were moved to {base}/refs.pre2-* and {why}, so only finishing the upgrade puts them in the log"
+        # A rename, never "move the files back": a folder moved to a name that is there becomes `heads (1)`, and the marker left beside the branches stops an older gc and doctor.
+        away = f"delete the folder {base}/refs (it holds nothing but the file that keeps older versions out), " if "refs" in root else ""
+        lift = f"to let older versions in without finishing, restore the branches in the library's web interface, in this order: {away}rename {base}/{held[0]} to refs, then delete {' and '.join(locks)}"
     else:
-        lift = f"to let them in without finishing, delete {ticket} in the library's web interface"
+        lift = f"to let them in without finishing, delete {' and '.join(locks + [f'{base}/refs/heads/{n}' for n in markers])} in the library's web interface"
     guard = "" if own else "; while another machine is upgrading, leave the file"
     return f"{lead}; {lift}{guard}"
 
@@ -808,14 +837,15 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             raise UpgradeError(f"not started: {short}")
     head_text = read_listed_text(client, repo_id, f"{base}/HEAD")
     tmp = Path(tempfile.mkdtemp(prefix="git-seaf-upgrade-"))
-    facts = _Facts(refs_moved=bool(pre2))          # what a refusal may say about lifting the lock-out follows from these facts
-    if pre2:          # a stopped run that moved the folders: its copy is there or it is not, and a refusal before the copy step must not say it is not (round 10 review, F3)
+    moved_before = [n for n in pre2 if seen_before[n]]          # an empty folder is no sign that the branches are aside
+    facts = _Facts(refs_moved=bool(moved_before))          # what a refusal may say about lifting the lock-out follows from these facts
+    if moved_before:          # a stopped run that moved the folders: its copy is there or it is not, and a refusal before the copy step must not say it is not (round 10 review, F3)
         try:
-            facts.has_backup = backup.existing(client, repo_id, base) is not None
-        except SeafileAPIError:
+            facts.has_backup = _way_back(client, repo_id, base)[0] is not None
+        except (UpgradeError, SeafileAPIError):
             facts.has_backup = False
     try:
-        survey = _survey(client, repo_id, base, say=say, allow_low_disk=allow_low_disk, no_backup=no_backup, root=root, pre2=pre2, packs=packs, idx=idx, sources=list(seen_before.values()), tmp=tmp)
+        survey = _survey(client, repo_id, base, say=say, allow_low_disk=allow_low_disk, no_backup=no_backup, root=root, pre2=moved_before, packs=packs, idx=idx, sources=list(seen_before.values()), tmp=tmp)
         walk, seen_refs, seen_side, aside, aside_idx = survey.walk, survey.seen_refs, survey.seen_side, survey.aside, survey.aside_idx
         warnings, backup_bytes, old_payload = survey.warnings, survey.backup_bytes, survey.old_payload
         if check_only:
@@ -844,13 +874,16 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         except _AlreadyUpgraded:
             return "Another machine finished the upgrade first: nothing more to do here."
         if not no_backup:          # after the lock, so that nothing is pushed while it is made; before anything of the original is changed
-            if pre2:          # a run that stopped had moved folders already: the copy to go back to is the one made before that
-                copied = backup.existing(client, repo_id, base)
-                if copied is None:
+            if moved_before:          # a run that stopped had moved folders already: the copy to go back to is the one made before that
+                copied, outdated = _way_back(client, repo_id, base)
+                if outdated is not None:
+                    say(f"Warning: the backup copy at {outdated} does not hold what is here now (a branch or packfile differs), so it is no way back to this state, and the folder is partly "
+                        "converted; only the library's history could take it back.")
+                elif copied is None:
                     say("Warning: a stopped upgrade left no complete backup copy, and the folder is partly converted now; only the library's history could take it back.")
             else:
                 try:
-                    copied = backup.copy(client, repo_id, base, skip=(fence2.TICKET_FOLDER, fence2.LOCK_FILE), say=say, confirm=not_overtaken)
+                    copied = backup.copy(client, repo_id, base, skip=(fence2.TICKET_FOLDER, fence2.LOCK_FILE, *pre2), say=say, confirm=not_overtaken)
                 except _AlreadyUpgraded:
                     return "Another machine finished the upgrade first: nothing more to do here. An unfinished copy may be beside the repository; delete it."
                 except SeafileAPIError as exc:
@@ -938,7 +971,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             raise
         try:
             note = _lockout_note(client, repo_id, base, own=facts.own_ticket, refs_moved=facts.refs_moved, backup=facts.has_backup)
-        except (SeafileAPIError, OSError) as unlisted:
+        except (UpgradeError, repolog.LogError, SeafileAPIError, OSError) as unlisted:
             note = f"Whether the upgrade was finished could not be looked at ({unlisted}): do not restore, move or delete anything before `git-remote-seafile doctor <url>` has said where the repository stands"
         if not note:
             raise

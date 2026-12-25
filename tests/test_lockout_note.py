@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -101,7 +102,11 @@ class EveryCombinationOfWhatIsTrue(test_upgrade2.UpgradeCase):
         import itertools
         self.files[f"{test_upgrade2.REPO}/{TICKET}"] = b"{}"
         base = test_upgrade2.REPO
-        for own, moved, held in itertools.product((True, False), repeat=3):
+        branches = {n: self.files[n] for n in self.files if n.startswith(f"{base}/refs/")}
+        for moved, own, held in itertools.product((False, True), repeat=3):
+            for name, sha in branches.items():
+                self.files.pop(name, None)
+                self.files[name.replace("/refs/", "/refs.pre2-deadbeef/") if moved else name] = sha
             with self.subTest(own=own, refs_moved=moved, backup=held):
                 text = upgrade2._lockout_note(self.client, self.rid, base, own=own, refs_moved=moved, backup=held)
                 self.assertEqual(text.count("locked out"), 1, text)
@@ -126,6 +131,78 @@ class EveryCombinationOfWhatIsTrue(test_upgrade2.UpgradeCase):
 
     def test_nothing_is_said_when_there_is_no_ticket(self):
         self.assertEqual(upgrade2._lockout_note(self.client, self.rid, test_upgrade2.REPO, own=True, refs_moved=True, backup=True), "")
+
+
+class FollowingTheAdvice(test_upgrade2.UpgradeCase):
+    """Upgrade review 2026-12-25, 4: the advice is done word for word, and then the repository is the old one again."""
+
+    BASE = test_upgrade2.REPO
+
+    def run_upgrade(self, said=None):
+        return upgrade2.upgrade(self.client, self.rid, self.BASE, say=(said if said is not None else []).append, sleep=lambda s: None, confirm=lambda q: True)
+
+    def stop(self) -> str:
+        with patch.object(upgrade2, "_copy_packs", side_effect=SeafileAPIError("HTTP 503 busy")), self.assertRaises(upgrade2.UpgradeError) as seen:
+            self.run_upgrade()
+        return str(seen.exception)
+
+    def follow(self, text: str) -> None:
+        """Only what the words say, in their order."""
+        steps = re.search(r"in this order: delete the folder (\S+) \(.*?\), rename (\S+) to refs, then delete (\S+) and (\S+)$", text)
+        assert steps is not None, text
+        gone, renamed, *locks = steps.groups()
+        self.client.delete_entry(self.rid, gone)
+        self.client.rename_dir(self.rid, renamed, "refs")
+        for path in locks:
+            self.client.delete_file_checked(self.rid, path)
+
+    def theirs(self) -> "dict[str, bytes]":
+        return {n: d for n, d in self.files.items() if n.startswith(f"{self.BASE}/") and fence2.PLACEHOLDER_STEM not in n}
+
+    def test_the_repository_is_as_it_was(self):
+        before = self.theirs()
+        self.follow(self.stop())
+        self.assertEqual(self.theirs(), before)
+        self.assertFalse([e["name"] for e in self.client.list_dir(self.rid, self.BASE, fresh=True) if e["name"].startswith("refs.pre2-")])
+
+    def test_the_next_upgrade_makes_a_copy_of_what_is_there_then(self):
+        self.follow(self.stop())
+        self.files[f"{self.BASE}/refs/heads/after"] = self.sha("side").encode() + b"\n"
+        said: "list[str]" = []
+        self.assertIn("Upgraded", self.run_upgrade(said))
+        self.assertIn(f"{self.BASE}.pre-0.12-2/refs/heads/after", self.files)
+        self.assertIn("is now also at 'old.pre-0.12-2'", " ".join(said))
+
+    def test_an_empty_folder_left_by_hand_is_not_a_stopped_run(self):
+        """The branches were moved back one by one: what is there is the repository, and its copy is made now."""
+        self.stop()
+        for name in [n for n in self.files if n.startswith(f"{self.BASE}/refs.pre2-")]:
+            self.files[f"{self.BASE}/refs/" + name.split("/", 3)[3]] = self.files.pop(name)
+            self.stub.dirs.setdefault(self.rid, set()).add(name.rsplit("/", 1)[0])
+        self.files[f"{self.BASE}/refs/heads/after"] = self.sha("side").encode() + b"\n"
+        said: "list[str]" = []
+        self.assertIn("Upgraded", self.run_upgrade(said))
+        self.assertIn(f"{self.BASE}.pre-0.12-2/refs/heads/after", self.files)
+        self.assertEqual(fence2.strays(self.client, self.rid, self.BASE, self.head().state.taken_in), [])
+
+    def test_a_copy_that_lacks_what_is_here_now_is_not_offered_as_the_way_back(self):
+        self.stop()
+        pre2 = next(n for n in self.files if "/refs.pre2-" in n).split("/heads/")[0]
+        self.files[f"{pre2}/heads/after"] = self.sha("side").encode() + b"\n"
+        said: "list[str]" = []
+        with patch.object(upgrade2, "_copy_packs", side_effect=SeafileAPIError("HTTP 503 busy")), self.assertRaises(upgrade2.UpgradeError) as seen:
+            self.run_upgrade(said)
+        self.assertIn("does not hold what is here now (a branch or packfile differs)", " ".join(said))
+        self.assertNotIn("To go back", " ".join(said))
+        self.assertIn("no complete backup copy of the repository as it is now is beside it", str(seen.exception))
+        self.assertEqual(failure_sweep.undo_advice(f"Error: {seen.exception}"), "")
+
+    def test_branches_in_two_places_are_not_put_back_by_hand(self):
+        self.stop()
+        self.files[f"{self.BASE}/refs/heads/late"] = self.sha("side").encode() + b"\n"
+        text = upgrade2._lockout_note(self.client, self.rid, self.BASE, own=True, refs_moved=True, backup=True)
+        self.assertIn("they cannot be put back by one rename", text)
+        self.assertIn("Do not delete", text)
 
 
 class TheRealPaths(test_upgrade2.UpgradeCase):
