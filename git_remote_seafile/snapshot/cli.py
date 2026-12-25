@@ -82,6 +82,7 @@ def run_command(args: argparse.Namespace) -> int:
         print(f"Note: {flag} was removed in 0.12 and does nothing: {cli_args.RETIRED_OPTIONS[flag][1]}. Take it out of the command line.", file=sys.stderr, flush=True)
 
     try:
+        cli_checks.take_remembered_remote(args)
         try:
             cli_checks.validate_args(args)
         except common.SnapshotError as exc:
@@ -111,14 +112,14 @@ def run_command(args: argparse.Namespace) -> int:
             restore_run.restore(
                 args.remote,
                 into,
-                args.branch or common.DEFAULT_BRANCH,
+                args.branch or args.remembered_branch or common.DEFAULT_BRANCH,
                 args.ref,
                 verify=args.verify,
                 branch_explicit=bool(args.branch),
                 allow_low_disk=args.allow_low_disk,
                 only=args.only,
             )
-            runreport.RUN_FACTS.update(into=str(into), ref=args.ref or args.branch or common.DEFAULT_BRANCH)
+            runreport.RUN_FACTS.update(into=str(into), ref=args.ref or args.branch or args.remembered_branch or common.DEFAULT_BRANCH)
             return runreport.EXIT_WARNINGS if runreport.RUN_FACTS.get("left_out") else 0          # something was left out: not a success, and not a failed restore
 
         if args.maintain and args.vault and not (args.source or args.source_positional):

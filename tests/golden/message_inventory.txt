@@ -302,6 +302,7 @@ snapshot/cli_checks.py:resolve_snapshot_settings | Note | stdout | --default-exc
 snapshot/cli_checks.py:resolve_snapshot_settings | Note | stdout | --default-excludes keeps '{}' for this
 snapshot/cli_checks.py:resolve_snapshot_settings | Note | stdout | the vault's destination was not
 snapshot/cli_checks.py:resolve_snapshot_settings | Note | stdout | {} is inside the repository
+snapshot/cli_checks.py:take_remembered_remote | Note | stdout | --remote was not given, so
 snapshot/climb.py:env_workers | Warning | stderr | {}={} is not a whole
 snapshot/climb.py:run_climbing | Note | say | the server pushed back ({});
 snapshot/embedded.py:_tracked_of_nested | Warning | stderr | git cannot list what {}

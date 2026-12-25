@@ -130,15 +130,11 @@ def payload_gc_conflicts(args: argparse.Namespace) -> list[str]:
     refused by ``cli_checks``)."""
     problems: list[str] = []
     if args.payload_verify is not None:
-        if not args.remote:
-            problems.append("payload verify requires --remote <url>")
         if args.payload_verify != "all" and not args.payload_verify.isdigit():
             problems.append("payload verify takes a count or 'all'")
         elif args.payload_verify != "all" and int(args.payload_verify) < 1:
             problems.append("payload verify takes a count of at least 1")
     if args.payload_gc:
-        if not args.remote:
-            problems.append("payload gc requires --remote <url>")
         if args.payload_keep is not None and args.payload_keep < 1:
             problems.append("--payload-keep must be at least 1")
         if args.payload_delete and not args.vault:

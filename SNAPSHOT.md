@@ -724,6 +724,7 @@ A backup nobody has restored is a hope. The drill restores the newest snapshot
 (or `--ref`) into a temporary directory, checks every file byte-for-byte, runs
 `git fsck`, downloads a random sample of the payload (default 10 files, `all`
 for every one) and compares each with its SHA-256, then deletes the directory. It
+needs no `--remote` in the source folder or in the vault: the vault remembers it. It
 costs the vault's disk and download once, so run it monthly, not nightly; a
 failure exits 1 and keeps the directory for inspection, unless it came before the first
 file was written (nothing at the address, no such branch): then nothing is left.

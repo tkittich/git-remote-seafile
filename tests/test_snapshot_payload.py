@@ -1763,7 +1763,7 @@ class PayloadDefaultAndSafeguardTests(_PayloadFixture):
             (("restore", "--remote", self.remote, "--into", self.case / "x", "--payload-min-size", "1000"), "does not apply"),
         )
         for argv, needle in cases:
-            with self.subTest(argv=argv):
+            with self.subTest(argv=argv), unittest.mock.patch.object(snap.run_settings, "remote_of_the_vault_here", return_value=None):
                 rc, out, err = self.run_tool(*argv) if argv[0] in ("restore", "payload") \
                     else self.run_tool(self.src, *argv)
                 self.assertEqual(rc, snap.EXIT_USAGE, out + err)

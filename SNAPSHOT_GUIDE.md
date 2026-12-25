@@ -91,7 +91,7 @@ Defaults are resolved most-specific-first:
 | :--- | :--- |
 | `SOURCE` (positional) or `--source <dir>` | The tree to snapshot. Default: the current directory, or the repository root when that is inside a git repository. A subfolder of a repository is refused: a snapshot is of the whole repository. |
 | `--vault <dir>` | Where the vault repository lives. Default: `<source>-vault` beside the source. |
-| `--remote <url>` | The Seafile destination. Default: remembered, else derived from the source's own `seafile://` remote. |
+| `--remote <url>` | The Seafile destination. Default: remembered, else derived from the source's own `seafile://` remote. `restore`, `drill`, `payload verify` and `payload gc` without it take the one the vault remembers, and its branch, when they run in the source folder or in the vault itself (or, for the two payload commands, with `--vault`); each says which it took. |
 | `--branch <branch>` | The vault branch holding the snapshots. Default: `snapshot` — one shared chain across machines ([section 6](#6-several-machines-one-vault)). `--branch snapshot-<host>` gives per-machine chains instead. |
 | `--exclude <glob>` | Repeatable. Skip matching paths, e.g. `--exclude node_modules`. `./x`, `/x` and an absolute path inside the source name that folder: `/x` is the top folder only in a new vault (as git reads it); a vault that remembered `/x` before 0.12 keeps "any folder of that name" until you run the command the tool prints. |
 | `--default-excludes` / `--no-default-excludes` | Add the recommended junk exclusions ([section 2.1](#21-what-is-not-excluded-by-default)) and every Python virtualenv found (a directory holding `pyvenv.cfg`, whatever it is called), or explicitly not. `build`, `dist` and `venv` are source in some projects, so each directory of that name is left out only where git ignores everything in it (outside a repository: where a project file such as `package.json` sits beside it); any other is captured and named in a `Note:`. A recommended name is also kept for a run when the source's own git repository tracks a file it matches. The vault remembers the choice and works the expansion out again each run, and every run lists what it left out, directory by directory. An explicit `--exclude` is always honoured. |
@@ -198,8 +198,8 @@ git seafile-snapshot restore \
     --remote seafile://backups/myproject --into ~/restored --verify
 ```
 
-`restore` takes `--remote` (the vault to restore from) and `--into` (a new,
-empty directory); `--source` and `--vault` do not apply — the tree comes from
+`restore` takes `--remote` (the vault to restore from; in the source folder the one
+its vault remembers is the default) and `--into` (a new, empty directory); `--source` and `--vault` do not apply — the tree comes from
 the remote, and the guard refuses flags that would be ignored. `restore`
 clones `--no-checkout`, re-applies the settings above, then checks out — a run that stops before
 it wrote a file (nothing at that address, a mistyped `--ref` or `--only`) leaves no folder behind — and

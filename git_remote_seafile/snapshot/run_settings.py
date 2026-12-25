@@ -6,6 +6,7 @@ from typing import TypedDict
 
 from . import common
 from . import gitrun
+from . import guards
 from . import vault_store
 from . import remote_ops
 
@@ -201,6 +202,41 @@ def _vault_remembers(vault: Path, source: Path) -> bool:
         return False
     stored = _read_local_config_map(vault).get("snapshot.source") or []
     return bool(stored) and _same_config_value(stored[0], str(source))
+
+
+def _vault_memory(vault: Path) -> "tuple[str, str] | None":
+    """``(remote, branch)`` as *vault* remembers them; ``None`` when it is no vault or never pushed."""
+    if not (vault / ".git").is_dir():
+        return None
+    config = _read_local_config_map(vault)
+    remote = (config.get("snapshot.remote") or [""])[0]
+    if not remote or not config.get("snapshot.source"):
+        return None
+    return remote, (config.get("snapshot.branch") or [""])[0]
+
+
+def remote_of_the_vault_here(named: "Path | None") -> "tuple[Path, str, str] | None":
+    """``(vault, remote, branch)`` for a command that reads a remote and was given none: from the vault *named*, else from the
+    one the current directory is, or belongs to as a source (a folder of the repository counts, as for a snapshot run)."""
+    if named is not None:
+        vaults = [vault_store.expand_path(named)]
+    else:
+        here = vault_store.expand_path(Path.cwd())
+        folders = [here]
+        root = repo_toplevel(here)
+        if root is not None and root != here:
+            folders.append(root)
+        vaults = []
+        for folder in folders:
+            vaults.append(folder)
+            beside = guards.default_vault_for(folder) if folder.name else None
+            if beside is not None and _vault_remembers(beside, folder):          # a folder of that name may be another tree's
+                vaults.append(beside)
+    for vault in vaults:
+        memory = _vault_memory(vault)
+        if memory is not None:
+            return vault, *memory
+    return None
 
 
 def remember_settings(

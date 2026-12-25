@@ -82,7 +82,8 @@ def add_options(out: Declared) -> None:
         default=None,
         help="Seafile remote URL, e.g. seafile://code/myproject-vault "
         "(snapshot: where to push; default: remembered, else derived from the source's own seafile:// "
-        "remote; pass --no-push to snapshot locally instead)",
+        "remote; pass --no-push to snapshot locally instead; the commands that read a remote: the one the vault "
+        "of the current folder remembers)",
     )
     out.add_argument(
         "--code-remote",
@@ -395,6 +396,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     table = option_table()
     args.given = frozenset(dest for dest in typed if dest in table)
     args.mode = mode
+    args.remembered_branch = None          # the vault's, when the command took its remote from there (cli_checks.take_remembered_remote)
     if mode in OPERAND:
         args.source_positional = None  # the command's operand stands in its place
     args.restore = mode == "restore"

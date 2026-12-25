@@ -1032,7 +1032,8 @@ class ByteExactnessTests(_SnapshotFixture):
         self.assertEqual((self.restored / "lf.txt").read_bytes(), b"original\n")
 
     def test_restore_requires_a_remote_and_a_destination(self):
-        rc, _, err = self.run_tool("restore", "--into", self.restored)
+        with unittest.mock.patch.object(snap.run_settings, "remote_of_the_vault_here", return_value=None):          # whatever lies beside the folder the tests run in
+            rc, _, err = self.run_tool("restore", "--into", self.restored)
         self.assertEqual(rc, snap.EXIT_USAGE)      # a wrong command line, not a failed run (fable-E3)
         self.assertIn("restore requires --remote", err)
 

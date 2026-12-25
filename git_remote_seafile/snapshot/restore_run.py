@@ -846,7 +846,7 @@ def restore_drill_command(args: argparse.Namespace) -> int:
         raise common.SnapshotError("drill requires --remote <url>")
     from . import runreport
     restore_drill(
-        args.remote, args.branch or common.DEFAULT_BRANCH, args.ref, drill_sample(args.restore_drill),
+        args.remote, args.branch or args.remembered_branch or common.DEFAULT_BRANCH, args.ref, drill_sample(args.restore_drill),
         branch_explicit=bool(args.branch), allow_low_disk=args.allow_low_disk,
         allow_synced=args.allow_synced,
     )

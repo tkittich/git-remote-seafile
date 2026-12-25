@@ -479,7 +479,8 @@ class RestoreDrillTests(_ReportFixture):
             self.assertIn(f"{flag} does not apply to status", err)
 
     def test_the_drill_needs_a_remote_and_a_sane_count(self):
-        rc, out, err = self.run_tool("drill")
+        with unittest.mock.patch.object(snap.run_settings, "remote_of_the_vault_here", return_value=None):          # whatever lies beside the folder the tests run in
+            rc, out, err = self.run_tool("drill")
         self.assertEqual(rc, snap.EXIT_USAGE)      # a missing operand is a wrong command line (fable-E3)
         self.assertIn("drill requires --remote", err)
         rc, out, err = self.run_tool("drill", "0", "--remote", self.remote)

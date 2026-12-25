@@ -83,6 +83,37 @@ def local_snapshot_problems(args: argparse.Namespace) -> list[str]:
     return [f"{flag} does not apply to --no-push" for flag, value in given if value]
 
 
+#: The commands that read a remote and take no snapshot.
+READS_A_REMOTE = ("restore", "drill", "verify", "gc")
+
+
+def take_remembered_remote(args: argparse.Namespace) -> None:
+    """Give a command that reads a remote the one its vault remembers, when none was typed, as a snapshot run has always had.
+
+    The vault's branch is taken along as the *assumed* one, not as a typed one: a default is not a request.
+    """
+    from . import run_settings
+    if args.mode not in READS_A_REMOTE or args.remote:
+        return
+    found = run_settings.remote_of_the_vault_here(args.vault)
+    if found is None:
+        return
+    vault, args.remote, branch = found
+    args.remembered_branch = branch or None
+    print(f"Note: --remote was not given, so it is {args.remote}, which the vault {vault} remembers", flush=True)
+
+
+def requires_remote(args: argparse.Namespace) -> list[str]:
+    """The problem of a command that has no remote to read, typed or remembered."""
+    if args.mode not in READS_A_REMOTE or args.remote:
+        return []
+    if args.mode in ("verify", "gc"):
+        where = f"{args.vault} remembers none" if args.vault else "or --vault <the vault that remembers it>, or run it in the source folder or the vault"
+    else:
+        where = "or run it in the source folder or the vault, which remembers it after the first pushed snapshot"
+    return [f"{subcommands.name(args.mode)} requires --remote <url> ({where})"]
+
+
 def validate_args(args: argparse.Namespace) -> None:
     """Reject combinations that would otherwise be silently ignored.
 
@@ -95,18 +126,14 @@ def validate_args(args: argparse.Namespace) -> None:
         options_for_other_commands(args)
         + payload_gc_run.payload_gc_conflicts(args) + payload_cli.payload_conflicts(args)
         + mtimes.mtimes_conflicts(args)
-        + local_snapshot_problems(args)
+        + local_snapshot_problems(args) + requires_remote(args)
     )
     # Missing operands are a wrong command line too: exit 2, not the 1 of a failed run (fable-E3).
     if args.restore:
-        if not args.remote:
-            problems.append("restore requires --remote <url>")
         if not args.into:
             problems.append("restore requires --into <directory>")
         problems.extend(restore_only.value_problems(args.only))
     if args.restore_drill is not None:
-        if not args.remote:
-            problems.append("drill requires --remote <url>")
         try:
             restore_run.drill_sample(args.restore_drill)
         except common.SnapshotError as exc:

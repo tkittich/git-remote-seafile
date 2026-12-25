@@ -38,10 +38,10 @@ COMMANDS: tuple[Command, ...] = (
             "one packfile and prune unreachable objects; never touches the source tree or any remote"),
     Command("gc", ("payload", "gc"),
             "payload retention: report the stored objects no snapshot references; with --payload-delete mark "
-            "them out of use (`gc` deletes them a month later). Needs --remote"),
+            "them out of use (`gc` deletes them a month later)"),
     Command("verify", ("payload", "verify"),
             "download N randomly chosen payload objects (default 20, or 'all') of the newest snapshot of "
-            "--remote and check each against its SHA-256. Needs --remote"),
+            "--remote and check each against its SHA-256"),
 )
 BY_MODE = {command.mode: command for command in COMMANDS}
 FIRST_WORDS = {command.words[0] for command in COMMANDS}

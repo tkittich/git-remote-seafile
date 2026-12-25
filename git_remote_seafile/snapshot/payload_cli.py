@@ -55,7 +55,7 @@ def add_payload_groups(parser: Any) -> None:
     add_payload_tuning_arguments(mode_group)
     tools_group = parser.add_argument_group(
         "payload tools: act on a remote's payload (no snapshot is taken)",
-        "Each needs --remote. Reports and verification change nothing; "
+        "Each reads --remote, or the one the vault remembers. Reports and verification change nothing; "
         "--payload-delete writes only what it says.",
     )
     payload_gc_run.add_payload_gc_arguments(tools_group)
