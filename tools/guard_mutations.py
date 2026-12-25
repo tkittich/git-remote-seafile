@@ -655,6 +655,7 @@ M = [
     ('git_remote_seafile/lfs_setup.py', 'SCOPE = "https://seafile.invalid"', 'SCOPE = "https://seafile.example.com/"', 'tests.test_lfs_setup.TestLfsSetup.test_beside_another_remote_only_the_seafile_ones_are_given_the_agent'),
     ('git_remote_seafile/helper.py', '_proto_error(dst, with_url(text, self.raw_url) if text else message)', '_proto_error(dst, message)', 'tests.test_push2.CreateAndUpdateTests.test_a_dry_run_against_the_old_format_says_so'),
     ('git_remote_seafile/url.py', '    shown = mask_url(url)\n    if not re', '    shown = url\n    if not re', 'tests.test_url_mask.NoPasswordInAMessage.test_an_advised_command_names_the_address_and_not_its_password'),
+    ('git_remote_seafile/upgrade_all.py', '            unlooked += 1\n', '', 'tests.test_upgrade_all.WhatGoesWrongInTheMiddle.test_one_that_cannot_be_looked_at_is_in_the_counts'),
     ('git_remote_seafile/git_util.py', '    if code not in (0, 1) and run_git(["rev-parse", "--git-dir"])[2] != 0:', '    if False:', 'tests.test_git_util.TheConfigInjectionIsScrubbedForScratchGitOnly.test_a_repository_git_cannot_read_does_not_hide_the_settings_of_the_account'),
     ('git_remote_seafile/git_util.py', '            if _config_get(key, *([scope] if scope else []))[2] == 0:', '            if True:', 'tests.test_git_util.TheConfigInjectionIsScrubbedForScratchGitOnly.test_a_repository_git_cannot_read_does_not_hide_the_settings_of_the_account'),
 ]

@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from . import backup, doctor2, upgrade2
+from .client import SeafileClient
+from .url import with_url
 
 #: folders looked into before the search gives up: a library of code holds far fewer
 MAX_FOLDERS = 20_000
@@ -66,6 +68,29 @@ def find(client: Any, repo_id: str, start: str = "") -> Found:
     return found
 
 
+def _named(say: "Callable[[str], None]", name: str, indent: str = "") -> "Callable[[str], None]":
+    """*say* for the lines about one repository: a command they advise names it."""
+    return lambda line: say(indent + with_url(line, name))
+
+
+def _unlooked_note(count: int) -> str:
+    return f" {count} could not be looked at." if count else ""
+
+
+def _dry_run(client: SeafileClient, repo_id: str, url: str, old: "list[str]", say: "Callable[[str], None]", no_backup: bool) -> "list[str]":
+    """Check every repository of *old* without changing it; the ones whose upgrade would not go through."""
+    failed: "list[str]" = []
+    for folder in old:
+        say_here = _named(say, url + folder)
+        say(f"Checking {url}{folder}...")
+        try:
+            say_here("  " + upgrade2.upgrade(client, repo_id, folder, say=_named(say, url + folder, "  "), check_only=True, no_backup=no_backup))
+        except Exception as exc:          # noqa: BLE001 - said, counted, and the others are still looked at
+            failed.append(url + folder)
+            say_here(f"  would not go through: {exc}")
+    return failed
+
+
 def run(client: Any, repo_id: str, url: str, start: str, *, say: Callable[[str], None], confirm: "Callable[[str], bool] | None",
         dry_run: bool = False, no_backup: bool = False) -> int:
     """Show every repository of the library and, unless *dry_run*, convert the old ones after one question.  Returns the number that failed."""
@@ -78,6 +103,7 @@ def run(client: Any, repo_id: str, url: str, start: str, *, say: Callable[[str],
     old: "list[str]" = []
     needed = 0
     failed: "list[str]" = []
+    unlooked = 0          # these are in *failed* too: they may need the upgrade, so no count may leave them out
     for folder in found.repositories:
         name = url + folder
         try:
@@ -94,7 +120,8 @@ def run(client: Any, repo_id: str, url: str, start: str, *, say: Callable[[str],
                 say(f"  {name}: {'already converted' if state == 'upgraded' else 'empty'}")
         except Exception as exc:          # noqa: BLE001 - one repository that cannot be looked at must not hide the rest
             failed.append(name)
-            say(f"  {name}: cannot be looked at ({exc})")
+            unlooked += 1
+            say(f"  {name}: cannot be looked at ({with_url(str(exc), name)})")
     for folder, reason in found.skipped:
         say(f"  {url}{folder}: left alone, a git folder copied into the library ({reason})")
     for folder in found.stores:
@@ -102,6 +129,8 @@ def run(client: Any, repo_id: str, url: str, start: str, *, say: Callable[[str],
     if not found.repositories:
         say("No repository was found.")
     if not old:
+        if failed:
+            say(f"{len(failed)} could not be looked at: {', '.join(failed)}. Nothing was changed. Run the same command again when that is put right.")
         return len(failed)
     if needed:
         say(f"The upgrades copy {needed:,} bytes inside the library in all.")
@@ -111,38 +140,32 @@ def run(client: Any, repo_id: str, url: str, start: str, *, say: Callable[[str],
             if not dry_run:
                 raise upgrade2.UpgradeError("not started: " + short)
     if dry_run:
-        for folder in old:
-            say(f"Checking {url}{folder}...")
-            try:
-                say("  " + upgrade2.upgrade(client, repo_id, folder, say=lambda line: say("  " + line), check_only=True, no_backup=no_backup))
-            except Exception as exc:          # noqa: BLE001 - said, counted, and the others are still looked at
-                failed.append(url + folder)
-                say(f"  would not go through: {exc}")
-        stopped = sum(1 for name in failed if name[len(url):] in old)
-        say(f"{len(old) - stopped} of {len(old)} would go through. Nothing was changed.")
+        failed += _dry_run(client, repo_id, url, old, say, no_backup)
+        say(f"{len(old) + unlooked - len(failed)} of {len(old) + unlooked} would go through.{_unlooked_note(unlooked)} Nothing was changed.")
         return len(failed)
     if confirm is not None and not confirm(f"Convert {len(old)} repositories? Every machine that uses them must be on 0.12 first."):
         raise upgrade2.UpgradeError("not started: nothing was changed (answer y, or add --yes to run it without a terminal)")
     unchecked: "list[str]" = []          # converted, and the look afterwards failed or found something wrong
     for number, folder in enumerate(old, 1):
+        say_here = _named(say, url + folder)
         say(f"[{number}/{len(old)}] {url}{folder}")
         converted_it = False
         try:
-            say(upgrade2.upgrade(client, repo_id, folder, say=say, confirm=confirm, no_backup=no_backup))
+            say_here(upgrade2.upgrade(client, repo_id, folder, say=say_here, confirm=confirm, no_backup=no_backup))
             converted_it = True
             checked = doctor2.check(client, repo_id, folder)          # ``None``: there is no log, so nothing was converted (the single ``upgrade`` calls that an error)
             bad = ["it has no log after the upgrade"] if checked is None else [text for level, text in checked if level == "FAIL"]
             if bad:
                 unchecked.append(url + folder)
-                say(f"Error: {url}{folder} was converted and then did not check: {bad[0]}")
+                say_here(f"Error: {url}{folder} was converted and then did not check: {bad[0]}")
         except Exception as exc:          # noqa: BLE001 - said, counted, and the next one still runs
             if converted_it:          # only the look after it failed: not "was not converted" (W392)
                 unchecked.append(url + folder)
                 say(f"Error: {url}{folder} was converted, but could not be checked afterwards ({exc}): run 'git-remote-seafile doctor {url}{folder}'")
             else:
                 failed.append(url + folder)
-                say(f"Error: {url}{folder} was not converted: {exc}")
-    converted = len(old) - sum(1 for name in failed if name[len(url):] in old)
+                say_here(f"Error: {url}{folder} was not converted: {exc}")
+    converted = len(old) + unlooked - len(failed)
     again = " Run the same command again when that is put right." if failed or unchecked else ""
-    say(f"{converted} of {len(old)} converted." + (f" Not converted: {', '.join(failed)}." if failed else "") + (f" Converted, but to be checked: {', '.join(unchecked)}." if unchecked else "") + again)
+    say(f"{converted} of {len(old) + unlooked} converted.{_unlooked_note(unlooked)}" + (f" Not converted: {', '.join(failed)}." if failed else "") + (f" Converted, but to be checked: {', '.join(unchecked)}." if unchecked else "") + again)
     return len(failed) + len(unchecked)

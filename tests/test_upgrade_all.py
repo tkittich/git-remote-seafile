@@ -140,6 +140,27 @@ class WhatGoesWrongInTheMiddle(TwoRepositories):
         self.assertIn(f"{ALL}{REPO} was not converted: the server refused", said)
         self.assertIn("1 of 2 converted.", said)
 
+    def test_one_that_cannot_be_looked_at_is_in_the_counts(self):
+        """Walk-through of 2026-12-25: "1 of 1 would go through" was said of two repositories, one of which could not be read, with exit 1."""
+        real = upgrade2.describe
+
+        def not_for_one(client, repo_id, folder):
+            if folder == REPO:
+                raise upgrade2.UpgradeError("damaged: run 'git-remote-seafile repair <url>'")
+            return real(client, repo_id, folder)
+
+        with patch.object(upgrade2, "describe", not_for_one):
+            failed, said = self.run_all(dry_run=True)
+            self.assertEqual(failed, 1)
+            self.assertIn("1 of 2 would go through. 1 could not be looked at. Nothing was changed.", said)
+            self.assertIn(f"{ALL}{REPO}: cannot be looked at (damaged: run 'git-remote-seafile repair {ALL}{REPO}')", said)
+            failed, said = self.run_all()
+            self.assertEqual(failed, 1)
+            self.assertIn(f"1 of 2 converted. 1 could not be looked at. Not converted: {ALL}{REPO}.", said)
+            failed, said = self.run_all()          # nothing old is left, and one is still not known
+            self.assertEqual(failed, 1)
+            self.assertIn(f"1 could not be looked at: {ALL}{REPO}. Nothing was changed. Run the same command again", said)
+
     def test_a_check_that_fails_after_converting_does_not_say_not_converted(self):
         """W392."""
         with patch.object(doctor2, "check", side_effect=OSError("HTTP 503")):
