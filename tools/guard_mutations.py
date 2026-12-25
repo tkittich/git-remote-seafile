@@ -573,6 +573,7 @@ M = [
     ('git_remote_seafile/upgrade2.py', 'moved_before = [n for n in pre2 if seen_before[n]]', 'moved_before = list(pre2)', 'tests.test_lockout_note.FollowingTheAdvice'),
     ('git_remote_seafile/upgrade2.py', 'return (there, None) if refs == kept_refs and packs <= kept_packs else (None, there)', 'return (there, None)', 'tests.test_lockout_note.FollowingTheAdvice'),
     ('git_remote_seafile/upgrade2.py', 'if len(held) != 1 or "refs" in root and', 'if False and', 'tests.test_lockout_note.FollowingTheAdvice'),
+    ('git_remote_seafile/doctor2.py', '/{entry[\'name\']}" not in retired:', '/{entry[\'name\']}" in "":', 'tests.test_upgrade2.LargeFilesStoredDuringTheUpgrade'),
     ('git_remote_seafile/listing.py', '        listed = client.list_dir_checked(repo_id, path, fresh=True)\n    if listed is None:', '        return []\n    if listed is None:', 'tests.test_fence2.AFolderItsParentListsIsNeverReadAsEmpty'),
     ('git_remote_seafile/listing.py', '        raise ListedButUnreadableError(f"{path} is listed', '        return []\n        raise ListedButUnreadableError(f"{path} is listed', 'tests.test_fence2.AFolderItsParentListsIsNeverReadAsEmpty'),
     ('git_remote_seafile/fence2.py', 'return {e["name"] for e in entries_of(client, repo_id, folder)}', 'return {e["name"] for e in client.list_dir(repo_id, folder, fresh=True)}', 'tests.test_fence2.AFolderItsParentListsIsNeverReadAsEmpty'),

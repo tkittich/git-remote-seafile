@@ -5,6 +5,7 @@ from __future__ import annotations
 from .upgrade2 import UpgradeError, listed_size
 from . import fence2, lists2, remote2, repolog
 from .client import SeafileAPIError, SeafileClient
+from .listing import entries_of
 from .report import shown
 
 
@@ -37,6 +38,22 @@ def _log_size(client: SeafileClient, repo_id: str, base: str) -> "tuple[int, int
             for entry in listed(f"{base}/log/{shard['name']}"):
                 if entry.get("type") != "dir":
                     files, total = files + 1, total + listed_size(entry)
+    return files, total
+
+
+def _late_large_files(client: SeafileClient, repo_id: str, base: str, retired: "set[str]") -> "tuple[int, int]":
+    """``(files, bytes)`` in the old large-file folder that no retired list names: a snapshot run of an older version stored them after the upgrade had copied the others.
+
+    Only counted.  They look unused and may not be: the machine that sent them can hold the snapshot that needs them, not pushed yet, and nothing in the library says so."""
+    if not any(e.get("name") == "payload" for e in entries_of(client, repo_id, base)) or not any(e.get("name") == "objects" for e in entries_of(client, repo_id, f"{base}/payload")):
+        return 0, 0
+    files, total = 0, 0
+    for prefix in entries_of(client, repo_id, f"{base}/payload/objects"):
+        if prefix.get("type") != "dir":
+            continue
+        for entry in entries_of(client, repo_id, f"{base}/payload/objects/{prefix['name']}"):
+            if entry.get("type") != "dir" and f"payload/objects/{prefix['name']}/{entry['name']}" not in retired:
+                files, total = files + 1, total + listed_size(entry)
     return files, total
 
 
@@ -87,10 +104,13 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[Finding]
     else:
         out.append(Finding("ok", "every packfile the log names is there at its size (sizes only; a clone checks the contents)"))
     unreadable = []
+    retired: "set[str]" = set()
     listed: list[repolog.Listed | repolog.Retired] = [*state.retired, *state.indexes, *([state.seen] if state.seen else [])]
     for item in listed:
         try:
-            lists2.read_list(client, repo_id, base, item.name, item.sha256)
+            names = lists2.read_list(client, repo_id, base, item.name, item.sha256)
+            if isinstance(item, repolog.Retired):
+                retired.update(names)
         except Exception as exc:
             unreadable.append(f"{item.name} ({type(exc).__name__})")
     if unreadable:
@@ -102,6 +122,14 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[Finding]
         out.append(Finding("warn", f"{len(state.broken)} ref(s) are recorded as broken (missing objects or invalid branch targets): {', '.join(state.broken[:5])}", BROKEN_REFS))
     if state.lost:
         out.append(Finding("warn", f"{len(state.lost)} large file(s) are recorded as lost"))
+    if not unreadable:          # an unreadable list says nothing about what it named
+        try:
+            files, total = _late_large_files(client, repo_id, base, retired)
+            if files:
+                out.append(Finding("warn", f"{files} large file(s) ({total:,} bytes) in payload/objects were stored by an older version after the upgrade had copied the others; the log does not list them and "
+                                    "nothing deletes them. They may belong to a snapshot that machine has not pushed: update it to 0.12 and run a snapshot there before you delete them"))
+        except (SeafileAPIError, UpgradeError) as exc:
+            out.append(Finding("warn", f"the old large-file folder could not be looked at ({exc})"))
     strays = fence2.strays(client, repo_id, base, state.taken_in)
     if strays:
         out.append(Finding("FAIL", f"an older version wrote into this repository ({', '.join(strays[:3])}): run 'git-remote-seafile upgrade <url>' to take it in", STRAYS))

@@ -15,7 +15,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import format1  # noqa: E402
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
 
-from git_remote_seafile import client_dirs, fence2, gc2, lists2, payload2, repair2, repolog, upgrade2  # noqa: E402
+from git_remote_seafile import client_dirs, doctor2, fence2, gc2, lists2, payload2, repair2, repolog, upgrade2  # noqa: E402
 from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
 from git_remote_seafile.snapshot import payload_history  # noqa: E402
 
@@ -79,6 +79,30 @@ class UpgradeCase(unittest.TestCase):
         (self.src / ".seafile-payload").mkdir(exist_ok=True)
         commit_file(self.src, ".seafile-payload/manifest.json", json.dumps({"format": 2, "files": files}), "snap", self.env)
         format1.push(self.client, self.rid, REPO, self.src, self.env, ["refs/heads/main", "refs/heads/side", "refs/tags/v1"])
+
+
+class LargeFilesStoredDuringTheUpgrade(UpgradeCase):
+    """The note of the upgrade review of 2026-12-25: a snapshot run of an older version sends its files before its push is refused, and nobody was told that they stay."""
+
+    def doctor(self) -> str:
+        return " | ".join(f"{level} {text}" for level, text in doctor2.check(self.client, self.rid, REPO) or [])
+
+    def test_doctor_counts_them_and_deletes_nothing(self):
+        self._vault_with([b"aaaa", b"bbbb"], [b"aaaa", b"bbbb"])
+        self.upgrade()
+        self.assertNotIn("payload/objects", self.doctor())
+        self.files[f"{REPO}/payload/objects/ab/{'ab' * 32}"] = b"sent late"
+        before = dict(self.files)
+        said = self.doctor()
+        self.assertIn("warn 1 large file(s) (9 bytes) in payload/objects were stored by an older version after the upgrade", said)
+        self.assertIn("a snapshot that machine has not pushed", said)
+        self.assertEqual(self.files, before)
+
+    def test_a_folder_that_cannot_be_looked_at_is_said(self):
+        self._vault_with([b"aaaa"], [b"aaaa"])
+        self.upgrade()
+        with patch.object(doctor2, "_late_large_files", side_effect=SeafileAPIError("HTTP 503")):
+            self.assertIn("the old large-file folder could not be looked at (HTTP 503)", self.doctor())
 
 
 class RepairTypeTests(UpgradeCase):
