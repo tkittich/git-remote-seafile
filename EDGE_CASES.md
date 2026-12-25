@@ -993,6 +993,7 @@ Review at `d694b34`. See the specs review `reviews/0.12/round13/report.md` and i
 | W413 | FS-del (B) · `sfblob delete FOLDER` hid files another run put there while the question was open. Fixed: the names are read again after the answer, and a change refuses. | Fixed. |
 | W414 | DR-env (E) · a user's global `init.templateDir` or `core.hooksPath` with a `reference-transaction` hook ran in the helper's scratch repositories and stopped `gc`, `repair` and `upgrade` at `git init`. Fixed: scratch git uses no templates and no hooks; a test runs the commands under a hostile global config. | Fixed. |
 | W416 | own suite (E) · each upload framing drew a random boundary length of its own, so since W368 a retry could be exactly as long as the refused attempt. Fixed: one base for each upload, padded above the last. | Fixed. |
+| W417 | own suite (E) · the W399 message made undo read the whole store a second time: 46 requests against a budget of 40. Fixed: it uses the read that proves what came back. | Fixed. |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 

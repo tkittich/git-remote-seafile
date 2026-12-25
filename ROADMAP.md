@@ -156,6 +156,7 @@
 | **W413** | Round 17 fix (B) | `sfblob delete FOLDER` hid files another run put there while the question was open. Fixed: the names are read again after the answer, and a change refuses. | — | Open | 0.12 hold |
 | **W414** | Round 17 fix (E) | a user's global `init.templateDir` or `core.hooksPath` with a `reference-transaction` hook ran in the helper's scratch repositories and stopped `gc`, `repair` and `upgrade` at `git init`. Fixed: scratch git uses no templates and no hooks; a test runs the commands under a hostile global config. | — | Open | 0.12 hold |
 | **W416** | Round 17 fix (E) | each upload framing drew a random boundary length of its own, so since W368 a retry could be exactly as long as the refused attempt. Fixed: one base for each upload, padded above the last. | — | Open | 0.12 hold |
+| **W417** | Round 17 fix (E) | the W399 message made undo read the whole store a second time: 46 requests against a budget of 40. Fixed: it uses the read that proves what came back. | — | Open | 0.12 hold |
 | **R13-02, R14-MISSING** | Upgrade | Both initial and later imports must account for all distinct tips. Recheck all _tree callers, including the root and retry path. | — | Open | 0.12 hold |
 | **R13-03, 12** | Git | Walk physical history, verify branch types in doctor, normal repair, retired and local recovery. Recheck fresh clones. | — | Open | 0.12 hold |
 | **R13-04–06** | Snapshot | Compare discovered literals in both staging routes, immutable selection, restore omissions, index, times and warnings. | — | Open | 0.12 hold |

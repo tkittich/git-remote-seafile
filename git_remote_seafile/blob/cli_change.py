@@ -168,9 +168,8 @@ def cmd_undo(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             p.note(f"Skipped: {r.note or 'nothing came back for ' + r.target}")
         else:
             p.line(f"back: {r.target} ({_n(len(r.back), 'file')})")
-            still = overlay_ops.below(writer.read_store(), r.target)          # deleted one by one before the folder was: undoing the folder leaves them hidden (W399)
-            if still:
-                p.note(f"Note: {_n(len(still), 'delete')} made under it earlier still stands (first: {still[0]}): `sfblob undo {still[0]}` brings that back")
+            if r.still:
+                p.note(f"Note: {_n(len(r.still), 'delete')} made under it earlier still stands (first: {r.still[0]}): `sfblob undo {r.still[0]}` brings that back")
         docs.append({"target": r.target, "record": r.record_id, "back": r.back, "late": r.late})
     p.result({"store": name, "undone": docs})
     if bad and bad == len(results):

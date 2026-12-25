@@ -57,6 +57,7 @@ class Undone:
     back: "list[str]" = field(default_factory=list)
     late: bool = False
     note: str = ""
+    still: "list[str]" = field(default_factory=list)          # paths under a folder brought back that were deleted one by one before it, and stay hidden (W399)
 
 
 def _gate(writer: OverlayWriter, *, repairing: bool = False) -> ov.Store:
@@ -366,6 +367,7 @@ def undo(writer: OverlayWriter, targets: "list[tuple[Rec, list[str] | str]]", *,
             return results
         view = fresh.view_entries()
         for res, _w, rec, wanted in written:
+            res.still = below(fresh, res.target)          # from the read that judged what is back: not a read of its own
             if rec.obj["path"] is None:                       # a layer delete: what is back is what the view shows of that layer's files now (another delete may still hide them)
                 lid = rec.obj["layer"]
                 layer = next((x for x in fresh.valid_layers() if x.id.startswith(lid) or lid.startswith(x.id)), None)

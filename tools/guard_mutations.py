@@ -587,7 +587,7 @@ M = [
     ('git_remote_seafile/snapshot/payload_guards.py', '        return None\n    return data if isinstance(data, dict) else None', '        return {}\n    return data if isinstance(data, dict) else None', 'tests.test_swallowed_errors.NotesThatSaidNever'),
     ('git_remote_seafile/snapshot/payload_guards.py', '        return f"Warning: could not check whether the Seafile client', '        return None and f"Warning: could not check whether the Seafile client', 'tests.test_swallowed_errors.NotesThatSaidNever'),
     ('git_remote_seafile/blob/overlay_put.py', '        self._warn_if_layers_are_gone(st)\n', '', 'tests.test_overlay_put.AStoreWhoseLayersAreGone'),
-    ('git_remote_seafile/blob/cli_change.py', '            if still:\n                p.note', '            if False:\n                p.note', 'tests.test_overlay_cli_delete.AnUndoOfAFolderWithEarlierDeletes'),
+    ('git_remote_seafile/blob/cli_change.py', '            if r.still:\n                p.note', '            if False:\n                p.note', 'tests.test_overlay_cli_delete.AnUndoOfAFolderWithEarlierDeletes'),
     ('git_remote_seafile/blob/recover.py', '    if by_hand and not back:', '    if False:', 'tests.test_overlay_reuse'),
     ('git_remote_seafile/snapshot/restore_run.py', 'return os.path.lexists(where) and (os.path.islink(where) or not os.path.isdir(where))', 'return os.path.lexists(where)', 'tests.test_snapshot_tool.RestoreVerificationTests.test_the_byte_check_names_a_file_whose_name_a_folder_holds'),
     ('git_remote_seafile/snapshot/stage.py', '            candidates = [path for path in candidates if path not in set(refused)]\n', '', 'tests.test_snapshot_capture.OddSourcesTests'),
