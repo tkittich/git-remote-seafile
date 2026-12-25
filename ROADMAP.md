@@ -200,6 +200,7 @@
 | **W457** | Round 17 fix (C) | A boolean setting was read back as the text 'false', which counts as true; its test skips on Windows, so only the Linux run showed it. Fixed. | — | Open | 0.12 hold |
 | **W458** | Round 17 fix (T) | It globbed every `*.md`, so it failed only in a used checkout. Fixed: document checks read what git would hold. | — | Open | 0.12 hold |
 | **W459** | Round 17 fix (T) | A fresh clone has no timing record, so no class was split, and one test looped over a whole upgrade per listing. Fixed: large classes split without a record; the loop is shared out in four. | — | Open | 0.12 hold |
+| **W460** | Round 17 fix (F) | `ServerContractTests` was not carried over to this branch, so the stub every 0.12 safety test rests on had not been checked against CE or Pro this way. Fixed: carried over, with a test that fails if it goes again. | — | Open | 0.12 hold |
 | **R13-02, R14-MISSING** | Upgrade | Both initial and later imports must account for all distinct tips. Recheck all _tree callers, including the root and retry path. | — | Open | 0.12 hold |
 | **R13-03, 12** | Git | Walk physical history, verify branch types in doctor, normal repair, retired and local recovery. Recheck fresh clones. | — | Open | 0.12 hold |
 | **R13-04–06** | Snapshot | Compare discovered literals in both staging routes, immutable selection, restore omissions, index, times and warnings. | — | Open | 0.12 hold |

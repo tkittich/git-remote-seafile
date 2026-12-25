@@ -1037,6 +1037,7 @@ Review at `d694b34`. See the specs review `reviews/0.12/round13/report.md` and i
 | W457 | the warning that a vault keeps no execute permission never printed (C) · A boolean setting was read back as the text 'false', which counts as true; its test skips on Windows, so only the Linux run showed it. Fixed. | Fixed. |
 | W458 | a document check read a developer's ignored notes (T) · It globbed every `*.md`, so it failed only in a used checkout. Fixed: document checks read what git would hold. | Fixed. |
 | W459 | two test classes were killed at the runner's time limit on Linux (T) · A fresh clone has no timing record, so no class was split, and one test looped over a whole upgrade per listing. Fixed: large classes split without a record; the loop is shared out in four. | Fixed. |
+| W460 | the server contract never ran against a real server (F) · `ServerContractTests` was not carried over to this branch, so the stub every 0.12 safety test rests on had not been checked against CE or Pro this way. Fixed: carried over, with a test that fails if it goes again. | Fixed. |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 

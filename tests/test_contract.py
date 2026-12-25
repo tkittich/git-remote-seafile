@@ -33,5 +33,13 @@ class StubContractTests(ServerContract, unittest.TestCase):
         self.client.mkdir_p(self.rid, self.folder)
 
 
+class TheRealServerRunsTheSameContract(unittest.TestCase):
+    def test_the_real_server_module_has_it(self):
+        """The class was never carried over to 0.12, so no server had ever judged this stub (W460)."""
+        import test_realserver
+        self.assertTrue([name for name, value in vars(test_realserver).items()
+                         if isinstance(value, type) and issubclass(value, ServerContract) and issubclass(value, unittest.TestCase)])
+
+
 if __name__ == "__main__":
     unittest.main()
