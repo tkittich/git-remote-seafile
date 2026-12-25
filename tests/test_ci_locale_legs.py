@@ -33,6 +33,10 @@ class LocaleLegsTests(unittest.TestCase):
             self.assertIn(variable, run_step.split("- name: Report test results")[0])
         self.assertIn("tools/run_tests_parallel.py", run_step)
 
+    def test_the_local_linux_gate_runs_under_the_same_variables(self):
+        gates = (pathlib.Path(__file__).resolve().parent.parent / "tools" / "gates.py").read_text(encoding="utf-8")
+        self.assertIn("LANG=C LC_ALL=C PYTHONUTF8=0 PYTHONCOERCECLOCALE=0 python3 tools/run_tests_parallel.py", gates)
+
     def test_the_actions_are_pinned_by_commit_like_the_rest(self):
         for line in _job("locale-legs").splitlines():
             if "uses:" in line:

@@ -375,7 +375,8 @@ def changed_paths(base: str, root: Path = _ROOT) -> list[str] | None:
 
 #: ``--linux`` runs this in the WSL distribution: a clone of the committed tip in a temporary folder, the whole suite with
 #: 12 workers, the folder removed.  Nothing talks to a server (the address is a closed port).  Tests that need a tool the
-#: distribution lacks (``git-lfs``) skip, and the run says so.
+#: distribution lacks (``git-lfs``) skip, and the run says so.  Then the modules that use non-ASCII letters run again under the
+#: C locale with no UTF-8 mode, as one CI leg does (test_ci_locale_legs holds the two to the same variables).
 _LINUX_SCRIPT = r"""
 set -u
 src="$1"; sha="$2"
@@ -384,7 +385,12 @@ trap 'rm -rf "$d"' EXIT
 git -c safe.directory='*' clone -q "$src" "$d/r" && cd "$d/r" && git checkout -q "$sha" || exit 2
 export PYTHONPATH="$d/r" SEAFILE_SERVER=http://127.0.0.1:9 SEAFILE_TOKEN=x
 git --version; python3 --version
-python3 tools/run_tests_parallel.py -j 12 </dev/null
+python3 tools/run_tests_parallel.py -j 12 </dev/null || exit 1
+# CI's ASCII-only leg, over the modules that use a letter outside ASCII: the only ones it can treat differently.
+set --
+for f in $(grep -lP '[^\x00-\x7F]|\\u[0-9a-fA-F]{4}|\\x[c-f][0-9a-f]' tests/test_*.py); do set -- "$@" -k "$(basename "$f" .py)."; done
+echo "the C locale, no UTF-8 mode:"
+LANG=C LC_ALL=C PYTHONUTF8=0 PYTHONCOERCECLOCALE=0 python3 tools/run_tests_parallel.py -j 12 "$@" </dev/null
 """
 
 

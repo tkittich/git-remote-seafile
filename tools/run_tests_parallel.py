@@ -318,7 +318,21 @@ def _like_a_fresh_machine(env: "dict[str, str]", home: Path) -> "dict[str, str]"
     home.mkdir(parents=True, exist_ok=True)
     for name in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME"):
         env[name] = str(home)
+    if sys.platform == "win32":
+        env["TEMP"] = env["TMP"] = _as_a_runner_names_it(home / "temporary files")
     return env
+
+
+def _as_a_runner_names_it(folder: Path) -> str:
+    """*folder*, made, in its short (8.3) spelling where the volume has one.  A Windows CI runner's ``TEMP`` is such a path
+    (``RUNNER~1``), and tests that compared it with the long spelling a message names passed here and failed there."""
+    folder.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "win32":
+        import ctypes
+        short = ctypes.create_unicode_buffer(1024)
+        if ctypes.windll.kernel32.GetShortPathNameW(str(folder), short, len(short)):
+            return short.value
+    return str(folder)
 
 
 def _start_worker(target: str, log_dir: Path, job_index: int) -> tuple:
