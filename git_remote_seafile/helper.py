@@ -35,7 +35,7 @@ from .refs import (
 )
 from .report import shown
 from .safety import check_preflight_safety, SafetyError
-from .url import mask_url, parse_seafile_url
+from .url import mask_url, parse_seafile_url, with_url
 from .git_util import (
     c_unquote,
     get_git_config_bool,
@@ -705,6 +705,11 @@ class RemoteHelper:
         sys.stderr.write(f"Note: seafile:// remotes do not support this; {text}.\n")
         sys.stderr.flush()
 
+    def _ref_error(self, dst: str, message: object) -> None:
+        """``_proto_error`` with this remote's address in the commands it advises."""
+        text = str(message)
+        _proto_error(dst, with_url(text, self.raw_url) if text else message)
+
     def _accept_cas(self, value: str) -> bool:
         """Record one ``option cas <ref>:<sha>``; False if it is not that shape.
 
@@ -746,10 +751,10 @@ class RemoteHelper:
         that would then have to be consumed.
         """
         if self._push_in_format_2():
-            push2.dry_run(self, push_specs, _proto_error)
+            push2.dry_run(self, push_specs, self._ref_error)
         else:
             for spec in push_specs:
-                _proto_error(self._spec_destination(spec), push2.OLD_FORMAT)
+                self._ref_error(self._spec_destination(spec), push2.OLD_FORMAT)
         sys.stdout.write("\n")
         sys.stdout.flush()
 
@@ -802,7 +807,7 @@ class RemoteHelper:
             sys.stderr.write(
                 "Warning: this library keeps no history, so nothing deleted or overwritten on "
                 "the server can be restored. See Library settings -> History Setting, or "
-                "git-remote-seafile doctor <url> --set-history 30\n"
+                f"{with_url('git-remote-seafile doctor <url> --set-history 30', self.raw_url)}\n"
             )
             sys.stderr.flush()
 
@@ -815,14 +820,14 @@ class RemoteHelper:
         except SafetyError as safe_err:
             first_line = str(safe_err).splitlines()[0]
             for spec in push_specs:
-                _proto_error(self._spec_destination(spec), f"safety check failed: {first_line}")
+                self._ref_error(self._spec_destination(spec), f"safety check failed: {first_line}")
             sys.stdout.write("\n")
             sys.stdout.flush()
             return
 
         if self.unreadable_lease is not None:
             for spec in push_specs:
-                _proto_error(
+                self._ref_error(
                     self._spec_destination(spec),
                     "could not read the --force-with-lease value git sent "
                     f"({self.unreadable_lease!r}); nothing was changed",
@@ -850,7 +855,7 @@ class RemoteHelper:
         kept = [spec for spec in push_specs if self._split_spec(spec) is not None]
         if self.atomic and len(kept) != len(push_specs):          # one ref refused here (its name, not the log) stops every ref of an atomic push (round 12, P1-4: the rule was kept in one place of three)
             for spec in kept:
-                _proto_error(self._spec_destination(spec), "atomic push failed: another ref of this push was refused; no ref was updated")
+                self._ref_error(self._spec_destination(spec), "atomic push failed: another ref of this push was refused; no ref was updated")
             sys.stdout.write("\n")
             sys.stdout.flush()
             return
@@ -866,7 +871,7 @@ class RemoteHelper:
         # boundary is not a question it needs answered.
         if is_shallow_repository():
             for spec in push_specs:
-                _proto_error(
+                self._ref_error(
                     self._spec_destination(spec),
                     "refusing to push from a shallow repository (git reports "
                     "--is-shallow-repository true): the pack would stop at the "
@@ -881,17 +886,17 @@ class RemoteHelper:
         try:
             self._warn_without_history()
             if self._push_in_format_2():
-                push2.push(self, push_specs, reported, _proto_error)
+                push2.push(self, push_specs, reported, self._ref_error)
                 self._gc_advice()
             else:
-                push2.refuse_old_format(self, push_specs, reported, _proto_error)
-                sys.stderr.write(f"\nError: push refused: {push2.OLD_FORMAT}.\n")
+                push2.refuse_old_format(self, push_specs, reported, self._ref_error)
+                sys.stderr.write(f"\nError: push refused: {with_url(push2.OLD_FORMAT, self.raw_url)}.\n")
         except Exception as err:
             for spec in push_specs:
                 dst = self._spec_destination(spec)
                 if dst not in reported:
-                    _proto_error(dst, err)
-            sys.stderr.write(f"\nError: push failed: {err}\n")
+                    self._ref_error(dst, err)
+            sys.stderr.write(f"\nError: push failed: {with_url(str(err), self.raw_url)}\n")
             sys.stderr.flush()
 
         sys.stdout.write("\n")
@@ -1075,7 +1080,7 @@ class RemoteHelper:
                     relists_left -= 1
                     vanished_once = True
                     sys.stderr.write(
-                        f"Note: {ex} Re-listing the remote pack directory "
+                        f"Note: {with_url(str(ex), self.raw_url)} Re-listing the remote pack directory "
                         "and retrying the download.\n"
                     )
                     sys.stderr.flush()
@@ -1131,7 +1136,7 @@ class RemoteHelper:
             # "\n" here made git treat the fetch as complete, so a clone of a
             # repository whose packs could not be downloaded "succeeded" as an
             # empty repository with exit code 0.  Re-raise instead.
-            sys.stderr.write(f"Error: fetch failed: {ex}\n")
+            sys.stderr.write(f"Error: fetch failed: {with_url(str(ex), self.raw_url)}\n")
             sys.stderr.flush()
             raise
 

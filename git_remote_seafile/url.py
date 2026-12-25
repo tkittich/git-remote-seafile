@@ -128,6 +128,22 @@ def mask_url(url: str) -> str:
     return f"{prefix}{scheme}{netloc}{rest}"
 
 
+_ADVISED = re.compile(r"(git-remote-seafile [a-z][a-z-]* )<url>")
+
+
+def with_url(text: str, url: str) -> str:
+    """*text* with the address filled in where it advises a command of this tool: ``upgrade <url>`` becomes ``upgrade seafile://...``.
+
+    A message is written where the address is not known (the log, a pack, a list), and the command that prints it knows
+    it.  Only this tool's own commands are filled in: the ``<url>`` of ``git remote set-url`` is another address."""
+    if not url:
+        return text
+    shown = mask_url(url)
+    if not re.fullmatch(r"[\w:/.@%+~,=\[\]-]+", shown):          # a space, or anything a shell would read
+        shown = f'"{shown}"'
+    return _ADVISED.sub(lambda match: match.group(1) + shown, text)
+
+
 def _looks_like_host(segment: str) -> bool:
     """Heuristic: does this URL segment name a server rather than a library?
 

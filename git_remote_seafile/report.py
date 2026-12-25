@@ -26,6 +26,8 @@ import threading
 from contextlib import contextmanager
 from typing import Any, Callable, Iterator, Protocol, TextIO, cast
 
+from .url import with_url
+
 #: how much of a warning (with its continuation lines) the ``--json`` document keeps
 WARNING_LIMIT = 500
 
@@ -73,6 +75,7 @@ class CommandReport:
         self._streams = {"out": out, "err": err}
         self._routes = {**DEFAULT_ROUTES, **(routes or {})}
         self.exit_warnings = exit_warnings
+        self.url = ""          # the one repository the command was given: filled in where a message advises a command (``url.with_url``)
         self.signal_code = signal_code
         self.outcome = Outcome.OK
         self.warnings: "list[str]" = []
@@ -97,6 +100,7 @@ class CommandReport:
 
     def _write(self, level: str, text: str, *, own: bool = True) -> None:
         stream = self._stream(level)
+        text = with_url(text, self.url)
         if own:
             self._close_headlines(self._routes[level])          # a line of the command's own ends what a child's headline was taking
         if any(stream is gone for gone in self._gone):

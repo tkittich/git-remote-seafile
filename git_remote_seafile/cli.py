@@ -31,7 +31,7 @@ from .library_setup import (
     looks_like_library_id,
 )
 from .report import CommandReport, Usage, stderr_may_close
-from .url import mask_url
+from .url import mask_url, with_url
 
 
 # (name, usage, summary, options) for every subcommand, in listing order.
@@ -711,6 +711,7 @@ def _cmd_upgrade(rest: list[str]) -> int:
     report = CommandReport(routes={"note": "err", "warn": "err"})          # the answer is stdout; progress, notes and warnings are said on stderr, as before the report took them over (round 10, R10-9)
     if "--all" in rest:
         return _upgrade_all(positional[0], rest, report)
+    report.url = positional[0]
     try:
         helper = RemoteHelper("upgrade", positional[0])
         state, lines = upgrade2.describe(helper.client, helper.repo_id, helper.repo_path)
@@ -784,6 +785,7 @@ def _cmd_doctor(rest: list[str]) -> int:
         if not 1 <= set_history <= 3650:
             return report.usage(Usage(f"--set-history needs a whole number of days from 1 to 3650, got '{raw}'"))
     url = positional[0] if positional else None
+    report.url = url or ""
     if url is None and (set_history is not None or "--create-library" in rest or "--accept-rollback" in rest):
         return report.usage(Usage("--create-library, --set-history and --accept-rollback need a <seafile://url> to act on"))
     if "--accept-rollback" in rest:
@@ -907,6 +909,7 @@ _OLD_FORMAT = ("this repository is in the old format, which this version only re
 
 def _in_format_2(url: str, what: str, report: CommandReport) -> "RemoteHelper | None":
     """The helper for a repository in format 2, or ``None`` after saying why *what* cannot be done."""
+    report.url = url
     try:
         helper = RemoteHelper(what, url)
         head = repolog.read_head(helper.client, helper.repo_id, helper.repo_path)
@@ -1133,7 +1136,7 @@ def _run_helper(args: list[str]) -> int:
         helper.run()
         return 0
     except Exception as ex:
-        sys.stderr.write(f"Error: git-remote-seafile fatal error: {str(ex) or type(ex).__name__}\n")
+        sys.stderr.write(f"Error: git-remote-seafile fatal error: {with_url(str(ex), url) or type(ex).__name__}\n")
         return 1
 
 

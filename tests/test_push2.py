@@ -136,7 +136,8 @@ class CreateAndUpdateTests(PushCase):
         done = self.push("origin", "main", check=False)
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("old format", done.stderr)
-        self.assertIn("git-remote-seafile upgrade", done.stderr)
+        self.assertEqual(done.stderr.count(f"git-remote-seafile upgrade seafile://testlib{REPO}'"), 2, done.stderr)          # the refused ref, and the Error: line
+        self.assertNotIn("<url>", done.stderr)
         self.assertIn("Error: push refused:", done.stderr)          # round 12, P1-11
         self.assertEqual(self.files, before)
 
@@ -147,6 +148,7 @@ class CreateAndUpdateTests(PushCase):
         commit_file(self.src, "b.txt", "two\n", "second", self.env)
         done = self.push_args("--dry-run")
         self.assertIn("old format", done.stderr)
+        self.assertIn(f"git-remote-seafile upgrade seafile://testlib{REPO}'", done.stderr)
 
     def test_a_later_push_adds_an_entry_and_one_pack_and_replaces_nothing(self):
         self.push("origin", "main")
