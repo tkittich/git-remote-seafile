@@ -174,17 +174,39 @@ def _refuse_what_would_be_ignored(args: argparse.Namespace) -> None:
             raise Refusal("usage", words.format(named), f"sfblob {verb} --help", EXIT_USAGE)
 
 
+def _known_store(m: Machine, name: "str | None") -> str:
+    """*name* when this machine has a store of that name, else ``""`` (also when the list of stores cannot be read: the command says that itself)."""
+    if not name:
+        return ""
+    try:
+        return name if name in load_config(m)["stores"] else ""
+    except Refusal:
+        return ""
+
+
+def _typed_store(argv: "list[str]") -> "str | None":
+    """``--store`` as typed, for what is said before the command line is read."""
+    for word, after in zip(argv, [*argv[1:], None], strict=True):
+        if word == "--store":
+            return after
+        if word.startswith("--store="):
+            return word.partition("=")[2]
+    return None
+
+
 def run(argv: "list[str]", m: Machine, out: "TextIO | None" = None, err: "TextIO | None" = None) -> int:
     out, err = out or sys.stdout, err or sys.stderr
     typed = _typed_verb(argv)
     if typed in REMOVED_VERBS:
-        err.write(f"Error: `sfblob {typed}` was removed in 0.12: {REMOVED_VERBS[typed]} (UPGRADING.md, Coming from 0.11)\n")
+        instead = names.with_store(REMOVED_VERBS[typed], _known_store(m, _typed_store(argv)))
+        err.write(f"Error: `sfblob {typed}` was removed in 0.12: {instead} (UPGRADING.md, Coming from 0.11)\n")
         return EXIT_USAGE
     try:
         args = _parser().parse_args(argv)
     except SystemExit as exc:
         return EXIT_USAGE if exc.code else 0
     p = Printer(bool(args.json), out, err)
+    p.typed_store = lambda: _known_store(m, args.store)          # asked when something is said: ``init --store NAME`` makes the store while it runs
     try:
         command = COMMANDS[args.verb]
         if args.dry_run and not command.dry_run:

@@ -43,17 +43,20 @@ class Printer:
     def __init__(self, as_json: bool, out: TextIO, err: TextIO) -> None:
         self.json, self.out, self.err = as_json, out, err
         self.view_incomplete = False
+        self.typed_store: "Callable[[], str]" = lambda: ""          # the ``--store`` the person typed, once it names a store here: repeated in advised commands (``names.with_store``)
         self.lines: "list[str]" = []
         self.notes: "list[str]" = []
         self._noted: "set[str]" = set()
         self._lock = threading.Lock()                # the progress thread writes notes while the command writes
 
     def line(self, text: str) -> None:
+        text = names.with_store(text, self.typed_store())
         if not self.json:
             self.out.write(_shown(text) + "\n")
         self.lines.append(text)
 
     def note(self, text: str) -> None:
+        text = names.with_store(text, self.typed_store())
         with self._lock:
             if text in self._noted:                                       # the same sentence twice in one command is said once (a non-owner's status said it three times)
                 return
@@ -88,6 +91,8 @@ class Printer:
             self._doc = None
 
     def refusal(self, r: Refusal) -> None:
+        store = self.typed_store()
+        r = Refusal(r.code, names.with_store(r.reason, store), names.with_store(r.hint, store), r.exit_code, diagnosed=r.diagnosed)
         if self.json:
             said = self._details()
             self.out.write(json.dumps({"schema": 1, "ok": False, "code": r.code, "reason": r.reason, "hint": r.hint, **said}, sort_keys=True) + "\n")

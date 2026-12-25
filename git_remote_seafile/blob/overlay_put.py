@@ -47,6 +47,7 @@ from . import freshness
 from . import overlay as ov
 from . import batch_put
 from . import transfer
+from .names import with_store
 from .metacache import MetaCache
 from .settings import LEASE, TTL_CAP
 from .store import Store, StoreError
@@ -325,7 +326,8 @@ class OverlayWriter:
             return
         self._said_no_layers = True
         sys.stderr.write("Warning: this store has records and stored objects but lists no layer, so it reads as empty: was its `layers` folder moved or deleted in the web "
-                         "interface? Restore it from the library's trash before putting anything (a store from 0.11 is read after `sfblob upgrade`).\n")
+                                    "interface? Restore it from the library's trash before putting anything (a store from 0.11 is read after "
+                         f"`{with_store('sfblob upgrade', self.store.typed_store)}`).\n")
 
     def _prefetch(self, folder: str, entries: "Iterable[dict[str, Any]]") -> None:
         """Cold record reads by zip (cache stage 2): the files of *folder* whose bodies neither this writer nor the cache has, **when there are at least ``ZIP_MIN`` of them**, come in zip tasks

@@ -90,6 +90,55 @@ class TheStores(_Cli):
         self.assertIn("--store lib", err)
         self.assertIn("--store other", err)
 
+    def test_an_advised_command_repeats_the_store_that_was_typed(self):
+        """With two stores a hint without ``--store`` answers "which store?".  Each advice here is run as it is printed."""
+        self.ok("init", ADDRESS)
+        self.ok("init", "seafile://other/store")
+        empty = self.ok("ls", "--store", "other")
+        advised = re.findall(r"sfblob (put [^\n]*PATH)", empty)
+        self.assertEqual(advised, ["put --store other PATH"], empty)
+        self.write("d/a.txt")
+        self.ok("put", "d", "--store", "lib")
+        code, _out, err = self.sf("--store", "lib", "get", "nope.txt")
+        self.assertEqual(code, 1)
+        hints = re.findall(r"^Hint: sfblob (ls --store lib nope.txt)", err, re.M)
+        self.assertEqual(len(hints), 1, err)
+        hint = hints[0]
+        self.assertNotIn("which store", self.sf(*shlex.split(hint))[2])
+        for said in re.findall(r"`(sfblob [^`]*)`", err):
+            self.assertIn("--store lib", said, err)
+        code, out, _err = self.sf("get", "nope.txt", "--store", "lib", "--json")
+        self.assertIn("sfblob ls --store lib nope.txt", json.loads(out)["hint"])
+        code, _out, err = self.sf("--store", "lib", "gc")          # a removed verb: told before the command line is read
+        self.assertIn("`sfblob free --store lib`", err)
+        self.assertIn("`sfblob delete --store lib`", err)
+
+    def test_an_advice_gets_no_store_that_was_not_typed_or_is_not_one(self):
+        self.ok("init", ADDRESS)
+        self.assertNotIn("--store", self.sf("get", "nope.txt")[2])
+        code, _out, err = self.sf("ls", "--store", "nope")
+        self.assertEqual(code, 1)
+        self.assertNotIn("--store nope status", err)
+        self.write("say sfblob get x.txt")
+        self.ok("put", "say sfblob get x.txt", "--store", "lib")
+        self.assertIn("say sfblob get x.txt", self.ok("ls", "--store", "lib"), "a stored name is not an advice")
+
+    def test_which_words_are_an_advice(self):
+        from git_remote_seafile.blob.names import with_store
+        for text, expected in (
+                ("sfblob ls   (lists)", "sfblob ls --store s   (lists)"),
+                ("run `sfblob free` again", "run `sfblob free --store s` again"),
+                ("Run sfblob status", "Run sfblob status --store s"),
+                ("A -o DIR   or   sfblob get x -o DIR", "A -o DIR   or   sfblob get --store s x -o DIR"),
+                ("`sfblob ls p --store s` and `sfblob get p`", "`sfblob ls p --store s` and `sfblob get --store s p`"),
+                ("`sfblob status --paths`", "`sfblob status --paths`"),
+                ("`sfblob init --remove`; sfblob root work F", "`sfblob init --remove`; sfblob root work F"),
+                ("the sfblob status page", "the sfblob status page"),
+        ):
+            self.assertEqual(with_store(text, "s"), expected)
+            self.assertEqual(with_store(text, ""), text)
+        self.assertEqual(with_store("sfblob ls", "my photos"), 'sfblob ls --store "my photos"')
+
     def test_a_refusal_in_json_is_one_document(self):
         code, out, _err = self.sf("ls", "--json")
         self.assertEqual(code, 1)

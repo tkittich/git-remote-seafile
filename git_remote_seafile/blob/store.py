@@ -225,6 +225,7 @@ class Store:
         self._marker_checked = False
         self._read_only_because: "list[str]" = []          # ``ro_compat`` features of the marker this version lacks
         self.overlay_writer = False                        # set by the overlay commands and writer: only they put into a locked store
+        self.typed_store = ""                              # the ``--store`` the person typed, for the commands a warning advises (``names.with_store``)
         self.made_here = False                             # this object wrote the marker: the store did not exist before
         self.marker: "dict[str, Any]" = {}          # the marker as last read (``status`` shows it)
         #: fan-out folder -> (when it was listed, {object name: size}); shared with the clones a folder run makes

@@ -26,6 +26,18 @@ from typing import Literal
 Flavor = Literal["windows", "posix"]
 
 MARKER = ".sfblob"
+#: An advised command that takes ``--store``: at the start of a text or after words that introduce one.  A stored name that merely holds these words is data and is left alone.
+_ADVISED = re.compile(r"((?:^|[`'(]|: |\. |; |\b(?:[Rr]un|or|and|example) )\s*sfblob (?:put|get|delete|undo|config|free|status|ls|upgrade|cat))(?![\w-])(?!(?:(?!sfblob |`).)*--(?:store|paths)\b)")
+
+
+def with_store(text: str, store: str) -> str:
+    """*text* with ``--store NAME`` in the commands it advises, when the person typed one: with two stores the command as printed otherwise answers "which store?"."""
+    if not store:
+        return text
+    option = store if re.fullmatch(r"[\w.@+-]+", store) else f'"{store}"'
+    return _ADVISED.sub(lambda m: f"{m.group(1)} --store {option}", text)
+
+
 MARKER_HEAD = "# sfblob root v1"
 FIXED = ("abs",)                                      # first components the tool gives a meaning: not root names
 ROOT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
