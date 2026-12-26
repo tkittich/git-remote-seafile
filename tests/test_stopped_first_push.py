@@ -15,7 +15,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import failure_sweep  # noqa: E402
 import two_writer_sweep as sweep  # noqa: E402
 from e2e_harness import run_git  # noqa: E402
-from git_remote_seafile import remote2, repolog  # noqa: E402
+from git_remote_seafile import remote2, repair2, repolog, upgrade2  # noqa: E402
 
 PACKAGE = pathlib.Path(__file__).resolve().parent.parent / "git_remote_seafile"
 SAID = "a first push or snapshot was stopped before it was finished"
@@ -80,6 +80,33 @@ class APlainFirstPush(unittest.TestCase):
         done = run_git(["push", "origin", "main"], src, w.env, check=False)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("its log/ folder was deleted or moved", done.stderr)
+
+
+class WhatRepairSaysWithoutALog(unittest.TestCase):
+    """W543: a repair whose log is gone when it looks said "run upgrade first" of any place, and ``upgrade`` then said there was nothing to upgrade."""
+
+    def setUp(self):
+        self.w = failure_sweep.World()
+        self.addCleanup(self.w.close)
+
+    def said(self):
+        client, rid = failure_sweep._client(self.w)
+        with self.assertRaises(upgrade2.UpgradeError) as caught:
+            repair2.repair(client, rid, "/sweep")
+        return str(caught.exception)
+
+    def test_a_library_put_back_to_before_the_repository(self):
+        failure_sweep._repo_with_one_push(self.w)
+        files = self.w.stub.files[failure_sweep._client(self.w)[1]]
+        for name in [n for n in files if n.startswith("/sweep/")]:
+            del files[name]
+        said = self.said()
+        self.assertIn("so there is nothing to repair", said)
+        self.assertNotIn("upgrade", said)
+
+    def test_a_repository_in_the_old_format(self):
+        failure_sweep.upgrade(self.w)
+        self.assertIn("run 'git-remote-seafile upgrade", self.said())
 
 
 class ALogThatVanishesUnderAWriter(unittest.TestCase):

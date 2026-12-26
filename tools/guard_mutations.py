@@ -926,6 +926,16 @@ M = [
     ('git_remote_seafile/upgrade2.py', '    if senseless:\n', '    if False:\n', 'tests.test_later_versions.AnOlderClientPushedALaterManifest.test_without_one_the_advice_to_leave_it_out_is_followed_and_pushing_goes_on'),
     ('git_remote_seafile/blob/store.py', '            self._refuse_a_store_without_its_marker(names)\n            if known:', '            if known:', 'tests.test_later_versions.EveryCommandAsksTheMarker.test_a_damaged_or_deleted_marker_is_restored_as_the_advice_says_and_the_store_works'),
     ('git_remote_seafile/blob/store.py', '        self._refuse_a_store_without_its_marker(names)\n        if known:', '        if known:', 'tests.test_later_versions.EveryCommandAsksTheMarker.test_a_damaged_or_deleted_marker_is_restored_as_the_advice_says_and_the_store_works'),
+    ('git_remote_seafile/servertest.py', '    if probe() is None:\n        return None\n    return probe() or probe()', '    return probe()', 'tests.test_servertest.TheLibraryIsPutBackWhileTheServerIsTested.test_a_good_server_is_not_called_unfit'),
+    ('git_remote_seafile/servertest.py', '    return probe() or probe()\n', '    return probe()\n', 'tests.test_servertest.AServerThatOverwrites.test_a_server_that_overwrites_most_of_the_time_is_refused'),
+    ('git_remote_seafile/snapshot/payload_gc_run.py', '    if state == "empty":\n', '    if state != "old":\n', 'tests.test_snapshot_wrong_address.AFolderWithoutALog.test_a_repository_made_meanwhile_is_neither_nothing_nor_old'),
+    ('git_remote_seafile/snapshot/payload_gc_run.py', 'raise common.SnapshotError(str(exc).removeprefix("not started: ")) from exc', 'return "empty"', 'tests.test_snapshot_wrong_address.AFolderWithoutALog.test_a_log_that_was_there_and_is_gone_is_not_nothing'),
+    ('git_remote_seafile/snapshot/restore_run.py', '            known = False\n            continue\n', '            continue\n', 'tests.test_snapshot_wrong_address.ARestoreWhoseSnapshotIsGone.test_what_the_branches_and_tags_that_are_there_say'),
+    ('git_remote_seafile/snapshot/restore_run.py', '    except common.SnapshotError:\n        return "unknown"\n', '    except common.SnapshotError:\n        return "gone"\n', 'tests.test_snapshot_wrong_address.ARestoreWhoseSnapshotIsGone.test_what_failed_or_cannot_be_read_decides_nothing'),
+    ('git_remote_seafile/snapshot/restore_run.py', '        return {} if upgrade2.describe(client, rid, repo_path)[0] == "empty" else None', '        return {}', 'tests.test_snapshot_wrong_address.ARestoreWhoseSnapshotIsGone.test_what_failed_or_cannot_be_read_decides_nothing'),
+    ('git_remote_seafile/snapshot/payload_restore.py', '            not_there += answered and why == _NOT_THERE and not isinstance(why, NotFetched)', '            not_there += why == _NOT_THERE', 'tests.test_snapshot_wrong_address.ARestoreWhoseSnapshotIsGone.test_what_failed_or_cannot_be_read_decides_nothing'),
+    ('git_remote_seafile/servertest.py', '    return _seen_twice(lambda: _store_probe(client, repo_id, folder))', '    return _store_probe(client, repo_id, folder)', 'tests.test_servertest.AServerThatOverwrites.test_what_doctor_writes_must_read_back'),
+    ('git_remote_seafile/repair2.py', '        if there == "empty":\n', '        if False:\n', 'tests.test_stopped_first_push.WhatRepairSaysWithoutALog.test_a_library_put_back_to_before_the_repository'),
 ]
 
 def main() -> None:

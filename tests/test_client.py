@@ -2795,7 +2795,7 @@ class TestAStateFileTheFolderListsIsNeverAbsent(unittest.TestCase):
         import ast
 
         reviewed = {
-            ("git_remote_seafile/cli.py", "_doctor"): "probe read-back; absence is the failure",
+            ("git_remote_seafile/servertest.py", "_store_probe"): "probe read-back; absence is the failure",
             ("git_remote_seafile/servertest.py", "_write_once_probe"): "the probe's own read-back: absence is the verdict, said by name",
             ("git_remote_seafile/packs.py", "fetch_pack_artifact"): "None is an error there",
             ("git_remote_seafile/lists2.py", "write_list"): "read-back: None is not equal to what was written, and that is an error",

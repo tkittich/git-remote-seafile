@@ -141,6 +141,16 @@ class AServerThatOverwrites(unittest.TestCase):
             self.assertEqual(servertest.write_once_problem(None, "rid", "/repo"), "bad")          # type: ignore[arg-type]
         self.assertEqual(probe.call_count, 3)
 
+    def test_what_doctor_writes_must_read_back(self):
+        server = self._Overwriting()
+        server.delete_entry = lambda rid, path: server.files.pop(path, None)          # type: ignore[attr-defined]
+        self.assertIsNone(servertest.store_problem(server, "rid", "/repo"))
+        with patch.object(server, "get_file_bytes", side_effect=[None, b"git-seafile doctor", b"git-seafile doctor"]):
+            self.assertIsNone(servertest.store_problem(server, "rid", "/repo"))          # one probe that is gone: a library put back meanwhile
+        with patch.object(server, "get_file_bytes", return_value=b"something else"):
+            self.assertIn("did not round-trip cleanly in /repo", servertest.store_problem(server, "rid", "/repo"))
+        self.assertEqual(server.files, {})
+
     def test_a_link_that_drops_in_the_second_probe_is_an_error_and_not_a_verdict(self):
         with patch.object(servertest, "_write_once_probe", side_effect=["bad", OSError("down")]), self.assertRaises(OSError):
             servertest.write_once_problem(None, "rid", "/repo")          # type: ignore[arg-type]

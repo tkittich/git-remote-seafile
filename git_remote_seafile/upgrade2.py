@@ -1010,7 +1010,7 @@ def _take_in_preflight(client: SeafileClient, repo_id: str, base: str, allow_low
     """Everything the take-in refuses, asked before its ticket and before ``--dry-run`` answers: the log it works on, the refs it will read, the disk it will fill, the old locks it must wait for."""
     head = repolog.writer_head(client, repo_id, base)
     if head is None:
-        raise UpgradeError("this repository has no log yet: run `git-remote-seafile upgrade <url>` first")
+        raise UpgradeError("not started: the repository's log was there a moment ago and is not there now (the library was put back to an earlier state, or the folder was moved): run the upgrade again, which says what is there")
     before = _names(client, repo_id, base)
     folders = (["refs"] if "refs" in before else []) + [n for n in before if n.startswith("refs.pre2-") and n not in head.state.taken_in]
     surveyed = _survey_refs(client, repo_id, base, folders)

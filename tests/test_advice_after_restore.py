@@ -256,7 +256,7 @@ COMMANDS: "dict[str, Command]" = {
     "set_head": Command(_two_clones, lambda w: _grs("m", "set-head", URL, "topic"), {}, "does not exist on remote"),
     "gc": Command(_two_clones, lambda w: _grs("m", "gc", URL)),
     "gc_full": Command(_two_clones, lambda w: _grs("m", "gc", URL, "--full")),
-    "repair": Command(_two_clones, lambda w: _grs("a", "repair", URL), {}, "so there is nothing to upgrade"),
+    "repair": Command(_two_clones, lambda w: _grs("a", "repair", URL), {}, "so there is nothing to repair"),
     "repair_pack": Command(_a_pack_gone, lambda w: _grs("a", "repair", URL)),
     "doctor": Command(_two_clones, lambda w: _grs("m", "doctor", URL)),
     "upgrade": Command(_old_format, lambda w: UPGRADE, {}, "there is nothing to upgrade"),
@@ -663,9 +663,8 @@ class ARepositoryPutBack(_States):
     def test_a_full_gc_whose_new_packs_are_gone(self):
         self.follow("gc_full", f"/upload-link/?p={REPO}/objects/pack2", "start", "nothing was moved: run it again", nth=4)
 
-    @unittest.expectedFailure          # "[FAIL] write probe did not round-trip cleanly" and no word of running it again (KNOWN)
     def test_a_doctor_whose_probe_is_gone(self):
-        self.known("doctor", f"/file/?p={REPO}/.git-seafile-doctor-", "start", "write probe did not round-trip cleanly")
+        self.follow("doctor", f"/file/?p={REPO}/.git-seafile-doctor-", "start")
 
 
     def test_a_doctor_whose_entry_is_listed_and_then_gone(self):

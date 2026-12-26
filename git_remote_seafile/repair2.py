@@ -493,7 +493,13 @@ def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, run: _
     base = repo_path.rstrip("/")
     head = repolog.writer_head(client, repo_id, base)
     if head is None or head.seq < 0:
-        raise UpgradeError("this repository has no log: it is not in format 2 (run 'git-remote-seafile upgrade <url>' first)")
+        there = upgrade2.describe(client, repo_id, base)[0]          # what `upgrade` would say of it: "run upgrade first" led round in a circle over a folder with nothing in it (W543)
+        if there == "old":
+            raise UpgradeError("this repository is in the old format, which has no log: run 'git-remote-seafile upgrade <url>' first")
+        if there == "empty":
+            raise UpgradeError(f"there is no repository at {base or 'the library'} now, so there is nothing to repair. If the library was put back to an earlier state, a push from a clone that has "
+                               "the history makes the repository again")
+        raise UpgradeError("the log here holds no entry that counts yet, or the repository changed while this looked at it: run the command again")
     # Before anything is written: a missing folder stops the whole repair, not half of it (W378).
     folder_gone = _pack_folder_gone(client, repo_id, base, head.state)
     run.folder_went = run.folder_went or folder_gone

@@ -36,7 +36,7 @@ REVIEWED: dict[tuple[str, str], tuple[int, str, str]] = {
     ("git_remote_seafile/fence2.py", "put_back"): (3, LATER, "the marker, the placeholder pack and its index are put back by every write; a miss only lets an older version see the repository empty, and the next write tries again"),
     ("git_remote_seafile/upgrade2.py", "_copy_and_check"): (1, READ_BACK, "the target folder is listed and every copied file must be there at its size, or the upgrade stops"),
     ("git_remote_seafile/freshcopy.py", "copy_to_fresh_names"): (2, READ_BACK, "each copy's landing name is checked after the rename and the target folder is listed again at the original's size before a copy is counted; one that is not there is left out, said, and every caller stops"),
-    ("git_remote_seafile/cli.py", "_doctor"): (1, READ_BACK, "the probe's bytes are read back and compared, then the probe is removed"),
+    ("git_remote_seafile/servertest.py", "_store_probe"): (1, READ_BACK, "the probe's bytes are read back and compared, then the probe is removed"),
     ("git_remote_seafile/lfs.py", "handle_upload"): (3, READ_BACK, "_classify lists the object at its size before and after; a repair is judged by the same listing"),
     ("git_remote_seafile/snapshot/payload_upload.py", "_upload_all"): (1, READ_BACK, "hashed on the way out; _stored lists the result at the expected size"),
     ("git_remote_seafile/snapshot/payload_upload.py", "one"): (1, READ_BACK, "the same call, seen again as the inner function"),

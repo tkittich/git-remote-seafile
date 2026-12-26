@@ -478,26 +478,19 @@ def _doctor(url: str | None, report: CommandReport, *, create_library: bool = Fa
     elif format_2:
         return report.finish()
 
-    from . import doctor2
-    import uuid
-
-    PROBE_BYTES = b"git-seafile doctor"
-    probe = f".git-seafile-doctor-{uuid.uuid4().hex[:8]}"
+    from . import doctor2, servertest
     try:
         made = not helper.client.dir_exists(helper.repo_id, helper.repo_path)
         problem = doctor2.store_here(helper.client, helper.repo_id, helper.repo_path)
         if problem:
             return fail(problem)
-        helper.client.upload_file(helper.repo_id, helper.repo_path, probe, PROBE_BYTES, replace=True)
-        landed = helper.client.get_file_bytes(helper.repo_id, f"{helper.repo_path}/{probe}")
-        helper.client.delete_entry(helper.repo_id, f"{helper.repo_path}/{probe}")
+        problem = servertest.store_problem(helper.client, helper.repo_id, helper.repo_path)
     except Exception as ex:
         return fail(f"cannot write to {helper.repo_path}: {ex}")
-    if landed != PROBE_BYTES:
-        return fail(f"write probe did not round-trip cleanly in {helper.repo_path}")
+    if problem:
+        return fail(problem)
     ok(f"can write and delete in {helper.repo_path}" + (" (this check made the folder; if the address is mistyped, delete it in the web interface)" if made else ""))
     try:
-        from . import servertest
         problem = servertest.write_once_problem(helper.client, helper.repo_id, helper.repo_path)
     except Exception as ex:
         return fail(f"cannot test how the server keeps names in {helper.repo_path}: {ex}")

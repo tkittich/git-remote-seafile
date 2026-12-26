@@ -65,4 +65,19 @@ def _write_once_probe(client: SeafileClient, repo_id: str, folder: str) -> "str 
             pass
 
 
-__all__ = ["write_once_problem"]
+def store_problem(client: SeafileClient, repo_id: str, folder: str) -> "str | None":
+    """Why a file written to *folder* cannot be counted on to be there, or ``None``.  A write or a delete that is refused is raised."""
+    return _seen_twice(lambda: _store_probe(client, repo_id, folder))
+
+
+def _store_probe(client: SeafileClient, repo_id: str, folder: str) -> "str | None":
+    body = b"git-seafile doctor"
+    name = f".git-seafile-doctor-{uuid.uuid4().hex[:8]}"
+    path = f"{folder.rstrip('/')}/{name}"
+    client.upload_file(repo_id, folder, name, body, replace=True)
+    landed = client.get_file_bytes(repo_id, path)
+    client.delete_entry(repo_id, path)
+    return None if landed == body else f"write probe did not round-trip cleanly in {folder}, twice: what is written there does not read back as it was written"
+
+
+__all__ = ["store_problem", "write_once_problem"]
