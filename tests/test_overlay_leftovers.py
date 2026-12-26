@@ -517,13 +517,13 @@ class SetAsideCopiesThatDiffer(_Left):
 
 class TheStagingFolderIsSeen(_Left):
     def test_status_says_what_a_put_left_in_staging(self):
-        self.seed(f"{self.root}/staging/dead0000dead0000/{'1' * 64}", b"x" * 3000)
+        self.seed(f"{self.root}/staging/{'dead0000' * 8}/{'1' * 64}", b"x" * 3000)
         out = self.ok("status")
         self.assertIn("staging", out)
         self.assertIn("2.9 KiB", out)
 
     def test_a_run_that_removes_it_says_so(self):
-        self.seed(f"{self.root}/staging/dead0000dead0000/{'1' * 64}", b"x" * 3000)
+        self.seed(f"{self.root}/staging/{'dead0000' * 8}/{'1' * 64}", b"x" * 3000)
         code, out, err = self.sf("free")
         self.assertEqual(code, 0, out + err)
         self.assertIn("removed 1 staging folder", out + err)

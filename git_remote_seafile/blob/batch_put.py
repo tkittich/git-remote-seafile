@@ -13,6 +13,7 @@ reports as it always did.  So any failure of any request only ends the batching.
 from __future__ import annotations
 
 import hashlib
+import re
 from typing import Any, TYPE_CHECKING
 
 from ..client import SeafileAPIError, _server_writes
@@ -23,6 +24,8 @@ if TYPE_CHECKING:
     from .overlay_put import OverlayWriter
 
 STAGING = "staging"
+#: The one kind of name a put has ever made there: its pending file's id, and that name numbered by the server when the folder's first answer was lost
+_MADE = re.compile(r"[0-9a-f]{64}(?: \([1-9][0-9]*\))?")
 ENABLED = not transfer.switched_off("SFBLOB_NO_BATCH")
 SMALL = 1 << 20                       # an object at or over this goes by itself
 MIN_OBJECTS = 8                       # fewer absent small objects than this are not worth a staging folder
@@ -30,6 +33,11 @@ PARTS = 80                            # per POST
 MOVE_FAILURES = 3                     # refused moves in a row that end the moving
 POST_BYTES = 8 << 20                  # and at most this many bytes of parts
 POST_FLOOR = 256 << 10                # a 413 halves the bytes of a POST down to this
+
+
+def is_a_puts_folder(entry: "dict[str, Any]") -> bool:
+    """Whether an entry of ``staging/`` is a folder a put made.  Any other may be a later version's, in use: ``free`` leaves it, and ``status`` does not say that ``free`` removes it."""
+    return entry.get("type") == "dir" and _MADE.fullmatch(str(entry.get("name"))) is not None
 
 
 def upload(writer: OverlayWriter, wanted: "list[tuple[Any, str, int]]", pending_id: str) -> "list[str]":

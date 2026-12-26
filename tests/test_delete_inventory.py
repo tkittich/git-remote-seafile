@@ -31,7 +31,7 @@ INVENTORY: "dict[tuple[str, str, str], tuple[int, str, str, str]]" = {
     ("blob/overlay_gc.py", "_decide_dup", "rename_entry_result"): (1, "content", "safe", "a dup that hashes right onto the name that is gone: a rename loses no bytes"),
     ("blob/overlay_gc.py", "_delete_expired_pending", "delete_file_checked"): (1, "shared", "residual", "another put's pending file, long expired by the server's clock, with none of its objects still due"),
     ("blob/overlay_gc.py", "_delete_own", "batch_delete_files"): (1, "own", "residual", "this run's tombstones, from a proved listing and a keep set read after them"),
-    ("blob/overlay_gc.py", "_sweep_staging", "delete_entry"): (1, "folder", "residual", "a staging folder whose pending file is absent under the same root"),
+    ("blob/overlay_gc.py", "_sweep_staging", "delete_entry"): (1, "folder", "residual", "a staging folder named as a put names it, whose pending file is absent under the same root"),
     ("blob/overlay_gc.py", "quarantine", "rename_entry_result"): (1, "content", "safe", "a dead run's tombstone to this run's name: a rename loses no bytes"),
     ("blob/overlay_gc.py", "rename_one", "rename_entry_result"): (1, "content", "safe", "an unused object aside as a tombstone: a rename loses no bytes"),
     ("blob/overlay_hk.py", "_prune", "delete_file_checked"): (1, "shared", "residual", "run files of old runs that left no tombstone"),

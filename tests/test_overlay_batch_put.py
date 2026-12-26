@@ -200,7 +200,8 @@ class TheLeftStagingFolder(_Cli):
         self.ok("put", "a.txt")
         pending, _ = self.writer.write_pending(5, ["0" * 64], 3600, written=[])
         root = self.store.root
-        for owner in (pending.id, "dead0000dead0000"):
+        dead = "dead0000" * 8
+        for owner in (pending.id, dead, f"{dead} (2)", f"{pending.id} (1)"):
             self.stub.files[self.rid][f"{root}/staging/{owner}/part"] = b"x"
             self.stub.touch(self.rid, f"{root}/staging/{owner}/part")
         gc._sweep_staging(hk.Housekeeper(self.store, "m1", local_now=self.now), gc.Outcome(), lambda: False)

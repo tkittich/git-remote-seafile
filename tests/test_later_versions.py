@@ -250,6 +250,18 @@ class AStoreCompressedAnotherWay(test_overlay_cli._Cli):
         self.sf("status", "--repair", "--yes")
         self.assertNotIn(path, self.files)
 
+    def test_free_leaves_a_folder_in_staging_that_no_put_made(self):
+        """F4: every folder there with no pending file of its name was deleted, a later version's upload in progress with it."""
+        ours = [f"{'cd' * 32}", f"{'cd' * 32} (2)"]
+        theirs = ["v2-uploads", "ab" * 16, "AB" * 32, "ab" * 33, f"{'ab' * 32}.v2", f"{'ab' * 32} (0)"]
+        for name in ours + theirs:
+            path = f"{self.store.root}/staging/{name}/part"
+            self.files[path] = b"x" * 5
+            self.stub.touch(self.store.repo_id, path)
+        self.assertIn("2 staging folders (10 bytes)", self.ok("status"))
+        self.assertIn("removed 2 staging folders", self.sf("free")[2])
+        self.assertEqual({k.split("/staging/")[1].split("/")[0] for k in self.files if "/staging/" in k}, set(theirs))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -39,7 +39,7 @@ from typing import TYPE_CHECKING, Any, NewType
 
 from ..client import SeafileAPIError, _server_writes
 from . import format_v1 as fmt, proof
-from . import freshness
+from . import batch_put, freshness
 from . import overlay as ov
 from . import recover
 from . import runs as runs_mod
@@ -713,7 +713,7 @@ def _sweep_staging(hk: "Housekeeper", out: "Outcome", out_of_time: "Callable[[],
         for e in staged.entries:
             if out_of_time():
                 break
-            if e.get("type") == "dir" and str(e.get("name")) not in live:
+            if batch_put.is_a_puts_folder(e) and str(e.get("name")) not in live:
                 folder = f"{store.root}/staging/{e['name']}"
                 size = sum(int(f.get("size") or 0) for f in hk.client.list_dir(store.repo_id, folder, fresh=True))
                 try:

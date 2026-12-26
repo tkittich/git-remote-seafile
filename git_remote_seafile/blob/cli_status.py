@@ -13,6 +13,7 @@ from typing import Any
 
 from ..client import ListedButUnreadableError, SeafileAPIError
 from ..listing import file_of
+from . import batch_put
 from . import cache as cache_mod
 from . import pins as pins_mod
 from . import format_v1 as fmt
@@ -29,11 +30,11 @@ from .cli_common import (EXIT_TRANSPORT, Machine, Printer, _SUBSET, _ask, _quote
 
 # ---- status -------------------------------------------------------------------------------------------------------------------------------------------
 def _staging(store: Store) -> "dict[str, int]":
-    """The folders under ``staging/`` and the bytes in them.  A listing that cannot be had counts as none."""
+    """The folders of puts under ``staging/`` and the bytes in them.  A listing that cannot be had counts as none."""
     folders = size = 0
     try:
         for e in store.client.list_dir(store.repo_id, f"{store.root}/staging", fresh=True):
-            if e.get("type") != "dir":
+            if not batch_put.is_a_puts_folder(e):
                 continue
             folders += 1
             size += sum(int(f.get("size") or 0) for f in store.client.list_dir(store.repo_id, f"{store.root}/staging/{e['name']}", fresh=True))
