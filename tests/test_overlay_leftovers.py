@@ -403,6 +403,59 @@ class SetAsideCopiesThatDiffer(_Left):
     def test_a_deep_verify_puts_a_whole_copy_in_the_place_of_a_damaged_object(self):
         self.mended_by(b"ALPHA", "status", "--verify", "--deep")
 
+    def forget_the_cache(self) -> None:
+        """Its files are read-only: a removal that ignored errors left them on Windows, and every ``get`` after the first read nothing from the store."""
+        from git_remote_seafile.git_util import remove_tree
+        if (self.work / "cache").exists():
+            remove_tree(self.work / "cache")
+        self.assertEqual(self.store.cache.objects(), [])
+
+    def in_every_state(self, *command: str) -> None:
+        """Every state of the object's name and of one copy beside it, before *command*: when a whole copy exists, ``get`` gives the right bytes afterwards and a whole copy is still there (W512)."""
+        whole, asides, before = b"alpha", (".gc-0000aaaa0000000000", ".dup-0000aaaa-0", " (1)"), dict(self.files)
+        for plain in (None, whole, b"wrong", b"alp"):
+            for aside in asides:
+                for copy in (whole, b"wrong", b"alp"):
+                    with self.subTest(command=command, plain=plain, aside=aside, copy=copy):
+                        changed = [n for n in {*self.files, *before} if self.files.get(n) != before.get(n)]
+                        self.files.clear()          # with the records of the last run, or `free` finds this week's work done and looks at nothing
+                        self.files.update(before)
+                        del self.files[self.plain]
+                        self.stub.touch(self.rid, self.plain, *changed)
+                        self.stub.listing_cache.clear()
+                        if plain is not None:
+                            self.seed(self.plain, plain)
+                        self.seed(self.plain + aside, copy)
+                        out = self.work / "out"
+                        out.unlink(missing_ok=True)
+                        self.forget_the_cache()
+                        if command != ("get",):
+                            self.sf(*command)
+                            if whole in (plain, copy):
+                                self.assertIn(whole, [b for n, b in self.files.items() if self.sha in n], f"{command} lost the last whole copy")
+                            self.forget_the_cache()
+                        code = self.sf("get", "a.txt", "-o", str(out))[0]
+                        if whole in (plain, copy):
+                            self.assertIn(whole, [b for n, b in self.files.items() if self.sha in n], "the last whole copy is gone")
+                            self.assertEqual((code, out.read_bytes() if out.exists() else None), (0, whole))
+                        elif code == 0:
+                            self.assertEqual(out.read_bytes(), whole, "damaged bytes were given as the file")
+
+    def test_no_state_makes_get_lose_or_miss_a_whole_copy(self):
+        self.in_every_state("get")
+
+    def test_no_state_makes_a_verify_lose_or_miss_a_whole_copy(self):
+        self.in_every_state("status", "--verify")
+
+    def test_no_state_makes_a_deep_verify_lose_or_miss_a_whole_copy(self):
+        self.in_every_state("status", "--verify", "--deep")
+
+    def test_no_state_makes_free_lose_or_miss_a_whole_copy(self):
+        self.in_every_state("free")
+
+    def test_no_state_makes_put_lose_or_miss_a_whole_copy(self):
+        self.in_every_state("put", "a.txt")
+
     def test_two_machines_that_mend_it_at_once_leave_the_object_under_its_name(self):
         """The second one had listed the folder before the first was done, set the good file aside, and its own copy was gone."""
         from git_remote_seafile.blob import recover

@@ -17,6 +17,7 @@ A user of this class provides ``self.client`` (a ``SeafileClient``), ``self.rid`
 from __future__ import annotations
 
 import threading
+from typing import Any
 
 from git_remote_seafile.client import SeafileAPIError, SeafileClient
 
@@ -51,6 +52,21 @@ class ServerContract:
         self._put("rename-free", "moving", b"bytes")
         self.client.rename_entry(self.rid, f"{self.folder}/rename-free/moving", "free")  # type: ignore[attr-defined]
         self.assertEqual(self._names("rename-free"), ["free"])
+
+    def test_contract_a_folder_renamed_or_moved_onto_a_taken_name_is_numbered(self):
+        """F38, F39 (W514): ``repair`` and ``upgrade`` move whole folders, and a refusal was all the stub could answer."""
+        ask: "Any" = self.client
+        for how in ("rename", "move"):
+            with self.subTest(how):
+                sub = f"folder-{how}"
+                self._put(f"{sub}/taken", "a", b"first")
+                self._put(f"{sub}/moving" if how == "rename" else f"{sub}/stage/taken", "b", b"second")
+                if how == "rename":
+                    ask.rename_dir(self.rid, f"{self.folder}/{sub}/moving", "taken")
+                else:
+                    ask.move_entries(self.rid, f"{self.folder}/{sub}/stage", ["taken"], f"{self.folder}/{sub}")
+                self.assertEqual([n for n in self._names(sub) if n != "stage"], ["taken", "taken (1)"])
+                self.assertEqual((self._read(f"{sub}/taken", "a"), self._read(f"{sub}/taken (1)", "b")), ("first", "second"))
 
     # -- M9 / M10: replace=1 overwrites in one operation ------------------------
     def test_contract_an_upload_with_replace_overwrites_the_name_in_place(self):

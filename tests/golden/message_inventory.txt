@@ -153,7 +153,7 @@ config.py:RemoteConfig.load | Warning | stderr | implausible seafile.* config ig
 fence2.py:put_back | Note | stderr | {}, so it was left
 fence2.py:put_back | Note | stderr | {}. It was left as
 freshcopy.py:copy_to_fresh_names | Note | stderr | not every file under {}
-freshcopy.py:copy_to_fresh_names | Note | stderr | {}
+freshcopy.py:copy_to_fresh_names | Note | stderr | {} | x2
 gc2.py:_delete | Note | stdout | {} could not be deleted
 gc2.py:_delete_batches | Note | stdout | {} could not be listed
 gc2.py:_delete_batches | Note | stdout | {} file(s) of {} could

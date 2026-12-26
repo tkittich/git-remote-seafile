@@ -158,10 +158,13 @@ def copy_under_new_names(client: SeafileClient, repo_id: str, base: str, source_
         assert parsed is not None
         return f"{parsed[0]}-{start}-{os.urandom(4).hex()}"
 
-    for prefix, found in sorted(candidates.items()):
+    todo = sorted(candidates.items())
+    for at, (prefix, found) in enumerate(todo):
         done, short = freshcopy.copy_to_fresh_names(client, repo_id, stage=stage, source=f"{source_root}/{prefix}", target=f"{base}/{FOLDER}/{prefix}", names=found, new_name=new_name)
         adopted += list(done.values())
-        skipped += short
+        if short:          # no caller goes on without every copy
+            skipped = short + sum(len(rest) for _prefix, rest in todo[at + 1:])
+            break
     if candidates:
         freshcopy.remove_stage(client, repo_id, stage)
     return adopted, skipped

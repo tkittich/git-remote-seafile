@@ -15,8 +15,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from e2e_harness import SeafileStub  # noqa: E402
 
-from git_remote_seafile import freshcopy  # noqa: E402
-from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
+from git_remote_seafile import freshcopy, payload2  # noqa: E402
+from git_remote_seafile.client import SeafileAPIError, SeafileClient, SeafileConnectionError  # noqa: E402
 
 BASE = "/x"
 
@@ -73,9 +73,55 @@ class TheCountIsTheListing(unittest.TestCase):
 
     def test_a_rename_that_lands_under_another_name_is_not_counted(self):
         real = self.client.rename_entry_result
-        with patch.object(self.client, "rename_entry_result", lambda repo_id, path, new: (200, new + " (1)") if real(repo_id, path, new) else (200, None)):
+        with patch.object(self.client, "rename_entry_result", lambda repo_id, path, new: real(repo_id, path, new + " (1)")):
             done, skipped = self.copy()
         self.assertEqual((done, skipped), ({}, 2))
+
+    def test_a_rename_whose_connection_dropped_is_judged_by_the_listing(self):
+        """The exception ended a repair or an upgrade half way, with the copy renamed."""
+        real, calls = self.client.rename_entry_result, []
+        for done_first in (True, False):
+            with self.subTest(done_first=done_first):
+                calls.clear()
+
+                def dropped(repo_id, path, new, done_first=done_first):
+                    calls.append(path)
+                    if len(calls) > 1:
+                        return real(repo_id, path, new)
+                    if done_first:
+                        real(repo_id, path, new)
+                    raise SeafileConnectionError("the connection dropped")
+
+                with patch.object(self.client, "rename_entry_result", dropped):
+                    got = self.copy()
+                self.assertEqual(got, ({"a": "a-1-new", "b": "b-1-new"}, 0) if done_first else ({}, 2))
+                self.assertEqual(len(calls), 2 if done_first else 1, "no caller goes on without every copy, so nothing more is asked")
+                for name in [n for n in self.files if "/src/" not in n]:
+                    del self.files[name]
+                self.stub.listing_cache.clear()
+
+    def test_a_rename_that_was_done_and_answered_with_an_error_is_counted(self):
+        self.stub.faults["rename_answer_lost"] = "stage/a"          # done, and the answer is a 500, as from a proxy
+        self.assertEqual(self.copy(), ({"a": "a-1-new", "b": "b-1-new"}, 0))
+        self.assertNotIn("rename_answer_lost", self.stub.faults)
+
+    def test_the_folders_after_one_that_fell_short_are_counted_and_not_tried(self):
+        found = {}
+        for prefix, count in (("aa", 1), ("bb", 2), ("cc", 3)):
+            names = [f"{prefix}{n:062d}" for n in range(count)]
+            for name in names:
+                self.client.upload_file(self.rid, f"{BASE}/old/{prefix}", name, b"0123456789", replace=False)
+            found[prefix] = dict.fromkeys(names, 10)
+        real, said = self.client.rename_entry_result, io.StringIO()
+        with patch.object(self.client, "rename_entry_result", lambda r, path, new: (403, None) if "/bb" in path else real(r, path, new)), contextlib.redirect_stderr(said):
+            adopted, skipped = payload2.copy_under_new_names(self.client, self.rid, BASE, f"{BASE}/old", found, 1)
+        self.assertEqual((len(adopted), skipped), (1, 5))
+        self.assertIn("HTTP 403", said.getvalue())
+
+    def test_a_server_that_is_gone_stops_the_run(self):
+        gone = SeafileConnectionError("the connection dropped")
+        with patch.object(self.client, "rename_entry_result", side_effect=gone), patch.object(self.client, "list_dir", side_effect=gone), self.assertRaises(SeafileConnectionError):
+            self.copy()
 
     def test_a_copy_the_server_refused_is_said_and_counted_never_raised(self):
         def refuse(*args, **kwargs):

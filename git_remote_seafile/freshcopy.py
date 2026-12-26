@@ -22,24 +22,34 @@ def copy_to_fresh_names(client: SeafileClient, repo_id: str, *, stage: str, sour
     """``({old name: new name} of every copy found at the original's size, how many were skipped)``.
 
     *stage* is a folder only this run uses; it is made here and left for :func:`remove_stage` (a caller that copies from several folders shares one).
-    A failed copy or move is said and counted, never raised: the listing afterwards is the proof, and every caller stops when anything was skipped."""
+    A failed copy, rename or move is said and counted, not raised: the listing afterwards is the proof, and every caller stops when anything was skipped.  Only a staging folder
+    that cannot be listed after a failed rename raises.  The first copy that cannot be renamed ends the renaming; it and those after it are the skipped ones."""
     client.mkdir_p(repo_id, stage)
     client.mkdir_p(repo_id, target)
     listed = sorted(names)
     for i in range(0, len(listed), BATCH):
         try:
             client.copy_entries(repo_id, source, listed[i:i + BATCH], stage)
-        except SeafileAPIError as exc:          # what did arrive is renamed below, and what did not is counted there
-            sys.stderr.write(f"Note: not every file under {source} could be copied ({exc}); those that were are taken, the others are left\n")
+        except SeafileAPIError as exc:          # what did not arrive cannot be renamed, and is counted there
+            sys.stderr.write(f"Note: not every file under {source} could be copied ({exc})\n")
     skipped = 0
     landed: "dict[str, tuple[str, int]]" = {}          # new name -> (old name, size)
-    for old in listed:
+    for at, old in enumerate(listed):
         new = new_name(old)
-        status, landing = client.rename_entry_result(repo_id, f"{stage}/{old}", new)
-        if status in (200, 201) and landing == new:
-            landed[new] = (old, names[old])
-        else:
-            skipped += 1
+        try:
+            status, landing = client.rename_entry_result(repo_id, f"{stage}/{old}", new)
+            renamed = status in (200, 201) and landing == new
+            why = f"the server answered HTTP {status} to a rename in {stage}"
+        except SeafileAPIError as exc:
+            renamed, why = False, str(exc)
+        if not renamed:          # the answer may be lost and not the rename (a dropped connection, a 502 from a proxy): the folder says which.  One that cannot be listed stops the run
+            there = {e.get("name"): e.get("size") for e in client.list_dir(repo_id, stage, fresh=True) if isinstance(e, dict)}
+            renamed = old not in there and there.get(new) == names[old]
+        if not renamed:          # no caller goes on without every copy, and each further rename could take a whole timeout
+            sys.stderr.write(f"Note: {why}\n")
+            skipped = len(listed) - at
+            break
+        landed[new] = (old, names[old])
     fresh = sorted(landed)
     for i in range(0, len(fresh), BATCH):
         try:
@@ -47,10 +57,10 @@ def copy_to_fresh_names(client: SeafileClient, repo_id: str, *, stage: str, sour
         except SeafileAPIError as exc:          # the listing below says what arrived, whatever was answered
             sys.stderr.write(f"Note: {exc}\n")
     entries = client.list_dir_checked(repo_id, target, fresh=True) or []          # a folder that cannot be listed proves nothing arrived
-    there = {e.get("name"): e.get("size") for e in entries if isinstance(e, dict)}
+    arrived = {e.get("name"): e.get("size") for e in entries if isinstance(e, dict)}
     done: "dict[str, str]" = {}
     for new, (old, size) in landed.items():
-        if there.get(new) == size:
+        if arrived.get(new) == size:
             done[old] = new
         else:
             skipped += 1

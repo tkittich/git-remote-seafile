@@ -848,6 +848,10 @@ M = [
     ('git_remote_seafile/repolog.py', '        if aside is None and isinstance(exc, LogDamaged):', '        if aside is None:', 'tests.test_repolog.OvertakenByARestore.test_a_plain_put_back_after_the_write_says_so'),
     ('git_remote_seafile/repolog.py', '                    if gone is None:\n                        back', '                    if True:\n                        back', 'tests.test_repolog.OvertakenByARestore.test_an_entry_whose_files_are_gone_does_not_get_its_name_back'),
     ('git_remote_seafile/repolog.py', 'for n in names - copies if', 'for n in names if', 'tests.test_repolog.OvertakenByARestore.test_a_copy_of_a_writer_that_lost_a_race_is_not_taken_for_the_entry'),
+    ('git_remote_seafile/freshcopy.py', '            renamed = old not in there and there.get(new) == names[old]', '            renamed = False', 'tests.test_freshcopy.TheCountIsTheListing.test_a_rename_whose_connection_dropped_is_judged_by_the_listing'),
+    ('git_remote_seafile/blob/overlay_gc.py', '            if not same:\n                if int(own', '            if False:\n                if int(own', 'tests.test_overlay_leftovers.SetAsideCopiesThatDiffer.test_no_state_makes_free_lose_or_miss_a_whole_copy'),
+    ('git_remote_seafile/freshcopy.py', '            skipped = len(listed) - at\n            break\n', '            skipped += 1\n            continue\n', 'tests.test_freshcopy.TheCountIsTheListing.test_a_rename_whose_connection_dropped_is_judged_by_the_listing'),
+    ('git_remote_seafile/blob/cli_read.py', '            damaged = isinstance(exc, ReadBackMismatch)\n', '            damaged = False\n', 'tests.test_overlay_leftovers.SetAsideCopiesThatDiffer.test_no_state_makes_get_lose_or_miss_a_whole_copy'),
 ]
 
 def main() -> None:
