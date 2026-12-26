@@ -634,12 +634,12 @@ class RoundSevenTests(StoreCase):
         with self.assertRaises(store.StoreError):
             pins.write(self.make(), "bypass", [self.ref()])
 
-    def test_a_marker_that_cannot_be_read_says_how_to_start_afresh(self):
+    def test_a_marker_that_cannot_be_read_says_how_to_get_it_back(self):
         self.store.put(self.source)
         self.stub.files[self.rid][f"{ROOT}/.seafile-store"] = b"not json at all"
         with self.assertRaises(store.StoreError) as caught:
             self.make().exists(self.ref())
-        self.assertIn("remove", str(caught.exception))
+        self.assertIn("restore an earlier version", str(caught.exception))
 
     def test_a_pin_body_shorter_than_the_listing_says_is_refused(self):
         self.store.put(self.source, pin="keep")

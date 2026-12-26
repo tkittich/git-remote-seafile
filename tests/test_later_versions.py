@@ -204,6 +204,28 @@ class EveryCommandAsksTheMarker(test_overlay_cli._Cli):
                     if argv[0] == "init":
                         (self.cfg / "overlay.json").write_bytes(config)
 
+    def test_a_damaged_or_deleted_marker_is_restored_as_the_advice_says_and_the_store_works(self):
+        """The advice was to remove the marker and run ``put`` again, which then refused the folder: its files are there."""
+        key = next(k for k in self.stub.files[self.rid] if k.endswith("/.seafile-store"))
+        good = self.stub.files[self.rid][key]
+        for bad, words in ((b"not json", "restore an earlier version"), (b"", "restore an earlier version"), (b"[]", "restore an earlier version"), (None, "from the library's trash or history")):
+            if bad is None:
+                del self.stub.files[self.rid][key]
+            else:
+                self.stub.files[self.rid][key] = bad
+            self.stub.touch(self.rid, key)
+            self.write("d2/new.txt", repr(bad).encode())          # a put of what is there already writes nothing and asks for no marker
+            for argv in (("put", "d2"), ("put", "d2", "--dry-run"), ("status",), ("free",), *((("ls",), ("get", "d", "-o", "back"), ("cat", "d/a.txt")) if bad is not None else ())):
+                with self.subTest(bad=bad, argv=argv):
+                    code, said = self.asked(*argv)
+                    self.assertEqual(code, 1, said)
+                    self.assertIn(words, said)
+                    self.assertNotIn("make it a store", said)
+            self.stub.files[self.rid][key] = good
+            self.stub.touch(self.rid, key)
+            for argv in (("ls",), ("put", "d2")):
+                self.assertEqual(self.asked(*argv)[0], 0, argv)
+
     def test_a_store_marked_read_only_or_with_a_name_to_ignore_is_still_read(self):
         for changed in ({"ro_compat": ["z"]}, {"compat": ["z"]}):
             self.marked(**{"ro_compat": [], **changed})

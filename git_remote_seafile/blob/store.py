@@ -37,6 +37,9 @@ PREFETCH_SMALL = 1 << 20                          # an object over this is fetch
 PREFETCH_MIN = 2                                  # a zip task costs 4 requests with its listing, two objects one by one cost 6 (600 files over 256 folders are 2 or 3 a folder: at 4 `get` gained nothing)
 
 MARKER = ".seafile-store"
+#: What to do about a damaged marker.  Not to delete it: every command then refuses the folder, and ``put`` makes no new store in one that holds files.
+MARKER_BACK = ("Do not delete it: in the library's web interface open the history of that file (or the library's history) and restore an earlier version, then run the command again. "
+               "If the folder never held a store, use another folder")
 MARKER_MAX_BYTES = 64 * 1024          # a marker is a few dozen bytes; a planted large file is not read whole
 #: Feature names this version understands, by list.  Empty in format 1; a later version adds names here.
 #: The marker feature of a store the overlay may free from: 0.11 reads it and cannot write to it (its ``require_writable``).  A 0.11 object is referenced from outside the store
@@ -374,6 +377,7 @@ class Store:
                 self._read_marker()
                 self._marker_checked = True
                 return
+            self._refuse_a_store_without_its_marker(names)
             if known:
                 self._refuse_a_second_store()
             if not create:
@@ -383,6 +387,12 @@ class Store:
             self._write_marker()
             self.made_here = True
             self._marker_checked = True
+
+    def _refuse_a_store_without_its_marker(self, names: "set[str]") -> None:
+        """``put`` said "never adopted, use an empty folder" of a store whose marker somebody had deleted, as the advice for a damaged one was."""
+        if self.OBJECTS in names and names & {"layers", "pins"}:
+            raise StoreError(f"{self.root or '/'} is not a blob store now (no {MARKER}), and it holds a store's files: the marker was deleted or renamed. In the library's web interface restore "
+                             f"{MARKER} from the library's trash or history, then run the command again")
 
     def _refuse_a_second_store(self) -> None:
         """``put`` of a machine that has seen a store here: a second, nearly empty one must not appear in place of one renamed or removed (W383)."""
@@ -405,6 +415,7 @@ class Store:
         entries, names = self._root_listing()
         if MARKER in names:
             return False
+        self._refuse_a_store_without_its_marker(names)
         if known:
             self._refuse_a_second_store()
         self._refuse_unfit_root(entries, names)
@@ -505,13 +516,12 @@ class Store:
         try:
             data = json.loads(raw.decode("utf-8")) if raw else {}
         except (ValueError, AttributeError, UnicodeDecodeError):
-            raise StoreError(f"{self.root}/{MARKER} cannot be read as a store marker (if this folder holds nothing else of "
-                             f"value, remove {self.root}/{MARKER} and run `put` again to make it a store afresh)") from None
+            raise StoreError(f"{self.root}/{MARKER} cannot be read as a store marker. {MARKER_BACK}") from None
         found = data.get("format") if isinstance(data, dict) else None
         if isinstance(found, int) and found > FORMAT:
             raise StoreError(f"{self.root}/{MARKER} is a marker of another format, {found}, written by a newer version; this version reads format {FORMAT}: upgrade git-remote-seafile")
         if found != FORMAT:
-            raise StoreError(f"{self.root}/{MARKER} is a marker of another format; this version reads format {FORMAT}")
+            raise StoreError(f"{self.root}/{MARKER} is damaged, or a marker of another format; this version reads format {FORMAT}. {MARKER_BACK}")
         return data
 
     def _read_marker(self) -> None:

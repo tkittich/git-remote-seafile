@@ -37,7 +37,7 @@ def _list(client: SeafileClient, rid: str) -> Any:
 
 #: name -> (path below the repository, the good bytes, the reader, what it answers for them, what it says of a file that really holds the page)
 READERS: "dict[str, tuple[str, bytes, Any, Any, str]]" = {
-    "the store's marker": (store_mod.MARKER, json.dumps({"format": store_mod.FORMAT, "id": "x"}).encode(), _marker, "x", "remove /r/.seafile-store"),
+    "the store's marker": (store_mod.MARKER, json.dumps({"format": store_mod.FORMAT, "id": "x"}).encode(), _marker, "x", "restore an earlier version"),
     "a list file": (f"{lists2.FOLDER}/retired-1", LIST, _list, LIST, "is not the one the log records"),
     "a ref file": ("refs/heads/main", OID.encode(), lambda c, r: upgrade2._refs_of(upgrade2._tree(c, r, f"{REPO}/refs")), {"refs/heads/main": OID}, "fix or remove it"),
     "an old lock": (fence2.LOCK_FILE, b'{"holding": false, "timestamp": 1}', lambda c, r: fence2.old_locks(c, r, REPO), fence2.OldLocks(), "delete that file"),
