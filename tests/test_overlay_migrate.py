@@ -42,7 +42,7 @@ class _Old(_Cli):
 
 
 class OnlyAnUnreadableSpelling(_Old):
-    """Scan of 2026-12-26: a numbered copy or an unfinished upload was counted as "the bytes are there", and ``get`` reads neither."""
+    """Scan of 2026-12-26: a numbered copy or an unfinished upload was counted as "the bytes are there" unread."""
 
     def rename(self, sha: str, suffix: str) -> None:
         files = self.stub.files[self.rid]
@@ -60,10 +60,14 @@ class OnlyAnUnreadableSpelling(_Old):
                 code, _out, _err = self.sf("upgrade", "--forget-pins")
                 self.assertEqual(code, 1)
                 self.assertTrue([k for k in self.stub.files[self.rid] if "/pins/" in k and ".pre-0.12" not in k])
-                self.assertNotEqual(self.sf("get", "migrated/trip", "-o", str(self.work / "o"))[0], 0)
                 files = self.stub.files[self.rid]
-                key = next(k for k in self.blob_names() if k.endswith(suffix))
-                files[key[:-len(suffix)]] = files.pop(key)
+                if suffix == " (1)":          # ``get`` reads the numbered copy, and as it is the object, gives it the name (W512); then the pin may go
+                    self.ok("get", "migrated/trip", "-o", str(self.work / "o"))
+                else:
+                    self.assertNotEqual(self.sf("get", "migrated/trip", "-o", str(self.work / "o"))[0], 0)
+                    key = next(k for k in self.blob_names() if k.endswith(suffix))
+                    files[key[:-len(suffix)]] = files.pop(key)
+                self.assertTrue([k for k in self.blob_names() if k.endswith("/" + a)])
                 self.stub.listing_cache.clear()
 
     def test_one_unreadable_object_does_not_stop_the_other_folders_and_the_dry_run_says_it(self):

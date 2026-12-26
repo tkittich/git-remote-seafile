@@ -21,6 +21,12 @@ REF = refs.full(f"sha256:{SHA}")
 OTHER = refs.full("sha256:" + "ab" * 32)
 
 
+def read_all_verified(store, witness=None):
+    """The pins, from listings proved fresh by the id chain (and, with *witness*, by the witness file), as ``free`` reads them."""
+    view = freshness.pins_view(store, freshness.fresh_root(store, witness))
+    return {name: pins._read_pin_files(store, name, list(listing.entries)) for name, listing in sorted(view.items())}
+
+
 class _WithAStore(StoreCase):
     def setUp(self) -> None:
         super().setUp()
@@ -32,16 +38,16 @@ class ChainTests(_WithAStore):
     def test_an_honest_server_gives_the_same_pins_as_a_plain_read(self):
         pins.write(self.store, "keep", [REF])
         pins.write(self.store, "other", [OTHER])
-        self.assertEqual(pins.read_all_verified(self.store), pins.read_all(self.store))
+        self.assertEqual(read_all_verified(self.store), pins.read_all(self.store))
 
     def test_a_store_with_no_pins_is_no_pins(self):
-        self.assertEqual(pins.read_all_verified(self.store), {})
+        self.assertEqual(read_all_verified(self.store), {})
 
     def test_a_server_that_sends_no_oid_header_fails_closed_and_says_which(self):
         pins.write(self.store, "keep", [REF])
         self.stub.faults["listing_ids"] = 0
         with self.assertRaises(freshness.NotFresh) as caught:
-            pins.read_all_verified(self.store)
+            read_all_verified(self.store)
         self.assertIn("no oid header", str(caught.exception))
 
     def test_a_pin_folder_that_was_listed_and_is_gone_stops_the_read(self):
@@ -53,7 +59,7 @@ class ChainTests(_WithAStore):
 
         self.store._listing = vanish        # type: ignore[method-assign]
         with self.assertRaises(freshness.NotFresh) as caught:
-            pins.read_all_verified(self.store)
+            read_all_verified(self.store)
         self.assertIn("is gone", str(caught.exception))
 
     def test_a_child_whose_oid_is_not_the_id_its_parent_gave_is_refused(self):
@@ -70,7 +76,7 @@ class ChainTests(_WithAStore):
 
         self.store._listing = stale_child   # type: ignore[method-assign]
         with self.assertRaises(freshness.NotFresh) as caught:
-            pins.read_all_verified(self.store)
+            read_all_verified(self.store)
         self.assertIn("not the folder", str(caught.exception))
 
 
@@ -78,9 +84,9 @@ class CachingProxyTests(_WithAStore):
     def test_a_cache_keyed_on_the_url_cannot_answer_a_nonced_listing_from_before_a_write(self):
         pins.write(self.store, "keep", [REF])
         self.stub.faults["listing_cache"] = 1
-        first = pins.read_all_verified(self.store)                 # warms the cache with every plain request; ours carry a nonce
+        first = read_all_verified(self.store)                 # warms the cache with every plain request; ours carry a nonce
         pins.write(self.store, "late", [OTHER])
-        second = pins.read_all_verified(self.store)
+        second = read_all_verified(self.store)
         self.assertEqual(set(first), {"keep"})
         self.assertEqual(set(second), {"keep", "late"})            # the new pin is seen: each nonce is a new URL
 
@@ -88,20 +94,20 @@ class CachingProxyTests(_WithAStore):
         pins.write(self.store, "keep", [REF])
         witness = freshness.write_witness(self.store, "run1")
         self.stub.faults["listing_cache"] = 2                      # the proxy is switched on now: its first answers are the real ones
-        pins.read_all_verified(self.store, witness)                # fills the cache
+        read_all_verified(self.store, witness)                # fills the cache
         pins.write(self.store, "late", [OTHER])
         witness2 = freshness.write_witness(self.store, "run2")     # written after the cache was filled
         with self.assertRaises(freshness.NotFresh) as caught:
-            pins.read_all_verified(self.store, witness2)
+            read_all_verified(self.store, witness2)
         self.assertIn("witness", str(caught.exception))
 
     def test_without_the_witness_a_consistently_stale_chain_is_not_detected_and_that_is_why_gc_writes_one(self):
         # The honest limit of the chain alone: every level stale together agrees with itself.  A read-only ``--plan`` has no witness.
         pins.write(self.store, "keep", [REF])
         self.stub.faults["listing_cache"] = 2
-        pins.read_all_verified(self.store)
+        read_all_verified(self.store)
         pins.write(self.store, "late", [OTHER])
-        stale = pins.read_all_verified(self.store)
+        stale = read_all_verified(self.store)
         self.assertEqual(set(stale), {"keep"})                     # the new pin is missing and nothing noticed
 
 

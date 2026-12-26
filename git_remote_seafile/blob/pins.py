@@ -137,16 +137,6 @@ def read_all(store: "Store", *, strict: bool = False) -> "dict[str, list[refs.Re
     return result
 
 
-def read_all_verified(store: "Store", witness: "str | None" = None) -> "dict[str, list[refs.Ref]]":
-    """As ``read_all(strict=True)``, from listings proved fresh by the id chain (and, with *witness*, by the witness file): what
-    ``gc --apply`` decides from.  Raises ``freshness.NotFresh`` when a listing cannot be proved (STORE.md D6, PROTOCOL.md section 10)."""
-    from . import freshness
-
-    root = freshness.fresh_root(store, witness)
-    view = freshness.pins_view(store, root)
-    return {name: _read_pin_files(store, name, list(listing.entries)) for name, listing in sorted(view.items())}
-
-
 def _read_pin_files(store: "Store", name: str, inside: "list[dict[str, Any]]") -> "list[refs.Ref]":
     """The references of one pin: every file in its folder (conflict copies included), each read, size-checked and parsed."""
     wanted: "list[refs.Ref]" = []
