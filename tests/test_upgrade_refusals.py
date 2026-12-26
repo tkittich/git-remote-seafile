@@ -66,7 +66,8 @@ TABLE: "dict[tuple[str, str], tuple[str, str]]" = {
     ("_check_sources", "changed during upgrade. The old refs are"): ("concurrent", "the original refs remain in place for a new survey. Run upgrade again"),
     ("_after_move", "A ref the survey read changed or disappe"): ("rerun", "nothing was written to the log; the survey is read again"),
     ("_rename_refs", "an older version wrote refs/ again while"): ("concurrent", "an older client wrote during the move: run again (the refs are taken in)"),
-    ("_take_in_old_payload", "a payload manifest in the history could "): ("rerun", "nothing was recorded as lost; `doctor`"),
+    ("_needed_by_taken_in", "a payload manifest in the history could "): ("rerun", "nothing was copied or recorded as lost; `doctor`"),
+    ("_needed_by_taken_in", "what an older version pushed cannot be t"): ("rerun", "nothing was copied; a newer version finishes it, or its folder is moved out: test_later_versions.AnOlderClientPushedALaterManifest"),
     ("_take_in_old_payload", "could not be listed ("): ("rerun", "nothing was recorded as lost; run again"),
     ("_take_in_old_payload", "large file(s) could not be copied, so no"): ("rerun", "nothing was taken in or recorded as lost; run again"),
 }

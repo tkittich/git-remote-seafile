@@ -11,6 +11,7 @@ import io
 import json
 import lzma
 import pathlib
+import re
 import sys
 import tempfile
 import unittest
@@ -23,7 +24,7 @@ import test_overlay_cli  # noqa: E402
 import test_payload2  # noqa: E402
 import test_upgrade2  # noqa: E402
 
-from e2e_harness import run_helper  # noqa: E402
+from e2e_harness import run_git, run_helper  # noqa: E402
 from git_remote_seafile import gc2, later, lists2, payload2, repolog, upgrade2  # noqa: E402
 from git_remote_seafile.blob import format_v1 as fmt, overlay_cli  # noqa: E402
 from git_remote_seafile.snapshot import mtimes, payload_upload  # noqa: E402
@@ -99,6 +100,60 @@ class AnUpgradeOverALaterManifest(test_upgrade2.UpgradeCase):
         said = self.upgrade(check=False)
         self.assertNotEqual(said.returncode, 0)
         self.assertNotIn("Traceback", said.stderr)
+
+
+class AnOlderClientPushedALaterManifest(test_upgrade2.UpgradeCase):
+    """Review of F1: the take-in found it only after it had copied the packs, so each run left two more; every push was refused with the advice to run that ``upgrade``, and no other way out."""
+
+    def stopped(self, text: str) -> str:
+        """An older client's push of a snapshot with *text* for a manifest, taken in twice by this version; returns what it said."""
+        self.upgrade()
+        run_git(["checkout", "-q", "-b", "late"], self.src, self.env)
+        (self.src / ".seafile-payload").mkdir()
+        test_upgrade2.commit_file(self.src, payload2.MANIFEST_PATH, text, "later", self.env)
+        test_upgrade2.format1.push(self.client, self.rid, test_upgrade2.REPO, self.src, self.env, ["refs/heads/late"])
+        run_git(["checkout", "-q", "main"], self.src, self.env)
+        test_upgrade2.commit_file(self.src, "c.txt", "three\n", "third", self.env)
+        looked = run_helper(["upgrade", test_upgrade2.URL, "--dry-run"], self.src, self.env)
+        self.assertIn("did not open the packfiles", looked.stdout + looked.stderr)
+        said = self.upgrade(check=False)
+        after_one = dict(self.files)
+        again = self.upgrade(check=False)
+        self.assertEqual(dict(self.files), after_one, "a run again left something")
+        for done in (said, again):
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn("Nothing was taken in and nothing is lost, but until this is settled nobody can push here", done.stderr)
+        self.assertEqual(self.head().seq, 0)
+        refused = self.push()
+        self.assertIn("run 'git-remote-seafile upgrade", refused.stderr)
+        return again.stderr
+
+    def push(self):
+        return run_git(["push", "origin", "main"], self.src, self.env, check=False)
+
+    def test_a_newer_version_takes_it_in_and_pushing_goes_on(self):
+        self.assertIn("with that newer version", self.stopped(manifest(format=3)))
+        with patch.object(payload2, "MANIFEST_FORMAT", 3):
+            upgrade2.upgrade(self.client, self.rid, test_upgrade2.REPO, say=lambda text: None, sleep=lambda s: None)
+        state = self.head().state
+        self.assertEqual((state.refs["refs/heads/late-from-old-client"], state.lost), (self.sha("late"), (SHA,)))
+        done = self.push()
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_without_one_the_advice_to_leave_it_out_is_followed_and_pushing_goes_on(self):
+        for number, text in enumerate((manifest(format=3), "<<<<<<< ours\n")):
+            with self.subTest(text):
+                if number:
+                    self.suffix = "-senseless"
+                    self.setUp()
+                said = self.stopped(text)
+                folder = re.search(r"move (refs\.pre2-\S+) out of the repository's folder", said).group(1)
+                for path in [p for p in self.files if p.startswith(f"{test_upgrade2.REPO}/{folder}/")]:
+                    self.files[f"/kept/{path.rsplit('/', 1)[-1]}"] = self.files.pop(path)
+                self.stub.touch(self.rid, f"{test_upgrade2.REPO}/refs")
+                done = self.push()
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual(run_helper(["gc", test_upgrade2.URL], self.src, self.env, check=False).returncode, 0)
 
 
 class EveryCommandAsksTheMarker(test_overlay_cli._Cli):

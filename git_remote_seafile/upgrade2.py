@@ -835,7 +835,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
     if state == "strays":
         if check_only:
             _take_in_preflight(client, repo_id, base, allow_low_disk)          # everything the take-in refuses before its ticket, said by the dry run too (round 8, R5-3b)
-            return lines[0] + " Run the upgrade again to take it in."
+            return lines[0] + " Run the upgrade again to take it in. This look did not open the packfiles of the older version, so the upgrade can still find something in them that stops it."
         return _take_in(client, repo_id, base, say=say, sleep=sleep, allow_low_disk=allow_low_disk)
     if not check_only:          # the test writes and removes a file: a check writes nothing
         say("Testing the server...")
@@ -1067,22 +1067,23 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
         if again and walk.incomplete(added):
             _add_what_reads(walk, f"{base}/objects/pack", again, again_idx, say)
             new_packs, new_idx = {**new_packs, **again}, {**new_idx, **again_idx}
+        aside, aside_idx = _from_aside(client, repo_id, base, walk, added, allow_low_disk, "stopped, run it again")
+        incomplete = set(walk.incomplete(added))
+        branches = {f"refs/heads/{sha}": sha for name, sha in originals if name.startswith("refs/heads/")}
+        wrong_kind = {branches[name] for name in walk.not_a_commit(branches)}
+        broken_pairs = {(name, sha) for name, sha in originals if sha in incomplete or (name.startswith("refs/heads/") and sha in wrong_kind)}
+        needed = _needed_by_taken_in(walk, head, sorted({sha for name, sha in originals if (name, sha) not in broken_pairs}), folders)          # a broken value has no readable manifests.  Asked before anything is copied: it can refuse, and each run again left two more packs
         start = head.top + 1          # the entry that will name the copies
         made, fresh_packs, fresh_idx = _copy_packs_under_new_names(client, repo_id, base, new_packs, new_idx, start=start)
-        aside, aside_idx = _from_aside(client, repo_id, base, walk, added, allow_low_disk, "stopped, run it again")
         aside_made, aside_fresh, aside_fresh_idx = _copy_packs_under_new_names(client, repo_id, base, aside, aside_idx, start=start, folder=ASIDE)
         for old, new in {**made, **aside_made}.items():
             if old.endswith(".pack"):
                 walk.hashes[new] = walk.hashes[old]          # the bytes are the same; the name is new
         # Side names are made from the ORIGINAL ref name, inside `change`, against the log as it is then: a second take-in at the same moment must
         # not add a second side ref, or one with a doubled suffix (second review round, A6).
-        incomplete = set(walk.incomplete(added))
-        branches = {f"refs/heads/{sha}": sha for name, sha in originals if name.startswith("refs/heads/")}
-        wrong_kind = {branches[name] for name in walk.not_a_commit(branches)}
-        broken_pairs = {(name, sha) for name, sha in originals if sha in incomplete or (name.startswith("refs/heads/") and sha in wrong_kind)}
         copied = {**fresh_packs, **aside_fresh}
         packs = tuple(repolog.Pack(n, copied[n], walk.hashes[n]) for n in sorted(copied))
-        indexes, lost, adopted_names, old_payload = _take_in_old_payload(client, repo_id, base, walk, head, sorted({sha for name, sha in originals if (name, sha) not in broken_pairs}), say)          # a broken value has no readable manifests
+        indexes, lost, adopted_names, old_payload = _take_in_old_payload(client, repo_id, base, head, needed, say)
         old_files = sorted([f"objects/pack/{n}" for n in (*new_packs, *new_idx)] + [f"{f}/" for f in folders] + old_payload)          # what was taken in is retired like what `upgrade` takes in: `gc` removes it after a month
         retired_lists = lists2.write_lists(client, repo_id, base, "removed", head.top + 1, old_files)
         placed: dict[str, str] = {}
@@ -1182,7 +1183,34 @@ class _AlreadyTakenIn(Exception):
     """Every folder this take-in meant to take in is already named by the log."""
 
 
-def _take_in_old_payload(client: SeafileClient, repo_id: str, base: str, walk: "_Walk", head: repolog.Head, tips: "list[str]",
+def _needed_by_taken_in(walk: "_Walk", head: repolog.Head, tips: "list[str]", folders: "list[str]") -> "set[str]":
+    """The large files the values being taken in name and the log's branches do not.  A snapshot of a later version, or one that makes no sense, stops the take-in: which files it needs is not
+    known, nothing in the log can say that it is not, and once its folder is taken in no later version looks at it again.  So the refusal names both ways out."""
+    if not tips or walk.bare is None:
+        return set()
+    bare = walk.bare
+
+    def run(args: "list[str]", input_bytes: "bytes | None" = None) -> "tuple[bytes, bytes, int]":
+        done = run_git_checked(["-C", str(bare), *args], input=input_bytes, capture_output=True, env=walk.env, check=False)
+        return done.stdout, done.stderr, done.returncode
+
+    parents = sorted({v for n, v in head.state.refs.items() if n not in head.state.broken})
+    settled = ("Nothing was taken in and nothing is lost, but until this is settled nobody can push here and gc deletes nothing. ")
+    leave_out = (f"leave that push out: in the library's web interface move {' and '.join(sorted(folders))} out of the repository's folder, to another folder of the library, and push again; "
+                 "the clone it was pushed from still has its commits")
+    senseless: "list[str]" = []
+    try:
+        needed = payload2.needed_by(run, tips, parents, senseless)
+    except repolog.NewerFormat as exc:
+        raise UpgradeError(f"what an older version pushed cannot be taken in: {exc}. {settled}Run `git-remote-seafile upgrade <url>` with that newer version, from any machine; if you cannot, {leave_out}") from exc
+    except SeafileAPIError as exc:
+        raise UpgradeError(f"a payload manifest in the history could not be read ({exc}); run 'git-remote-seafile doctor <url>'") from exc
+    if senseless:
+        raise UpgradeError(f"what an older version pushed cannot be taken in, because no version can read a snapshot in it ({senseless[0]}). {settled}To go on, {leave_out}")
+    return needed
+
+
+def _take_in_old_payload(client: SeafileClient, repo_id: str, base: str, head: repolog.Head, needed: "set[str]",
                          say: Callable[[str], None]) -> "tuple[tuple[repolog.Listed, ...], tuple[str, ...], list[str], list[str]]":
     """The large files an older snapshot client wrote into ``payload/objects`` after the upgrade, for the values being taken in: copied inside the library under new
     names (``payload2.copy_under_new_names``: the old name would start below a floor that a sweep may have raised) and listed in an index; what they need and
@@ -1192,19 +1220,6 @@ def _take_in_old_payload(client: SeafileClient, repo_id: str, base: str, walk: "
         found = _old_objects(client, repo_id, base)
     except SeafileAPIError as exc:          # a listing that fails is not an empty folder: it would record every large file the history needs as lost
         raise UpgradeError(f"{old_root} could not be listed ({exc}); nothing was recorded as lost: run the command again") from exc
-    if not tips or walk.bare is None:
-        return (), (), [], []
-    bare = walk.bare
-
-    def run(args: "list[str]", input_bytes: "bytes | None" = None) -> "tuple[bytes, bytes, int]":
-        done = run_git_checked(["-C", str(bare), *args], input=input_bytes, capture_output=True, env=walk.env, check=False)
-        return done.stdout, done.stderr, done.returncode
-
-    parents = sorted({v for n, v in head.state.refs.items() if n not in head.state.broken})
-    try:
-        needed = payload2.needed_by(run, tips, parents)
-    except SeafileAPIError as exc:
-        raise UpgradeError(f"a payload manifest in the history could not be read ({exc}); run 'git-remote-seafile doctor <url>'") from exc
     held = payload2.read_listing(client, repo_id, base, head.state.indexes).hashes() if head.state.indexes else set()
     wanted = {sha for sha in needed if sha not in held}
     if not wanted:
