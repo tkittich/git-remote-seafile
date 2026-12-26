@@ -26,7 +26,7 @@ SNAPSHOT = ROOT / "git_remote_seafile" / "snapshot"
 #: direct git calls of each module: each reads its own exit code, so each is a place to get it wrong.  Only fewer: ask through
 #: ``gitrun.git`` or ``gitrun.ask_repository``.
 DIRECT_GIT_CALLS = {"cli.py": 1, "first_run.py": 1, "payload_cli.py": 3, "payload_history.py": 2, "remote_ops.py": 1, "restore_names.py": 3,
-                    "restore_only.py": 2, "restore_run.py": 17, "run_settings.py": 4, "vault_store.py": 5}
+                    "restore_only.py": 1, "restore_run.py": 17, "run_settings.py": 4, "vault_store.py": 5}
 
 
 class Folders(unittest.TestCase):

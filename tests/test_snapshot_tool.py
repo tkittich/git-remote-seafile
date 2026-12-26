@@ -7253,13 +7253,11 @@ class StatusTests(_SnapshotFixture):
     def test_a_record_of_another_format_is_not_read_by_status(self):
         # gemini-S2-5: apply_recorded_mtimes refused it; the two readers here did not.
         doc = json.dumps({"format": 2, "files": {"a.txt": 5}, "sizes": {"a.txt": 1}}).encode()
-        done = subprocess.CompletedProcess([], 0, doc, b"")
-        with unittest.mock.patch.object(snap.gitrun, "git", return_value=done):
+        with unittest.mock.patch.object(snap.gitrun, "read_file", return_value=doc):
             self.assertEqual(snap._recorded_mtimes(self.vault / ".git", self.code, "HEAD"), {})
             self.assertEqual(snap._recorded_sizes(self.vault / ".git", self.code, "HEAD"), {})
             self.assertFalse(snap.has_usable_mtimes(self.vault / ".git", self.code, "HEAD"))
-        good = subprocess.CompletedProcess([], 0, json.dumps({"format": 1, "files": {}}).encode(), b"")
-        with unittest.mock.patch.object(snap.gitrun, "git", return_value=good):
+        with unittest.mock.patch.object(snap.gitrun, "read_file", return_value=json.dumps({"format": 1, "files": {}}).encode()):
             self.assertTrue(snap.has_usable_mtimes(self.vault / ".git", self.code, "HEAD"))
 
     def test_a_record_of_no_files_still_counts_as_a_record(self):

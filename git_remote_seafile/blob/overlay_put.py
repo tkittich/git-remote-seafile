@@ -568,12 +568,12 @@ class OverlayWriter:
         """Prove the ``pending/`` listing fresh: the root's entry for ``pending`` must carry the id the folder's own listing sends, and the folder must show the file
         (any copy of it: the pending file *is* the witness).  **Returns the root listing that showed it**: ``stale_reads`` and ``proved_presence`` descend from that root
         and from no other.  Raises ``freshness.NotFresh``."""
+        mine = {c.rpartition("/")[2] for c in w.copies}
+
         def show() -> freshness.Listing:                       # another writer may change the folder between the two requests, or a replica lag: the root is taken again
             root = self.fresh_root()
-            folder = freshness._child(self.store, root, "pending", "the pending folder")
-            names = set(folder.names())
-            if not any(c.rpartition("/")[2] in names for c in w.copies):
-                raise freshness.NotFresh("the pending folder's listing does not show the pending file written a moment ago: nothing is decided from it")
+            folder = freshness.require_shown(self.store, root, "pending", lambda n: n in mine,
+                                             "the pending folder's listing does not show the pending file written a moment ago: nothing is decided from it")
             self.last_root, self.last_pending, self._pending_listing = root, w, folder
             return root
 

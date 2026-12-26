@@ -424,22 +424,27 @@ def _machines(walk: "_Walk", tips: "list[str]") -> "str | None":
     return "Machines that take snapshots here, update each before it runs again: " + "; ".join(list(seen.values())[:20])
 
 
-def _copy_packs(client: SeafileClient, repo_id: str, base: str, packs: "dict[str, int]", idx: "dict[str, int]", folder: str = "objects/pack") -> None:
-    """Copy the old packs and indexes into ``objects/pack2`` on the server (metadata only), and check that each landed at its size."""
-    target = f"{base}/{PACK2}"
-    client.mkdir_p(repo_id, target)
-    have = _names_with_sizes(client, repo_id, target)
-    wanted = {**packs, **{n: s for n, s in idx.items()}}
-    todo = sorted(n for n, s in wanted.items() if have.get(n) != s)
-    for i in range(0, len(todo), 50):
+def _copy_and_check(client: SeafileClient, repo_id: str, base: str, source: str, target: str, wanted: "dict[str, int]", what: str) -> None:
+    """Copy the files *wanted* (name to size) from *source* to *target* on the server (metadata only) under the names they have, and check that each landed at its size.  Those a stopped run
+    copied are not copied again.  *what* names one of them for the person."""
+    into = f"{base}/{target}"
+    client.mkdir_p(repo_id, into)
+    have = _names_with_sizes(client, repo_id, into)
+    todo = sorted(n for n, size in wanted.items() if have.get(n) != size)
+    for i in range(0, len(todo), freshcopy.BATCH):
         try:
-            client.copy_entries(repo_id, f"{base}/{folder}", todo[i:i + 50], target)
+            client.copy_entries(repo_id, f"{base}/{source}", todo[i:i + freshcopy.BATCH], into)
         except SeafileAPIError as exc:
-            raise UpgradeError(f"the server refused to copy the packs ({exc}); nothing has been lost, run the upgrade again") from exc
-    have = _names_with_sizes(client, repo_id, target)
-    missing = [n for n, s in wanted.items() if have.get(n) != s]
+            raise UpgradeError(f"the server refused to copy the {what}s ({exc}); nothing has been lost, run the upgrade again") from exc
+    have = _names_with_sizes(client, repo_id, into)
+    missing = [n for n, size in wanted.items() if have.get(n) != size]
     if missing:
-        raise UpgradeError(f"{len(missing)} copied file(s) are not in {PACK2} at their size (for example {missing[0]}); run the upgrade again")
+        raise UpgradeError(f"{len(missing)} copied {what}(s) are not in {target} at their size (for example {missing[0]}); run the upgrade again")
+
+
+def _copy_packs(client: SeafileClient, repo_id: str, base: str, packs: "dict[str, int]", idx: "dict[str, int]", folder: str = "objects/pack") -> None:
+    """Copy the old packs and indexes into ``objects/pack2``."""
+    _copy_and_check(client, repo_id, base, folder, PACK2, {**packs, **idx}, "packfile")
 
 
 def _copy_packs_under_new_names(client: SeafileClient, repo_id: str, base: str, packs: "dict[str, int]", idx: "dict[str, int]", *, start: int,
@@ -561,26 +566,13 @@ def _take_in_payload(client: SeafileClient, repo_id: str, base: str, walk: "_Wal
     Returns ``(index, hashes the manifests name that the old layout does not hold, the old files)``.  Objects keep their old names, which
     nothing new ever takes (3.4).  Reruns skip what is already there at its size; a copy that did not land stops the upgrade.
     """
-    old_root = f"{base}/payload/objects"
     found = _old_objects(client, repo_id, base)
     if not found:          # nothing to copy; what the history names is lost all the same, and a push is refused for a file that is neither listed nor recorded as lost (W517)
         return (), _needed_and_lost(walk, tips, set(), []), []
     total = sum(len(v) for v in found.values())
     say(f"Copying {total} large file(s) inside the library (no data is sent)...")
     for prefix, names in sorted(found.items()):
-        target = f"{base}/payload2/{prefix}"
-        client.mkdir_p(repo_id, target)
-        have = _names_with_sizes(client, repo_id, target)
-        todo = sorted(n for n, size in names.items() if have.get(n) != size)
-        for i in range(0, len(todo), 50):
-            try:
-                client.copy_entries(repo_id, f"{old_root}/{prefix}", todo[i:i + 50], target)
-            except SeafileAPIError as exc:
-                raise UpgradeError(f"the server refused to copy the large files ({exc}); nothing has been lost, run the upgrade again") from exc
-        have = _names_with_sizes(client, repo_id, target)
-        missing = [n for n, size in names.items() if have.get(n) != size]
-        if missing:
-            raise UpgradeError(f"{len(missing)} copied large file(s) are not in payload2/{prefix} at their size (for example {missing[0]}); run the upgrade again")
+        _copy_and_check(client, repo_id, base, f"payload/objects/{prefix}", f"payload2/{prefix}", names, "large file")
     listed_names = sorted(n for names in found.values() for n in names)
     indexes = tuple(payload2.write_indexes(client, repo_id, base, 0, listed_names))
     present = {n[:64] for n in listed_names}

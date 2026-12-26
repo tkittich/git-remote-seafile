@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from .. import git_util, payload2
+from ..client import SeafileAPIError
 from ..git_util import write_atomic
 from . import prewrite
 
@@ -15,7 +17,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable, Iterator
 
 from . import common
 from . import gitrun
@@ -92,6 +94,58 @@ def check_manifest_shape(manifest: Any, where: str = "the payload manifest") -> 
     return files
 
 
+def _require_none(git_dir: Path, revs: "list[str]", said: str) -> None:
+    """Returns when none of the commits *revs* holds a payload manifest; raises when git cannot say, or one does, which the caller could not read (*said*: git's reason)."""
+    def ask(args: "list[str]", input_bytes: bytes) -> "tuple[bytes, bytes, int]":
+        done = gitrun._run(["git", "-C", str(git_dir), *args], input=input_bytes, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        return done.stdout, done.stderr, done.returncode
+
+    try:
+        rev = payload2.unread_manifest(ask, revs)
+    except SeafileAPIError as exc:
+        raise common.SnapshotError(f"{exc}\n{said.strip()}".strip()) from None
+    if rev is not None:
+        raise gitrun._damaged(git_dir, rev, payload2.MANIFEST_PATH, said)
+
+
+def manifests_in(git_dir: Path, work_tree: Path | None, commits: "Iterable[str]", *, cwd: Path) -> list[str]:
+    """The object id of the payload manifest of each of *commits* that has one, in their order (the same id again for a commit that changed none of it).
+
+    What a cleanup may delete and whether a push is safe rest on this, so an answer that is neither "a file" nor "none" stops the run: three copies of it each took anything else for "no
+    large files"."""
+    from . import payload_upload
+    asked = [f"{commit}:{payload_upload.PAYLOAD_MANIFEST}" for commit in commits]
+    if not asked:
+        return []
+    answer = gitrun.git(git_dir, work_tree, ["cat-file", "--batch-check"], cwd=cwd, stdin="".join(f"{spec}\n" for spec in asked))
+    said = git_util.lines(answer.stdout)
+    if len(said) != len(asked):
+        raise common.SnapshotError(f"git answered {len(said)} of {len(asked)} questions about the payload manifests in the history; run the command again")
+    found: list[str] = []
+    none: list[str] = []
+    for spec, line in zip(asked, said, strict=False):          # as many as were asked: checked above
+        parts = line.split()
+        if line == f"{spec} missing":
+            none.append(spec.partition(":")[0])
+            continue
+        if len(parts) != 3 or parts[1] != "blob":
+            raise common.SnapshotError(f"the payload manifest of {spec[:12]} is not a file (git said: {line[:120]}); refusing to continue")
+        found.append(parts[0])
+    if none and answer.stderr.strip():          # git also says "missing", exit 0, for one whose object is there and damaged, and why on its error output (W518)
+        _require_none(git_dir, none, answer.stderr)
+    return found
+
+
+def manifest_items(git_dir: Path, work_tree: Path | None, manifests: "Iterable[str]", *, cwd: Path, refusal: str) -> "Iterator[dict[str, Any]]":
+    """The entries of every one of *manifests* (object ids, each read once).  One that makes no sense raises, and *refusal* says what is not done because of it."""
+    for oid in dict.fromkeys(manifests):
+        try:
+            data = json.loads(gitrun.git(git_dir, work_tree, ["cat-file", "blob", oid], cwd=cwd).stdout)
+        except (ValueError, RecursionError):
+            raise common.SnapshotError(f"a payload manifest in the history ({oid[:12]}) is unreadable; {refusal}") from None
+        yield from check_manifest_shape(data, f"the payload manifest {oid[:12]}")
+
+
 def load_manifest(git_dir: Path, work_tree: Path, rev: str | None) -> dict[str, Any] | None:
     """The manifest recorded in snapshot ``rev``, or ``None`` when it has none.
 
@@ -108,15 +162,12 @@ def load_manifest(git_dir: Path, work_tree: Path, rev: str | None) -> dict[str, 
     key = (str(git_dir), rev)
     immutable = len(rev) in (40, 64) and all(c in "0123456789abcdef" for c in rev)
     if immutable and key in gitrun._MANIFEST_TEXT:
-        returncode, text = gitrun._MANIFEST_TEXT[key]
+        text = gitrun._MANIFEST_TEXT[key]
     else:
-        if gitrun.holds(git_dir, rev, payload_upload.PAYLOAD_MANIFEST):          # asked first: "no such file" and "git failed" are different answers
-            returncode, text = 0, gitrun.git(git_dir, work_tree, ["show", f"{rev}:{payload_upload.PAYLOAD_MANIFEST}"], cwd=work_tree).stdout
-        else:
-            returncode, text = 1, ""
+        text = gitrun.read_file(git_dir, rev, payload_upload.PAYLOAD_MANIFEST)
         if immutable:          # a commit that holds none holds none for ever
-            gitrun._MANIFEST_TEXT[key] = (returncode, text)
-    if returncode != 0:
+            gitrun._MANIFEST_TEXT[key] = text
+    if text is None:
         return None
     try:
         data = json.loads(text)

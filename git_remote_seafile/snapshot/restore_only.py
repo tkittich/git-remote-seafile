@@ -110,23 +110,9 @@ def _list_tree(repo: Path, rev: str) -> "dict[str, str]":
     return tree
 
 
-def read_blob(repo: Path, rev: str, path: str) -> "bytes | None":
-    """The bytes of *path* in *rev*; ``None`` when the snapshot has no such file, an error when git cannot read it."""
-    spec = f"{rev}:{path}"
-    if not gitrun.holds(repo, rev, path):
-        return None
-    shown = gitrun._run(["git", "-C", str(repo), "show", spec], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    if shown.returncode != 0:
-        raise common.SnapshotError(
-            f"could not read {path} of '{rev}' in {repo} (rc={shown.returncode})\n"
-            f"{shown.stderr.decode('utf-8', errors='replace').strip()}"
-        )
-    return shown.stdout
-
-
 def read_manifest(repo: Path, rev: str) -> "dict | None":
     """The payload manifest of *rev*, ``None`` when the snapshot has none, an error when it cannot be read."""
-    raw = read_blob(repo, rev, payload_upload.PAYLOAD_MANIFEST)
+    raw = gitrun.read_file(repo, rev, payload_upload.PAYLOAD_MANIFEST)
     if raw is None:
         return None
     try:

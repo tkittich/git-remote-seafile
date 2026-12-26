@@ -17,7 +17,7 @@ import os
 import re
 import sys
 from dataclasses import dataclass, replace
-from typing import Any, Iterable
+from typing import Any, Iterable, Iterator
 
 from . import freshcopy, lists2, repolog
 from .client import SeafileAPIError, SeafileClient
@@ -192,6 +192,51 @@ def manifest_hashes(text: "str | bytes", where: str) -> "set[str]":
     return found
 
 
+def _entries(tree: bytes, width: int) -> "Iterator[tuple[bytes, tuple[bytes, str]]]":
+    """``(name, (mode, id))`` of each entry of a raw git tree: ``<mode> <name>\\0<id>``, the id in *width* bytes."""
+    at = 0
+    while at < len(tree):
+        end = tree.index(b"\0", at)
+        mode, _, name = tree[at:end].partition(b" ")
+        yield name, (mode, tree[end + 1:end + 1 + width].hex())
+        at = end + 1 + width
+
+
+_TREES_AT_ONCE = 1000          # git's whole answer is held in memory: 3,000 folders of 1,000 names took 264 MB
+
+
+def _trees(run_git: Any, specs: "list[str]") -> "Iterator[dict[bytes, tuple[bytes, str]]]":
+    """What each of *specs* (a tree) holds, ``{name: (mode, id)}``, in one process for a thousand.  One that git cannot read, or that is no tree, is an error."""
+    for start in range(0, len(specs), _TREES_AT_ONCE):
+        part = specs[start:start + _TREES_AT_ONCE]
+        said, err, code = run_git(["cat-file", "--batch"], input_bytes="".join(f"{s}\n" for s in part).encode("ascii"))
+        at = 0
+        for spec in part:          # "<id> tree <size>\n<entries>\n", or "<spec> missing\n"
+            eol = said.find(b"\n", at)
+            header = said[at:eol].split() if eol >= 0 else []
+            if code != 0 or len(header) != 3 or header[1] != b"tree" or not header[2].isdigit():
+                raise SeafileAPIError(f"git could not read {spec[:12]} while checking large files ('git fsck' says what is damaged): {err.decode('utf-8', 'replace').strip()[:200]}")
+            size = int(header[2])
+            yield dict(_entries(said[eol + 1:eol + 1 + size], len(header[0]) // 2))
+            at = eol + size + 2
+
+
+def unread_manifest(run_git: Any, commits: "list[str]") -> "str | None":
+    """The first of *commits* whose tree lists a payload manifest, or ``None``: for those of which git said "missing", which it also says for one that is there and damaged (W518).
+
+    Two processes for a thousand commits: a git that writes a line on its error output at every start (a trace, a warning) would otherwise cost one or more for each."""
+    folder, _, name = MANIFEST_PATH.rpartition("/")
+    held = []
+    for commit, root in zip(commits, _trees(run_git, [f"{c}^{{tree}}" for c in commits]), strict=True):
+        mode, oid = root.get(folder.encode("ascii"), (b"", ""))
+        if mode == b"40000":          # a folder: a file or a submodule of that name holds no manifest
+            held.append((commit, oid))
+    for (commit, _oid), inside in zip(held, _trees(run_git, [oid for _c, oid in held]), strict=True):
+        if name.encode("ascii") in inside:
+            return commit
+    return None
+
+
 def needed_by(run_git: Any, tips: "list[str]", parent_tips: "list[str]", unreadable: "list[str] | None" = None) -> "set[str]":
     """The large-file hashes of every commit reachable from *tips* and not from *parent_tips* (commits the entry makes newly reachable).
 
@@ -221,6 +266,7 @@ def needed_by(run_git: Any, tips: "list[str]", parent_tips: "list[str]", unreada
         raise SeafileAPIError(f"git cat-file failed while checking large files: {err.decode('utf-8', 'replace').strip()[:200]}")
     need: set[str] = set()
     seen: set[str] = set()
+    none: list[str] = []
     at = 0
     for commit in commits:                    # one record per request, in order: "<oid> blob <size>\n<bytes>\n" or "<spec> missing\n"
         eol = blob.find(b"\n", at)
@@ -229,7 +275,8 @@ def needed_by(run_git: Any, tips: "list[str]", parent_tips: "list[str]", unreada
         header = blob[at:eol].decode("ascii", "replace").split()
         at = eol + 1
         if header[-1] == "missing":
-            continue                          # no manifest: this commit has no large files
+            none.append(commit)          # no manifest: this commit has no large files (looked at again below)
+            continue
         if len(header) != 3 or not header[2].isdigit():
             raise SeafileAPIError(f"git cat-file gave an answer that cannot be read for the payload manifest of {commit[:12]}")
         size = int(header[2])
@@ -245,6 +292,8 @@ def needed_by(run_git: Any, tips: "list[str]", parent_tips: "list[str]", unreada
                 if unreadable is None:
                     raise
                 unreadable.append(str(exc))
+    if none and err.strip() and (damaged := unread_manifest(run_git, none)):          # git says why it could not read one on its error output only
+        raise SeafileAPIError(f"the payload manifest of {damaged[:12]} is there and git could not read it: {err.decode('utf-8', 'replace').strip()[:200]}")
     return need
 
 

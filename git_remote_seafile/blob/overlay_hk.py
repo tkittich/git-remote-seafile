@@ -367,10 +367,8 @@ class Housekeeper:
         self.held = None
         root = self.writer.fresh_root()                 # the one root listing: the run file is proved in it and every later read descends from it
         report.root = root
-        gc = freshness._child(self.store, root, "gc", "the gc folder")
-        runs = freshness._child(self.store, gc, "runs", "gc/runs")
-        if not any(c.rpartition("/")[2] in runs.names() for c in run_file.copies):
-            raise freshness.NotFresh("the run file written a moment ago is not in the proved gc/runs listing: nothing is decided from it")
+        mine = {c.rpartition("/")[2] for c in run_file.copies}
+        runs = freshness.require_shown(self.store, root, "gc/runs", lambda n: n in mine, "the run file written a moment ago is not in the proved gc/runs listing: nothing is decided from it")
         verdict, why = st.verdict(now, layers_seen=st.layers_seen, local_now=int(self.local_now()))      # the clock checks are for the read this run's file follows
         if verdict == "refuse":
             return {"refused": why}

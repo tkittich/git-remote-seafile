@@ -681,6 +681,35 @@ class TakeInGuards(UpgradeCase):
         self.upgrade()
         self.assertEqual(self.head().state.lost, (hashlib.sha256(b"zzzz").hexdigest(),))
 
+    def test_a_copy_inside_the_library_is_checked_in_every_state(self):
+        """``_copy_and_check``: the packs and the large files of an upgrade go through it."""
+        source, target, wanted = "old/place", "new/place", {"a": 3, "b": 4}
+        for already in ({}, {"a": b"aaa"}, {"a": b"aaa", "b": b"bbbb"}):
+            for fails in ("", "refused", "drops one", "stores one short"):
+                with self.subTest(already=sorted(already), fails=fails):
+                    for path in [p for p in self.files if p.startswith((f"{REPO}/old/", f"{REPO}/new/"))]:
+                        del self.files[path]
+                    self.files.update({f"{REPO}/{source}/a": b"aaa", f"{REPO}/{source}/b": b"bbbb"})
+                    self.files.update({f"{REPO}/{target}/{n}": data for n, data in already.items()})
+                    real, asked = self.client.copy_entries, []
+
+                    def copy(repo_id, src, names, dst):
+                        asked.extend(names)          # noqa: B023
+                        if fails == "refused":          # noqa: B023
+                            raise SeafileAPIError("no")
+                        real(repo_id, src, [n for n in names if not (fails == "drops one" and n == "b")], dst)          # noqa: B023
+                        if fails == "stores one short" and "b" in names:          # noqa: B023
+                            self.files[f"{REPO}/{target}/b"] = b"b"
+
+                    with patch.object(self.client, "copy_entries", copy):
+                        if fails and "b" not in already:
+                            with self.assertRaisesRegex(upgrade2.UpgradeError, "run the upgrade again"):
+                                upgrade2._copy_and_check(self.client, self.rid, REPO, source, target, wanted, "large file")
+                        else:
+                            upgrade2._copy_and_check(self.client, self.rid, REPO, source, target, wanted, "large file")
+                            self.assertEqual((self.files[f"{REPO}/{target}/a"], self.files[f"{REPO}/{target}/b"]), (b"aaa", b"bbbb"))
+                    self.assertEqual(asked, sorted(set(wanted) - set(already)), "what is there is not copied again")
+
     def test_every_pack_a_take_in_copies_lands_beside_an_index_of_the_same_stem(self):
         """Round 11 mutation M4 survived: a pack and its index copied under different fresh stems left a pack git cannot use."""
         self.old_push()

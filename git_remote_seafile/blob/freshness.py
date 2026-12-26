@@ -15,7 +15,7 @@ what could not be proved (I6).  ``gc`` writes the witness (``--apply``); a read-
 from __future__ import annotations
 
 import os
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 
 from ..client import SeafileAPIError
 from ..listing import Listing
@@ -61,6 +61,19 @@ def _child(store: "Store", parent: Listing, name: str, what: str) -> Listing:
     return listing
 
 
+def require_shown(store: "Store", root: Listing, folder: str, is_it: "Callable[[str], bool]", refusal: str) -> Listing:
+    """The listing of *folder*, reached from *root* through the id chain, when it shows a file this run wrote (*is_it* knows the name); ``NotFresh`` with *refusal* otherwise.
+
+    The one place that says "this root is newer than my write": five callers had each written it (P8), and one of them had no test (rounds 32, 33)."""
+    at, path = root, ""
+    for name in folder.split("/"):
+        path = f"{path}/{name}".lstrip("/")
+        at = _child(store, at, name, path if "/" in path else f"the {name} folder")
+    if not any(is_it(name) for name in at.names()):
+        raise NotFresh(refusal)
+    return at
+
+
 def write_witness(store: "Store", run: str) -> str:
     """Write a file with a unique name under ``gc/`` and return the name; the root listing a run decides from must show it."""
     store.require_writable(removes_old=True)
@@ -76,10 +89,8 @@ def fresh_root(store: "Store", witness: "str | None" = None) -> Listing:
     """The store's root listing, proved as far as it can be: with *witness* it must show the witness file (through ``gc/``)."""
     root = _root(store)
     if witness is not None:
-        gc = _child(store, root, GC, "the gc folder")
-        if witness not in gc.names():
-            raise NotFresh(f"the listing of the store's root is not proved fresh: the witness file {witness} written a moment ago is not "
-                           "in it (a cache or a lagging replica answered); nothing is decided from it")
+        require_shown(store, root, GC, lambda name: name == witness, f"the listing of the store's root is not proved fresh: the witness file {witness} written a moment ago is not "
+                      "in it (a cache or a lagging replica answered); nothing is decided from it")
     return root
 
 

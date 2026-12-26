@@ -81,6 +81,38 @@ class TestIncompleteHistory(unittest.TestCase):
             snap._hashes_in_history(str(remote), self.vault)
         self.assertIn("the history to read is incomplete", str(ctx.exception))
 
+    def test_a_vault_with_a_damaged_manifest_is_refused_with_and_without_a_remote(self):
+        """W518: the object file is there and empty, as after a power cut.  git answers "missing" and exit 0, and the walk that finds a deleted one finds nothing."""
+        remote = self.tmp / "remote.git"
+        git(self.tmp, "clone", "-q", "--bare", str(self.vault), str(remote))
+        manifest = {"format": 2, "files": [{"path": "big.bin", "size": 6, "sha256": "b" * 64, "mode": "100644", "mtime_ns": 2}]}
+        (self.vault / ".seafile-payload" / "manifest.json").write_text(json.dumps(manifest))
+        git(self.vault, "commit", "-qam", "not pushed yet")
+        blob = git(self.vault, "rev-parse", "HEAD:.seafile-payload/manifest.json").stdout.strip()
+        loose = self.vault / ".git" / "objects" / blob[:2] / blob[2:]
+        os.chmod(loose, 0o666)
+        for data in (b"", b"not an object"):
+            loose.write_bytes(data)
+            for source in (None, str(remote)):
+                with self.subTest(data=data, remote=bool(source)), self.assertRaises(snap.SnapshotError):
+                    self.fail(f"what is in use: {sorted(snap._hashes_in_history(source, self.vault).hashes)}")
+
+    def test_a_pushed_snapshot_whose_copy_in_the_vault_is_damaged_keeps_its_large_files(self):
+        """The history is fetched into a repository that borrows the vault's objects, so the damaged copy hides the good one of the remote."""
+        remote = self.tmp / "remote.git"
+        git(self.tmp, "clone", "-q", "--bare", str(self.vault), str(remote))
+        blob = git(self.vault, "rev-parse", "HEAD:.seafile-payload/manifest.json").stdout.strip()
+        loose = self.vault / ".git" / "objects" / blob[:2] / blob[2:]
+        os.chmod(loose, 0o666)
+        for data in (b"", b"not an object"):
+            loose.write_bytes(data)
+            with self.subTest(data):
+                try:
+                    found = sorted(snap._hashes_in_history(str(remote), self.vault).hashes)
+                except snap.SnapshotError:
+                    continue          # refused: nothing is taken out of use
+                self.assertEqual(found, [SHA])
+
     def test_a_vault_that_is_only_behind_the_remote_does_not_say_what_the_newest_snapshot_needs(self):
         """Review of 0.10.24 (R5): retention on another machine may have removed what an old tip needed."""
         remote, ahead = self.tmp / "remote.git", self.tmp / "other"

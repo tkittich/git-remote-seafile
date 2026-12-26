@@ -484,10 +484,8 @@ _DUP = recover.DUP          # a numbered copy this sweep set aside under a name 
 def _witnessed_root(hk: "Housekeeper", run: str) -> freshness.Listing:
     """A root that shows **this run's file** under ``gc/runs``: a root with no witness may be a lagging server's old one (PROTOCOL I9; round 32, Gemini 2.1).  Raises ``NotFresh``."""
     root = hk.writer.fresh_root()
-    gc_dir = freshness._child(hk.store, root, "gc", "the gc folder")
-    names = freshness._child(hk.store, gc_dir, "runs", "gc/runs").names()
-    if not any(n.startswith(run) and n.endswith(".json") for n in names):
-        raise freshness.NotFresh("the run file written by this run is not in the proved gc/runs listing: nothing is decided from it")
+    freshness.require_shown(hk.store, root, "gc/runs", lambda n: n.startswith(run) and n.endswith(".json"),
+                            "the run file written by this run is not in the proved gc/runs listing: nothing is decided from it")
     return root
 
 
@@ -762,8 +760,7 @@ def _runs_listed_now(hk: "Housekeeper", run: str) -> "set[str] | None":
     """Every run id with a run or done file in ``gc/runs``, through a root that shows a witness written **now**: a run whose tombstones were just listed wrote its run file before them.  ``None``: not proved."""
     try:
         witness = _settle_witness(hk, run)
-        gc = freshness._child(hk.store, _root_showing(hk, witness), "gc", "the gc folder")
-        names = freshness._child(hk.store, gc, "runs", "gc/runs").names()
+        names = _runs_showing(hk, witness)[1].names()
     except (freshness.NotFresh, StoreError, SeafileAPIError):
         return None
     return {m.group("run") for n in names if (m := runs_mod._RUN_FILE.match(str(n)))}          # as ``_known_runs``: its run or done file
@@ -780,11 +777,13 @@ def _settle_witness(hk: "Housekeeper", run: str) -> str:
 
 def _root_showing(hk: "Housekeeper", witness: str) -> freshness.Listing:
     """A new root that leads to a ``gc/runs`` listing showing *witness*; ``NotFresh`` otherwise."""
+    return _runs_showing(hk, witness)[0]
+
+
+def _runs_showing(hk: "Housekeeper", witness: str) -> "tuple[freshness.Listing, freshness.Listing]":
+    """That root, and the ``gc/runs`` listing that showed it."""
     root = hk.writer.fresh_root()
-    gc = freshness._child(hk.store, root, "gc", "the gc folder")
-    if witness not in freshness._child(hk.store, gc, "runs", "gc/runs").names():
-        raise freshness.NotFresh("the witness written after the renames is not in the proved gc/runs listing: nothing is decided from it")
-    return root
+    return root, freshness.require_shown(hk.store, root, "gc/runs", lambda n: n == witness, "the witness written after the renames is not in the proved gc/runs listing: nothing is decided from it")
 
 
 def _settle(hk: "Housekeeper", hashes: "list[str]", run: str, witness: str) -> Settled:

@@ -174,7 +174,7 @@ _CONFIG_READS: dict[tuple[str, str], Any] = {}
 #: a known read runs: three ``rev-parse`` of one ref per run, measured.
 _TIP_READS: dict[tuple[str, str], "str | None"] = {}
 #: Manifests by commit id (``load_manifest``): a commit never changes.
-_MANIFEST_TEXT: dict[tuple[str, str], "tuple[int, str]"] = {}
+_MANIFEST_TEXT: dict[tuple[str, str], "bytes | None"] = {}
 #: git commands that move no ref (anything else clears ``_TIP_READS``).
 _READS_NO_REF = frozenset({
     "rev-parse", "ls-files", "ls-tree", "cat-file", "show", "config", "diff",
@@ -571,10 +571,20 @@ def holds(git_dir: Path, rev: str, path: str) -> bool:
     return bool(listed.stdout)
 
 
-def require_absent(git_dir: Path, rev: str, path: str) -> None:
-    """Call when git could not show *path* of *rev*: returns when *rev* holds no such file, raises when git cannot say or holds one it could not read."""
-    if holds(git_dir, rev, path):
-        raise common.SnapshotError(f"{path} of {rev[:12]} is there and git could not read it; run the command again")
+def _damaged(git_dir: Path, rev: str, path: str, said: str) -> common.SnapshotError:
+    return common.SnapshotError(f"{path} of {rev[:12]} is there and git could not read it: the repository in {git_dir} may be damaged ('git fsck' says what)\n{said.strip()}".strip())
+
+
+def read_file(git_dir: Path, rev: str, path: str) -> "bytes | None":
+    """The bytes of *path* in *rev*; ``None`` when *rev* holds no such file, and an error when git cannot say or cannot read it.
+
+    The one reader of a file of a snapshot: "it has none" and "git failed" lead to different actions, and each of six readers had to remember that for itself."""
+    if not holds(git_dir, rev, path):          # asked first: most snapshots have none of what is asked for, and then it is one process
+        return None
+    shown = _run(["git", "-C", str(git_dir), "show", f"{rev}:{path}"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if shown.returncode != 0:
+        raise _damaged(git_dir, rev, path, shown.stderr.decode("utf-8", errors="replace"))
+    return shown.stdout
 
 
 def git(

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import functools
 import hashlib
-import json
 import os
 import sys
 import re
@@ -16,7 +15,6 @@ from typing import Any, Callable, NamedTuple, TYPE_CHECKING, TypeVar
 
 from git_remote_seafile.client import UPLOAD_RESTARTS, HashingReader, SeafileAPIError, UploadCorruptedError, UploadSourceChangedError, status_of
 
-from .. import git_util
 from ..url import with_url
 from . import common
 from . import gitrun
@@ -560,15 +558,8 @@ def _upload_all(
 
 def manifest_of(git_dir: Path, source: Path, commit: str) -> "dict[str, Any] | None":
     """The large files *commit* names, in the shape a run's own manifest has; ``None`` when it names none."""
-    held = gitrun.git(git_dir, source, ["cat-file", "blob", f"{commit}:{PAYLOAD_MANIFEST}"], cwd=source, check=False)
-    if held.returncode != 0:
-        gitrun.require_absent(git_dir, commit, PAYLOAD_MANIFEST)
-        return None
-    try:
-        data = json.loads(held.stdout)
-    except (ValueError, RecursionError):
-        raise common.SnapshotError(f"the payload manifest of {commit[:12]} is unreadable") from None
-    return {"files": payload_manifest.check_manifest_shape(data)}
+    held = payload_manifest.load_manifest(git_dir, source, commit)
+    return None if held is None else {"files": held["files"]}
 
 
 def verify_payload_before_push(
@@ -604,25 +595,11 @@ def verify_payload_before_push(
     commits = [c for c in listed.stdout.split() if c]
     if not commits:
         return {}
-    specs = "".join(f"{c}:{PAYLOAD_MANIFEST}\n" for c in commits)
-    checked = gitrun.git(git_dir, source, ["cat-file", "--batch-check"], cwd=source, stdin=specs).stdout
     needed: dict[str, int] = {}
     owners: dict[str, str] = {}
-    for line in git_util.lines(checked):
-        parts = line.split()
-        if len(parts) != 3 or parts[1] != "blob":
-            continue
-        body = gitrun.git(git_dir, source, ["cat-file", "blob", parts[0]], cwd=source).stdout
-        try:
-            data = json.loads(body)
-        except (ValueError, RecursionError):
-            raise common.SnapshotError(
-                f"a payload manifest ({parts[0][:12]}) in the commits about to be pushed is "
-                "unreadable; refusing to push it"
-            ) from None
-        for item in payload_manifest.check_manifest_shape(data):
-            needed[item["sha256"]] = item["size"]
-            owners.setdefault(item["sha256"], item["path"])
+    for item in payload_manifest.manifest_items(git_dir, source, payload_manifest.manifests_in(git_dir, source, commits, cwd=source), cwd=source, refusal="refusing to push it"):
+        needed[item["sha256"]] = item["size"]
+        owners.setdefault(item["sha256"], item["path"])
     if not needed:
         return {}
     named = {sha: (size, owners[sha]) for sha, size in needed.items()}

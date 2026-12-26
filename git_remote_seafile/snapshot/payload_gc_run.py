@@ -5,7 +5,6 @@ import shlex
 
 import argparse
 import hashlib
-import json
 import os
 import random
 import re
@@ -301,35 +300,14 @@ def _hashes_in_history(
             everything = set(everything_list)
             # Only a snapshot that has a manifest can become unrestorable: one taken
             # before payload mode is whole in git and stays restorable.
-            older = "".join(f"{c}:{payload_upload.PAYLOAD_MANIFEST}\n" for c in sorted(everything - kept))
-            if older:
-                listed = gitrun.git(repo, None, ["cat-file", "--batch-check"], cwd=Path(td),
-                             stdin=older).stdout.splitlines()
-                expired = sum(1 for line in listed
-                              if len(line.split()) == 3 and line.split()[1] == "blob")
+            expired = len(payload_manifest.manifests_in(repo, None, sorted(everything - kept), cwd=Path(td)))
             # Only payload gc prints it: payload verify read every older manifest for a value it
             # never used, and one unreadable old manifest stopped it (review c305b0a, fable-S2-7).
             lost = payload_history.paths_only_in_older_snapshots(repo, Path(td), kept, everything) if expired and want_lost else ()
         if not commits:
             return _History({}, 0, 0, tips, dropped, expired, lost)
-        specs = "".join(f"{c}:{payload_upload.PAYLOAD_MANIFEST}\n" for c in commits)
-        checked = gitrun.git(repo, None, ["cat-file", "--batch-check"], cwd=Path(td), stdin=specs).stdout
-        blobs = sorted({
-            line.split()[0] for line in checked.splitlines()
-            if len(line.split()) == 3 and line.split()[1] == "blob"
-        })
-        hashes: dict[str, int] = {}
-        for oid in blobs:
-            body = gitrun.git(repo, None, ["cat-file", "blob", oid], cwd=Path(td)).stdout
-            try:
-                data = json.loads(body)
-            except (ValueError, RecursionError):
-                raise common.SnapshotError(
-                    f"a payload manifest in the history ({oid[:12]}) is unreadable; refusing "
-                    "to decide what is unreferenced"
-                ) from None
-            for item in payload_manifest.check_manifest_shape(data, f"the payload manifest {oid[:12]}"):
-                hashes[item["sha256"]] = item["size"]
+        blobs = set(payload_manifest.manifests_in(repo, None, commits, cwd=Path(td)))
+        hashes = {item["sha256"]: item["size"] for item in payload_manifest.manifest_items(repo, None, sorted(blobs), cwd=Path(td), refusal="refusing to decide what is unreferenced")}
         return _History(hashes, len(commits), len(blobs), tips, dropped, expired, lost)
 
 

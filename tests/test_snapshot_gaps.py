@@ -88,16 +88,16 @@ class CannotTellIsNotNothingThere(_PayloadFixture):
 
     def test_a_manifest_that_cannot_be_read_is_not_a_snapshot_with_no_large_files(self):
         self.assertEqual(self.snapshot()[0], 0)
-        real = gitrun.git
+        real = gitrun._run
 
-        def git(git_dir, work_tree, args, **kwargs):
-            if args[0] in ("show", "cat-file") and args[-1].endswith(payload_upload.PAYLOAD_MANIFEST):
-                return subprocess.CompletedProcess(args, 128, "", "fatal: loose object is corrupt")
-            return real(git_dir, work_tree, args, **kwargs)
+        def run(cmd, **kwargs):
+            if "show" in cmd and cmd[-1].endswith(payload_upload.PAYLOAD_MANIFEST):
+                return subprocess.CompletedProcess(cmd, 128, b"", b"fatal: loose object is corrupt")
+            return real(cmd, **kwargs)
 
         tip = branches.current_tip(self.vault_git(), self.src, "snapshot")
         gitrun._MANIFEST_TEXT.clear()
-        with patch.object(gitrun, "git", git):
+        with patch.object(gitrun, "_run", run):
             for read in (payload_upload.manifest_of, payload_manifest.load_manifest):
                 with self.subTest(read=read.__name__), self.assertRaises(common.SnapshotError):
                     read(self.vault_git(), self.src, tip)

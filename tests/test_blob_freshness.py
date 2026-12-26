@@ -34,6 +34,37 @@ class _WithAStore(StoreCase):
         self.stub.faults["listing_ids"] = 1                 # Seafile sends the oid header and the entries' ids
 
 
+class ARootThatShowsMyFile(_WithAStore):
+    """``require_shown``, the one place that says "this root is newer than my write"."""
+
+    def test_the_folder_must_show_it_at_every_depth(self):
+        self.client.mkdir_p(self.store.repo_id, f"{self.store.root}/gc/runs")
+        for folder in ("gc", "gc/runs"):
+            self.client.upload_file(self.store.repo_id, f"{self.store.root}/{folder}", "mine", b"x", replace=False)
+            root = freshness.fresh_root(self.store)
+            with self.subTest(folder):
+                self.assertIn("mine", freshness.require_shown(self.store, root, folder, lambda n: n == "mine", "not shown").names())
+                with self.assertRaisesRegex(freshness.NotFresh, "^not shown$"):
+                    freshness.require_shown(self.store, root, folder, lambda n: n == "other", "not shown")
+
+    def test_a_folder_that_is_not_there_shows_nothing(self):
+        with self.assertRaises(freshness.NotFresh):
+            freshness.require_shown(self.store, freshness.fresh_root(self.store), "gc/none", lambda n: True, "not shown")
+
+    def test_nobody_else_decides_it(self):
+        import ast
+        found = {}
+        for path in pathlib.Path(freshness.__file__).parent.glob("*.py"):
+            for function in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(function, ast.FunctionDef) and any(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "names" for n in ast.walk(function)):
+                    found.setdefault(path.name, set()).add(function.name)
+        self.assertEqual(found, {
+            "freshness.py": {"require_shown", "any_object_copy"},
+            "overlay_gc.py": {"_runs_listed_now", "_sweep_staging"},          # read what is there; neither asks for a file of its own
+            "overlay_put.py": {"_root_showing"},          # needs every folder on the way to a layer
+        }, "use freshness.require_shown to see that a listing is newer than a write")
+
+
 class ChainTests(_WithAStore):
     def test_an_honest_server_gives_the_same_pins_as_a_plain_read(self):
         pins.write(self.store, "keep", [REF])

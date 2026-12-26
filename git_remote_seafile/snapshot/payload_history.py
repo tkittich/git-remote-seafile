@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 from pathlib import Path
@@ -43,22 +42,8 @@ def _scratch_history_repo(td: str, vault: "Path | None" = None) -> Path:
 
 def _manifest_paths(repo: Path, cwd: Path, commits: "set[str]") -> "set[str]":
     """Every payload path named by the manifests of *commits* (empty for a snapshot without one)."""
-    if not commits:
-        return set()
-    specs = "".join(f"{c}:{payload_upload.PAYLOAD_MANIFEST}\n" for c in sorted(commits))
-    checked = gitrun.git(repo, None, ["cat-file", "--batch-check"], cwd=cwd, stdin=specs).stdout
-    paths: set[str] = set()
-    for oid in sorted({line.split()[0] for line in git_util.lines(checked)
-                       if len(line.split()) == 3 and line.split()[1] == "blob"}):
-        try:
-            data = json.loads(gitrun.git(repo, None, ["cat-file", "blob", oid], cwd=cwd).stdout)
-        except (ValueError, RecursionError):
-            raise common.SnapshotError(
-                f"a payload manifest in the history ({oid[:12]}) is unreadable; refusing "
-                "to decide what is unreferenced"
-            ) from None
-        paths.update(item["path"] for item in payload_manifest.check_manifest_shape(data, f"the payload manifest {oid[:12]}"))
-    return paths
+    found = payload_manifest.manifests_in(repo, None, sorted(commits), cwd=cwd)
+    return {item["path"] for item in payload_manifest.manifest_items(repo, None, found, cwd=cwd, refusal="refusing to decide what is unreferenced")}
 
 
 def paths_only_in_older_snapshots(repo: Path, cwd: Path, kept: "set[str]", everything: "set[str]") -> "tuple[str, ...]":

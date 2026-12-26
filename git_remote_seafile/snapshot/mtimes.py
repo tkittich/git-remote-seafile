@@ -106,29 +106,30 @@ def _blobs_of_tree(git_dir: Path, work_tree: Path, rev: str) -> dict[str, str]:
     return found
 
 
+def _record(git_dir: Path, rev: str | None) -> dict[str, Any]:
+    """The record of times in snapshot ``rev``; empty when it has none, or one that cannot be used (of another format too: its numbers may mean something else)."""
+    raw = gitrun.read_file(git_dir, rev, mtimes_path()) if rev else None
+    if raw is None:
+        return {}
+    try:
+        data = json.loads(raw)
+    except (ValueError, RecursionError):
+        return {}
+    return data if isinstance(data, dict) and data.get("format") == _MTIMES_FORMAT else {}
+
+
+def _numbers(record: dict[str, Any], key: str) -> dict[str, int]:
+    """The ``{path: whole number}`` under *key* that make sense."""
+    found = record.get(key)
+    if not isinstance(found, dict):
+        return {}
+    return {path: value for path, value in found.items() if isinstance(value, int) and not isinstance(value, bool) and value >= 0}
+
+
 def _recorded_mtimes(git_dir: Path, work_tree: Path, rev: str | None) -> dict[str, int]:
     """The times recorded in snapshot ``rev``; empty when it has none or they are unusable."""
     from . import payload_upload
-    if not rev:
-        return {}
-    proc = gitrun.git(
-        git_dir, work_tree, ["show", f"{rev}:{mtimes_path()}"], cwd=work_tree, check=False
-    )
-    if proc.returncode != 0:
-        gitrun.require_absent(git_dir, rev, mtimes_path())
-        return {}
-    try:
-        data = json.loads(proc.stdout)
-        files = data["files"]
-    except (ValueError, KeyError, TypeError, RecursionError):
-        return {}
-    if not isinstance(files, dict) or data.get("format") != _MTIMES_FORMAT:
-        return {}  # a record of another format is not read here either (apply_recorded_mtimes refuses it)
-    return {
-        path: value for path, value in files.items()
-        if isinstance(path, str) and isinstance(value, int) and not isinstance(value, bool)
-        and 0 <= value < payload_upload._MAX_MTIME_NS
-    }
+    return {path: value for path, value in _numbers(_record(git_dir, rev), "files").items() if value < payload_upload._MAX_MTIME_NS}
 
 
 def has_usable_mtimes(git_dir: Path, work_tree: Path, rev: str | None) -> bool:
@@ -138,17 +139,7 @@ def has_usable_mtimes(git_dir: Path, work_tree: Path, rev: str | None) -> bool:
     holds only payload files has the second, and ``status`` then called every new file uncomparable
     (review c305b0a, gemini-S3-3).
     """
-    if not rev:
-        return False
-    proc = gitrun.git(git_dir, work_tree, ["show", f"{rev}:{mtimes_path()}"], cwd=work_tree, check=False)
-    if proc.returncode != 0:
-        gitrun.require_absent(git_dir, rev, mtimes_path())
-        return False
-    try:
-        data = json.loads(proc.stdout)
-    except (ValueError, RecursionError):
-        return False
-    return isinstance(data, dict) and data.get("format") == _MTIMES_FORMAT and isinstance(data.get("files"), dict)
+    return isinstance(_record(git_dir, rev).get("files"), dict)
 
 
 def _recorded_sizes(git_dir: Path, work_tree: Path, rev: str | None) -> dict[str, int]:
@@ -158,26 +149,7 @@ def _recorded_sizes(git_dir: Path, work_tree: Path, rev: str | None) -> dict[str
     know it reads ``"files"`` as before.  Only regular files carry one: a
     symlink's own size is its target's length and says nothing about content.
     """
-    if not rev:
-        return {}
-    proc = gitrun.git(
-        git_dir, work_tree, ["show", f"{rev}:{mtimes_path()}"], cwd=work_tree, check=False
-    )
-    if proc.returncode != 0:
-        gitrun.require_absent(git_dir, rev, mtimes_path())
-        return {}
-    try:
-        data = json.loads(proc.stdout)
-        sizes = data["sizes"]
-    except (ValueError, KeyError, TypeError, RecursionError):
-        return {}
-    if not isinstance(sizes, dict) or data.get("format") != _MTIMES_FORMAT:
-        return {}
-    return {
-        path: value for path, value in sizes.items()
-        if isinstance(path, str) and isinstance(value, int) and not isinstance(value, bool)
-        and value >= 0
-    }
+    return _numbers(_record(git_dir, rev), "sizes")
 
 
 def record_mtimes_in_index(git_dir: Path, work_tree: Path, parent: str | None) -> int:
@@ -278,12 +250,12 @@ def apply_recorded_mtimes(
     With *rev* the record is read from that revision of the clone (a partial restore never writes the
     reserved folder), and the paths in *skip* -- the ones not restored -- are neither set nor counted.
     """
-    from . import payload_manifest, payload_upload, payload_restore, restore_only
+    from . import payload_manifest, payload_upload, payload_restore
     record = into / payload_upload.PAYLOAD_RESERVED_DIR / _MTIMES_NAME
     raw: "bytes | None" = None
     if rev is not None:
         # An absent record means none was taken; one that is there and cannot be read is an error.
-        raw = restore_only.read_blob(into, rev, mtimes_path())
+        raw = gitrun.read_file(into, rev, mtimes_path())
         if raw is None:
             return 0, 0
     try:
