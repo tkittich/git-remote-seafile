@@ -328,6 +328,28 @@ def _refs_the_helper_cannot_see(client: SeafileClient, rid: str, repo_path: str)
     return found
 
 
+def _why_no_log(client: SeafileClient, rid: str, repo_path: str, remote: str) -> str:
+    """What to say of a place whose log was read and holds no entry.
+
+    ``upgrade`` is asked what it would do, never the names in the folder: a ``log`` folder with nothing but an entry that was set aside (a library put back while a command wrote) was called an
+    old repository, and ``upgrade`` then said that there was nothing to upgrade (restore review, 2026-12-27).  What cannot be listed or read is an error here."""
+    from .. import upgrade2
+    from . import remote_ops
+
+    def ask() -> str:
+        try:
+            return upgrade2.describe(client, rid, repo_path)[0]
+        except upgrade2.UpgradeError as exc:          # a log that was here and is gone, an upgrade that stopped, a git folder: each says what to do
+            raise common.SnapshotError(str(exc).removeprefix("not started: ")) from exc
+    state = payload_upload._api(ask, "looking for the repository")
+    if state == "empty":
+        return remote_ops.nothing_at(remote)
+    if state == "old":
+        return ("this vault's repository is not in the 0.12 format, so its large files are not cleaned up through the log: run "
+                "'git-remote-seafile upgrade <url>' once (after updating every machine that uses it)")
+    return "another machine made this repository, or finished its upgrade, while this ran. Run the command again"
+
+
 def payload_verify(
     remote: str, vault: Path | None, *, count: str, allow_low_disk: bool = False
 ) -> int:
@@ -466,15 +488,8 @@ def payload_gc(
 
     from git_remote_seafile import lists2, payload2, repolog
     head = payload_upload._api(lambda: repolog.writer_head(client, rid, repo_path), "reading the repository's log")
-    if head is None:
-        there = payload_upload._api(lambda: client.list_dir(rid, repo_path, fresh=True), "looking for the repository")
-        if not {"refs", "objects", "log"} & {entry.get("name") for entry in there}:          # no folder, or no repository in it: nothing to upgrade
-            raise common.SnapshotError(remote_ops.nothing_at(remote))
     if head is None or head.seq < 0:
-        raise common.SnapshotError(
-            "this vault's repository is not in the 0.12 format, so its large files are not cleaned up through the log: run "
-            "'git-remote-seafile upgrade <url>' once (after updating every machine that uses it)"
-        )
+        raise common.SnapshotError(_why_no_log(client, rid, repo_path, remote))
     state = head.state
     try:
         fence2.require_nothing_waiting(client, rid, repo_path, state)

@@ -239,7 +239,6 @@ class Command(NamedTuple):
 
 #: words (a pattern) of a refusal that was found to lead nowhere, and is reported -> why it is wrong.  A long run counts these apart; the suite holds one point of each as an expected failure
 KNOWN = {
-    "not in the 0.12 format, so its large files": "a log folder with nothing but a stray entry in it: `payload gc` says to run `upgrade`, which says there is nothing to upgrade, for ever; a snapshot works",
     "write probe did not round-trip cleanly": "the same for the probe of doctor itself",
     "object not found on the server Once the cause is fixed": "restore goes on with the snapshot it began, which the library no longer holds, and says the same for ever; a restore into a new folder works",
 }
@@ -365,7 +364,7 @@ class Person:
             code, said = self.w.type(typed)
             text = failure_of(said)
             self.did.append(f"{typed} -> exit {code}" + ("" if code == 0 else f": {text[:900]}"))
-            if code == 0:
+            if code == 0 or code == 3 and typed.args[:2] == ("payload", "gc"):          # 3: done, and a snapshot lacks a file, which is a fact
                 return True
             if "Traceback" in said:
                 self.did.append(f"traceback: {said.strip().splitlines()[-1]}")
@@ -698,9 +697,8 @@ class AVaultPutBack(_States):
     def test_a_snapshot_whose_pack_is_gone_when_its_entry_is_written(self):
         self.follow("snapshot", LOG, "start", "git-remote-seafile repair")
 
-    @unittest.expectedFailure          # says to run `upgrade`, which has nothing to upgrade, for ever (KNOWN)
     def test_a_payload_gc_that_left_a_stray_entry_and_no_more(self):
-        self.known("payload_gc", LOG, "empty", "not in the 0.12 format, so its large files")
+        self.follow("payload_gc", LOG, "empty", "so this change does not count", "nothing is at")
 
     @unittest.expectedFailure          # the restore goes on with a snapshot the library no longer holds, and says "run the same command again" for ever (KNOWN)
     def test_a_restore_whose_snapshot_is_gone(self):

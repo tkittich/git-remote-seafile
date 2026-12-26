@@ -2673,7 +2673,7 @@ class PayloadRetentionTests(_PayloadFixture):
 
     def test_a_remedy_names_the_address_wherever_the_snapshot_tool_says_it(self):
         """The upgrade and repair hints printed ``<url>``: the cleanup's own, and one that reaches the tool from the package."""
-        from git_remote_seafile import lists2, repolog
+        from git_remote_seafile import lists2, repolog, upgrade2
         self.assertEqual(self.snapshot()[0], 0)
         repair = f"git-remote-seafile repair {self.remote}"
         with unittest.mock.patch.object(lists2, "read_seen", side_effect=ValueError("torn")):
@@ -2681,7 +2681,8 @@ class PayloadRetentionTests(_PayloadFixture):
             self.assertNotEqual(rc, 0)
             self.assertIn(repair, out + err)
             self.assertNotIn("<url>", out + err)
-        with unittest.mock.patch.object(repolog, "writer_head", return_value=None):
+        with unittest.mock.patch.object(repolog, "writer_head", return_value=None), \
+                unittest.mock.patch.object(upgrade2, "describe", return_value=("old", [])):          # both looks at the log agree
             rc, out, err = self.gc("--payload-delete")
         self.assertIn(f"git-remote-seafile upgrade {self.remote}", out + err)
         with unittest.mock.patch.object(repolog, "read_head", side_effect=repolog.LogError("run 'git-remote-seafile doctor <url>'")):

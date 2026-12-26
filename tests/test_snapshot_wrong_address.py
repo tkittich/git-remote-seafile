@@ -14,6 +14,9 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from test_snapshot_payload import _git, _PayloadFixture, snap  # noqa: E402
 from test_snapshot_tool import _SnapshotFixture  # noqa: E402
 
+from git_remote_seafile import upgrade2  # noqa: E402
+from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
+
 
 class ARepositoryThatIsNoVault(_SnapshotFixture):
     """The remote is a code repository: ``main``, and no snapshot was ever pushed to it."""
@@ -138,6 +141,51 @@ class NothingAtTheAddress(_PayloadFixture):
         self.assertFalse(snap.restore_run._take_back(into, self.case / "new"))
         self.assertTrue((into / ".git").is_dir())
         self.assertTrue((into / "kept.txt").is_file())
+
+
+class AFolderWithoutALog(_PayloadFixture):
+    """``payload gc`` where the log holds no entry: it says what ``upgrade`` would say of the same folder (restore review, 2026-12-27)."""
+
+    def put(self, path: str, data: bytes = b"x") -> None:
+        client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        folder, _, name = path.rpartition("/")
+        client.mkdir_p(client.get_repo_id("testlib"), folder)
+        client.upload_file(client.get_repo_id("testlib"), folder, name, data, replace=True)
+
+    def gc(self) -> str:
+        rc, out, err = self.run_tool("payload", "gc", "--remote", self.remote)
+        self.assertEqual(rc, 1, out + err)
+        return err
+
+    def test_a_log_folder_with_an_entry_that_was_set_aside_and_no_more_is_nothing(self):
+        self.put("/pvault/log/0/0000000002.stray-7523fb4e")
+        err = self.gc()
+        self.assertIn(f"nothing is at {self.remote}", err)
+        self.assertNotIn("upgrade", err)
+
+    def test_a_repository_of_an_older_version_is_sent_to_upgrade(self):
+        self.put("/pvault/refs/heads/snapshot", b"1" * 40 + b"\n")
+        self.assertIn(f"'git-remote-seafile upgrade {self.remote}'", self.gc())
+
+    def test_a_log_that_was_there_and_is_gone_is_not_nothing(self):
+        self.put("/pvault/lists2/index-2-7b49ac58")
+        err = self.gc()
+        self.assertIn("a log was here and is gone", err)
+        self.assertNotIn("nothing is at", err)
+
+    def test_a_log_whose_entries_cannot_be_read_stays_an_error(self):
+        self.put("/pvault/log/0/0000000000", b"damaged")
+        self.put("/pvault/log/0/0000000001", b"damaged too")
+        err = self.gc()
+        self.assertNotIn("nothing is at", err)
+        self.assertIn("log entr", err)
+
+    def test_a_folder_that_cannot_be_listed_is_not_nothing(self):
+        self.put("/pvault/log/0/0000000002.stray-7523fb4e")
+        with unittest.mock.patch.object(upgrade2, "describe", side_effect=SeafileAPIError("HTTP 502")):
+            err = self.gc()
+        self.assertNotIn("nothing is at", err)
+        self.assertIn("looking for the repository failed", err)
 
 
 if __name__ == "__main__":
