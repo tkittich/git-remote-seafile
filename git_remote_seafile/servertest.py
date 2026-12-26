@@ -16,13 +16,14 @@ from .client import SeafileAPIError, SeafileClient
 
 
 def _seen_twice(probe: "Callable[[], str | None]") -> "str | None":
-    """What two probes found wrong, or ``None`` when that many did not.
+    """What two probes found wrong, or ``None``: when the first finds nothing, or when three in a row find nothing after a first that did.
 
     One bad answer does not show what the server does: a library put back to an earlier state between a probe's write and its read takes the file away, and a good server was then called unfit for
-    a repository.  *probe* uses a new name each time; of at most three, two decide."""
+    a repository.  *probe* uses a new name each time.  Three clean ones, because a server that
+    overwrites only now and then (one bad node of several) must not pass easily."""
     if probe() is None:
         return None
-    return probe() or probe()
+    return probe() or probe() or probe()
 
 
 def write_once_problem(client: SeafileClient, repo_id: str, folder: str) -> "str | None":

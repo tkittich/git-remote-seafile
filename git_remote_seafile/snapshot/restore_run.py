@@ -494,26 +494,28 @@ def _take_back(into: Path, first_new: "Path | None") -> bool:
     return True
 
 
-def _snapshot_in_library(remote: str, into: Path, sha: str) -> str:
-    """Whether the library still holds the snapshot *sha* that *into* was cloned with: ``"there"``, ``"gone"``, ``"nothing"`` (no branch or tag at all) or ``"unknown"``.
+def _snapshot_in_library(remote: str, into: Path, sha: str) -> "tuple[str, str]":
+    """Whether the library still holds the snapshot *sha* that *into* was cloned with: ``"there"``, ``"gone"``, ``"empty"`` (a log with no branch or tag), ``"nothing"`` (no repository) or
+    ``"unknown"``; and why the log could not be read, when that is the reason.
 
-    ``"gone"`` needs the log to be read, and every branch and tag in it to be a commit this folder knows that does not contain *sha*.  A read that fails, a tip this folder has not got
+    ``"gone"`` needs the log to be read to its end (an older entry names older branches, and says nothing of the newest: W547), and every branch and tag in it to be a commit this folder knows that does not contain *sha*.  A read that fails, a tip this folder has not got
     (pushed since) and a repository of an older version are ``"unknown"``."""
     from git_remote_seafile import repolog, upgrade2
     from . import payload_upload
 
-    def look() -> "dict[str, str] | None":
+    def look() -> "dict[str, str] | str":
         client, rid, repo_path, _payload, _server = payload_upload.open_repository(remote)
         head = repolog.read_head(client, rid, repo_path)
         if head is not None:
-            return None if head.seq < 0 else head.state.refs
-        return {} if upgrade2.describe(client, rid, repo_path)[0] == "empty" else None          # no log: only upgrade can tell "nothing" from an older version's repository
+            repolog.require_resolved(head)
+            return head.state.refs
+        return "nothing" if upgrade2.describe(client, rid, repo_path)[0] == "empty" else "unknown"          # no log: only upgrade can tell "nothing" from an older version's repository
     try:
         refs = payload_upload._api(look, "looking for the snapshot in the library")
-    except common.SnapshotError:
-        return "unknown"
-    if refs is None:
-        return "unknown"
+    except common.SnapshotError as exc:
+        return "unknown", str(exc)
+    if isinstance(refs, str):
+        return refs, ""
     known = True
     for tip in sorted(set(refs.values())):
         commit = payload_restore.in_restored(into, "rev-parse", "--verify", "--quiet", f"{tip}^{{commit}}")
@@ -522,9 +524,9 @@ def _snapshot_in_library(remote: str, into: Path, sha: str) -> str:
             continue
         contains = gitrun.git(into / ".git", into, ["merge-base", "--is-ancestor", sha, commit], cwd=into, check=False).returncode
         if contains == 0:
-            return "there"
+            return "there", ""
         known = known and contains == 1          # 128: git could not tell
-    return "unknown" if not known else "gone" if refs else "nothing"
+    return "unknown" if not known else "gone" if refs else "empty", ""
 
 
 def _how_to_go_on(remote: str, into: Path, exc: Exception) -> str:
@@ -533,8 +535,14 @@ def _how_to_go_on(remote: str, into: Path, exc: Exception) -> str:
     if not isinstance(exc, payload_restore.ObjectsNotThere):
         return again
     sha = payload_restore.pending_restore(into) or ""
-    found = _snapshot_in_library(remote, into, sha)
-    if found in ("gone", "nothing"):
+    found, unread = _snapshot_in_library(remote, into, sha)
+    if found == "nothing":
+        return (f"There is no repository at {remote} now, so the rest cannot be fetched from there: its folder was renamed, moved or deleted, this account may no longer see it, or the library "
+                f"was put back to an earlier state. What was restored is kept. When the repository is at that address again, run the same command again to continue with {sha[:12]}; if it has a new "
+                "address, restore from there into a new folder.")
+    if unread:
+        return f"{again} The repository's log cannot be read to its end now, which may be why these files were not found: {unread}"
+    if found in ("gone", "empty"):
         return (f"The library no longer holds the snapshot this folder is a restore of ({sha[:12]}): it was put back to an earlier state, or the branch or tag was deleted or rewritten. "
                 "Running the same command again cannot get the rest, unless the library is put forward again; what was restored is kept. "
                 + ("To get the snapshot the library has now, restore into a new folder." if found == "gone" else f"Now {remote_ops.nothing_at(remote)}"))

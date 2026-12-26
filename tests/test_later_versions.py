@@ -148,6 +148,7 @@ class AnOlderClientPushedALaterManifest(test_upgrade2.UpgradeCase):
                     self.suffix = "-senseless"
                     self.setUp()
                 said = self.stopped(text)
+                self.assertIn("leaves out every one of these: refs/heads/late.", " ".join(said.split()))          # W549: another branch in the same folder went too, unsaid
                 folder = re.search(r"move (refs\.pre2-\S+) out of the repository's folder", said).group(1)
                 for path in [p for p in self.files if p.startswith(f"{test_upgrade2.REPO}/{folder}/")]:
                     self.files[f"/kept/{path.rsplit('/', 1)[-1]}"] = self.files.pop(path)

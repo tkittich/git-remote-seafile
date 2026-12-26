@@ -689,7 +689,7 @@ class NotFetched(UpgradeError):
 
     def __init__(self, name: str, problem: str) -> None:
         self.reason = f"{name}: {problem}"
-        super().__init__(f"{self.reason}. Run the command again. If it says this every time, try from another computer or network; if it is the same everywhere, restore that file "
+        super().__init__(f"{self.reason}: run the command again. If it says this every time, try from another computer or network; if it is the same everywhere, restore that file "
                          "from the library's history")
 
 
@@ -1081,7 +1081,7 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
         branches = {f"refs/heads/{sha}": sha for name, sha in originals if name.startswith("refs/heads/")}
         wrong_kind = {branches[name] for name in walk.not_a_commit(branches)}
         broken_pairs = {(name, sha) for name, sha in originals if sha in incomplete or (name.startswith("refs/heads/") and sha in wrong_kind)}
-        needed = _needed_by_taken_in(walk, head, sorted({sha for name, sha in originals if (name, sha) not in broken_pairs}), folders)          # a broken value has no readable manifests.  Asked before anything is copied: it can refuse, and each run again left two more packs
+        needed = _needed_by_taken_in(walk, head, sorted({sha for name, sha in originals if (name, sha) not in broken_pairs}), folders, sorted({name for name, _sha in originals}))          # a broken value has no readable manifests.  Asked before anything is copied: it can refuse, and each run again left two more packs
         start = head.top + 1          # the entry that will name the copies
         made, fresh_packs, fresh_idx = _copy_packs_under_new_names(client, repo_id, base, new_packs, new_idx, start=start)
         aside_made, aside_fresh, aside_fresh_idx = _copy_packs_under_new_names(client, repo_id, base, aside, aside_idx, start=start, folder=ASIDE)
@@ -1192,7 +1192,7 @@ class _AlreadyTakenIn(Exception):
     """Every folder this take-in meant to take in is already named by the log."""
 
 
-def _needed_by_taken_in(walk: "_Walk", head: repolog.Head, tips: "list[str]", folders: "list[str]") -> "set[str]":
+def _needed_by_taken_in(walk: "_Walk", head: repolog.Head, tips: "list[str]", folders: "list[str]", names: "list[str]") -> "set[str]":
     """The large files the values being taken in name and the log's branches do not.  A snapshot of a later version, or one that makes no sense, stops the take-in: which files it needs is not
     known, nothing in the log can say that it is not, and once its folder is taken in no later version looks at it again.  So the refusal names both ways out."""
     if not tips or walk.bare is None:
@@ -1205,8 +1205,9 @@ def _needed_by_taken_in(walk: "_Walk", head: repolog.Head, tips: "list[str]", fo
 
     parents = sorted({v for n, v in head.state.refs.items() if n not in head.state.broken})
     settled = ("Nothing was taken in and nothing is lost, but until this is settled nobody can push here and gc deletes nothing. ")
-    leave_out = (f"leave that push out: in the library's web interface move {' and '.join(sorted(folders))} out of the repository's folder, to another folder of the library, and push again; "
-                 "the clone it was pushed from still has its commits")
+    pushed = ", ".join(names[:10]) + (f" and {len(names) - 10} more" if len(names) > 10 else "")
+    leave_out = (f"leave out all that older versions pushed there: in the library's web interface move {' and '.join(sorted(folders))} out of the repository's folder, to another folder of the "
+                 f"library. That leaves out every one of these: {pushed}. Then push each of them again with this version, from a clone that has it")
     senseless: "list[str]" = []
     try:
         needed = payload2.needed_by(run, tips, parents, senseless)

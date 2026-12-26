@@ -136,16 +136,16 @@ class AServerThatOverwrites(unittest.TestCase):
         self.assertEqual(server.files, {})
 
     def test_a_server_that_overwrites_most_of_the_time_is_refused(self):
-        """Bad, good, bad: one good probe among them does not clear it."""
-        with patch.object(servertest, "_write_once_probe", side_effect=["bad", None, "bad"]) as probe:
+        """Bad, good, good, bad: two good probes after a bad one do not clear it."""
+        with patch.object(servertest, "_write_once_probe", side_effect=["bad", None, None, "bad"]) as probe:
             self.assertEqual(servertest.write_once_problem(None, "rid", "/repo"), "bad")          # type: ignore[arg-type]
-        self.assertEqual(probe.call_count, 3)
+        self.assertEqual(probe.call_count, 4)
 
     def test_what_doctor_writes_must_read_back(self):
         server = self._Overwriting()
         server.delete_entry = lambda rid, path: server.files.pop(path, None)          # type: ignore[attr-defined]
         self.assertIsNone(servertest.store_problem(server, "rid", "/repo"))
-        with patch.object(server, "get_file_bytes", side_effect=[None, b"git-seafile doctor", b"git-seafile doctor"]):
+        with patch.object(server, "get_file_bytes", side_effect=[None, *[b"git-seafile doctor"] * 3]):
             self.assertIsNone(servertest.store_problem(server, "rid", "/repo"))          # one probe that is gone: a library put back meanwhile
         with patch.object(server, "get_file_bytes", return_value=b"something else"):
             self.assertIn("did not round-trip cleanly in /repo", servertest.store_problem(server, "rid", "/repo"))

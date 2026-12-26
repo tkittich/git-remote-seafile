@@ -162,7 +162,7 @@ class ARestoreWhoseSnapshotIsGone(_PayloadFixture):
 
     def looked_for(self) -> str:
         with unittest.mock.patch.dict(os.environ, self.env):
-            return snap.restore_run._snapshot_in_library(self.remote, self.into, self.second)
+            return snap.restore_run._snapshot_in_library(self.remote, self.into, self.second)[0]
 
     def restore(self, why: str = snap.payload_restore._NOT_THERE) -> str:
         """What a restore says whose every large file ends with *why*."""
@@ -200,6 +200,30 @@ class ARestoreWhoseSnapshotIsGone(_PayloadFixture):
             err = self.restore()
             self.assertIn(self.GONE, err)
             self.assertIn(f"nothing is at {self.remote}", err)
+
+    def test_a_newest_entry_that_cannot_be_read_is_named_and_the_same_command_finishes_once_it_is_back(self):
+        """W547: the last entry that can be read names the branches of an earlier day, and the snapshot was called gone."""
+        files = next(files for files in self.stub.files.values() if any("/log/" in n for n in files))
+        newest = max(n for n in files if "/log/" in n)
+        whole, files[newest] = files[newest], b"damaged"
+        err = self.restore()
+        self.assertNotIn(self.GONE, err)
+        self.assertIn("unreadable final log entry", err)
+        files[newest] = whole
+        rc, out, err = self.run_tool("restore", "--remote", self.remote, "--into", self.into)
+        self.assertEqual(rc, 0, out + err)
+
+    def test_a_repository_that_is_not_at_its_address_is_not_called_lost(self):
+        """W548: a folder renamed in the web interface."""
+        files = next(files for files in self.stub.files.values() if any("/log/" in n for n in files))
+        base = next(n for n in files if "/log/" in n).split("/log/")[0]
+        moved = {n: files.pop(n) for n in [n for n in files if n.startswith(f"{base}/")]}
+        err = self.restore()
+        self.assertNotIn(self.GONE, err)
+        self.assertIn("its folder was renamed, moved or deleted", err)
+        files.update(moved)
+        rc, out, err = self.run_tool("restore", "--remote", self.remote, "--into", self.into)
+        self.assertEqual(rc, 0, out + err)
 
     def test_what_failed_or_cannot_be_read_decides_nothing(self):
         self.set_ref("refs/heads/snapshot", self.first)
