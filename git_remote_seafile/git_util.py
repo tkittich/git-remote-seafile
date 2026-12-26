@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import re
@@ -9,6 +10,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import threading
 import time
 import tempfile
 from pathlib import Path
@@ -138,12 +140,67 @@ def get_git_timeout() -> int:
 
 #: How long one slice of a bounded subprocess wait may last before a *renew*
 #: callback (see :func:`run_git`) gets its turn.  The wait is implemented as
-#: repeated ``communicate(timeout=slice)`` calls -- each retry keeps the pipes
-#: and any not-yet-fed stdin intact -- so a caller that holds a remote lease
-#: can renew it from *inside* a long local phase (pack-objects, repack)
-#: without a thread.  The slice is well under the shortest sensible lease
+#: repeated ``communicate(timeout=slice)`` calls -- each retry keeps what was
+#: read, and :func:`_feed_stdin` writes the input -- so a caller that holds a
+#: remote lease can renew it from *inside* a long local phase (pack-objects,
+#: repack).  The slice is well under the shortest sensible lease
 #: (``seafile.locklease`` is 60 s by default and ``maybe_renew`` paces itself).
 _RENEW_SLICE_SECONDS = 10.0
+
+
+def _stop(proc: "subprocess.Popen[Any]") -> None:
+    """Kill the child and wait for it: on Windows its folder cannot be removed while it runs."""
+    proc.kill()
+    try:
+        proc.communicate(timeout=5)
+    except (subprocess.TimeoutExpired, OSError, ValueError):
+        pass
+
+
+def _feed_stdin(proc: "subprocess.Popen[Any]", data: Any) -> "Callable[[], None]":
+    """Write *data* to the child's stdin from a thread and close it.  Call the answer once the child has ended.
+
+    Not through ``communicate`` where the wait is retried: on Linux and macOS what its first call had not
+    written was never written, and the child waited for ever.  Input not written to the end raises.
+    """
+    pipe: Any = proc.stdin
+    proc.stdin = None
+    if pipe is None:
+        return lambda: None
+    if isinstance(data, str):  # here and not in the thread: a name that cannot be encoded is an error
+        try:
+            data = data.replace("\n", os.linesep).encode(pipe.encoding, pipe.errors)
+        except ValueError:
+            _stop(proc)
+            raise
+    failed: "list[Exception]" = []
+
+    def write() -> None:
+        try:
+            with pipe:
+                getattr(pipe, "buffer", pipe).write(data or b"")
+        except (OSError, ValueError, MemoryError) as exc:  # EPIPE, EINVAL: the child ended first
+            if getattr(exc, "errno", None) not in (errno.EPIPE, errno.EINVAL):
+                failed.append(exc)
+
+    thread = threading.Thread(target=write, name="grs-feed-stdin", daemon=True)
+    thread.start()
+
+    def finish() -> None:
+        thread.join(timeout=10)
+        if failed:
+            raise GitError(f"the input of a git command could not be written to the end ({failed[0]})")
+
+    return finish
+
+
+def _renew_or_stop(proc: "subprocess.Popen[Any]", renew: "Callable[[], None]") -> None:
+    """Let the lease holder renew; when it withdraws (raises), the child is stopped too."""
+    try:
+        renew()
+    except BaseException:
+        _stop(proc)
+        raise
 
 
 def _communicate(
@@ -181,17 +238,16 @@ def _communicate(
                 pass
             raise
         return out, err, proc.returncode
-    first = True
+    fed = _feed_stdin(proc, input_bytes)
     deadline = None if timeout is None else time.monotonic() + timeout
     while True:
         slice_timeout: float | None = None
         if deadline is not None:
             slice_timeout = max(0.05, min(_RENEW_SLICE_SECONDS, deadline - time.monotonic()))
         try:
-            out, err = proc.communicate(input=input_bytes if first else None, timeout=slice_timeout)
-            return out, err, proc.returncode
+            out, err = proc.communicate(timeout=slice_timeout)
+            break
         except subprocess.TimeoutExpired:
-            first = False
             if deadline is not None and time.monotonic() >= deadline:
                 proc.kill()
                 try:
@@ -199,7 +255,9 @@ def _communicate(
                 except Exception:
                     pass
                 raise
-            renew()
+            _renew_or_stop(proc, renew)
+    fed()
+    return out, err, proc.returncode
 
 
 def run_git(
@@ -354,15 +412,14 @@ def _run_checked_sliced(
     proc = subprocess.Popen(
         ["git", *args], env=env, stdout=stdout, stderr=stderr, **popen_kwargs
     )
-    first = True
+    fed = _feed_stdin(proc, input_data)
     deadline = time.monotonic() + limit
     while True:
         slice_timeout = max(0.05, min(_RENEW_SLICE_SECONDS, deadline - time.monotonic()))
         try:
-            out, err = proc.communicate(input=input_data if first else None, timeout=slice_timeout)
+            out, err = proc.communicate(timeout=slice_timeout)
             break
         except subprocess.TimeoutExpired:
-            first = False
             if time.monotonic() >= deadline:
                 proc.kill()
                 try:
@@ -370,7 +427,8 @@ def _run_checked_sliced(
                 except Exception:
                     pass
                 raise
-            renew()
+            _renew_or_stop(proc, renew)
+    fed()
     completed: subprocess.CompletedProcess[Any] = subprocess.CompletedProcess(
         args, proc.returncode, out, err
     )

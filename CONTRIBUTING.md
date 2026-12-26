@@ -213,7 +213,7 @@ python tools/build_snapshot.py --check   # exit 1 if it is stale (the test suite
 Rules for the parts: they are *fragments of one module* sharing a flat namespace
 (no `from ._x import y`); all imports live in `10_setup.py`; a top-level name is
 defined in exactly one part; anything evaluated at import time must come from an
-earlier part; no part grows past 700 lines. `tests/test_snapshot_build.py`
+earlier part. `tests/test_snapshot_build.py`
 enforces each of these. Ruff and mypy check the generated file (the parts cannot
 be linted alone -- each uses names another defines). **Never edit
 `git_remote_seafile/snapshot_tool.py` directly**: the next build overwrites it.

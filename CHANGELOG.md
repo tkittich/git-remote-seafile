@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Snapshot restore on Linux and macOS: the check of a large restore could wait for ever, with its "still verifying" lines going on. What git had not read of its input after the first minute was never sent. The checkout of a partial restore could be stopped after the stall limit for the same reason, and git steps of a push, `gc`, `prune` or `repair` that take a long list of objects, at the git time limit.
+- A push, `gc`, `prune` or `repair` that loses its lock while git computes stops the git command it had started; it went on in the background (a process git itself had started may still finish).
+
 ## [0.10.24] - 2026-12-14
 
 Failures that said nothing, or said the wrong thing.

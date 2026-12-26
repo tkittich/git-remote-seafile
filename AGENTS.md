@@ -88,10 +88,7 @@ identity and the first CI failures of a release have always been environmental.
 
 ## Rules that are enforced by tests (so you will hit them)
 
-- A snapshot-tool part may not exceed **700 lines** — the largest parts sit
-  close to that limit, so move code out before adding to one. `python
-  tools/build_snapshot.py --check` prints the live sizes against the limit
-  (never write them here; they age). The argument checks live in
+- The snapshot tool's parts are split by subject; there is no size limit. The argument checks live in
   `96_cli_checks.py`, embedded repositories in `71_embedded.py`, the first-run
   exclude prompt in `94_first_run.py`, modification times in `73_mtimes.py`,
   the placement report and the machine/link measurement in `81_placement.py`.

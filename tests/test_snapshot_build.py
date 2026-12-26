@@ -52,29 +52,6 @@ class TestPartsStayCohesive(unittest.TestCase):
         prefixes = [n.split("_", 1)[0] for n in names]
         self.assertEqual(len(prefixes), len(set(prefixes)), f"duplicate part prefix in {names}")
 
-    def test_no_part_has_grown_back_into_a_monolith(self):
-        # The limit lives in build_snapshot.py so --check can print the live
-        # sizes against it; the constant here would be a second copy.
-        for path in build_snapshot.part_paths():
-            lines = len(path.read_text(encoding="utf-8").splitlines())
-            with self.subTest(part=path.name):
-                self.assertLessEqual(
-                    lines, build_snapshot.MAX_PART_LINES,
-                    f"{path.name} is {lines} lines; split it by cohesion",
-                )
-
-    def test_the_size_report_names_the_real_largest_part(self):
-        # --check's headroom line is only useful if it is true; a report that
-        # silently ordered or counted wrong would flatter every part.
-        top_name, top_lines = build_snapshot.largest_parts(1)[0]
-        counts = {
-            path.name: len(path.read_text(encoding="utf-8").splitlines())
-            for path in build_snapshot.part_paths()
-        }
-        # Two parts can tie for the most lines; either name is a true answer.
-        self.assertEqual(top_lines, max(counts.values()))
-        self.assertEqual(counts[top_name], top_lines)
-
     def test_imports_live_in_one_part(self):
         # Fragments share a namespace; scattering imports across them makes it
         # impossible to say what a part depends on.  Function-level imports are

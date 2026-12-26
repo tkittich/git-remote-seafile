@@ -9,6 +9,7 @@ import stat
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 from unittest.mock import patch
 
@@ -348,6 +349,29 @@ class TestCommunicateRenewal(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertGreaterEqual(len(calls), 2, "renewal must fire during the wait")
 
+    def test_input_not_taken_in_the_first_slice_still_arrives(self):
+        """On Linux and macOS the rest was never written, and git waited for it until the time limit."""
+        import sys as _sys
+        from git_remote_seafile import git_util
+
+        payload = b"x" * 2_000_000
+        code = "import sys, time; time.sleep(0.8); print(len(sys.stdin.buffer.read()))"
+        real_popen, real_wait = subprocess.Popen, subprocess.Popen.communicate
+
+        def wait(proc, input=None, timeout=None):  # Windows does not hang: the rule is what is checked everywhere
+            self.assertIsNone(input, "input handed to a wait that is retried")
+            return real_wait(proc, timeout=timeout)
+
+        def python(argv, **kwargs):  # _run_checked_sliced starts git: this child in its place
+            return real_popen([_sys.executable, "-c", code], **kwargs)
+
+        with patch.object(git_util, "_RENEW_SLICE_SECONDS", 0.2), patch.object(real_popen, "communicate", wait):
+            out, _err, _code = git_util._communicate([_sys.executable, "-c", code], payload, 15.0, renew=lambda: None)
+            self.assertEqual(out.strip(), b"2000000")
+            with patch.object(git_util.subprocess, "Popen", python):
+                done = git_util._run_checked_sliced(["repack"], dict(os.environ), 15.0, True, {"input": payload, "capture_output": True}, lambda: None)
+            self.assertEqual(done.stdout.strip(), b"2000000")
+
     def test_the_callback_may_end_the_wait(self):
         import sys as _sys
         from git_remote_seafile import git_util
@@ -363,6 +387,30 @@ class TestCommunicateRenewal(unittest.TestCase):
                     30.0,
                     renew=withdraw,
                 )
+
+    def test_a_withdrawn_wait_stops_the_child(self):
+        import sys as _sys
+        from git_remote_seafile import git_util
+
+        started = []
+        real = subprocess.Popen
+
+        def popen(*args, **kwargs):
+            started.append(real(*args, **kwargs))
+            return started[-1]
+
+        with patch.object(git_util, "_RENEW_SLICE_SECONDS", 0.2), patch.object(git_util.subprocess, "Popen", popen), self.assertRaises(git_util.GitError):
+            git_util._communicate([_sys.executable, "-c", "import time; time.sleep(30)"], None, 60.0, renew=unittest.mock.Mock(side_effect=git_util.GitError("lease gone")))
+        self.assertNotEqual(started[0].wait(timeout=10), 0)
+
+    def test_input_that_cannot_be_encoded_is_an_error_not_empty_input(self):
+        import sys as _sys
+        from git_remote_seafile import git_util
+
+        real = subprocess.Popen
+        code = "import sys; print(len(sys.stdin.buffer.read()))"
+        with patch.object(git_util.subprocess, "Popen", lambda argv, **kwargs: real([_sys.executable, "-c", code], **kwargs)), self.assertRaises(UnicodeEncodeError):
+            git_util._run_checked_sliced(["x"], dict(os.environ), 15.0, True, {"input": "good\n\ud800bad\n", "text": True, "encoding": "utf-8", "capture_output": True}, lambda: None)
 
 
 class TestTipsAreLocallyComplete(unittest.TestCase):
