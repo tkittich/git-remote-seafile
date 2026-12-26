@@ -94,6 +94,7 @@ def _file_parts(body: bytes, boundary: bytes) -> "list[tuple[str, bytes]]":
 
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    disable_nagle_algorithm = True          # headers and body are two writes: on Linux the second waited for an acknowledgement, 89 ms a request instead of 2 (a CI leg took 2 hours)
 
     # -- plumbing ---------------------------------------------------------
     def log_message(self, *args):  # silence request logging
