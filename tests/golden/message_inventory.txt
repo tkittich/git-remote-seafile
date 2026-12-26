@@ -206,6 +206,7 @@ helper.py:RemoteHelper._discover_refs | Warning | stderr | ignoring invalid SHA 
 helper.py:RemoteHelper._discover_refs | Warning | stderr | ignoring malformed ref name '{}'
 helper.py:RemoteHelper._gc_advice | Notice | stderr | Remote repository has {} small
 helper.py:RemoteHelper._gc_advice | Notice | stderr | seafile.autogc was removed in 0.12:
+helper.py:RemoteHelper._list_old_layout | Note | stderr | {}:{} holds packfiles and no
 helper.py:RemoteHelper._list_old_layout | Warning | stderr | ignoring malformed HEAD target {}
 helper.py:RemoteHelper._list_old_layout | Warning | stderr | listing the remote refs failed
 helper.py:RemoteHelper._note_defaulted_path | Note | stderr | {} names no path, so

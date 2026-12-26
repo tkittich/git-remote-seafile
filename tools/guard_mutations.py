@@ -916,6 +916,12 @@ M = [
     ('git_remote_seafile/blob/cli_status.py', 'A newer version may have made it: upgrade git-remote-seafile here and look again. ', '', 'tests.test_overlay_cli_status.TheStatus.test_a_name_this_version_does_not_know_is_left_alone_by_repair'),
     ('git_remote_seafile/snapshot/mtimes.py', '    if isinstance(found, int) and found > _MTIMES_FORMAT:', '    if False:', 'tests.test_later_versions.ALaterRecordOfFileTimes.test_a_restore_says_why_no_time_was_set'),
     ('git_remote_seafile/repolog.py', '        if retired.kind not in RETIRED_KINDS:', '        if False:', 'tests.test_later_versions.ARepositoryCompressedAnotherWay.test_a_retired_list_of_a_later_kind_says_that_an_upgrade_may_help'),
+    ('git_remote_seafile/snapshot/branches.py', '"SEAFILE_MAY_BE_THE_FIRST_PUSH": "1"', '"SEAFILE_MAY_BE_THE_FIRST_PUSH": "0"', 'tests.test_stopped_first_push.AStoppedFirstSnapshot.test_the_next_snapshot_makes_the_repository_and_says_so'),
+    ('git_remote_seafile/helper.py', 'os.environ.get("SEAFILE_MAY_BE_THE_FIRST_PUSH") != "1"', 'False', 'tests.test_stopped_first_push.AStoppedFirstSnapshot.test_a_clone_and_doctor_say_what_happened_and_never_an_empty_repository'),
+    ('git_remote_seafile/helper.py', '        return not check_remote_has_packs(self.client, self.repo_id, self._full_path("objects/pack"))', '        return True', 'tests.test_two_writers.ALogMadeMeanwhile.test_packs_without_refs_are_still_refused'),
+    ('git_remote_seafile/repolog.py', '    if state is None:\n        raise LogRolledBack("the repository\'s log was', '    if False:\n        raise LogRolledBack("the repository\'s log was', 'tests.test_stopped_first_push.ALogThatVanishesUnderAWriter.test_the_change_says_so'),
+    ('git_remote_seafile/cli.py', '    except SeafileAPIError as ex:          # listed and then gone', '    except ZeroDivisionError as ex:          # listed and then gone', 'tests.test_advice_after_restore.ARepositoryPutBack.test_a_doctor_whose_entry_is_listed_and_then_gone'),
+    ('git_remote_seafile/snapshot/gitrun.py', '("maintenance.autoDetach", "false"), ("gc.autoDetach", "false"),', '', 'tests.test_snapshot_capture.SilentlyLeftOutTests.test_git_tidies_nothing_behind_the_back_of_a_run'),
 ]
 
 def main() -> None:

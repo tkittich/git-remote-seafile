@@ -208,7 +208,7 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
         making = {(r.name, r.since) for r in due}          # by the entry it was aged by too: an accepted restore starts the wait again under the same name
 
         def start(parent: "repolog.State | None") -> repolog.State:
-            assert parent is not None
+            parent = repolog.still_there(parent)
             return replace(parent, retired=tuple(replace(r, kind="deleting") if (r.name, r.since) in making else r for r in parent.retired))
 
         try:
@@ -296,7 +296,7 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
     if not finished:
         return
     def drop(parent: "repolog.State | None") -> repolog.State:
-        assert parent is not None
+        parent = repolog.still_there(parent)
         # Asked again of the state written on: a library put back since the last listing has the files and the list again, and an accepted restore starts its month again under the
         # same name.  Neither is forgotten (design review 2026-12-25).  A list another gc dropped meanwhile is not there to drop.
         listings.clear()
@@ -577,17 +577,17 @@ def merge_small(client: SeafileClient, repo_id: str, repo_path: str, report: Rep
         for pack in new:
             back = tmp / f"back-{pack.name}"
             if not client.download_file_to(repo_id, f"{folder}/{pack.name}", back):
-                report.note(f"{pack.name} could not be read back; not merged")
+                report.note(f"{pack.name} could not be read back; not merged: run it again")
                 return
             if push2._sha256(back) != pack.sha256:
-                report.note(f"{pack.name} is not what was uploaded; not merged")
+                report.note(f"{pack.name} is not what was uploaded; not merged: run it again")
                 return
         names = [f"objects/pack2/{p.name}" for p in movable] + [f"objects/pack2/{p.name[:-5]}.idx" for p in movable]
         replaced_lists = lists2.write_lists(client, repo_id, base, "replaced", head.top + 1, names)
         old = {p.name for p in movable}
 
         def change(state: "repolog.State | None", seq: int) -> repolog.State:
-            assert state is not None
+            state = repolog.still_there(state)
             fence2.require_nothing_waiting(client, repo_id, base, state)
             if not old <= {p.name for p in state.packs}:
                 raise RuntimeError("another gc has already replaced some of these packs")          # 3.6.1: what is replaced must still be named by the parent
@@ -698,7 +698,7 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
         for pack in uploaded:
             back = tmp / f"back-{pack.name}"
             if not client.download_file_to(repo_id, f"{folder}/{pack.name}", back) or push2._sha256(back) != pack.sha256:
-                report.note(f"{pack.name} could not be read back as uploaded; nothing was moved")
+                report.note(f"{pack.name} could not be read back as uploaded; nothing was moved: run it again")
                 return
         live_new, removed_new = uploaded[:len(live_files)], uploaded[len(live_files):]
         old = {p.name for p in state.packs}
@@ -708,7 +708,7 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
                                          [f"objects/pack2/{p.name}" for p in removed_new] + [f"objects/pack2/{p.name[:-5]}.idx" for p in removed_new])
 
         def change(parent: "repolog.State | None", seq: int) -> repolog.State:
-            assert parent is not None
+            parent = repolog.still_there(parent)
             fence2.require_nothing_waiting(client, repo_id, base, parent)
             if not old <= {p.name for p in parent.packs}:
                 raise RuntimeError("another gc has already replaced some of these packs")

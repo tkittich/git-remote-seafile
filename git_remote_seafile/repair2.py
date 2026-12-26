@@ -296,7 +296,7 @@ def _rebuild_indexes(client: SeafileClient, repo_id: str, base: str, head: repol
     damaged = lists2.write_list(client, repo_id, base, "damaged", start, [f"{lists2.FOLDER}/{name}" for name in sorted(gone)], extra={"unread_before": [str(start)]})
 
     def change(parent: "repolog.State | None", seq: int) -> repolog.State:
-        assert parent is not None
+        parent = repolog.still_there(parent)
         if not gone <= {i.name for i in parent.indexes}:
             raise _Moved
         keep = tuple(i for i in parent.indexes if i.name not in gone)
@@ -314,7 +314,7 @@ def _set_aside_seen(client: SeafileClient, repo_id: str, base: str, head: repolo
     damaged = lists2.write_list(client, repo_id, base, "damaged", head.top + 1, [f"{lists2.FOLDER}/{gone.name}"])
 
     def change(parent: "repolog.State | None", seq: int) -> repolog.State:
-        assert parent is not None
+        parent = repolog.still_there(parent)
         if parent.seen != gone:
             raise _Moved
         return replace(parent, seen=None, retired=parent.retired + (repolog.Retired(damaged[0], damaged[1], "damaged", seq),))
@@ -333,7 +333,7 @@ def _set_aside_retired(client: SeafileClient, repo_id: str, base: str, head: rep
                                 extra={"unread_before": [str(max(r.since for r in gone) + 1)]})          # gc never sweeps an upload that started below this: what the lists named is unknown. One above the entry that retired them, for an upload of that entry starts AT it (round 10, R10-2)
 
     def change(parent: "repolog.State | None", seq: int) -> repolog.State:
-        assert parent is not None
+        parent = repolog.still_there(parent)
         if not names <= {r.name for r in parent.retired}:          # a gc forgot one meanwhile: it was not damaged, and a damaged list is kept for good and stops the sweep below it
             raise _Moved
         kept = tuple(r for r in parent.retired if r.name not in names)
@@ -575,7 +575,7 @@ def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, run: _
                 return Told(index_note + f"Every branch and tag can be read to the end, but {len(names)} ref(s) are still recorded as broken ({', '.join(names[:3])}); repair would clear that record.", WOULD_FIX)
 
             def clear(parent: "repolog.State | None", seq: int) -> repolog.State:
-                assert parent is not None
+                parent = repolog.still_there(parent)
                 if not {p.name for p in state.packs} <= {p.name for p in parent.packs}:
                     raise _Moved          # another command took a pack out of the log since the refs were read to the end (design review 2026-12-25)
                 judged = {n for n in names if parent.refs.get(n) == state.refs.get(n)}          # a ref someone has pushed to since was not looked at: it stays recorded
@@ -639,7 +639,7 @@ def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, run: _
         damaged_lists = lists2.write_lists(client, repo_id, base, "damaged", head.top + 1, names)
 
         def change(parent: "repolog.State | None", seq: int) -> repolog.State:
-            assert parent is not None
+            parent = repolog.still_there(parent)
             if repolog.packs_below_floor(new_packs, parent.floor):
                 raise _Moved          # the floor rose above a new pack (3.6.6)
             if not {p.name for p in state.packs} <= {p.name for p in parent.packs}:          # every pack counted on, not only the damaged ones: a `gc --full` in between moves history aside (W364)

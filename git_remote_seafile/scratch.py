@@ -94,7 +94,6 @@ def fetch_and_verify_pack_pair(
     bare_repo: Path,
     scratch_env: dict[str, str],
     on_download_progress: "Callable[..., None] | None",
-    op: str = "tail merge",
 ) -> str | None:
     """Download one remote .pack/.idx pair into the scratch object store.
 
@@ -122,11 +121,11 @@ def fetch_and_verify_pack_pair(
         return str(exc)
     if reason == "truncated":
         return (
-            f"Packfile {pack_name} downloaded size ({pack_file.stat().st_size}) does not "
-            f"match expected size ({expected_size}); aborting {op}."
+            f"{pack_file.stat().st_size} bytes were downloaded and {expected_size} are listed: "
+            "run the command again"
         )
     if reason is not None:
-        return f"Failed to download {pack_name} during {op}; aborting {op} to prevent data loss."
+        return "it was listed and could not be downloaded (a library put back to an earlier state at this moment does that too): run the command again"
 
     # A missing or truncated index is regenerable locally; only an unrepairable
     # packfile itself is worth failing over.

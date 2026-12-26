@@ -397,6 +397,9 @@ _PINNED_GIT_CONFIG = (
     ("core.ignoreStat", "false"), ("core.checkStat", "default"),
     ("core.trustctime", "true"),          # off, a rewrite of the same size that kept its time was never read again (W373)
     ("core.splitIndex", "false"), ("index.skipHash", "false"),
+    # git tidies a repository after a fetch, since 2.54 after nearly every one, in a process of its own that goes on when the fetch has ended: it removed folders of the
+    # object store under the next command (W536).  Here the fetch waits for it.
+    ("maintenance.autoDetach", "false"), ("gc.autoDetach", "false"),
 )
 #: The environment the tool was started in, for the one command that is the user's own: the push of
 #: the source repository, whose hooks must run.
@@ -606,6 +609,7 @@ def git(
     live_stderr: bool = False,
     stall_limit: "float | None | _UnsetStall" = _UNSET_STALL,
     expect_bytes: int = 0,
+    extra_env: "dict[str, str] | None" = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run git against an explicit --git-dir/--work-tree pair.
 
@@ -638,6 +642,7 @@ def git(
     for var in _REPO_ENV_VARS:
         env.pop(var, None)
     env["GIT_TERMINAL_PROMPT"] = "0"
+    env.update(extra_env or {})
     # Every path this tool hands git is meant literally.  Without this, the
     # entries fed through `--pathspec-from-file` are *pathspecs*: a file named
     # `a[b].txt` also matches an unrelated `ab.txt` and both get staged, and a

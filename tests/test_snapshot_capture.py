@@ -476,6 +476,19 @@ class SilentlyLeftOutTests(_Fixture):
             said = subprocess.run(["git", "config", "--get", "core.trustctime"], check=True, capture_output=True, text=True).stdout.strip()
         self.assertEqual(said, "true")
 
+    def test_git_tidies_nothing_behind_the_back_of_a_run(self):
+        """W536: the tidying that follows a fetch ends before the fetch does."""
+        from git_remote_seafile.snapshot import gitrun
+        subprocess.run(["git", "init", "-q", str(self.case / "from")], check=True)
+        with unittest.mock.patch.dict(os.environ), gitrun.pinned_git_environment():
+            for var in [name for name in os.environ if name.startswith("GIT_CONFIG_") and name != "GIT_CONFIG_PARAMETERS"]:          # the settings of this test run itself
+                del os.environ[var]
+            said = [subprocess.run(["git", "config", "--get", key], capture_output=True, text=True, check=False).stdout.strip() for key in ("maintenance.autoDetach", "gc.autoDetach")]
+            subprocess.run(["git", "init", "-q", str(self.case / "into")], check=True)
+            trace = subprocess.run(["git", "-C", str(self.case / "into"), "fetch", str(self.case / "from")], env={**os.environ, "GIT_TRACE": "1"}, capture_output=True, text=True, check=False).stderr
+        self.assertEqual(said, ["false", "false"])
+        self.assertNotIn(" --detach", trace)
+
 
 class ReservedFolderTests(_Fixture):
     """W375, W376: the folder of the tool's own records, under another spelling or holding the user's files."""

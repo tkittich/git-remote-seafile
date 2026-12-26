@@ -239,18 +239,11 @@ class Command(NamedTuple):
 
 #: words (a pattern) of a refusal that was found to lead nowhere, and is reported -> why it is wrong.  A long run counts these apart; the suite holds one point of each as an expected failure
 KNOWN = {
-    "^traceback: .*the download gave ": "`doctor` ends with a traceback when an entry that was listed is gone when it is read (cli._doctor asks repolog.read_head outside its handler)",
     "not in the 0.12 format, so its large files": "a log folder with nothing but a stray entry in it: `payload gc` says to run `upgrade`, which says there is nothing to upgrade, for ever; a snapshot works",
-    "could not be read back; not merged": "gc exits 1 and does not say to run it again, which gives the message with the way out",
-    "Failed to download .* during upgrade": "repair names an upgrade nobody runs, and does not say to run it again, which gives the message with the way out",
-    "the download gave ": "an entry was listed, and gone when it was read: the refusal does not say to run the command again, which gives the message with the way out",
-    "contains packfiles but no refs could be listed": "packs and no log, as a first push that was stopped leaves them: every later snapshot is refused, and `doctor` says to run `doctor`",
-    "Failed to set HEAD:$": "an assertion with no words (cli._cmd_set_head): the log was gone at the second look; typed again, the command says what holds",
     "the server overwrote a file that already existed": "false: the library was put back between the two uploads of the probe, and the first file went with it; typed again, the command works",
     "the server did not store a probe file as written": "the probe went with the library that was put back; it does not say to run the command again, which works",
     "write probe did not round-trip cleanly": "the same for the probe of doctor itself",
     "object not found on the server Once the cause is fixed": "restore goes on with the snapshot it began, which the library no longer holds, and says the same for ever; a restore into a new folder works",
-    "could not be read back as uploaded; nothing was moved": "gc --full exits 1 and does not say to run it again, which works",
 }
 
 
@@ -654,30 +647,25 @@ class ARepositoryPutBack(_States):
     def test_a_set_head_after_a_command_that_was_stopped_when_its_entry_was_written(self):
         self.follow("set_head", "/api2/repos/", "gap", "rename /sweep/log/0/0000000003 to 0000000003.stray", "--accept-rollback")
 
-    @unittest.expectedFailure          # "log entry 3 is listed at 1077 bytes and the download gave nothing", and no word of running it again (KNOWN)
     def test_a_set_head_whose_entry_is_listed_and_then_gone(self):
-        self.known("set_head", f"/file/?p={REPO}/log/", "older", "the download gave nothing")
+        self.follow("set_head", f"/file/?p={REPO}/log/", "older", "run the command again")
 
-    @unittest.expectedFailure          # "Failed to set HEAD:" and nothing after it (KNOWN)
     def test_a_set_head_whose_log_is_gone_at_the_second_look(self):
-        self.known("set_head", f"/dir/?p={REPO}/log", "empty", "Failed to set HEAD:$", nth=5)
+        self.follow("set_head", f"/dir/?p={REPO}/log", "empty", "nothing was written; run the command again", nth=5)
 
-    @unittest.expectedFailure          # exits 1 with "could not be read back as uploaded; nothing was moved" and does not say to run it again (KNOWN)
     def test_a_full_gc_whose_new_packs_are_gone(self):
-        self.known("gc_full", f"/upload-link/?p={REPO}/objects/pack2", "start", "could not be read back as uploaded; nothing was moved", nth=4)
+        self.follow("gc_full", f"/upload-link/?p={REPO}/objects/pack2", "start", "nothing was moved: run it again", nth=4)
 
     @unittest.expectedFailure          # "[FAIL] write probe did not round-trip cleanly" and no word of running it again (KNOWN)
     def test_a_doctor_whose_probe_is_gone(self):
         self.known("doctor", f"/file/?p={REPO}/.git-seafile-doctor-", "start", "write probe did not round-trip cleanly")
 
 
-    @unittest.expectedFailure          # a traceback (KNOWN)
     def test_a_doctor_whose_entry_is_listed_and_then_gone(self):
-        self.known("doctor", f"/raw/{self.w.rid}?p={REPO}/log/", "older", "^traceback: ")
+        self.follow("doctor", f"/raw/{self.w.rid}?p={REPO}/log/", "older", "run the command again")
 
-    @unittest.expectedFailure          # "Failed to download ... during upgrade; aborting upgrade", from repair, and no way on (KNOWN)
     def test_a_repair_whose_pack_is_gone_while_it_reads(self):
-        self.known("repair", f"/raw/{self.w.rid}?p={REPO}/objects/pack2/", "empty", "Failed to download .* during upgrade", nth=5)
+        self.follow("repair", f"/raw/{self.w.rid}?p={REPO}/objects/pack2/", "empty", "run the command again", nth=5)
 
 
 class ANewRepositoryPutBack(_States):
@@ -724,9 +712,8 @@ class ANewVaultPutBack(_States):
     def setUpClass(cls):
         cls.make(_no_vault)
 
-    @unittest.expectedFailure          # `doctor` says to run `doctor`, and no later snapshot is taken (KNOWN)
     def test_a_first_snapshot_that_left_packs_and_no_log(self):
-        self.known("first_snapshot", f"/upload-link/?p={REPO}/lists2", "empty", "contains packfiles but no refs could be listed")
+        self.follow("first_snapshot", f"/upload-link/?p={REPO}/lists2", "empty")
 
 
 # -- a long run ------------------------------------------------------------------------------------

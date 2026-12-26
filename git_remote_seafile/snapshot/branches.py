@@ -135,6 +135,7 @@ def fetch_remote_tip(
             ["ls-remote", "--heads", remote, f"refs/heads/{branch}"],
             cwd=work_tree,
             check=False,
+            extra_env={"SEAFILE_MAY_BE_THE_FIRST_PUSH": "1"},          # packs without a log: a first snapshot that was stopped, and this one makes the repository (W533)
         )
         if listing.returncode == 0 and not listing.stdout.strip():
             return None

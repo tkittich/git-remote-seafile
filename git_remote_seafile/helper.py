@@ -320,6 +320,11 @@ class RemoteHelper:
         return (check_remote_has_packs(self.client, self.repo_id, self._full_path("objects/pack"))
                 or check_remote_has_packs(self.client, self.repo_id, self._full_path(remote2.PACK_FOLDER)))
 
+    def _stopped_first_push(self) -> bool:
+        """Whether the packfiles here are what a first push leaves that was stopped before its log entry.  Asked only without a log: ``read_log`` has refused then whatever a later push wrote, so
+        packs in the log's own folder are of a first push, and those in the old folder are of a repository in the old format whose refs did not come."""
+        return not check_remote_has_packs(self.client, self.repo_id, self._full_path("objects/pack"))
+
     def cmd_capabilities(self) -> None:
         """Report supported capabilities to Git."""
         sys.stdout.write("fetch\n")
@@ -557,11 +562,23 @@ class RemoteHelper:
         # Skip this check when listing for push: pushing into an empty repository
         # or one where all refs were deleted must be allowed.
         if not listed_any and not for_push and self._repository_has_objects():
-            raise SeafileAPIError(
-                f"{self.library_name}:{self.repo_path} contains packfiles but no refs could be "
-                "listed. Refusing to report an empty repository -- this is usually a transient "
-                "server error (retry), or the log/ folder of a repository in format 2 was deleted or moved in the web interface (restore it from the library's trash). Run 'git-remote-seafile doctor <url>' to diagnose."
-            )
+            if not self._stopped_first_push():          # SEAFILE_MAY_BE_THE_FIRST_PUSH=1 is set by the snapshot tool, which asks before it pushes: as git's own question before a push
+                raise SeafileAPIError(
+                    f"{self.library_name}:{self.repo_path} contains packfiles but no refs could be "
+                    "listed. Refusing to report an empty repository -- this is usually a transient "
+                    "server error (retry), or its refs/ folder was deleted or moved in the web interface (restore it from the library's trash)."
+                )
+            if os.environ.get("SEAFILE_MAY_BE_THE_FIRST_PUSH") != "1":
+                raise SeafileAPIError(
+                    f"{self.library_name}:{self.repo_path} holds packfiles and no log, so there is nothing to read yet: a first push or snapshot was stopped before it was finished. "
+                    "Run that push or snapshot again: it goes through. If this repository has been in use, its log/ folder was deleted or moved in the web interface: restore it from the "
+                    "library's trash first, and push nothing before that."
+                )
+
+        if not listed_any and for_push and self._repository_has_objects() and self._stopped_first_push():
+            sys.stderr.write(f"Note: {self.library_name}:{self.repo_path} holds packfiles and no log: a first push was stopped here, and this one makes the repository. If the repository has "
+                             "been in use, stop: its log/ folder was deleted or moved in the web interface, so restore it from the library's trash first.\n")
+            sys.stderr.flush()
 
         # Nothing at all -- no ref, no HEAD, no pack -- is a new repository, or
         # one that is gone: Seafile answers 404 for a folder moved or deleted in

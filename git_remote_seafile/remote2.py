@@ -226,7 +226,7 @@ def accept_rollback(helper: Any) -> str:
                 raise repolog.LogError("the repository changed during rollback acceptance")
             if load_seen(git_dir, helper.repo_id, helper.repo_path) != seen:
                 raise repolog.LogError(_CHANGED)
-            assert state is not None
+            state = repolog.still_there(state)
             # A restore keeps file times. Even a replacement must wait its month,
             # while a damaged list never authorizes deletion (design 3.6.8).
             return replace(state, retired=tuple(r if r.kind == "damaged" else replace(r, since=seq, kind="removed") for r in state.retired))

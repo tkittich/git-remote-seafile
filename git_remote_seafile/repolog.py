@@ -507,7 +507,7 @@ class _Reader:
         data = self.client.get_file_bytes(self.repo_id, entry_path(self.repo_path, seq), max_bytes=MAX_ENTRY_BYTES)
         if data is None or len(data) != size:
             got = "nothing" if data is None else f"{len(data)} bytes"
-            raise SeafileAPIError(f"log entry {seq} is listed at {size} bytes and the download gave {got}")
+            raise SeafileAPIError(f"log entry {seq} is listed at {size} bytes and the download gave {got} (a library put back to an earlier state at this moment does that too): run the command again")
         return data
 
     def newest_at_or_below(self, seq: int, lowest: int = 0) -> "tuple[int, str, str, State] | None":
@@ -639,6 +639,14 @@ def signs_of_a_log(client: SeafileClient, repo_id: str, repo_path: str) -> "tupl
                 if match and int(match.group(1)) > 0:
                     return f"{what} are there that a later writer made (entry {match.group(1)} or later existed)", aside
     return None, aside
+
+
+def still_there(state: "State | None") -> State:
+    """The state a change builds on, for a writer that has read a log before: ``commit`` gives ``None`` when there is none now, which is a reason to stop and say so."""
+    if state is None:
+        raise LogRolledBack("the repository's log was there a moment ago and is not there now (the library was put back to an earlier state, or the folder was moved, while this ran): "
+                            "nothing was written; run the command again, which says what it finds")
+    return state
 
 
 def head_or_signs(client: SeafileClient, repo_id: str, repo_path: str) -> "tuple[Head | None, str | None, bool]":
@@ -1156,6 +1164,6 @@ def commit(
 
 
 __all__: list[Any] = [
-    "FORMAT", "SHARD_SIZE", "Head", "inflate", "ambiguous_tail", "require_resolved", "writer_head", "head_or_signs", "names_in", "settled", "void_with_material", "LogDamaged", "LogError", "LogRolledBack", "NewerFormat", "OutcomeUnknown",
+    "FORMAT", "SHARD_SIZE", "Head", "inflate", "ambiguous_tail", "require_resolved", "writer_head", "head_or_signs", "still_there", "names_in", "settled", "void_with_material", "LogDamaged", "LogError", "LogRolledBack", "NewerFormat", "OutcomeUnknown",
     "FloorPassed", "Listed", "entry_at", "start_of", "Pack", "packs_below_floor", "RETIRED_KINDS", "Retired", "State", "append", "check_not_rolled_back", "commit", "encode", "entry_path", "log_dir", "read_head",
 ]

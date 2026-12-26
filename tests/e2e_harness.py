@@ -1408,6 +1408,8 @@ def make_helper_env(bin_dir: Path, stub_url: str, repo_root: Path) -> dict:
     # TestDefaultSettlementWindow.
     env["SEAFILE_TEST_LOCK_SETTLE"] = "0"
     env["GIT_TERMINAL_PROMPT"] = "0"
+    # git's own tidying after a fetch goes on in the background (not on Windows) and changes the repository under the next command of a test, or under its removal.
+    env.update({"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "maintenance.autoDetach", "GIT_CONFIG_VALUE_0": "false", "GIT_CONFIG_KEY_1": "gc.autoDetach", "GIT_CONFIG_VALUE_1": "false"})
     env["GCM_INTERACTIVE"] = "never"          # a credential helper of this machine opens no window: nobody would answer it
     env["PYTHONIOENCODING"] = "utf-8"
     return env

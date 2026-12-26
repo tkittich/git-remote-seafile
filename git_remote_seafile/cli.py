@@ -439,6 +439,8 @@ def _doctor(url: str | None, report: CommandReport, *, create_library: bool = Fa
     except repolog.LogError as ex:
         newest = None
         report.note(f"the repository's log cannot be read yet ({ex})")
+    except SeafileAPIError as ex:          # listed and then gone, or a connection that dropped: a traceback until W538
+        return fail(f"cannot read the repository: {ex}")
     if newest is not None and (tail_problem := repolog.ambiguous_tail(newest)):
         return fail(tail_problem)
     if newest is not None and newest.state.write > repolog.WRITE_SUPPORTED:          # nothing below this may write (no probe, no history change)
@@ -978,7 +980,7 @@ def _cmd_set_head(rest: list[str]) -> int:
     old: list[str] = []
 
     def change(state: "repolog.State | None") -> "repolog.State":
-        assert state is not None
+        state = repolog.still_there(state)
         if target not in state.refs:
             raise ValueError(f"branch '{target}' does not exist on remote {mask_url(url)}")
         old.append(state.head)

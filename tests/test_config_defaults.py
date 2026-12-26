@@ -36,6 +36,7 @@ UNSET_MEANS: "dict[str, str]" = {
     "core.hookspath": "no hooks; only written",
     "core.checkstat": "git's default; only written",
     "gc.auto": "git's default; only written",
+    "gc.autodetach": "true: git tidies in the background; only written, for one run (W536)",
     "init.defaultbranch": "git's default; only written",
     "user.name": "unset: the snapshot gives its own author",
     "user.email": "unset: the snapshot gives its own author",

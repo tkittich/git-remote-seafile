@@ -154,7 +154,7 @@ class _Walk:
             try:
                 problem = fetch_and_verify_pack_pair(
                     self.client, self.repo_id, folder, name, size, idx.get(name[:-5] + ".idx"), self.local, self.bare, self.env,
-                    lambda done, total: None, op="upgrade")
+                    lambda done, total: None)
             except RuntimeError as exc:          # W355
                 (self.local / name).unlink(missing_ok=True)
                 raise _Damaged(f"the packfile {folder.strip('/')}/{name} is damaged and cannot be read ({exc}). Restore that file from the library's history, "
@@ -1089,7 +1089,7 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
         missing: list[str] = []
 
         def change(state: "repolog.State | None", seq: int) -> repolog.State:
-            assert state is not None
+            state = repolog.still_there(state)
             fresh_folders = set(folders) - set(state.taken_in)
             if not fresh_folders:
                 raise _AlreadyTakenIn()
