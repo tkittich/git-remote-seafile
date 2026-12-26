@@ -135,6 +135,28 @@ class TheLock(_Old):
         self.assertTrue(self.old_client().locked)
 
 
+class ALibraryPutBackDuringTheUpgrade(_Old):
+    def test_the_folders_named_before_must_still_be_there(self):
+        """This machine keeps no memory here (as with a locked cache): what this very command wrote is still known."""
+        before = dict(self.stub.files[self.rid])          # the empty store
+        a = self.old_put("a.txt", b"alpha")
+        pins.write(self.store, "trip", [refs.parse("sha256:" + a)])
+        real = self.store.lock
+
+        def put_back_then_lock():
+            files = self.stub.files[self.rid]
+            files.clear()
+            files.update(before)
+            self.stub.listing_cache.clear()
+            real()
+
+        self.assertIsNone(self.machine.cache_dir)
+        with mock.patch.object(self.store, "lock", put_back_then_lock):
+            code, out, err = self.sf("upgrade")
+        self.assertEqual(code, 1, out + err)
+        self.assertNotIn("migrated 1 folder", out)
+
+
 class TheWayBackOfAStore(_Old):
     def test_the_store_is_copied_before_old_versions_are_locked_out(self):
         root = self.store.root

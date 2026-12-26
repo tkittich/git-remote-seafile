@@ -230,6 +230,7 @@ class OverlayWriter:
         self._said_no_layers = False
         self.new_objects: "dict[str, int]" = {}               # digest -> size of what this put found absent and stored
         self.status: "Callable[[str], None]" = lambda _text: None      # what the put is doing now, for a progress line
+        self._stored_layers: "frozenset[str]" = frozenset()          # the layers this writer stored
         self._seen_blobs: "freshness.Listing | None" = None          # ``blobs/`` as last listed for a presence proof, and what each fan-out folder held under which id (``_require_objects``)
         self._seen_folders: "dict[str, tuple[str | None, dict[str, int]]]" = {}
         self._after_root: "freshness.Listing | None" = None          # the root that showed the layer this put wrote
@@ -290,6 +291,10 @@ class OverlayWriter:
             self.cache.put_dir(rel, wanted, entries)
         return entries
 
+    def _layers_known(self) -> "frozenset[str]":
+        """The layers that must still be listed: what this machine remembers, and what this very command stored, which needs no cache (one that is locked remembers nothing)."""
+        return frozenset(self.cache.seen_layers()[1] if self.cache is not None else ()) | self._stored_layers
+
     def read_store(self, *, dirs: bool = True) -> ov.Store:
         """Every file under ``layers/``, ``pending/``, ``deletes/`` and ``settings/``, read and loaded.  Listings are fresh; with a cache a folder whose id the **root listing** gives is
         taken from it when stored, and record bodies come from it by file id.  *dirs* ``False`` (the housekeeper, which decides to free) lists every folder."""
@@ -299,7 +304,7 @@ class OverlayWriter:
         use_cache = dirs and self.cache is not None and not self._hidden_risk()        # a Pro non-owner's stripped listing carries the owner's id (F24): never cached
         root = self._listing("") if dirs else None          # asked first: a folder it does not list costs no request, and one it lists is never read as empty.  The housekeeper (not *dirs*) lists every folder
         root_entries: "dict[str, dict[str, Any]]" = {str(e.get("name")): e for e in (root.entries if root is not None else ())}
-        seen_before = frozenset(self.cache.seen_layers()[1]) if self.cache is not None else frozenset()
+        seen_before = self._layers_known()
         for top in fmt.READ_ORDER:
             if dirs and top not in root_entries:
                 ids[top] = None                                          # the root does not list it: no request for a folder that is not there
@@ -973,6 +978,7 @@ class OverlayWriter:
                     previous = pending
                     continue
                 self.delete_copies(pending, written)
+                self._stored_layers |= {layer.id}
                 if self.cache is not None:          # its own layer too: lost before the next command read it, nobody would notice and `free` could take the bytes (W366)
                     self.cache.note_layers({layer.id})
                 result.outcome, result.layer, result.seq = "stored", layer, seq
@@ -1021,7 +1027,7 @@ class OverlayWriter:
         files: "list[tuple[str, int, bytes]]" = []
         self._held = []
         ids: "dict[str, str | None]" = {}
-        seen_before = frozenset(self.cache.seen_layers()[1]) if self.cache is not None else frozenset()
+        seen_before = self._layers_known()
         for top in fmt.READ_ORDER:
             if root.entry(top) is None:
                 ids[top] = None
