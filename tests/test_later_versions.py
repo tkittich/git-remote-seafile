@@ -215,6 +215,12 @@ class ARepositoryCompressedAnotherWay(_ARepository):
             self.add(retired=[{"name": name, "sha256": hashlib.sha256(data).hexdigest(), "kind": first.kind, "since": first.since}])
             self.says_newer("doctor", "repair")
 
+    def test_a_retired_list_of_a_later_kind_says_that_an_upgrade_may_help(self):
+        first = self.head().state.retired[0]
+        self.add(retired=[{"name": first.name, "sha256": first.sha256, "kind": "archived", "since": first.since}])
+        with self.assertRaisesRegex(repolog.LogError, "a kind this version does not know, 'archived': a newer git-remote-seafile may have written it"):
+            self.head()
+
     def test_a_gzip_file_that_is_damaged_is_still_damage(self):
         whole = self.files[repolog.entry_path(test_gc2.REPO, self.head().seq)]
         self.put(repolog.entry_path(test_gc2.REPO, self.head().seq + 1), gzip.compress(whole, mtime=0)[:-9])

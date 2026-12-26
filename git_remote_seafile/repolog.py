@@ -423,7 +423,9 @@ def _check(parent: str, state: State, *, newer: bool = False) -> None:
         if not _LIST_NAME.fullmatch(listed.name) or not _HEX64.fullmatch(listed.sha256):
             raise ValueError(f"bad list file {listed.name!r}")
     for retired in state.retired:
-        if retired.kind not in RETIRED_KINDS or not _is_count(retired.since):
+        if retired.kind not in RETIRED_KINDS:
+            raise ValueError(f"the retired list {retired.name!r} is of a kind this version does not know, {str(retired.kind)[:40]!r}: a newer git-remote-seafile may have written it, so upgrade and look again")
+        if not _is_count(retired.since):
             raise ValueError(f"bad retired list {retired.name!r}")
     if not _is_count(state.floor):
         raise ValueError("bad floor")
