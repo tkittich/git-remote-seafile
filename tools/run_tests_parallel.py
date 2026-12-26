@@ -320,6 +320,10 @@ def _like_a_fresh_machine(env: "dict[str, str]", home: Path) -> "dict[str, str]"
         env[name] = str(home)
     # A credential helper of this machine (Git for Windows sets one for the whole system) must never open a window: nobody answers it, and the run stands still.
     env["GIT_TERMINAL_PROMPT"], env["GCM_INTERACTIVE"] = "0", "never"
+    if sys.platform == "win32" and "CI" not in env:
+        # Git for Windows reads the registry entry of every language at each start, and all processes wait for one another there: 84 starts a second with 12 workers, 342 without it
+        # (measured 2026-12-26).  The weakest of the variables, so a test that sets a language still gets it.  Not on CI, whose legs run git as people do.
+        env.setdefault("LANG", "C")
     if sys.platform == "win32":
         # One short-named folder beside the others, not one inside this worker's home: git stops at 260 characters of path.
         env["TEMP"] = env["TMP"] = _as_a_runner_names_it(Path(tempfile.gettempdir()) / "runner-temp")
