@@ -5,7 +5,6 @@ Part of ``SeafileClient`` (``client.py``): this is a mixin of it, moved out with
 
 from __future__ import annotations
 
-from __future__ import annotations
 import sys
 from typing import Any, TYPE_CHECKING
 from urllib.parse import quote

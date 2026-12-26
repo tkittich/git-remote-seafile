@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .upgrade2 import OLD_OBJECT, UpgradeError
+from .upgrade2 import OLD_OBJECT
 from . import fence2, lists2, numbering, payload2, remote2, repolog
 from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient
 from .listing import entries_of, file_sizes, listed_size
@@ -62,7 +62,7 @@ def _late_large_files(client: SeafileClient, repo_id: str, base: str, retired: "
 def _late_findings(client: SeafileClient, repo_id: str, base: str, retired: "set[str]", indexed: "set[str]") -> "list[Finding]":
     try:
         files, total = _late_large_files(client, repo_id, base, retired, indexed)
-    except (SeafileAPIError, UpgradeError) as exc:
+    except SeafileAPIError as exc:
         return [Finding("warn", f"the old large-file folder could not be looked at ({exc})")]
     if not files:
         return []
@@ -168,7 +168,7 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[Finding]
     try:
         files, total = _log_size(client, repo_id, base)
         out.append(Finding("ok", f"the log takes {total:,} bytes in {files:,} file(s); nothing removes old entries yet, so it grows with every push and cleanup"))
-    except (SeafileAPIError, UpgradeError) as exc:          # an entry listed without a size is one the log cannot be measured by, not a crash
+    except SeafileAPIError as exc:          # an entry listed without a size is one the log cannot be measured by, not a crash
         out.append(Finding("warn", f"the size of the log could not be read ({exc})"))
     out += _set_aside(client, repo_id, base)
     writers = repolog.recent_writers(client, repo_id, base)
