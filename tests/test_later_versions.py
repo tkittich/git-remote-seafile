@@ -345,13 +345,33 @@ class TheRulesForALaterWriter(_ARepository):
     """DESIGN.md 4.4, one test for each rule.  A change here changes what a version that is out can be asked to do, so it needs a reason."""
 
     def test_rule_1_a_plain_entry_that_raises_the_version_covers_any_encoding_after_it(self):
-        """``read`` is what does it: after an entry that raises ``write`` only, the strange one is damage at the end of the log."""
+        """``read`` is what does it: see the next test."""
         seq = self.head().seq + 1
         self.add(read=2, write=2)
         self.put(repolog.entry_path(test_gc2.REPO, seq + 1), b"\x00\x01 an encoding of 2030")
         for ask in (repolog.read_head, repolog.writer_head):
             with self.subTest(ask.__name__), self.assertRaises(repolog.NewerFormat):
                 ask(self.client, self.rid, test_gc2.REPO)
+
+    def test_rule_1_an_entry_that_raises_write_alone_covers_none(self):
+        """The strange entry is then damage at the end of the log, and the advice is to restore a backup."""
+        seq = self.head().seq + 1
+        self.add(write=2)
+        self.put(repolog.entry_path(test_gc2.REPO, seq + 1), b"\x00\x01 an encoding of 2030")
+        with self.assertRaisesRegex(repolog.LogDamaged, "unreadable final log entry"):
+            repolog.writer_head(self.client, self.rid, test_gc2.REPO)
+
+    def test_rule_1_a_known_compression_is_seen_at_the_newest_entry_and_any_other_costs_a_read_of_each(self):
+        seq = self.head().seq + 1
+        self.add(read=2, write=2)
+        read = {}
+        for name, data in (("zstd", COMPRESSED["zstd"]), ("other", b"\x00\x01 an encoding of 2030")):
+            for each in range(seq + 1, seq + 9):
+                self.put(repolog.entry_path(test_gc2.REPO, each), data)
+            with patch.object(self.client, "get_file_bytes", wraps=self.client.get_file_bytes) as asked, self.assertRaises(repolog.NewerFormat):
+                repolog.read_head(self.client, self.rid, test_gc2.REPO)
+            read[name] = len({call.args[1] for call in asked.call_args_list})
+        self.assertEqual(read, {"zstd": 1, "other": 9})
 
     def test_rule_2_a_new_key_is_ignored(self):
         data = b'{"format":2,"later":["what the names mean now"],"names":["objects/pack2/a"]}'
