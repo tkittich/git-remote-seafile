@@ -26,6 +26,7 @@ import test_upgrade2  # noqa: E402
 
 from e2e_harness import run_git, run_helper  # noqa: E402
 from git_remote_seafile import gc2, later, lists2, payload2, repolog, upgrade2  # noqa: E402
+from git_remote_seafile.client import SeafileAPIError, SeafileConnectionError  # noqa: E402
 from git_remote_seafile.blob import format_v1 as fmt, overlay_cli  # noqa: E402
 from git_remote_seafile.snapshot import mtimes, payload_upload  # noqa: E402
 
@@ -225,6 +226,22 @@ class EveryCommandAsksTheMarker(test_overlay_cli._Cli):
             self.stub.touch(self.rid, key)
             for argv in (("ls",), ("put", "d2")):
                 self.assertEqual(self.asked(*argv)[0], 0, argv)
+
+    def test_a_marker_that_could_not_be_read_ends_the_whole_command_not_part_of_it(self):
+        """The guide's table: 1 refused or failed, a server error too; 3 the network; 4 only for a part of a ``get``.  A ``get`` whose marker could not be read said 4: each file had failed by itself."""
+        real = self.store.client.get_file_bytes
+        for error, exit_code in ((SeafileAPIError("HTTP 500"), 1), (SeafileConnectionError("the connection dropped"), 3)):
+            def read(repo_id, path, error=error, **k):
+                if path.endswith("/.seafile-store"):
+                    raise error
+                return real(repo_id, path, **k)
+
+            with patch.object(self.store.client, "get_file_bytes", read):
+                for argv in (("get", "d", "-o", "back"), ("cat", "d/a.txt"), ("ls",), ("config",)):
+                    with self.subTest(error=str(error), argv=argv):
+                        code, said = self.asked(*argv)
+                        self.assertEqual(code, exit_code, said)
+                        self.assertNotIn("restore", said)
 
     def test_a_store_marked_read_only_or_with_a_name_to_ignore_is_still_read(self):
         for changed in ({"ro_compat": ["z"]}, {"compat": ["z"]}):
