@@ -518,7 +518,7 @@ def push(helper: Any, specs: list[str], reported: set[str], proto_error: Callabl
                 sys.stdout.write(f"ok {dst}\n")
                 reported.add(dst)
             return
-        except (repolog.OutcomeUnknown, payload2.PayloadNotListed) as exc:
+        except (repolog.OutcomeUnknown, repolog.LogRolledBack, payload2.PayloadNotListed) as exc:
             for upd in updates:
                 proto_error(upd.dst, exc)
                 reported.add(upd.dst)

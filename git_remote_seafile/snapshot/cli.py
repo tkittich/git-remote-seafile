@@ -227,7 +227,6 @@ def run_command(args: argparse.Namespace) -> int:
                             write_identity=False)
             # The one thing a preview does write: it stages, and a later run takes what it staged as it is, converted line endings and LFS pointers included (W369).
             vault_store.ensure_byte_exact(vault, git_dir, vault_config=vault_config)
-            vault_store.mark_a_preview_s_new_index(vault, git_dir, vault_config)
             vault_store.note_case_rule_unapplied(vault, source, vault_config, exclude)
             if not args.no_object_compression:
                 profile.choose_profile(vault, git_dir, source, exclude, vault_config, write=False,
@@ -238,7 +237,7 @@ def run_command(args: argparse.Namespace) -> int:
         if not args.dry_run:
             with lock.VaultLock(git_dir):
                 profile.sweep_temp_packs(git_dir)
-                vault_store.rebuild_index_if_asked_or_due(vault, git_dir, vault_config, asked=args.rebuild_index)
+                vault_store.rebuild_index_if_asked_or_due(vault, git_dir, source, vault_config, asked=args.rebuild_index)
         # Before a byte is staged: a tree the volume cannot hold must be refused
         # now, not discovered when the disk fills (a dry run stages too).
         staging_expect = profile.check_free_space(

@@ -489,6 +489,17 @@ def _as_git_calls() -> io.TextIOWrapper:
     return io.TextIOWrapper(io.BufferedReader(io.BytesIO(b"capabilities\n")), encoding="utf-8")
 
 
+class TestAnotherProgramThanGit(unittest.TestCase):
+    """It may send another word first, or a word in pieces: only a misspelt command is refused (W432)."""
+
+    @patch("git_remote_seafile.cli.RemoteHelper")
+    def test_a_program_that_starts_with_another_word_or_in_pieces_is_served(self, mock_helper_cls):
+        for said in (b"cap", b"list for-push\n", b"option verbosity 1\n"):
+            stdin = io.TextIOWrapper(io.BufferedReader(io.BytesIO(said)), encoding="utf-8")
+            with patch.object(sys, "argv", ["git-remote-seafile", "origin", "seafile://code/repo"]), patch("sys.stdin", stdin):
+                self.assertEqual(main(), 0, said)
+
+
 class TestCLIRemoteHelperInvocation(unittest.TestCase):
     @patch("git_remote_seafile.cli.RemoteHelper")
     def test_remote_helper_run(self, mock_helper_cls):

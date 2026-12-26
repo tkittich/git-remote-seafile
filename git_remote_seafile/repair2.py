@@ -15,7 +15,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from . import fence2, lists2, payload2, push2, remote2, repolog
+from . import fence2, lists2, numbering, payload2, push2, remote2, repolog
 from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient
 from . import git_util
 from .git_util import create_packfile, get_git_dir, remove_tree, run_git, run_git_checked
@@ -213,29 +213,35 @@ def _store_packs(client: SeafileClient, repo_id: str, base: str, built: "list[Pa
     """Upload the packs *built* here.  When the pack folder went as a whole it is made **last, with the packs in it**: they go into a folder of this run, and that one is renamed.  A folder made
     first stayed when the run then failed (a corrupt object, no quota), and the next clone, which lacked the history, took an empty folder for every pack lost and recorded that (review of W490)."""
     folder = f"{base}/{remote2.PACK_FOLDER}"
-    into = f"{folder}-repair-{os.urandom(8).hex()}" if folder_gone else folder
-    arrived = False
+    if not folder_gone:
+        return [push2.upload_pack(client, repo_id, folder, p, p.with_suffix(".idx"), p.name[len("pack-"):-len(".pack")], start) for p in built]
+    parent, _, leaf = folder.rpartition("/")
+    stage = f"{base}/{payload2.TEMP_FOLDER}/{start}-{os.urandom(4).hex()}"          # where ``gc`` finds what a killed run left (W507)
     try:
-        if folder_gone:
-            client.mkdir_p(repo_id, into)
-        packs = [push2.upload_pack(client, repo_id, into, p, p.with_suffix(".idx"), p.name[len("pack-"):-len(".pack")], start) for p in built]
-        if not folder_gone:
-            return packs
-        if client.list_dir_checked(repo_id, folder, fresh=True) is not None:          # it came back meanwhile, and a rename onto it would land beside it
+        client.mkdir_p(repo_id, f"{stage}/{leaf}")
+        packs = [push2.upload_pack(client, repo_id, f"{stage}/{leaf}", p, p.with_suffix(".idx"), p.name[len("pack-"):-len(".pack")], start) for p in built]
+        client.mkdir_p(repo_id, parent)
+        if client.list_dir_checked(repo_id, folder, fresh=True) is not None:          # it came back meanwhile, and a move onto it would land beside it
             raise _Moved
         why = "a folder of that name came back"
         try:
-            client.rename_dir(repo_id, into, folder.rpartition("/")[2])
-        except SeafileAPIError as exc:          # refused, or the answer was lost: the listing says which
+            client.move_entries(repo_id, stage, [leaf], parent)
+        except (SeafileAPIError, OSError) as exc:          # refused, or the answer was lost: the listing says which
             why = str(exc)
-        there = {e.get("name"): e.get("size") for e in client.list_dir(repo_id, folder, fresh=True) if isinstance(e, dict)}
-        if any(there.get(p.name) != p.size for p in packs):
-            raise CannotTell(f"the packfiles written again did not arrive in {folder} ({why}); nothing was changed: run repair again")
-        arrived = True
-        return packs
+
+        def holds(path: str, nothing_else: bool) -> bool:
+            there = {e.get("name"): e.get("size") for e in client.list_dir(repo_id, path, fresh=True)}
+            return all(there.get(p.name) == p.size for p in packs) and (not nothing_else or set(there) == {n for p in packs for n in (p.name, p.name[:-5] + ".idx")})
+
+        if holds(folder, False):
+            return packs
+        for entry in client.list_dir(repo_id, parent, fresh=True):          # the server numbers a taken name: ``pack2 (1)`` with this run's packs, whose names nobody else has
+            name = str(entry.get("name"))
+            if entry.get("type") == "dir" and numbering.original_of(name) == leaf and holds(f"{parent}/{name}", True):
+                client.remove_leftover(repo_id, f"{parent}/{name}")
+        raise CannotTell(f"the packfiles written again did not arrive in {folder} ({why}); nothing was changed: run repair again")
     finally:
-        if folder_gone and not arrived:
-            client.remove_leftover(repo_id, into)          # this run's own, under a name nobody else has; nothing names what is in it
+        client.remove_leftover(repo_id, stage)          # this run's own, under a name nobody else has; nothing names what is in it
 
 
 def _fan_out_folders(client: SeafileClient, repo_id: str, base: str) -> "list[str]":
@@ -472,9 +478,11 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
             return _look_and_repair(client, repo_id, repo_path, run, dry_run=dry_run, max_pack_bytes=max_pack_bytes, say=say)
         except _Moved:
             say("Another machine changed the repository while repair looked at it: it is looked at again.")
-        except (UpgradeError, SeafileAPIError) as exc:
+        except (UpgradeError, SeafileAPIError, repolog.LogError) as exc:
             if run.written or run.fence:          # part of it is done: what is done is said, and "nothing was changed" would not be true
                 exc.args = ("".join(run.written) + str(exc).replace("nothing was changed", "nothing more was changed"),)
+                if isinstance(exc, repolog.LogRolledBack):
+                    exc.args = (f"{exc}. The library was put back while repair ran, so what it had done before may be gone too",)
             raise
     raise UpgradeError("".join(run.written) + f"Other machines changed the repository each of the {repolog.SETTLE_TRIES} times repair looked at it: run repair again when they are done")
 

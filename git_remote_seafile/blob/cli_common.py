@@ -18,7 +18,7 @@ from typing import Any, TextIO
 from ..client import SeafileAPIError
 from ..git_util import write_atomic
 from ..units import parse_iso_time
-from . import names, overlay_ops, recover, settings as settings_mod
+from . import names, overlay_ops, settings as settings_mod
 from . import overlay as ov
 from .names import Flavor, NamesError
 from .metacache import MetaCache
@@ -241,30 +241,6 @@ def _sha256(path: Path) -> str:
         for block in iter(lambda: f.read(1 << 20), b""):
             h.update(block)
     return h.hexdigest()
-
-
-def _rescue(store: Store, sha: str) -> bool:
-    """Bring an object back from its tombstone (housekeeping quarantined it and a layer still names it): ``get`` and ``verify`` rename back before they read."""
-    folder = f"{store.root}/blobs/{sha[:2]}"
-    listing = store._listing(folder, fresh=True)
-    if listing is None:
-        return False
-    entries = {str(e.get("name")): e for e in listing.entries}
-    for n, e in sorted(entries.items()):
-        mt = recover.TOMBSTONE.match(n)
-        if mt and mt.group(1) == sha and sha not in entries:
-            rec = recover.Recovery()
-            try:
-                recover._rename_back(store, folder, n, sha, e, rec)
-            except (StoreError, SeafileAPIError):
-                return False
-            return sha in rec.renamed_back
-    return False
-
-
-def _rescue_any(store: Store, sha: str) -> bool:
-    """A tombstone first, then the library's own trash (draft 12 section 4 (6) and round 24)."""
-    return _rescue(store, sha) or recover.restore_from_trash(store, sha)
 
 
 def _folds_case(m: Machine, directory: "str | None" = None) -> bool:

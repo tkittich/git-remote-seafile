@@ -15,6 +15,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+from . import children
+
 
 class GitError(Exception):
     pass
@@ -161,25 +163,10 @@ def _communicate(
     failure, ``filter_existing_objects`` degrades to "cannot tell".
     """
     try:
-        proc = subprocess.Popen(
-            cmd,
-            stdin=subprocess.PIPE if input_bytes is not None else None,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            env=env,
-        )
+        done = children.run(cmd, input=input_bytes, timeout=timeout, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
     except FileNotFoundError as exc:
         raise GitNotFound(f"{cmd[0]!r} could not be started: git is not installed, or is not on PATH ({exc}). Install git, or put its folder on PATH, and run the command again") from None
-    try:
-        out, err = proc.communicate(input=input_bytes, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        try:
-            proc.communicate(timeout=5)
-        except Exception:
-            pass
-        raise
-    return out, err, proc.returncode
+    return done.stdout, done.stderr, done.returncode
 
 
 def run_git(
@@ -311,7 +298,7 @@ def run_git_checked(
     limit = get_git_timeout()
     check = kwargs.pop("check", True)          # a failed git is an error unless the caller says it reads the exit code itself
     try:
-        return subprocess.run(["git", *args], env=env, timeout=limit, check=check, **kwargs)
+        return children.run(["git", *args], env=env, timeout=limit, check=check, **kwargs)
     except subprocess.CalledProcessError as exc:
         # CalledProcessError's repr is the command line and the exit status and
         # *not* git's own words, which are the one line that says what was wrong

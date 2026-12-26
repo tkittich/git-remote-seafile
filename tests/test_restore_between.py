@@ -178,8 +178,9 @@ class NothingIsBuiltOnWhatIsMissing(test_two_writers._Two):
         repolog.commit(self.client, self.rid, REPO, lambda s: s, started_from=None)
         before = dict(self.files)
         repolog.commit(self.client, self.rid, REPO, lambda s: s, started_from=None)
-        with patch.object(repolog, "append", append), self.assertRaisesRegex(repolog.OutcomeUnknown, "was written"):
+        with patch.object(repolog, "append", append), self.assertRaisesRegex(repolog.LogRolledBack, "does not count"):
             repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, head="refs/heads/topic"), started_from=None)
+        self.assertIsNotNone(self.head(), "the log can still be read (W511)")
 
 
 class AnEntryNamesOnlyListsThatAreThere(test_two_writers._Two):

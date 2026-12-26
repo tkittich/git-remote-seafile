@@ -15,7 +15,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import format1  # noqa: E402
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
 
-from git_remote_seafile import lists2, repair2, repolog, upgrade2  # noqa: E402
+from git_remote_seafile import doctor2, gc2, lists2, repair2, repolog, upgrade2  # noqa: E402
 from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -60,7 +60,6 @@ class Repair2Tests(unittest.TestCase):
 
     def test_a_lost_pack_is_taken_back_from_retired_ones_without_any_clone(self):
         """Opus round 2, A8: what the log has retired but not yet forgotten still holds the objects; they are packed again under a new name."""
-        from git_remote_seafile import gc2
         report = gc2.Report()
         gc2.merge_small(self.client, self.rid, REPO, report, threshold=1, freeze_bytes=10**12, max_pack_bytes=None, say=lambda t: None)
         self.assertEqual(len(self.head().state.packs), 1, "merged into one; the two old ones are retired")
@@ -337,21 +336,63 @@ class Repair2Tests(unittest.TestCase):
             self.assertIn("nothing to repair", self.in_the_clone())
         self.assertEqual(self.head().state.packs, packs)
 
-    def test_a_lost_answer_to_the_rename_is_settled_by_the_listing(self):
+    def test_a_lost_answer_to_the_move_is_settled_by_the_listing(self):
         self.take_the_pack_folder()
-        real = SeafileClient.rename_dir
+        real = SeafileClient.move_entries
 
         def lost(client, *a, **k):
             real(client, *a, **k)
             raise SeafileAPIError("timed out")
 
-        with patch.object(SeafileClient, "rename_dir", lost):
+        with patch.object(SeafileClient, "move_entries", lost):
             self.assertTrue(self.in_the_clone().succeeded)
-        with patch.object(SeafileClient, "rename_dir", side_effect=SeafileAPIError("refused")):
-            self.take_the_pack_folder()
-            with self.assertRaisesRegex(repair2.CannotTell, "did not arrive"):
-                self.in_the_clone()
+        self.take_the_pack_folder()
+        with patch.object(SeafileClient, "move_entries", side_effect=SeafileAPIError("refused")), self.assertRaisesRegex(repair2.CannotTell, "did not arrive.*refused"):
+            self.in_the_clone()
+        self.assertEqual([n for n in self.files if "/grs-tmp/" in n], [], "this run's own folder is taken away")
         self.assertEqual(self.head().state.broken, ())
+
+    def test_a_file_that_is_not_ours_in_the_folder_does_not_hide_that_the_packs_arrived(self):
+        self.take_the_pack_folder()
+        real = SeafileClient.move_entries
+
+        def beside(client, *a, **k):
+            real(client, *a, **k)
+            self.files[f"{REPO}/objects/pack2/notes.txt"] = b"mine"
+            self.stub.listing_cache.clear()
+
+        with patch.object(SeafileClient, "move_entries", beside):
+            self.assertTrue(self.in_the_clone().succeeded)
+
+    def test_a_folder_that_comes_back_at_the_move_leaves_no_numbered_folder(self):
+        """W507: the server answers 200 and stores ``pack2 (1)`` (measured on CE 13.0.29)."""
+        packs = self.head().state.packs
+        saved = self.take_the_pack_folder()
+        real, there = SeafileClient.move_entries, []
+
+        def late(client, *a, **k):
+            self.files.update(saved)
+            self.stub.listing_cache.clear()
+            real(client, *a, **k)
+            there.extend(n for n in self.files if "/objects/pack2 (1)/" in n)
+
+        with patch.object(SeafileClient, "move_entries", late), self.assertRaisesRegex(repair2.CannotTell, "a folder of that name came back"):
+            self.in_the_clone()
+        self.assertTrue(there, "setup: the server numbered the folder")
+        self.assertEqual([n for n in self.files if "pack2 (1)" in n or "/grs-tmp/" in n], [])
+        self.assertEqual({n: self.files.get(n) for n in saved}, saved)
+        self.assertIn("nothing to repair", self.in_the_clone())
+        self.assertEqual(self.head().state.packs, packs)
+
+    def test_a_killed_repair_leaves_a_folder_that_doctor_names(self):
+        self.take_the_pack_folder()
+        with patch.object(SeafileClient, "move_entries", side_effect=KeyboardInterrupt), patch.object(SeafileClient, "remove_leftover"), self.assertRaises(KeyboardInterrupt):
+            self.in_the_clone()
+        left = [n for n in self.files if "/grs-tmp/" in n]
+        self.assertTrue(left, "setup: the run was killed before it could clean up")
+        self.assertTrue(self.in_the_clone().succeeded)
+        said = [text for level, text in doctor2.check(self.client, self.rid, REPO) if level == "warn" and "/grs-tmp/" in text]
+        self.assertEqual(len(said), 1, said)
 
     def test_a_clone_without_the_history_of_a_broken_branch_does_not_stand_in_for_the_folder(self):
         """Review of W490: a branch recorded as broken was not asked for, so with every branch broken any folder would do, and the good pack was taken out of use."""

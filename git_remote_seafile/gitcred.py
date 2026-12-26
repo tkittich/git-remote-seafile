@@ -24,11 +24,12 @@ from __future__ import annotations
 
 import os
 import re
-import signal
 import subprocess
 import sys
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
+
+from . import children
 
 #: The username of every credential this module stores or asks for.
 USERNAME = "seafile-token"
@@ -141,23 +142,6 @@ def _env() -> dict[str, str]:
     return env
 
 
-def _kill_group(proc: subprocess.Popen) -> None:
-    try:
-        if sys.platform == "win32":
-            subprocess.run(
-                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False,
-            )
-        else:
-            os.killpg(proc.pid, signal.SIGKILL)
-    except (OSError, subprocess.SubprocessError):
-        pass
-    try:
-        proc.kill()
-    except OSError:
-        pass
-
-
 def _run(action: str, fields: dict[str, str], timeout: float) -> tuple[int | None, str]:
     """Run ``git credential <action>`` with ``fields`` on standard input.
 
@@ -171,23 +155,13 @@ def _run(action: str, fields: dict[str, str], timeout: float) -> tuple[int | Non
     else:
         kwargs["start_new_session"] = True
     try:
-        proc = subprocess.Popen(
+        done = children.run(
             ["git", *_QUIET_ARGS, "credential", action],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            env=_env(), text=True, **kwargs,
+            input=payload, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=_env(), text=True, timeout=timeout, **kwargs,
         )
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         return None, ""
-    try:
-        out, _ = proc.communicate(payload, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        _kill_group(proc)
-        try:
-            proc.communicate(timeout=5)
-        except (subprocess.SubprocessError, OSError):
-            pass
-        return None, ""
-    return proc.returncode, out or ""
+    return done.returncode, done.stdout or ""
 
 
 def _parse(out: str) -> dict[str, str]:

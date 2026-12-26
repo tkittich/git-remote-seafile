@@ -549,6 +549,7 @@ class _Handler(BaseHTTPRequestHandler):
             for name in req["src_dirents"]:
                 key = src + "/" + name
                 if key not in files:
+                    stub.move_folder(rid, key, dst + "/" + name)          # a folder moves as a file does (PROTOCOL F39, measured on CE 13.0.29)
                     continue
                 target = dst + "/" + name
                 if target in files:
@@ -595,22 +596,12 @@ class _Handler(BaseHTTPRequestHandler):
         if path.startswith("/api2/repos/") and path.endswith("/dir/"):
             form = parse_qs(body.decode("utf-8", "replace"))
             if form.get("operation") == ["rename"]:
-                # Rename a folder (the documented ``dir`` endpoint; on a real server not yet measured here): its files move under the new name; a taken name is refused.
+                # Rename a folder (PROTOCOL F38, measured on CE 13.0.29): its files move under the new name; a taken name is numbered, with 200.
                 rid, p = self._rid(), _norm(self._query_p())
                 files = self.stub.files.setdefault(rid, {})
                 new = _norm(p.rsplit("/", 1)[0] + "/" + form.get("newname", [""])[0])
-                below = [k for k in files if k.startswith(p + "/")]
-                if not below:
+                if not self.stub.move_folder(rid, p, new):
                     return self._send(404, b'{"error":"not found"}')
-                if any(k.startswith(new + "/") for k in files) or new in files:
-                    return self._send(400, b'{"error":"The name already exists"}')
-                for key in below:
-                    files[new + key[len(p):]] = files.pop(key)
-                made = self.stub.dirs.setdefault(rid, set())
-                for d in [d for d in made if d == p or d.startswith(p + "/")]:
-                    made.discard(d)
-                    made.add(new + d[len(p):])
-                self.stub.touch(rid, p, new)
                 return self._send(200, b'"success"')
             if form.get("operation") == ["mkdir"]:
                 rid, p = self._rid(), _norm(self._query_p())
@@ -1259,6 +1250,23 @@ class SeafileStub:
         prefix = _norm(path).rstrip("/") + "/"
         return (any(k.startswith(prefix) for k in self.files.get(repo_id, {}))
                 or any(d == prefix[:-1] or d.startswith(prefix) for d in self.dirs.get(repo_id, ())))
+
+    def move_folder(self, rid: str, old: str, new: str) -> bool:
+        """Move or rename a folder with what is in it, onto a numbered name when *new* is taken; ``False`` when there is no such folder."""
+        if not self.has_under(rid, old):
+            return False
+        files, made = self.files.setdefault(rid, {}), self.dirs.setdefault(rid, set())
+        if new in files or self.has_under(rid, new):
+            new = self.numbered(rid, new)
+        for key in [k for k in files if k.startswith(old + "/")]:
+            files[new + key[len(old):]] = files.pop(key)
+            self.move_stamp(rid, key, new + key[len(old):])
+            self.touch(rid, key, new + key[len(old):])
+        for d in [d for d in made if d == old or d.startswith(old + "/")]:
+            made.discard(d)
+            made.add(new + d[len(old):])
+        self.touch(rid, old, new)
+        return True
 
     def numbered(self, repo_id: str, path: str) -> str:
         """The first free ``stem (N).ext`` beside *path*, as the server numbers a taken name."""

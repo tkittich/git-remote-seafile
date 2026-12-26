@@ -205,15 +205,19 @@ class ProvedCopyMoves(_Left):
 
     def test_preserve_numbered_copy_beside_a_damaged_plain_file(self):
         self.check_only_good_copy("")
-        code, out, err = self.sf("status", "--verify", "--deep")
-        self.assertNotEqual(code, 0, out + err)
-        self.assertIn("PROBLEM", out + err)
+        self.assertIn("1 brought back", self.ok("status", "--verify", "--deep"))
+        self.assertEqual(self.files.get(self.plain), b"alpha")
+
+    def test_a_numbered_copy_takes_the_place_of_a_damaged_object_before_any_free(self):
+        self.move_aside(" (1)")
+        self.seed(self.plain, b"wrong")
+        self.assertIn("1 brought back", self.ok("status", "--verify", "--deep"))
+        self.assertEqual(self.files.get(self.plain), b"alpha")
 
     def test_preserve_numbered_copy_beside_a_damaged_tombstone(self):
         self.check_only_good_copy(".gc-deadbeef")
-        code, out, err = self.sf("status", "--verify", "--deep")
-        self.assertNotEqual(code, 0, out + err)
-        self.assertIn("PROBLEM", out + err)
+        self.assertIn("1 brought back", self.ok("status", "--verify", "--deep"))
+        self.assertEqual(self.files.get(self.plain), b"alpha")
 
     def test_a_dup_move_that_did_not_land_is_retried(self):
         self.refused(".dup-0000aaaa-7")
@@ -297,6 +301,165 @@ class ProvedCopyMoves(_Left):
         self.assertFalse(report.deleted)
         self.assertEqual(self.files.get(copy), b"alpha")
         self.assertFalse(self.swept())
+
+
+class SetAsideCopiesThatDiffer(_Left):
+    """W509: two tombstones of one object, the first of them cut short: that one was given the object's name, and the whole one stayed aside."""
+
+    def setUp(self):
+        super().setUp()
+        self.sha = hashlib.sha256(b"alpha").hexdigest()
+        self.plain = self.key(self.sha)
+        self.files = self.stub.files[self.rid]
+
+    def aside(self, *copies: bytes) -> "list[str]":
+        del self.files[self.plain]
+        self.stub.touch(self.rid, self.plain)
+        paths = [f"{self.plain}.gc-0000aaaa0000000{n}00" for n in range(len(copies))]
+        for path, data in zip(paths, copies, strict=True):
+            self.seed(path, data)
+        return paths
+
+    def test_get_gives_the_name_to_the_whole_copy(self):
+        from git_remote_seafile.blob import recover
+        short, _whole = self.aside(b"alp", b"alpha")
+        self.assertTrue(recover.rescue(self.store, self.sha))
+        self.assertEqual((self.files.get(self.plain), self.files.get(short)), (b"alpha", b"alp"))
+
+    def test_the_weekly_run_gives_the_name_to_the_whole_copy(self):
+        self.aside(b"alp", b"alpha")
+        self.sf("free")
+        self.assertEqual(self.files.get(self.plain), b"alpha")
+
+    def test_with_no_whole_copy_nothing_is_given_the_name(self):
+        from git_remote_seafile.blob import recover
+        paths = self.aside(b"alp", b"alphaXX")
+        self.assertFalse(recover.rescue(self.store, self.sha))
+        self.assertNotIn(self.plain, self.files)
+        self.assertEqual([self.files.get(p) for p in paths], [b"alp", b"alphaXX"])
+
+    def test_copies_of_the_same_bytes_are_not_downloaded(self):
+        from git_remote_seafile.blob import recover
+        self.aside(b"alpha", b"alpha")
+        with patch.object(recover, "_holds", side_effect=AssertionError("downloaded")):
+            self.assertTrue(recover.rescue(self.store, self.sha))
+        self.assertEqual(self.files.get(self.plain), b"alpha")
+
+
+    def test_a_copy_of_the_recorded_size_is_taken_unread_and_another_is_not(self):
+        from git_remote_seafile.blob import recover
+        for copies, read in (((b"alp", b"alpha"), 0), ((b"ALPHA", b"alpha"), 2), ((b"alp",), 1)):
+            with self.subTest(copies=copies):
+                self.files[self.plain] = b"alpha"
+                paths = self.aside(*copies)
+                with patch.object(recover, "_holds", side_effect=recover._holds) as asked:
+                    self.assertEqual(recover.rescue(self.store, self.sha, 5), b"alpha" in copies)
+                self.assertEqual(asked.call_count, read)
+                self.assertEqual(self.files.get(self.plain), b"alpha" if b"alpha" in copies else None)
+                for path in paths:
+                    self.files.pop(path, None)
+
+    def test_a_weekly_run_reads_no_copy_and_leaves_what_it_cannot_tell(self):
+        from git_remote_seafile.blob import recover
+        self.aside(b"ALPHA", b"alpha")
+        with patch.object(recover, "_holds", side_effect=AssertionError("downloaded")):
+            self.sf("free")
+        self.assertNotIn(self.plain, self.files)
+        self.assertTrue(recover.rescue(self.store, self.sha, 5))
+        self.assertEqual(self.files.get(self.plain), b"alpha")
+
+    def test_a_copy_that_does_not_arrive_is_not_judged_and_does_not_hide_the_whole_one(self):
+        from git_remote_seafile.blob import recover
+        broken, _whole = self.aside(b"ALPHA", b"alpha")
+        real = self.store.client.download_file_to
+        with patch.object(self.store.client, "download_file_to", side_effect=lambda repo, path, *a, **k: False if path == broken else real(repo, path, *a, **k)):
+            self.assertTrue(recover.rescue(self.store, self.sha))
+        self.assertEqual(self.files.get(self.plain), b"alpha")
+
+    def under_the_name(self, bad: bytes, *copies: bytes) -> None:
+        self.aside(*copies)
+        self.seed(self.plain, bad)
+
+    def mended_by(self, bad: bytes, *command: str) -> None:
+        """The state W509 left on a server: the short copy has the name, and the whole one is still aside."""
+        self.under_the_name(bad, b"alpha")
+        self.ok(*command)
+        self.assertEqual(self.files.get(self.plain), b"alpha")
+        self.assertEqual([b for n, b in self.files.items() if n.startswith(self.plain + ".dup-")], [bad], "set aside, not deleted")
+        self.ok("free")          # reads the object, and then the damaged one may go
+        self.assertEqual((self.files.get(self.plain), [b for n, b in self.files.items() if n.startswith(self.plain + ".dup-")]), (b"alpha", []))
+
+    def test_get_puts_a_whole_copy_in_the_place_of_a_short_object(self):
+        self.mended_by(b"alp", "get", "a.txt", "-o", str(self.work / "out"))
+        self.assertEqual((self.work / "out").read_bytes(), b"alpha")
+
+    def test_get_puts_a_whole_copy_in_the_place_of_a_damaged_object(self):
+        self.mended_by(b"ALPHA", "get", "a.txt", "-o", str(self.work / "out"))
+        self.assertEqual((self.work / "out").read_bytes(), b"alpha")
+
+    def test_verify_puts_a_whole_copy_in_the_place_of_a_short_object(self):
+        self.mended_by(b"alp", "status", "--verify")
+
+    def test_a_deep_verify_puts_a_whole_copy_in_the_place_of_a_damaged_object(self):
+        self.mended_by(b"ALPHA", "status", "--verify", "--deep")
+
+    def test_two_machines_that_mend_it_at_once_leave_the_object_under_its_name(self):
+        """The second one had listed the folder before the first was done, set the good file aside, and its own copy was gone."""
+        from git_remote_seafile.blob import recover
+        for beside in ("whole_copy", "_holds"):
+            for damaged in (True, False):
+                with self.subTest(beside=beside, damaged=damaged):
+                    for path in [n for n in self.files if n.startswith(self.plain)]:
+                        del self.files[path]
+                    self.files[self.plain] = b"alpha"
+                    self.aside(b"alpha", b"alphaXX")
+                    if damaged:
+                        self.seed(self.plain, b"alp")
+                    real, first = getattr(recover, beside), [True]
+
+                    def late(*a, real=real, first=first, damaged=damaged, **k):
+                        chosen = real(*a, **k)
+                        if first and first.pop():
+                            self.assertTrue(recover.rescue(self.store, self.sha, 5, damaged=damaged))
+                        return chosen
+
+                    renames, rename = [], self.store.client.rename_entry_result
+                    with patch.object(recover, beside, late), patch.object(self.store.client, "rename_entry_result", lambda *a, renames=renames, rename=rename: renames.append(a) or rename(*a)):
+                        recover.rescue(self.store, self.sha, 5, damaged=damaged)
+                    if damaged:
+                        self.assertEqual(len(renames), 2, "the good file the other machine gave its name was never moved")
+                    self.assertEqual(self.files.get(self.plain), b"alpha")
+
+    def test_the_good_one_set_aside_by_a_machine_that_was_stopped_is_found(self):
+        self.files[f"{self.plain}.dup-0000aaaa-0"] = self.files.pop(self.plain)
+        self.stub.touch(self.rid, self.plain)
+        self.ok("status", "--verify")
+        self.assertEqual(self.files.get(self.plain), b"alpha")
+
+    def test_a_disk_that_is_full_here_says_nothing_about_the_object(self):
+        from git_remote_seafile.blob import recover, store
+        self.under_the_name(b"alpha", b"alpha")
+        with patch.object(store.Store, "get_to", side_effect=store.StoreError("cannot write out: no space left")), patch.object(recover, "rescue", side_effect=AssertionError("judged damaged")):
+            self.assertNotEqual(self.sf("get", "a.txt", "-o", str(self.work / "out"))[0], 0)
+
+    def test_a_dry_run_replaces_nothing(self):
+        self.under_the_name(b"alp", b"alpha")
+        before = {n: b for n, b in self.files.items() if "/blobs/" in n}
+        for deep in ((), ("--deep",)):
+            self.assertNotEqual(self.sf("status", "--verify", "--dry-run", *deep)[0], 0)
+        self.assertEqual({n: b for n, b in self.files.items() if "/blobs/" in n}, before)
+
+    def test_a_taken_name_is_left_when_the_caller_has_not_read_what_is_there(self):
+        from git_remote_seafile.blob import recover
+        self.under_the_name(b"alp", b"alpha")
+        self.assertFalse(recover.rescue(self.store, self.sha, 5))
+        self.assertEqual(self.files.get(self.plain), b"alp")
+
+    def test_a_damaged_object_is_not_replaced_by_a_copy_that_is_damaged_too(self):
+        from git_remote_seafile.blob import recover
+        self.under_the_name(b"alp", b"ALPHA")
+        self.assertFalse(recover.rescue(self.store, self.sha, 5, damaged=True))
+        self.assertEqual(self.files.get(self.plain), b"alp")
 
 
 class TheStagingFolderIsSeen(_Left):

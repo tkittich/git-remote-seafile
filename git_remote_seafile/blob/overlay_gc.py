@@ -302,18 +302,20 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
         out.notes.append(f"0.11 pins are listed ({', '.join(pinned[:5])}): this run's tombstones go back")
     rec = recover.Recovery()
     renamed: "set[tuple[str, str]]" = set()
+    sizes: "dict[str, int]" = {}          # what the layers say an object's size is; made at the first rescue
 
-    def back(xx: str, name: str, sha: str, entry: "dict[str, Any]") -> None:
+    def back(xx: str, sha: str, names: "dict[str, dict[str, Any]]") -> None:
         if over_budget():
             raise OutOfTime("this run is past its time budget before every rescue was made: it ends here and a later run adopts its tombstones")
-        recover._rename_back(store, f"{root_path}/blobs/{xx}", name, sha, entry, rec)
+        if not sizes:
+            sizes.update({h: size for layer in st2.valid_layers() for h, size, _m, _x in ov.entries_of(layer).values()})
+        recover.rename_whole_back(store, f"{root_path}/blobs/{xx}", sha, names, rec, sizes.get(sha), read=False)
         renamed.add((xx, sha))
 
     # this run's own tombstones: from the **proved** settle state, never from an unproved listing
     for h in wanted_all:
         if (h in keep or everything) and not state[h].own and state[h].tombs:
-            name = state[h].tombs[0]
-            back(h[:2], name, h, state[h].entries[name])
+            back(h[:2], h, state[h].entries)
     # the earlier runs' tombstones: the inventory is outside the chain (it only drives this; behind, it postpones a rescue)
     own = set(wanted_all)
     for xx, names in _inventory(hk, folders).items():
@@ -323,8 +325,7 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
                 continue
             sha = m.group(1)
             if sha in keep and sha not in names:
-                back(xx, n, sha, names[n])
-                names[sha] = names[n]                                   # the object is under its own name now: a second tombstone of it is a duplicate, not a rename onto it
+                back(xx, sha, names)          # and not again for its second tombstone (``renamed``): that is a duplicate, not a rename onto it
     out.rescued = list(rec.renamed_back)
     out.unrescued = list(rec.failed)
     named_and_gone = [h for h in wanted_all if (h in keep or everything) and not state[h].own and h not in set(out.rescued)]
@@ -476,8 +477,8 @@ def _delete_expired_pending(hk: "Housekeeper", st: "Any", out: Outcome, now: int
         out.pending_deleted.append(pf.path)
 
 
-_COPY = re.compile(r"([0-9a-f]{64}) \((\d+)\)")
-_DUP = re.compile(r"([0-9a-f]{64})\.dup-([^ /()]+)-(\d+)")           # a numbered copy this sweep set aside under a name of its own: ``<sha>.dup-<run>-<k>``, never used twice
+_COPY = recover.COPY
+_DUP = recover.DUP          # a numbered copy this sweep set aside under a name of its own: ``<sha>.dup-<run>-<k>``, never used twice
 
 
 def _witnessed_root(hk: "Housekeeper", run: str) -> freshness.Listing:
@@ -741,7 +742,8 @@ def _give_back(hk: "Housekeeper", report: "Report", shas: "list[str]", out: Outc
         for n in sorted(names):
             m = recover.TOMBSTONE.match(n)
             if m and recover.run_of(m.group(3)) == run and m.group(1) in want and m.group(1) not in names:
-                recover._rename_back(store, f"{store.root}/blobs/{xx}", n, m.group(1), names[n], rec)
+                own = {k: e for k, e in names.items() if (k_m := recover.TOMBSTONE.match(k)) and recover.run_of(k_m.group(3)) == run}
+                recover.rename_whole_back(store, f"{store.root}/blobs/{xx}", m.group(1), own, rec, read=False)
                 names[m.group(1)] = names[n]
     out.rescued = list(rec.renamed_back)
     back = set(out.rescued)

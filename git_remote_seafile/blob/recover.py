@@ -1,36 +1,32 @@
-"""``gc --recover``: finish what a crashed or interrupted ``gc`` left (STORE.md D6 rule 9, PROTOCOL.md section 4 and 5).
+"""Bring an object back from the copies that were set aside, or from the library's trash.
 
-A tombstone is ``<sha>.gc-<run>`` beside where ``<sha>`` was.  This renames one back when **its object is absent and a pin names it**
-(safe: the name only ever held committed bytes, and ``get`` still hashes, R3).  It never deletes a tombstone that nothing proves is a
-duplicate and never uses RESUME.md D1's three-case rule, because a tombstone is whatever was due, possibly damaged:
-
-* ``<sha>`` absent and pinned: rename the tombstone to ``<sha>``, then **read the folder** (never trust the answer: F3, F4, F9) and
-  require ``<sha>`` listed at the tombstone's size and file id, with the tombstone gone;
-* ``<sha>`` present and its **file id equals the tombstone's** (F8, I7): the tombstone is a duplicate, deleted (typed: never a folder);
-* ``<sha>`` present with another file id: reported and left alone;
-* not pinned: left to the housekeeper (the run that made it deletes it, or a later run adopts it).
-
-What the pins say is read through the freshness chain (``pins.read_all_verified``) and anything that cannot be proved stops the run.
+``free`` sets an object aside before it deletes it, under ``<sha>.gc-<run>`` (a tombstone); a numbered or a damaged copy is set aside under ``<sha>.dup-<run>-<k>``.  ``get``, ``status --verify``
+and the weekly run give an object that is needed its name back.  What an answer to a rename says is not believed (F3, F4, F9): the folder is listed.  Nothing here deletes an object: what is damaged
+is set aside too, and ``free`` deletes it once it has read the object under its own name.
 """
 
 from __future__ import annotations
 
+import hashlib
+import os
 import re
 import sys
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from ..client import NotAFileError, SeafileAPIError
-from . import pins
+from ..client import SeafileAPIError
 from .names import with_store
-from .store import StoreError, _failure
+from .store import StoreError
 
 if TYPE_CHECKING:
     from .store import Store
 
 #: ``<sha>.gc-<run>``, or ``<sha> (n).gc-<run>`` when a rename landed on a taken name (the server numbers before the last dot: PROTOCOL F2, F19; round 18, DeepSeek 13).
 TOMBSTONE = re.compile(r"^([0-9a-f]{64})(?: \((\d+)\))?\.gc-([0-9a-f]+)$")
-FANOUT = re.compile(r"^[0-9a-f]{2}$")
+#: A numbered copy, or a damaged object, set aside under a name that is used once: ``<sha>.dup-<run>-<k>``.  Nothing is known of its bytes until they are read.
+DUP = re.compile(r"([0-9a-f]{64})\.dup-([^ /()]+)-(\d+)")
+#: The copy the server numbered when an upload or a rename met a taken name.
+COPY = re.compile(r"([0-9a-f]{64}) \((\d+)\)")
 
 
 def run_of(suffix: str) -> str:
@@ -48,66 +44,7 @@ def tombstone_name(sha: str, run: str, send: int) -> str:
 @dataclass
 class Recovery:
     renamed_back: "list[str]" = field(default_factory=list)
-    duplicates_deleted: "list[str]" = field(default_factory=list)
-    differs: "list[str]" = field(default_factory=list)          # object present under another file id: left, reported
-    unpinned: "list[str]" = field(default_factory=list)         # left to the quarantine
-    failed: "list[str]" = field(default_factory=list)           # a rename whose outcome the listing did not confirm
-
-    @property
-    def clean(self) -> bool:
-        return not self.differs and not self.failed
-
-
-def _fanout_folders(store: "Store") -> "list[str]":
-    blobs = store._listing(f"{store.root}/blobs", fresh=True)
-    return sorted(str(e.get("name")) for e in (blobs.entries if blobs else ()) if e.get("type") == "dir" and FANOUT.match(str(e.get("name", ""))))
-
-
-def recover(store: "Store", witness: "str | None" = None) -> Recovery:
-    """Rename back every pinned tombstone whose object is absent; report the rest (see the module text)."""
-    store.require_writable(removes_old=True)
-    held = pins.read_all_verified(store, witness)
-    pinned = {r.hex for wanted in held.values() for r in wanted}
-    report = Recovery()
-    for fan in _fanout_folders(store):
-        folder = f"{store.root}/blobs/{fan}"
-        listing = store._listing(folder, fresh=True)
-        if listing is None:          # ``blobs/`` listed it a moment ago: passing over it would report a recovery that looked at less than all
-            raise StoreError(f"{folder} was listed a moment ago and is gone; nothing more is decided (run it again)")
-        by_name = {str(e.get("name")): e for e in listing.entries}
-        for name, entry in sorted(by_name.items()):
-            match = TOMBSTONE.match(name)
-            if not match or entry.get("type") == "dir":
-                continue
-            sha = match.group(1)
-            if sha not in pinned:
-                report.unpinned.append(name)
-                continue
-            present = by_name.get(sha)
-            if present is not None:
-                if present.get("type") != "dir" and present.get("id") and present.get("id") == entry.get("id"):
-                    _delete_duplicate(store, folder, name, report)
-                    by_name.pop(name, None)
-                else:
-                    report.differs.append(name)
-                continue
-            done = len(report.renamed_back)
-            _rename_back(store, folder, name, sha, entry, report)
-            if len(report.renamed_back) > done:                          # ``<sha>`` is taken now: a second tombstone of the same object is a duplicate, not a rename onto it
-                by_name.pop(name, None)
-                by_name[sha] = entry
-    return report
-
-
-def _delete_duplicate(store: "Store", folder: str, name: str, report: Recovery) -> None:
-    try:
-        store.client.delete_file_checked(store.repo_id, f"{folder}/{name}")
-    except NotAFileError:
-        report.differs.append(name)
-        return
-    except SeafileAPIError as exc:
-        raise _failure(f"could not delete the duplicate tombstone {name}: {exc}", exc) from None
-    report.duplicates_deleted.append(name)
+    failed: "list[str]" = field(default_factory=list)           # none to choose, or a rename whose outcome the listing did not confirm
 
 
 def trash_answers(store: "Store") -> bool:
@@ -127,7 +64,7 @@ TRASH_TRIES = 3
 TRASH_MAX_PAGES = 200
 
 
-def restore_from_trash(store: "Store", sha: str) -> bool:
+def restore_from_trash(store: "Store", sha: str, *, damaged: bool = False) -> bool:
     """Bring an object back from the library's own **trash** when nothing else holds it (a tombstone is the first way; this is the second: the server keeps a deleted file until its history
     expires, and ``file/revert`` puts it back: measured on CE and Pro 13.0.29, tools/probe_reuse.py).
 
@@ -163,7 +100,7 @@ def restore_from_trash(store: "Store", sha: str) -> bool:
     else:                                                                # the ceiling, not the end of the trash: said, so "not found" is not read as "gone"
         sys.stderr.write(f"Note: the library's trash was read to its limit ({TRASH_MAX_PAGES * 50:,} items) without finding {sha[:12]}; it may still be deeper in the trash: restore it in the web interface\n")
         sys.stderr.flush()
-    back = any(_revert_one(store, folder, sha, hit) for hit in hits[:TRASH_TRIES])        # an entry that does not hash right does not end the search
+    back = any(_revert_one(store, folder, sha, hit, damaged=damaged) for hit in hits[:TRASH_TRIES])        # an entry that does not hash right does not end the search
     if by_hand and not back:
         sys.stderr.write(f"Note: the library's trash holds a file named {sha[:12]}... that was deleted by hand or because it was damaged: restore `blobs/{sha[:2]}/` from the trash "
                                     f"in the web interface, then `{with_store('sfblob status --verify --deep', store.typed_store)}`\n")
@@ -171,9 +108,7 @@ def restore_from_trash(store: "Store", sha: str) -> bool:
     return back
 
 
-def _revert_one(store: "Store", folder: str, sha: str, hit: dict) -> bool:
-    import hashlib
-    import os
+def _revert_one(store: "Store", folder: str, sha: str, hit: dict, *, damaged: bool = False) -> bool:
     client = store.client
     name = str(hit["obj_name"])
     try:
@@ -189,24 +124,115 @@ def _revert_one(store: "Store", folder: str, sha: str, hit: dict) -> bool:
     entry = next((e for e in (listing.entries if listing else ()) if e.get("name") == name and e.get("type") != "dir"), None)
     if entry is None or listing is None:
         return False
-    if any(e.get("name") == sha for e in listing.entries):               # something is under the object's own name: not ours to replace
+    present = next((e for e in listing.entries if e.get("name") == sha), None)
+    if present is not None and (not damaged or present.get("type") == "dir"):          # something is under the object's own name: not ours to replace
         return False
-    h = hashlib.sha256()
     try:
-        ok = client.download_file_to(store.repo_id, f"{folder}/{name}", os.devnull, hasher=h)         # hashed as it arrives, written nowhere
+        whole = _holds(store, f"{folder}/{name}", sha)
     except Exception as exc:  # noqa: BLE001 - not proved: the tombstone stays where it is, and the reason is said
         sys.stderr.write(f"Note: {name}, restored from the library's trash, could not be read back to be checked ({type(exc).__name__}); it stays where it is: run it again\n")
         sys.stderr.flush()
         return False
-    if not ok:
-        return False
-    if h.hexdigest() != sha:
+    if not whole:
         # Read whole (a short body raises) and wrong: left here, the next rescue would give it the object's name unread.  It goes back to the trash it came from.
         client.remove_leftover(store.repo_id, f"{folder}/{name}", file_only=True)          # one that stays is found by ``status --verify --deep``
         return False
+    return _take_the_name(store, folder, name, sha, entry, present)
+
+
+def _holds(store: "Store", path: str, sha: str) -> bool:
+    """Whether the file at *path* is the object *sha*: downloaded and hashed, written nowhere.  A file that did not arrive is an error, never "it is not"."""
+    h = hashlib.sha256()
+    if not store.client.download_file_to(store.repo_id, path, os.devnull, hasher=h):
+        raise SeafileAPIError(f"{path} is listed and could not be downloaded")
+    return h.hexdigest() == sha
+
+
+def whole_copy(store: "Store", folder: str, sha: str, names: "dict[str, dict]", size: "int | None" = None, *, read: bool = True, unread: bool = True) -> "str | None":
+    """Which of the tombstones of *sha* in *names* (name -> listed entry) to rename back.  **The one place that chooses**: the first by name was taken, and where that copy was cut short and another
+    was whole, the short one took the object's name (W509).  ``None``: no copy, none is the object, or it could not be told.
+
+    One file id is one content: when a single id is left at the wanted *size* (or at any, when the caller does not know the size) it is taken unread, as every reader hashes what it gets.
+    Everything else is read, or with ``read=False`` (a run with a time budget) left where it is for ``get`` and ``status --verify``.  With ``unread=False`` nothing is taken unread: it is to replace
+    something."""
+    copies = [n for n, e in sorted(names.items()) if (m := TOMBSTONE.match(n)) and m.group(1) == sha and e.get("type") != "dir"]
+    likely = [n for n in copies if size is None or names[n].get("size") == size]
+    ids = {names[n].get("id") for n in likely}
+    if unread and (len(likely) == 1 or (len(ids) == 1 and None not in ids)):
+        return likely[0]
+    # What nobody has looked into is only ever read: the only good copy may be a numbered one beside a damaged object.
+    copies += [n for n, e in sorted(names.items()) if (m := DUP.fullmatch(n) or COPY.fullmatch(n)) and m.group(1) == sha and e.get("type") != "dir"]
+    failed: "Exception | None" = None
+    for name in [*likely, *(n for n in copies if n not in likely)] if read else ():          # the size a layer gives may be the wrong one, so the others are read too
+        try:
+            if _holds(store, f"{folder}/{name}", sha):
+                return name
+        except (SeafileAPIError, OSError) as exc:          # requests' own errors are OSErrors
+            failed = exc
+    if failed is not None:          # not judged, so nothing is renamed, and the caller reports the object as not brought back
+        sys.stderr.write(f"Note: of {len(copies)} copies of {sha[:12]}... none that could be read is whole, and one could not be read ({type(failed).__name__}); they stay where they are: run it again\n")
+        sys.stderr.flush()
+    return None
+
+
+def rename_whole_back(store: "Store", folder: str, sha: str, names: "dict[str, dict]", report: Recovery, size: "int | None" = None, *, read: bool = True) -> None:
+    """Give *sha* its name back from the tombstone :func:`whole_copy` chooses; none to choose is a failure, recorded under the hash."""
+    name = whole_copy(store, folder, sha, names, size, read=read)
+    if name is None:
+        report.failed.append(sha)
+        return
+    _rename_back(store, folder, name, sha, names[name], report)
+
+
+def _take_the_name(store: "Store", folder: str, name: str, sha: str, entry: "dict", present: "dict | None") -> bool:
+    """Give the copy *name* the object's name.  *present*, the damaged file that has it now, is set aside first; the caller has read *name* and it is the object.  Listed again just before: another
+    machine may have mended it since, and setting its good file aside would leave the object without a name."""
+    if present is not None:
+        now = store._listing(folder, fresh=True)
+        ids = {str(e.get("name")): e.get("id") for e in (now.entries if now else ())}
+        if ids.get(sha) != present.get("id") or ids.get(name) != entry.get("id"):
+            return False
+        try:
+            store.client.rename_entry_result(store.repo_id, f"{folder}/{sha}", f"{sha}.dup-{os.urandom(8).hex()}-0")
+        except (SeafileAPIError, OSError):
+            pass          # refused, or the answer was lost: the listing says which
+        now = store._listing(folder, fresh=True)
+        if now is None or any(e.get("name") == sha for e in now.entries):
+            return False
     report = Recovery()
     _rename_back(store, folder, name, sha, entry, report)
     return sha in report.renamed_back
+
+
+def rescue(store: "Store", sha: str, size: "int | None" = None, *, damaged: bool = False) -> bool:
+    """Bring an object back from the copies set aside, then from the library's trash.  *damaged*: the caller read what is under the object's name and it is not the object; without it a name that is
+    taken is left alone.  Two looks: another machine may be mending the same object, and what one of them leaves the other finds."""
+    folder = f"{store.root}/blobs/{sha[:2]}"
+    judged: Any = None
+    for _look in range(2):
+        listing = store._listing(folder, fresh=True)
+        if listing is None:
+            break
+        names = {str(e.get("name")): e for e in listing.entries}
+        present = names.get(sha)
+        if present is not None and (not damaged or present.get("type") == "dir"):
+            return False
+        try:
+            if present is not None:
+                if judged is not None and present.get("id") != judged:          # not the file the caller read: another machine put it there since
+                    return _holds(store, f"{folder}/{sha}", sha)
+                judged = present.get("id")
+                names = {n: e for n, e in names.items() if e.get("id") != judged}          # its own bytes are what was read
+            name = whole_copy(store, folder, sha, names, size, unread=not damaged)
+            if name is None:
+                break
+            if _take_the_name(store, folder, name, sha, names[name], present):
+                return True
+        except (StoreError, SeafileAPIError, OSError) as exc:
+            sys.stderr.write(f"Note: {sha[:12]}... could not be brought back from the copies set aside ({type(exc).__name__}); the library's trash is searched next\n")
+            sys.stderr.flush()
+            break
+    return restore_from_trash(store, sha, damaged=damaged)
 
 
 def _rename_back(store: "Store", folder: str, name: str, sha: str, entry: "dict", report: Recovery) -> None:

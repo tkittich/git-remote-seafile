@@ -58,6 +58,12 @@ class Doctor2Tests(unittest.TestCase):
         self.assertNotIn("[FAIL]", done.stdout)
         self.assertNotIn("conflict copy", done.stdout, "the fence's marker is not reported")
 
+    def test_an_entry_that_must_get_its_name_back_is_named(self):
+        head = repolog.read_head(self.client, self.rid, REPO)
+        self.files[repolog.entry_path(REPO, 1) + ".stray-0a1b2c3d"] = repolog.encode(1, head.digest, head.state, "n")
+        self.stub.listing_cache.clear()
+        self.assertIn("rename it back to 0000000001", self.doctor().stdout)
+
     def test_it_names_the_versions_and_machines_that_wrote_lately(self):
         import socket
         from git_remote_seafile import __version__

@@ -16,15 +16,15 @@ from ..listing import file_of
 from . import cache as cache_mod
 from . import pins as pins_mod
 from . import format_v1 as fmt
-from . import overlay_hk as hk_mod, overlay_ops, refs, settings as settings_mod
+from . import overlay_hk as hk_mod, overlay_ops, recover, refs, settings as settings_mod
 from . import overlay as ov
 from . import runs as runs_mod
 from .metacache import CacheUnusable
 from .overlay_put import OverlayWriter
 from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
                               require_write, session_of)
-from .store import Store, StoreError, lost_connection
-from .cli_common import (EXIT_TRANSPORT, Machine, Printer, _SUBSET, _ask, _quote, _rescue_any, _show_wait, _size, _what)
+from .store import ReadBackMismatch, Store, StoreError, lost_connection
+from .cli_common import (EXIT_TRANSPORT, Machine, Printer, _SUBSET, _ask, _quote, _show_wait, _size, _what)
 
 
 # ---- status -------------------------------------------------------------------------------------------------------------------------------------------
@@ -135,20 +135,19 @@ def _verify(m: Machine, p: Printer, doc: "dict[str, Any]", deep: bool, subset: "
     said: "set[str]" = set()          # the objects a problem is already said of
     rescued = 0
     for h, size in sorted(objs.items()):
-        if h not in present:
-            if dry_run:                                       # a rescue renames or restores on the server
-                said.add(h)
-                problems.append(f"not under its name: {where[h]} ({h[:12]}); a run without --dry-run brings back what the quarantine or the trash holds")
-                continue
-            if _rescue_any(store, h):
-                rescued += 1
-                present[h] = size
-                continue
-            said.add(h)
-            problems.append(f"an object a layer names is not under its name and could not be brought back: {where[h]} ({h[:12]}); it may still be in the library's trash (a Note above says when that could not be searched): look there before treating it as lost")
-        elif present[h] != size:
-            said.add(h)
+        if present.get(h) == size:
+            continue
+        if not dry_run and recover.rescue(store, h, size, damaged=h in present):          # renames or restores on the server
+            rescued += 1
+            present[h] = size
+            continue
+        said.add(h)
+        if h in present:
             problems.append(f"{where[h]} is stored with {present[h]} bytes and the layer says {size}")
+        elif dry_run:
+            problems.append(f"not under its name: {where[h]} ({h[:12]}); a run without --dry-run brings back what the quarantine or the trash holds")
+        else:
+            problems.append(f"an object a layer names is not under its name and could not be brought back: {where[h]} ({h[:12]}); it may still be in the library's trash (a Note above says when that could not be searched): look there before treating it as lost")
     if deep:
         for h in sorted(objs):
             if h in said:          # by the hash, not by looking for its letters in the messages (a file's name can hold them)
@@ -156,6 +155,9 @@ def _verify(m: Machine, p: Printer, doc: "dict[str, Any]", deep: bool, subset: "
             try:
                 store.prove(refs.full(f"sha256:{h}"), present[h])
             except (StoreError, SeafileAPIError) as exc:
+                if isinstance(exc, ReadBackMismatch) and not dry_run and recover.rescue(store, h, objs[h], damaged=True):
+                    rescued += 1          # read whole before it took the name
+                    continue
                 problems.append(f"{where[h]} ({h[:12]}) does not read back right: {exc}")
     part = f" (part {subset[0]} of {subset[1]})" if subset else ""
     looked = (f"verified {_n(len(objs), 'object')}{part} (their bytes too)" if deep else          # never "verified" for a look at the listing (walk-through 2026-12-25, find 13)

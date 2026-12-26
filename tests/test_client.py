@@ -2801,6 +2801,8 @@ class TestAStateFileTheFolderListsIsNeverAbsent(unittest.TestCase):
             ("git_remote_seafile/lists2.py", "write_list"): "read-back: None is not equal to what was written, and that is an error",
             ("git_remote_seafile/repolog.py", "append"): "read-back of a log entry: None is 'outcome unknown', never 'written'",
             ("git_remote_seafile/repolog.py", "_download"): "a log entry its listing shows: None is an error, never an older state",
+            ("git_remote_seafile/repolog.py", "entries_set_aside"): "None is said as 'could not be judged'",
+            ("git_remote_seafile/repolog.py", "_stands_alone"): "the writer's own entry: None is 'not certain', and it is left where it is",
             ("git_remote_seafile/refs.py", "iter_refs"): "paired with its listing",
             ("git_remote_seafile/refs.py", "_fetch_ref"): "paired with its listing",
             ("git_remote_seafile/snapshot/payload_guards.py", "_write_json_marker"): "read-back warning",

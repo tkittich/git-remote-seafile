@@ -101,7 +101,7 @@ class _FileOpsMixin(ClientHost):
     def rename_dir(self, repo_id: str, path: str, new_name: str) -> None:
         """Rename a folder in place (same parent), through the folder endpoint; raises when the server refuses.
 
-        A name already taken must be avoided by the caller (it picks a name nobody has used): what the server does with a taken folder name is not measured.
+        A name already taken must be avoided by the caller: the server answers 200 and stores ``name (1)`` (PROTOCOL F38), and a move of a folder does the same (F39).
         """
         clean_path = "/" + path.strip("/")
         url = f"{self.server_url}/api2/repos/{repo_id}/dir/?p={quote(clean_path, safe='/')}"

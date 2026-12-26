@@ -4,21 +4,18 @@ import contextlib
 import tempfile
 from typing import Iterator
 
-import errno
 import os
-import signal
 import re
 import shutil
 import stat
 import subprocess
 import sys
 import sysconfig
-import threading
 import time
 from pathlib import Path
 from typing import Any
 
-from .. import git_util
+from .. import children, git_util
 from . import common
 
 
@@ -38,6 +35,8 @@ GIT_TIMEOUT = 600
 #: one line per this many seconds goes to stderr instead -- enough to show the
 #: step is alive and how far it has got without chattering on short runs.
 STATUS_INTERVAL = 60
+#: The same for a child whose stderr is echoed as it comes.
+LIVE_STEP = 0.5
 
 #: A status-marked step is killed when it shows no measurable progress for this
 #: long: bytes newly present under its ``measure_dir``.  That replaces a flat
@@ -163,55 +162,6 @@ def _status_line(
     return line
 
 
-def _descendants(pid: int) -> "list[int]":
-    """The processes *pid* started, and theirs (POSIX: from ``ps``; none when it cannot be asked)."""
-    try:
-        listed = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, timeout=15).stdout
-    except (OSError, subprocess.SubprocessError):
-        return []
-    children: "dict[int, list[int]]" = {}
-    for line in listed.splitlines():
-        parts = line.split()
-        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
-            children.setdefault(int(parts[1]), []).append(int(parts[0]))
-    found: "list[int]" = []
-    pending = [pid]
-    while pending:
-        for child in children.get(pending.pop(), ()):
-            found.append(child)
-            pending.append(child)
-    return found
-
-
-def _kill_tree(proc: "subprocess.Popen[Any]") -> None:
-    """Kill *proc* and, where the platform lets us, what it started.
-
-    ``git push`` spawns the remote helper, which holds the pipes open; killing
-    only the parent would leave ``communicate`` waiting on a child nobody can
-    see.  Windows has ``taskkill /T``; elsewhere the parent is killed and the
-    pipe drain below is bounded.
-    """
-    if os.name == "nt":
-        try:
-            subprocess.run(
-                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-                capture_output=True,
-                timeout=15,
-            )
-        except (OSError, subprocess.SubprocessError):
-            pass
-    else:                                                    # the children first, found by parent id: no new process group, so Ctrl-C still reaches them
-        for child in _descendants(proc.pid):
-            try:
-                os.kill(child, getattr(signal, "SIGKILL", signal.SIGTERM))
-            except OSError:
-                pass
-    try:
-        proc.kill()
-    except OSError:
-        pass
-
-
 #: Config reads kept for the rest of a run (``_config``, ``_read_local_config_map``).
 #: Every ``git config`` is its own process, ~60 ms on Windows before git does
 #: anything, and a run read about a dozen keys one at a time: 42 git processes for
@@ -283,7 +233,7 @@ def _owner_set_git_timeout() -> bool:
         found = False
         for scope in ("--system", "--global"):
             try:
-                probe = subprocess.run(
+                probe = children.run(
                     ["git", "config", scope, "--get", "seafile.gittimeout"],
                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30, check=False,
                 )
@@ -311,9 +261,7 @@ def _run(
     Without ``status`` this is a plain run bounded by ``GIT_TIMEOUT``.
 
     With ``status`` the child runs under a *no-progress* watchdog instead of a
-    wall-clock one, driven from this thread by retrying
-    ``communicate(timeout=STATUS_INTERVAL)`` -- which keeps stdout and stderr
-    intact across the timeouts, but not stdin: that is :func:`_feed`'s.  Each
+    wall-clock one.  ``children.Child`` reads and writes the pipes; each
     time the interval passes without the child exiting:
 
     * one line goes to stderr ("still staging the tree ... 4m12s (9.0 GiB written
@@ -338,7 +286,7 @@ def _run(
     helper's ``Warning:`` lines count for exit 3 and reach the document's
     ``warnings`` instead of bypassing both on an inherited file descriptor
     (REVIEW.sonnet-5.5 D9, reproduced).  The reader is joined before the call
-    returns; it is not a daemon and never outlives the child.
+    returns, and outlives it only while a process the child left behind holds the pipe.
     """
     if cmd and cmd[0] == "git" and kwargs.get("env") is None:
         # The raw ``_run(["git", "-C", ...])`` calls did not scrub an inherited GIT_DIR (a hook of
@@ -350,45 +298,9 @@ def _run(
         _TIP_READS.clear()
     how: "dict[str, Any]" = {"status": status, "measure_dir": measure_dir, "stall_limit": stall_limit,
                             "expect_bytes": expect_bytes, "live_stderr": live_stderr}
-    if cmd and cmd[0] == "git" and kwargs.get("text"):
+    if kwargs.get("text"):
         return _as_text(cmd, **how, **kwargs)
     return _spawn(cmd, **how, **kwargs)
-
-
-class _Feeder(threading.Thread):
-    """The thread that writes a child's input, and what stopped it."""
-
-    failed: "BaseException | None" = None
-
-    def finish(self) -> None:
-        """Wait for it once the child has ended; raise when part of the input could not be given: the child took what came for all of it, and its exit status says nothing."""
-        self.join(timeout=10)
-        if self.failed is not None:
-            raise common.SnapshotError(f"the input of a git command could not be written to the end ({type(self.failed).__name__}: {self.failed})") from self.failed
-
-
-def _feed(proc: "subprocess.Popen[Any]", data: Any) -> "_Feeder | None":
-    """Write *data* to the child's stdin from a thread, and close it; ``None`` when there is nothing to write.
-
-    ``communicate`` must not be given it where the wait is retried: on Linux and macOS what the first call had not written when its time ran out was never written, and stdin never closed,
-    so a child that reads as it works (``hash-object --stdin-paths`` over a restore's files) waited for ever (W497).  The pipe is taken from *proc*: ``communicate`` would close it."""
-    pipe, proc.stdin = proc.stdin, None
-    if data is None or pipe is None:
-        if pipe is not None:
-            pipe.close()
-        return None
-
-    def write() -> None:
-        try:
-            with pipe:
-                pipe.write(data)
-        except (OSError, ValueError, MemoryError) as exc:
-            if getattr(exc, "errno", None) not in (errno.EPIPE, errno.EINVAL):          # those two: the child ended, or was killed, without reading it all, and its exit status says so
-                thread.failed = exc
-
-    thread = _Feeder(target=write, name="grs-feed-stdin", daemon=True)          # a daemon: nothing it does is worth keeping the process for
-    thread.start()
-    return thread
 
 
 def _spawn(
@@ -402,63 +314,48 @@ def _spawn(
     **kwargs: Any,
 ) -> subprocess.CompletedProcess[Any]:
     """The child itself, under the watch :func:`_run` describes."""
+    given = kwargs.pop("timeout", None)
+    limit: "float | None" = None
+    if status is not None or live_stderr:          # isinstance, not ``is``: mypy narrows the union on it
+        limit = _stall_limit_from_env() if isinstance(stall_limit, _UnsetStall) else stall_limit
+    wall = given or git_timeout() if status is None and limit is None else None
     if live_stderr:
-        return _run_live(
-            cmd, status=status, measure_dir=measure_dir, stall_limit=stall_limit,
-            expect_bytes=expect_bytes, **kwargs,
-        )
-    if status is None:
-        limit_s = git_timeout()
-        kwargs.setdefault("timeout", limit_s)
-        try:
-            return subprocess.run(cmd, **kwargs)
-        except subprocess.TimeoutExpired:
-            raise common.SnapshotError(
-                f"git {' '.join(cmd[1:])} did not finish within {limit_s:g}s and was killed"
-                + _TIMEOUT_HINT
-            ) from None
+        kwargs["stderr"] = subprocess.PIPE
+        kwargs.setdefault("stdout", subprocess.PIPE)
+    step = LIVE_STEP if live_stderr else STATUS_INTERVAL
+    with children.Child(cmd, each_error_line=_echo if live_stderr else None, **kwargs) as child:
+        baseline = _dir_size(measure_dir) if measure_dir is not None else 0
+        start = last_progress = time.monotonic()
+        last_seen = 0
+        next_line = start
+        while not child.wait(step if wall is None else max(0.0, min(step, start + wall - time.monotonic()))):
+            now = time.monotonic()
+            growth = max(0, _dir_size(measure_dir) - baseline) if measure_dir is not None else 0
+            if growth > last_seen:
+                last_seen, last_progress = growth, now
+            if status is not None and now >= next_line:
+                next_line = now + (STATUS_INTERVAL if live_stderr else 0.0)
+                line = _status_line(status, now - start, growth, measure_dir, expect_bytes)
+                sys.stderr.write(line + "\n")
+                sys.stderr.flush()
+            said = f"git {' '.join(cmd[1:])}"
+            if limit is not None and now - last_progress >= limit:
+                raise common.SnapshotError(f"{said} made no measurable progress for {limit:g}s and was killed (stalled?)")
+            if wall is not None and now >= start + wall:
+                raise common.SnapshotError(f"{said} did not finish within {wall:g}s and was killed" + _TIMEOUT_HINT)
+    try:
+        done: "subprocess.CompletedProcess[Any]" = child.result()
+    except children.InputNotGiven as exc:
+        raise common.SnapshotError(f"git {' '.join(cmd[1:])}: {exc}") from exc
+    if live_stderr:
+        done.stderr = done.stderr.decode("utf-8", "surrogateescape").replace("\r\n", "\n")
+        done.stderr_echoed = True          # type: ignore[attr-defined]  # its stderr was written line by line as it came: a caller must not write it again
+    return done
 
-    # isinstance, not ``is``: mypy narrows the union on the former, and the
-    # sentinel's type is as good a discriminator as its identity.
-    limit = _stall_limit_from_env() if isinstance(stall_limit, _UnsetStall) else stall_limit
 
-    stdin_data = kwargs.pop("input", None)
-    if stdin_data is not None and kwargs.get("stdin") != subprocess.PIPE:
-        # communicate() can only feed a pipe we opened ourselves.
-        kwargs["stdin"] = subprocess.PIPE
-    kwargs.pop("timeout", None)
-    proc = subprocess.Popen(cmd, **kwargs)
-    feeder = _feed(proc, stdin_data)
-
-    baseline = _dir_size(measure_dir) if measure_dir is not None else 0
-    start = last_progress = time.monotonic()
-    last_seen = 0
-    while True:
-        try:
-            out, err = proc.communicate(timeout=STATUS_INTERVAL)
-            break
-        except subprocess.TimeoutExpired:
-            pass
-        now = time.monotonic()
-        growth = max(0, _dir_size(measure_dir) - baseline) if measure_dir is not None else 0
-        if growth > last_seen:
-            last_seen, last_progress = growth, now
-        line = _status_line(status, now - start, growth, measure_dir, expect_bytes)
-        sys.stderr.write(line + "\n")
-        sys.stderr.flush()
-        if limit is not None and now - last_progress >= limit:
-            _kill_tree(proc)
-            try:
-                proc.communicate(timeout=5)
-            except (subprocess.TimeoutExpired, OSError, ValueError):
-                pass
-            raise common.SnapshotError(
-                f"git {' '.join(cmd[1:])} made no measurable progress for "
-                f"{limit:g}s and was killed (stalled?)"
-            ) from None
-    if feeder is not None:
-        feeder.finish()
-    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+def _echo(line: bytes) -> None:
+    sys.stderr.write(line.decode("utf-8", "surrogateescape").replace("\r\n", "\n"))    # the tap under --json; the term otherwise
+    sys.stderr.flush()
 
 
 def _as_text(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
@@ -476,118 +373,6 @@ def _as_text(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
     if isinstance(done.stderr, bytes):          # messages, not names: the line ends are made plain
         done.stderr = done.stderr.decode(encoding, errors).replace("\r\n", "\n")
     return done
-
-
-def _run_live(
-    cmd: list[str],
-    *,
-    status: str | None,
-    measure_dir: Path | None,
-    stall_limit: "float | None | _UnsetStall",
-    expect_bytes: int,
-    **kwargs: Any,
-) -> subprocess.CompletedProcess[Any]:
-    """A run whose stderr is echoed line-by-line through ``sys.stderr``.
-
-    Same watchdog contract as the status loop above (wall-clock ``GIT_TIMEOUT``
-    when there is nothing to measure, no-progress stall kill when there is),
-    but the wait is a poll loop because the stderr pipe belongs to the reader
-    thread -- ``communicate`` would race it for the same pipe.
-    """
-    limit = _stall_limit_from_env() if isinstance(stall_limit, _UnsetStall) else stall_limit
-    wall = None if limit is not None or status is not None else git_timeout()
-
-    stdin_data = kwargs.pop("input", None)
-    if stdin_data is not None and kwargs.get("stdin") != subprocess.PIPE:
-        kwargs["stdin"] = subprocess.PIPE
-    kwargs.pop("timeout", None)
-    kwargs["stderr"] = subprocess.PIPE
-    kwargs.setdefault("stdout", subprocess.PIPE)
-    proc = subprocess.Popen(cmd, **kwargs)
-    collected: list[str] = []
-
-    def _pump() -> None:
-        try:
-            for said in proc.stderr:      # type: ignore[union-attr]
-                raw = said.decode("utf-8", "surrogateescape").replace("\r\n", "\n") if isinstance(said, bytes) else said
-                collected.append(raw)
-                sys.stderr.write(raw)    # the tap under --json; the term otherwise
-                sys.stderr.flush()
-        except (OSError, ValueError):
-            pass
-
-    reader = threading.Thread(target=_pump, name="grs-live-stderr")
-    reader.start()
-    # stdout is read while the child runs, not after it exits: a child that wrote more than the
-    # pipe holds (about 64 KiB) before exiting blocked on the write and this loop waited for it
-    # forever; ``input=`` was never written either (review 134c8af, gemini-4-hydrogen-E4).
-    taken: list[Any] = []
-
-    def _take_stdout() -> None:
-        try:
-            taken.append(proc.stdout.read())     # type: ignore[union-attr]
-        except (OSError, ValueError):
-            pass
-
-    side_threads = []
-    if proc.stdout is not None:
-        side_threads.append(threading.Thread(target=_take_stdout, name="grs-live-stdout"))
-    for thread in side_threads:
-        thread.start()
-    feeder = _feed(proc, stdin_data)
-    try:
-        baseline = _dir_size(measure_dir) if measure_dir is not None else 0
-        start = last_progress = time.monotonic()
-        last_seen = 0
-        next_line = start
-        deadline = start + wall if wall is not None else None
-        killed = False
-        while proc.poll() is None:
-            time.sleep(0.5)
-            now = time.monotonic()
-            growth = max(0, _dir_size(measure_dir) - baseline) if measure_dir is not None else 0
-            if growth > last_seen:
-                last_seen, last_progress = growth, now
-            if status is not None and now >= next_line:
-                next_line = now + STATUS_INTERVAL
-                line = _status_line(status, now - start, growth, measure_dir, expect_bytes)
-                sys.stderr.write(line + "\n")
-                sys.stderr.flush()
-            if limit is not None and now - last_progress >= limit:
-                _kill_tree(proc)
-                killed = True
-                break
-            if deadline is not None and now >= deadline:
-                _kill_tree(proc)
-                killed = True
-                break
-        proc.wait()
-        reader.join(timeout=10)
-        for thread in side_threads:
-            thread.join(timeout=10)
-        if feeder is not None and not killed:
-            feeder.finish()
-        out = taken[0] if taken else (None if proc.stdout is None else "")
-        if killed:
-            reason = (
-                f"made no measurable progress for {limit:g}s and was killed (stalled?)"
-                if limit is not None and (deadline is None or now - last_progress >= limit)
-                else f"did not finish within {git_timeout():g}s and was killed" + _TIMEOUT_HINT
-            )
-            raise common.SnapshotError(f"git {' '.join(cmd[1:])} {reason}") from None
-    finally:
-        if reader.is_alive():
-            reader.join(timeout=5)
-        for pipe in (proc.stdout, proc.stderr):
-            if pipe is not None:
-                try:
-                    pipe.close()
-                except (OSError, ValueError):
-                    pass
-    done = subprocess.CompletedProcess(cmd, proc.returncode, out, "".join(collected))
-    done.stderr_echoed = True          # type: ignore[attr-defined]  # its stderr was written line by line as it came: a caller must not write it again
-    return done
-
 
 
 #: Variables git uses to pick the repository it operates on; a run launched from

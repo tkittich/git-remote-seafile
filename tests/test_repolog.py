@@ -548,6 +548,291 @@ class VersionTests(Base):
         self.assertEqual(self.head().state.write, 1)
 
 
+class OvertakenByARestore(Base):
+    """W511: the library was put back in the instant before an entry was written, and the entry stood above a gap for good: no command could read the log, and ``repair`` did not mend it."""
+
+    def overtaken(self, restore, name: str = "refs/heads/late"):
+        upload, state = SeafileClient.upload_file, {"done": False}
+
+        def put(client, repo_id, folder, leaf, *a, **k):
+            if not state["done"] and "/log/" in folder:
+                state["done"] = True
+                restore()
+                self.stub.listing_cache.clear()
+            return upload(client, repo_id, folder, leaf, *a, **k)
+
+        with patch.object(SeafileClient, "upload_file", put):
+            return self.commit(name, C)
+
+    def fill(self, count: int) -> None:
+        for k in range(count):
+            self.commit("refs/heads/main", (A, B)[k % 2])
+
+    def strays(self) -> "list[str]":
+        return [n for n in self.log_names() if ".stray-" in n]
+
+    def lose(self, *numbers: int) -> None:
+        for n in numbers:
+            del self.files[self.path(n)]
+
+    def works_again(self, refs: "dict[str, str]") -> None:
+        self.assertEqual(self.head().state.refs, refs)
+        self.commit("refs/heads/next", C)
+        self.commit("refs/heads/next", B)
+        self.commit("refs/heads/next", C)          # past the number that was set aside
+        self.assertEqual(self.head().state.refs, {**refs, "refs/heads/next": C})
+
+    def test_the_entry_above_the_gap_is_set_aside_and_the_log_works(self):
+        self.fill(3)
+        kept = dict(self.files)
+        with self.assertRaisesRegex(repolog.LogRolledBack, "does not count: its log entry 3 .*Run the command again"):
+            self.overtaken(lambda: self.lose(2))
+        self.assertEqual(len(self.strays()), 1)
+        self.assertEqual({n: b for n, b in kept.items() if n != self.path(2)}.items() - self.files.items(), set(), "nothing else was touched")
+        self.works_again({"refs/heads/main": B})
+
+    def test_another_entry_in_the_place_of_the_one_it_was_built_on(self):
+        self.fill(2)
+        other = repolog.encode(1, repolog._decode(self.files[self.path(0)], 0)[0], repolog.State(refs={"refs/heads/other": A}), "n")
+        with self.assertRaises(repolog.LogRolledBack):
+            self.overtaken(lambda: self.files.update({self.path(1): other}))
+        self.works_again({"refs/heads/other": A})
+
+    def test_the_folder_of_the_entries_before_it_is_gone(self):
+        with patch.object(repolog, "SHARD_SIZE", 2):
+            self.fill(4)
+
+            def restore():
+                self.lose(2, 3)
+                self.stub.dirs.get(self.rid, set()).discard(f"{REPO}/log/1")
+            with self.assertRaises(repolog.LogRolledBack):
+                self.overtaken(restore)
+            self.works_again({"refs/heads/main": B})
+
+    def test_back_to_before_the_first_entry(self):
+        self.fill(1)
+        with self.assertRaises(repolog.LogRolledBack):
+            self.overtaken(lambda: self.lose(0))
+        self.assertIsNone(self.head())
+        self.commit("refs/heads/main", A)
+        self.assertEqual(self.head().state.refs, {"refs/heads/main": A})
+
+    def test_a_wider_gap(self):
+        self.fill(4)
+        with self.assertRaises(repolog.LogRolledBack):
+            self.overtaken(lambda: self.lose(2, 3))
+        self.works_again({"refs/heads/main": B})
+
+    def test_a_refused_rename_leaves_it_and_says_so(self):
+        self.fill(3)
+        with patch.object(SeafileClient, "rename_entry", side_effect=SeafileAPIError("refused")), self.assertRaises(repolog.OutcomeUnknown):
+            self.overtaken(lambda: self.lose(2))
+        self.assertEqual(self.strays(), [])
+        self.assertIn(self.path(3), self.files)
+
+    def test_a_lost_answer_to_the_rename_is_settled_by_the_listing(self):
+        self.fill(3)
+        real = SeafileClient.rename_entry
+
+        def lost(client, *a, **k):
+            real(client, *a, **k)
+            raise SeafileAPIError("timed out")
+
+        with patch.object(SeafileClient, "rename_entry", lost), self.assertRaises(repolog.LogRolledBack):
+            self.overtaken(lambda: self.lose(2))
+        self.works_again({"refs/heads/main": B})
+
+    def test_a_library_put_forward_again_during_the_rename_gets_its_entry_back(self):
+        """The rename takes whatever is at the path: the newer state was there again, with another writer's entry at that number."""
+        self.fill(4)
+        newer = {**self.files, self.path(4): repolog.encode(4, self.head().digest, repolog.State(refs={"refs/heads/other": A}), "n")}
+        real, state = SeafileClient.rename_entry, {"first": True}
+
+        def forward(client, *a, **k):
+            if state.pop("first", False):
+                self.files.clear()
+                self.files.update(newer)
+                self.stub.listing_cache.clear()
+            return real(client, *a, **k)
+
+        with patch.object(SeafileClient, "rename_entry", forward), self.assertRaises(repolog.OutcomeUnknown):
+            self.overtaken(lambda: self.lose(3))
+        self.assertEqual(self.files, newer)
+        self.assertEqual(self.head().state.refs, {"refs/heads/other": A})
+
+    def test_a_put_back_that_fails_names_the_file_and_the_name_it_must_get(self):
+        """Another writer's acknowledged entry stayed under the odd name, and the message spoke of a file that was not there."""
+        self.fill(4)
+        newer = {**self.files, self.path(4): repolog.encode(4, self.head().digest, repolog.State(refs={"refs/heads/other": A}), "n")}
+        real, calls = SeafileClient.rename_entry, []
+
+        def forward(client, *a, **k):
+            calls.append(a)
+            if len(calls) > 1:
+                raise SeafileAPIError("HTTP 503")
+            self.files.clear()
+            self.files.update(newer)
+            self.stub.listing_cache.clear()
+            return real(client, *a, **k)
+
+        with patch.object(SeafileClient, "rename_entry", forward), patch.object(repolog.time, "sleep"), self.assertRaises(repolog.OutcomeUnknown) as told:
+            self.overtaken(lambda: self.lose(3))
+        leaf = self.path(4).rpartition("/")[2]
+        self.assertIn("run 'git-remote-seafile doctor <url>'", str(told.exception))
+        self.assertIn(f"{self.strays()[0]} is the newest entry of the log under another name: rename it back to {leaf}", self.judged()[0])
+        self.assertGreater(len(calls), 2, "tried again")
+        self.client.rename_entry(self.rid, self.strays()[0], leaf)
+        self.assertEqual(self.head().state.refs, {"refs/heads/other": A})
+
+    def judged(self) -> "list[str]":
+        self.stub.listing_cache.clear()
+        return repolog.entries_set_aside(self.client, self.rid, REPO)
+
+    def test_an_entry_set_aside_is_not_given_back_when_another_took_the_place_below_it(self):
+        """The advice went by the number: after another machine's push it made a log that nobody could read."""
+        self.fill(3)
+        with self.assertRaises(repolog.LogRolledBack):
+            self.overtaken(lambda: self.lose(2))
+        self.assertEqual(self.judged(), [])
+        self.commit("refs/heads/next", C)
+        self.assertEqual(self.judged(), [])
+        self.commit("refs/heads/next", B)
+        self.assertEqual(self.judged(), [])
+
+    def test_a_change_whose_number_was_taken_is_said(self):
+        self.fill(3)
+        self.files[self.path(2) + ".stray"] = repolog.encode(2, repolog._decode(self.files[self.path(1)], 1)[0], repolog.State(refs={"refs/heads/other": A}), "n")
+        self.files[self.path(1) + ".stray"] = b"junk"
+        first, second = self.judged()
+        self.assertIn("could not be judged", first)
+        self.assertIn("does not count: another entry has its number", second)
+
+    def aside(self, seq: int, state: "repolog.State", name: str = ".stray") -> None:
+        """An entry set aside that was built on the newest readable one below its number."""
+        reader = repolog._Reader(self.client, self.rid, REPO)
+        self.files[self.path(seq) + name] = repolog.encode(seq, reader.newest_at_or_below(seq - 1, 0)[1], state, "n")
+
+    def test_an_entry_whose_files_are_gone_does_not_get_its_name_back(self):
+        """Only the entry before it was taken out of the trash, as another message says to do: with its name back, the log named a packfile that was gone and nobody could clone."""
+        self.fill(2)
+        pack = repolog.Pack("pack-" + A + ".pack", 12, "d" * 64)
+        self.aside(2, repolog.State(refs={"refs/heads/main": C}, packs=(pack,)))
+        said, = self.judged()
+        self.assertIn(f"{pack.name}, which it names, is gone", said)
+        self.assertNotIn("rename", said)
+
+    def test_what_a_damaged_entry_below_does_not_hide(self):
+        self.fill(4)
+        self.files[self.path(2)] = b"junk"
+        self.stub.listing_cache.clear()
+        self.aside(3, repolog.State(refs={"refs/heads/other": A}))
+        self.assertIn("another entry has its number", self.judged()[0])
+
+    def test_two_for_one_number(self):
+        self.fill(2)
+        for k, sha in enumerate((A, C)):
+            self.aside(2, repolog.State(refs={"refs/heads/other": sha}), f".stray-0000000{k}")
+        said, = self.judged()
+        self.assertIn("only one can: rename one of them back to 0000000002", said)
+
+    def test_a_copy_of_a_writer_that_lost_a_race_is_not_taken_for_the_entry(self):
+        self.fill(3)
+        self.files[self.path(3) + " (1)"] = b"an old loser"
+        with patch.object(SeafileClient, "rename_entry", side_effect=SeafileAPIError("HTTP 503")), self.assertRaises(repolog.OutcomeUnknown) as told:
+            self.overtaken(lambda: self.lose(2))
+        self.assertNotIn("Another entry took the number", str(told.exception))
+        self.assertIn(f"rename {self.path(3)} to", str(told.exception))
+
+    def test_a_number_taken_as_the_entry_goes_back_names_the_file(self):
+        self.fill(4)
+        base = self.head()
+        newer = {**self.files, self.path(4): repolog.encode(4, base.digest, repolog.State(refs={"refs/heads/other": A}), "n")}
+        real, calls = SeafileClient.rename_entry, []
+
+        def forward(client, *a, **k):
+            calls.append(a)
+            if len(calls) == 1:
+                self.files.clear()
+                self.files.update(newer)
+            else:
+                self.files[self.path(4)] = repolog.encode(4, base.digest, repolog.State(refs={"refs/heads/third": A}), "n")
+            self.stub.listing_cache.clear()
+            return real(client, *a, **k)
+
+        with patch.object(SeafileClient, "rename_entry", forward), self.assertRaises(repolog.OutcomeUnknown) as told:
+            self.overtaken(lambda: self.lose(3))
+        self.assertIn(self.path(4) + " (1): if a machine pushed just now", str(told.exception))
+        self.assertIn(self.path(4) + " (1)", self.files)
+
+    def test_a_plain_put_back_after_the_write_says_so(self):
+        self.fill(3)
+        real = repolog._still_there_after
+
+        def back(client, repo_id, repo_path, won, *a):
+            self.lose(won.seq)
+            self.stub.listing_cache.clear()
+            return real(client, repo_id, repo_path, won, *a)
+
+        with patch.object(repolog, "_still_there_after", back), self.assertRaisesRegex(repolog.OutcomeUnknown, "put back to an earlier state"):
+            self.commit("refs/heads/main", C)
+
+    def test_a_damaged_entry_below_the_newest_is_named_and_the_newest_is_left(self):
+        for damaged, words in (((2,), "log entry 2 is damaged"), ((1, 2), "one of the log entries 1 to 2 is damaged")):
+            with self.subTest(damaged=damaged):
+                self.files.clear()
+                self.stub.listing_cache.clear()
+                self.fill(4)
+                for n in damaged:
+                    self.files[self.path(n)] = b"junk"
+                self.stub.listing_cache.clear()
+                with self.assertRaises(repolog.LogDamaged) as told:
+                    self.head()
+                self.assertIn(words, str(told.exception))
+                self.assertNotIn(".stray", str(told.exception))
+
+    def test_an_entry_with_others_above_it_is_left(self):
+        self.fill(3)
+        real = repolog._still_there_after
+
+        def more(client, repo_id, repo_path, won, *a):
+            self.files[self.path(won.seq + 1)] = repolog.encode(won.seq + 1, won.digest, won.state, "n")
+            self.stub.listing_cache.clear()
+            return real(client, repo_id, repo_path, won, *a)
+
+        with patch.object(repolog, "_still_there_after", more), self.assertRaises(repolog.OutcomeUnknown):
+            self.overtaken(lambda: self.lose(2))
+        self.assertEqual(self.strays(), [])
+
+    def test_a_reader_is_told_the_way_out_and_it_works(self):
+        """An older 0.12 build, or a writer killed before it could set its entry aside, leaves it there."""
+        def missing():
+            self.lose(2)
+
+        def replaced():
+            self.files[self.path(2)] = repolog.encode(2, repolog._decode(self.files[self.path(1)], 1)[0], repolog.State(refs={"refs/heads/main": B}), "n")
+
+        for harm in (missing, replaced):
+            with self.subTest(harm=harm.__name__):
+                self.files.clear()
+                self.stub.listing_cache.clear()
+                self.fill(4)
+                harm()
+                self.stub.listing_cache.clear()
+                with self.assertRaises(repolog.LogDamaged) as told:
+                    self.head()
+                self.assertIn(f"rename {self.path(3)} to {self.path(3).rpartition('/')[2]}.stray", str(told.exception))
+                self.client.rename_entry(self.rid, self.path(3), self.path(3).rpartition("/")[2] + ".stray")
+                self.works_again({"refs/heads/main": B})
+
+    def test_with_more_above_the_gap_only_the_trash_is_named(self):
+        self.fill(5)
+        self.lose(2)
+        with self.assertRaises(repolog.LogDamaged) as told:
+            self.head()
+        self.assertIn("trash", str(told.exception))
+        self.assertNotIn(".stray", str(told.exception))
+
+
 class RollbackTests(Base):
     def test_a_head_that_moved_on_is_fine(self):
         first = self.commit("refs/heads/main", A)

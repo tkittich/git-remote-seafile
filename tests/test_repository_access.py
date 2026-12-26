@@ -81,7 +81,7 @@ RAW_READS = {
     "blob/overlay_hk.py": (2, "nothing is pruned"), "blob/overlay_put.py": (2, "the two listings are judged by the proof; a copy that does not read back is tried no further"),
     "blob/pins.py": (2, "read back after a write, and pin files judged by their listing"), "blob/store.py": (1, "handed on as None"),
     "cli.py": (1, "a probe that does not read back fails"), "lists2.py": (1, "read back after a write"), "packs.py": (1, "a listed pack that does not download fails the fetch after one re-list; repair asks the folder before calling it gone"),
-    "refs.py": (1, "a listed ref that reads empty is said unreadable"), "repolog.py": (3, "an entry that does not read at its listed size is judged by the log reader"),
+    "refs.py": (1, "a listed ref that reads empty is said unreadable"), "repolog.py": (5, "an entry that does not read at its listed size is judged by the log reader; the writer's own entry that does not read back is not set aside; an entry set aside that does not come is said as not judged"),
     "servertest.py": (3, "asks what the server does with a missing file"), "snapshot/payload_guards.py": (1, "a marker that does not read back was not written"),
 }
 

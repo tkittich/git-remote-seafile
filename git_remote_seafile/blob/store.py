@@ -100,7 +100,7 @@ class DestinationExists(StoreError):
 
 
 class ReadBackMismatch(StoreError):
-    """The bytes read back are not the object's (as opposed to a read that failed): the only proof that justifies a delete."""
+    """The bytes that were read are not the object's, as opposed to a read, or a write on this machine, that failed: the only proof that an object is damaged."""
 
 
 @dataclass(frozen=True)
@@ -463,7 +463,7 @@ class Store:
 
     def require_writable(self, *, removes_old: bool = False) -> None:
         """Refuse a write to a store whose marker asks for features this version lacks (``ro_compat``).  A locked store takes no new object or pin from the 0.11 commands of this
-        version either (*removes_old*: ``unpin`` and ``gc --recover``, the ways out, are allowed)."""
+        version either (*removes_old*: ``unpin``, the way out, is allowed)."""
         if not self._marker_checked:
             self.check_root(create=False)          # the marker's feature lists are read before anything is written (R8 Gemini P5)
         if self._read_only_because:
@@ -731,7 +731,7 @@ class Store:
         if not found:
             raise NotInStore(f"{ref} is not in the store")
         if seen.size != size or seen.hexdigest() != ref.hex:
-            raise StoreError(f"the stored bytes are not {ref} ({seen.size} of {size} bytes read)")
+            raise ReadBackMismatch(f"the stored bytes are not {ref} ({seen.size} of {size} bytes read)")
 
     # -- get --------------------------------------------------------------------------------------------------------
 
@@ -810,8 +810,9 @@ class Store:
             part.unlink(missing_ok=True)
         last = ""
         broke: "Exception | None" = None
+        wrong = False          # the last attempt read bytes that are not the object
         for _attempt in range(3):
-            broke = None
+            broke, wrong = None, True
             try:
                 held = part.stat().st_size if part.exists() else 0
                 if not self.client.download_file_to(self.repo_id, self.blob_path(full), part, progress_callback=progress,
@@ -830,13 +831,13 @@ class Store:
             except StoreError:
                 raise
             except Exception as exc:       # a dropped transfer: the next attempt continues the partial
-                last, broke = f"{type(exc).__name__}: {exc}", exc
+                last, broke, wrong = f"{type(exc).__name__}: {exc}", exc, False
         else:
             if not keep:
                 part.unlink(missing_ok=True)
             # A kept partial stays when only the transfer failed, so the next run continues from it (RESUME.md D4);
             # a size or hash mismatch removed it above.
-            raise (StoreTransportError if lost_connection(broke) else StoreError)(f"could not fetch {full}: {last}")
+            raise (ReadBackMismatch if wrong else StoreTransportError if lost_connection(broke) else StoreError)(f"could not fetch {full}: {last}")
         if not keep:
             return part
         path = self.cache.admit(full, part)

@@ -12,7 +12,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
 import sys
 import tempfile
 import time
@@ -412,7 +411,7 @@ def _machines(walk: "_Walk", tips: "list[str]") -> "str | None":
     """For a snapshot vault: which machines took the last snapshots, when, and with which version: the ones to update."""
     if walk.bare is None or not tips:
         return None
-    done = subprocess.run(["git", "-C", str(walk.bare), "log", "--max-count=2000", "--date-order", "--format=%B%x00", "--stdin"],
+    done = run_git_checked(["-C", str(walk.bare), "log", "--max-count=2000", "--date-order", "--format=%B%x00", "--stdin"],
                           input="".join(f"{t}\n" for t in tips).encode(), capture_output=True, env=walk.env, check=False)
     seen: "dict[str, str]" = {}
     for message in done.stdout.decode("utf-8", "replace").split("\0"):
@@ -499,7 +498,7 @@ def _needed_and_lost(walk: "_Walk", tips: "list[str]", held: "set[str]") -> "tup
     bare = walk.bare
 
     def run(args: "list[str]", input_bytes: "bytes | None" = None) -> "tuple[bytes, bytes, int]":
-        done = subprocess.run(["git", "-C", str(bare), *args], input=input_bytes, capture_output=True, env=walk.env, check=False)
+        done = run_git_checked(["-C", str(bare), *args], input=input_bytes, capture_output=True, env=walk.env, check=False)
         return done.stdout, done.stderr, done.returncode
 
     try:
@@ -1200,7 +1199,7 @@ def _take_in_old_payload(client: SeafileClient, repo_id: str, base: str, walk: "
     bare = walk.bare
 
     def run(args: "list[str]", input_bytes: "bytes | None" = None) -> "tuple[bytes, bytes, int]":
-        done = subprocess.run(["git", "-C", str(bare), *args], input=input_bytes, capture_output=True, env=walk.env, check=False)
+        done = run_git_checked(["-C", str(bare), *args], input=input_bytes, capture_output=True, env=walk.env, check=False)
         return done.stdout, done.stderr, done.returncode
 
     parents = sorted({v for n, v in head.state.refs.items() if n not in head.state.broken})

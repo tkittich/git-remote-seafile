@@ -4,6 +4,7 @@ Run with ``unittest``, not pytest."""
 from __future__ import annotations
 
 import pathlib
+import hashlib
 import io
 import sys
 import unittest
@@ -161,6 +162,23 @@ class TheTrash(_Cli):
         names = {k.rsplit("/", 1)[1] for k in self.stub.files[self.rid] if k.startswith(self.folder)}
         self.assertNotIn(self.sha, names)
         self.assertNotIn(f"{self.sha}.{self.TOMB}", names)
+
+    def test_a_reverted_file_that_does_not_arrive_is_left_where_it_is(self):
+        """It was taken for a wrong one and thrown away again: a file that was not read is not judged (W509)."""
+        self.serve_trash()
+        with unittest.mock.patch.object(self.store.client, "download_file_to", return_value=False), unittest.mock.patch("sys.stderr", io.StringIO()) as err:
+            self.assertFalse(recover.restore_from_trash(self.store, self.sha))
+        self.assertIn("could not be read back to be checked", err.getvalue())
+        self.assertIn(f"{self.folder}/{self.sha}.{self.TOMB}".replace("//", "/"), self.stub.files[self.rid])
+
+    def test_a_whole_copy_in_the_trash_takes_the_place_of_a_damaged_object(self):
+        self.serve_trash()
+        plain = f"{self.folder}/{self.sha}".replace("//", "/")
+        self.stub.files[self.rid][plain] = b"damaged"
+        self.assertFalse(recover.rescue(self.store, self.sha), "nobody has read what is under the name")
+        self.assertTrue(recover.rescue(self.store, self.sha, damaged=True))
+        self.assertEqual(hashlib.sha256(self.stub.files[self.rid][plain]).hexdigest(), self.sha)
+        self.assertIn(b"damaged", self.stub.files[self.rid].values(), "nothing is deleted")
 
     def test_a_trash_that_does_not_answer_is_false(self):
         self.store.client._json_or_none = lambda path, **_kw: None                          # type: ignore[method-assign]

@@ -1168,6 +1168,22 @@ def _git_is_talking(args: list[str]) -> bool:
         return False
 
 
+_PROTOCOL_WORDS = (b"capabilities", b"list", b"option", b"fetch", b"push", b"import", b"export", b"connect", b"stateless-connect")
+
+
+def _a_program_is_talking() -> bool:
+    """True when a word of the helper protocol, or the start of one, waits on stdin: another program than git may send ``list`` first, or a word in pieces."""
+    try:
+        stdin = sys.stdin
+        if stdin is None or stdin.isatty():
+            return False
+        raw: Any = stdin.buffer
+        head = bytes(raw.peek(12)[:12]).split(b"\n")[0].split(b" ")[0]
+    except Exception:
+        return False
+    return bool(head) and any(word.startswith(head) for word in _PROTOCOL_WORDS)
+
+
 def _is_git_invoking_the_helper(args: list[str]) -> bool:
     """True when ``<subcommand-name> <seafile url>`` is git talking, not a person.
 
@@ -1329,7 +1345,7 @@ def _main() -> int:
 
     # A misspelt command before an address has the shape of git's own call, and ended 0 without a word (walk-through of
     # 2026-12-25, finding 15).  Not by GIT_DIR: ``git ls-remote <address>`` outside a repository sets none.
-    if len(args) > 1 and not command.lower().startswith("seafile://") and not _git_is_talking(args):
+    if len(args) > 1 and not command.lower().startswith("seafile://") and (len(args) != 2 or not _a_program_is_talking()):
         return _unknown_command(command)
     return _run_helper(args)
 

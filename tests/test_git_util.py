@@ -761,15 +761,9 @@ class TestSubprocessTimeouts(unittest.TestCase):
     """
 
     def test_run_git_kills_the_child_and_raises_on_timeout(self):
-        with patch("subprocess.Popen") as popen:
-            popen.return_value.communicate.side_effect = [
-                subprocess.TimeoutExpired(cmd="git rev-parse", timeout=1),
-                (b"", b""),
-            ]
-            with self.assertRaises(GitError) as ctx:
-                run_git(["rev-parse", "HEAD"], timeout=1)
-        popen.return_value.kill.assert_called_once()
-        self.assertIn("did not finish within 1s", str(ctx.exception))
+        with patch("git_remote_seafile.children.Child.wait", return_value=False), self.assertRaises(GitError) as ctx:
+            run_git(["cat-file", "--batch"], input_bytes=b"", timeout=0.001)
+        self.assertIn("did not finish within 0.001s", str(ctx.exception))
 
     def test_filter_existing_objects_warns_and_returns_empty_on_timeout(self):
         stderr = io.StringIO()
@@ -778,16 +772,11 @@ class TestSubprocessTimeouts(unittest.TestCase):
             # The ceiling is resolved before the child is spawned, and resolving
             # it is itself a git call.  Pin it, or the Popen mock below is spent
             # on the config read instead of the cat-file this test is about.
-            patch("git_remote_seafile.git_util.get_git_timeout", return_value=300),
-            patch("subprocess.Popen") as popen,
+            patch("git_remote_seafile.git_util.get_git_timeout", return_value=0.001),
+            patch("git_remote_seafile.children.Child.wait", return_value=False),
             patch("sys.stderr", stderr),
         ):
-            popen.return_value.communicate.side_effect = [
-                subprocess.TimeoutExpired(cmd="git cat-file", timeout=1),
-                (b"", b""),
-            ]
             self.assertEqual(filter_existing_objects(["a" * 40]), [])
-        popen.return_value.kill.assert_called_once()
         self.assertIn("cat-file", stderr.getvalue())
 
 
@@ -909,9 +898,7 @@ class TestGitTimeoutCeiling(unittest.TestCase):
             patch(
                 "git_remote_seafile.git_util.get_git_timeout", return_value=42
             ) as ceiling,
-            patch("subprocess.Popen") as popen,
         ):
-            popen.return_value.communicate.return_value = (b"", b"")
             run_git(["--version"])
         ceiling.assert_called_once()
 

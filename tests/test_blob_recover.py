@@ -1,4 +1,4 @@
-"""``gc --recover``: finish what an interrupted gc left (STORE.md D6 rule 9; PROTOCOL.md section 5, "gc killed after step 1")."""
+"""Giving a set-aside object its name back (``blob/recover.py``)."""
 
 from __future__ import annotations
 
@@ -10,9 +10,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_blob_store import DATA, ROOT, SHA, StoreCase  # noqa: E402
 
-from git_remote_seafile.blob import gcreport, pins, recover, refs  # noqa: E402
+from git_remote_seafile.blob import gcreport, recover  # noqa: E402
 
-REF = refs.full(f"sha256:{SHA}")
 FOLDER = f"{ROOT}/blobs/{SHA[:2]}"
 
 
@@ -31,6 +30,20 @@ class RecoverTests(StoreCase):
 
     def files(self) -> "set[str]":
         return {k for k in self.stub.files[self.rid] if k.startswith(FOLDER)}
+
+    def test_a_tombstone_the_server_numbered_is_still_a_tombstone(self):
+        """A rename onto a taken tombstone name lands as ``<sha> (1).gc-<run>`` (the server numbers before the last dot: F2, F19): the parsers must know it (round 18, D49)."""
+        numbered = f"{SHA} (1).gc-a1b2c3"
+        self.assertTrue(recover.TOMBSTONE.match(numbered) and gcreport._NEWER_TOMBSTONE.fullmatch(numbered))
+        self.stub.files[self.rid][f"{FOLDER}/{numbered}"] = self.stub.files[self.rid].pop(f"{FOLDER}/{SHA}")
+        self.assertTrue(recover.rescue(self.store, SHA))
+        self.assertEqual(self.files(), {f"{FOLDER}/{SHA}"})
+
+    def test_a_folder_named_like_a_tombstone_is_never_touched(self):
+        self.stub.files[self.rid].pop(f"{FOLDER}/{SHA}")
+        self.stub.files[self.rid][f"{FOLDER}/{SHA}.gc-a1b2c3/inside"] = b"x"
+        self.assertFalse(recover.rescue(self.store, SHA))
+        self.assertEqual(self.files(), {f"{FOLDER}/{SHA}.gc-a1b2c3/inside"})
 
     def test_a_rescue_that_does_not_land_never_deletes_the_numbered_tombstone_it_was_renaming(self):
         """Round 23 (Gemini 1.3.1): the clean-up of a ``<sha> (N)`` copy matched the tombstone itself when that was numbered, and deleted the only copy of the object."""
@@ -70,86 +83,6 @@ class RecoverTests(StoreCase):
         recover._rename_back(self.store, FOLDER, tomb, SHA, entry, rec)           # the object is back under its name already: the rename lands as ``<sha> (1)``
         left = sorted(k.rsplit("/", 1)[1] for k in self.stub.files[self.rid] if k.startswith(FOLDER))
         self.assertEqual((left, rec.renamed_back, rec.failed), ([SHA, f"{SHA} (1)"], [SHA], []), "the numbered copy is still there")
-
-    def test_a_pinned_tombstone_whose_object_is_absent_is_renamed_back(self):
-        pins.write(self.store, "keep", [REF])
-        self.tombstone()
-        report = recover.recover(self.store)
-        self.assertEqual(report.renamed_back, [SHA])
-        self.assertEqual(self.files(), {f"{FOLDER}/{SHA}"})
-        self.assertEqual(self.stub.files[self.rid][f"{FOLDER}/{SHA}"], DATA)
-        self.assertTrue(report.clean)
-
-    def test_a_tombstone_the_server_numbered_is_still_a_tombstone(self):
-        """A rename onto a taken tombstone name lands as ``<sha> (1).gc-<run>`` (the server numbers before the last dot: F2, F19): the parsers must know it (round 18, D49)."""
-        pins.write(self.store, "keep", [REF])
-        self.tombstone()
-        numbered = f"{SHA} (1).gc-a1b2c3"
-        self.client.upload_file(self.rid, FOLDER, numbered, b"other", replace=True)
-        self.stub.files[self.rid].pop(f"{FOLDER}/{SHA}.gc-a1b2c3")
-        report = recover.recover(self.store)
-        self.assertEqual(report.unpinned, [])
-        self.assertTrue(recover.TOMBSTONE.match(numbered) and gcreport._NEWER_TOMBSTONE.fullmatch(numbered))
-        self.assertEqual(report.renamed_back + report.failed, [SHA] if report.renamed_back else [numbered])
-
-    def test_two_tombstones_of_one_object_are_one_rename_and_one_duplicate_not_a_failure(self):
-        """Round 19 (Gemini): ``by_name`` was built once, so the second tombstone was renamed onto a name the first had just taken and recorded as failed."""
-        pins.write(self.store, "keep", [REF])
-        name = self.tombstone("a1b2c3")
-        numbered = f"{SHA} (1).gc-a1b2c3"
-        self.stub.files[self.rid][f"{FOLDER}/{numbered}"] = self.stub.files[self.rid][f"{FOLDER}/{name}"]
-        report = recover.recover(self.store)
-        self.assertEqual(report.failed, [], report)
-        self.assertEqual(report.renamed_back, [SHA])
-        self.assertEqual(self.files(), {f"{FOLDER}/{SHA}"})
-
-    def test_an_unpinned_tombstone_is_left_to_the_quarantine(self):
-        pins.write(self.store, "other", [refs.full("sha256:" + "ab" * 32)])
-        name = self.tombstone()
-        report = recover.recover(self.store)
-        self.assertEqual(report.unpinned, [name])
-        self.assertEqual(self.files(), {f"{FOLDER}/{name}"})
-
-    def test_a_tombstone_beside_an_object_with_the_same_file_id_is_a_duplicate_and_is_deleted(self):
-        pins.write(self.store, "keep", [REF])
-        name = f"{SHA}.gc-a1b2c3"
-        self.client.upload_file(self.rid, FOLDER, name, DATA, replace=True)         # the same bytes: the same file id (F8)
-        report = recover.recover(self.store)
-        self.assertEqual(report.duplicates_deleted, [name])
-        self.assertEqual(self.files(), {f"{FOLDER}/{SHA}"})
-
-    def test_a_tombstone_beside_an_object_with_another_file_id_is_reported_and_left(self):
-        pins.write(self.store, "keep", [REF])
-        name = f"{SHA}.gc-a1b2c3"
-        self.client.upload_file(self.rid, FOLDER, name, DATA + b"damaged", replace=True)          # other bytes
-        report = recover.recover(self.store)
-        self.assertEqual(report.differs, [name])
-        self.assertFalse(report.clean)
-        self.assertEqual(self.files(), {f"{FOLDER}/{SHA}", f"{FOLDER}/{name}"})          # nothing was deleted
-
-    def test_a_folder_named_like_a_tombstone_is_never_touched(self):
-        pins.write(self.store, "keep", [REF])
-        self.client.upload_file(self.rid, f"{FOLDER}/{SHA}.gc-a1b2c3", "inside", b"precious", replace=True)
-        self.stub.files[self.rid].pop(f"{FOLDER}/{SHA}")                # the object is absent too
-        report = recover.recover(self.store)
-        self.assertEqual(report.renamed_back, [])
-        self.assertIn(f"{FOLDER}/{SHA}.gc-a1b2c3/inside", self.stub.files[self.rid])
-
-    def test_what_the_pins_say_is_proved_fresh_first_and_a_server_with_no_oid_header_stops_it(self):
-        pins.write(self.store, "keep", [REF])
-        self.tombstone()
-        self.stub.faults["listing_ids"] = 0
-        from git_remote_seafile.blob import freshness
-        with self.assertRaises(freshness.NotFresh):
-            recover.recover(self.store)
-        self.assertIn(f"{FOLDER}/{SHA}.gc-a1b2c3", self.stub.files[self.rid])          # nothing was renamed on an unproved read
-
-    def test_a_second_run_finds_nothing_to_do(self):
-        pins.write(self.store, "keep", [REF])
-        self.tombstone()
-        recover.recover(self.store)
-        again = recover.recover(self.store)
-        self.assertEqual((again.renamed_back, again.duplicates_deleted, again.differs, again.failed), ([], [], [], []))
 
 
 if __name__ == "__main__":

@@ -3529,12 +3529,10 @@ class VaultMemoryTests(_SnapshotFixture):
 
 
 class RunLiveTests(unittest.TestCase):
-    """gemini-4-hydrogen-E4 (review 134c8af): ``_run_live`` read stdout only after the child exited."""
+    """gemini-4-hydrogen-E4 (review 134c8af): a live run read stdout only after the child exited."""
 
     def _live(self, code, **kw):
-        return snap._run_live(
-            [sys.executable, "-c", code], status=None, measure_dir=None, stall_limit=60.0,
-            expect_bytes=0, text=True, **kw)
+        return snap._run(["git", "-c", f'alias.x=!"{pathlib.Path(sys.executable).as_posix()}" -c "{code}"', "x"], stall_limit=60.0, live_stderr=True, text=True, **kw)
 
     def test_a_child_that_writes_more_than_a_pipe_holds_does_not_hang_the_run(self):
         started = time.monotonic()
@@ -6111,7 +6109,7 @@ class ConfigPlumbingTests(_SnapshotFixture):
         case, and ``core.untrackedCache`` never matched.
         """
         calls: list[list[str]] = []
-        real_run = snap.subprocess.run
+        real_run = snap.subprocess.Popen          # under every way to start a child: a spy on ``run`` alone saw nothing after W499
 
         def spy(cmd, *args, **kwargs):
             # snapshot.pushed records the tip a push sent, so it changes with every
@@ -6126,7 +6124,7 @@ class ConfigPlumbingTests(_SnapshotFixture):
         self.snapshot("--remote", str(self.remote))
         (self.code / "README.md").write_bytes(b"changed\n")
         calls, spy = self._config_writes()
-        with unittest.mock.patch.object(snap.subprocess, "run", side_effect=spy):
+        with unittest.mock.patch.object(snap.subprocess, "Popen", side_effect=spy):
             rc, _, err = self.snapshot("--remote", str(self.remote))
         self.assertEqual(rc, 0, err)
         self.assertEqual(calls, [])
@@ -6134,7 +6132,7 @@ class ConfigPlumbingTests(_SnapshotFixture):
     def test_changing_one_setting_writes_only_that_key(self):
         self.snapshot("--remote", str(self.remote), "--branch", BRANCH)
         calls, spy = self._config_writes()
-        with unittest.mock.patch.object(snap.subprocess, "run", side_effect=spy):
+        with unittest.mock.patch.object(snap.subprocess, "Popen", side_effect=spy):
             rc, _, err = self.snapshot(
                 "--remote", str(self.remote), "--branch", "other"
             )
@@ -6183,18 +6181,19 @@ class ConfigPlumbingTests(_SnapshotFixture):
 
     def test_a_failing_config_write_is_not_silent(self):
         self.snapshot("--remote", str(self.remote))
-        real_run = snap.subprocess.run
+        real_run = snap.subprocess.Popen
 
         def failing_write(cmd, *args, **kwargs):
             if "config" in cmd and "--local" in cmd and "--list" not in cmd and "--get-regexp" not in cmd:          # writes only
-                return subprocess.CompletedProcess(cmd, 128, "", "cannot lock")
+                at = cmd.index("--local")
+                cmd = [*cmd[:at], "--no-such-option", *cmd[at:]]          # git really fails
             return real_run(cmd, *args, **kwargs)
 
         # A settled run writes nothing, so change a setting to force a write:
         # a silent failure here would leave the vault remembering "snapshot"
         # while this run believed it had recorded "other".
         with unittest.mock.patch.object(
-            snap.subprocess, "run", side_effect=failing_write
+            snap.subprocess, "Popen", side_effect=failing_write
         ):
             rc, _, err = self.snapshot("--remote", str(self.remote), "--branch", "other")
         self.assertEqual(rc, 1)
@@ -6207,13 +6206,8 @@ class SubprocessTimeoutTests(unittest.TestCase):
     credential prompt on a scheduled machine, or a server that stalls mid-push."""
 
     def test_run_converts_a_timeout_into_a_snapshot_error(self):
-        with unittest.mock.patch.object(
-            snap.subprocess,
-            "run",
-            side_effect=subprocess.TimeoutExpired(cmd="git push", timeout=1),
-        ):
-            with self.assertRaises(snap.SnapshotError) as ctx:
-                snap._run(["git", "push", "seafile://code/app"])
+        with unittest.mock.patch.object(snap.gitrun, "git_timeout", lambda: 1.0), self.assertRaises(snap.SnapshotError) as ctx:
+            snap._run([sys.executable, "-c", "import time; time.sleep(30)", "push"])
         self.assertIn("did not finish within", str(ctx.exception))
         self.assertIn("push", str(ctx.exception))
 
@@ -6254,17 +6248,9 @@ class TypedGitTimeoutTests(unittest.TestCase):
             self.assertEqual(snap._stall_limit_from_env(), snap._MAX_TYPED_SECONDS)
 
     def test_the_child_is_given_the_typed_limit_and_the_error_names_the_override(self):
-        seen = {}
-
-        def fake_run(cmd, **kwargs):
-            seen["timeout"] = kwargs.get("timeout")
-            raise subprocess.TimeoutExpired(cmd=cmd, timeout=kwargs.get("timeout"))
-
-        with unittest.mock.patch.dict(os.environ, {"SEAFILE_SNAPSHOT_GIT_TIMEOUT": "4321"}),                 unittest.mock.patch.object(snap.subprocess, "run", side_effect=fake_run):
-            with self.assertRaises(snap.SnapshotError) as ctx:
-                snap._run(["git", "ls-files"])
-        self.assertEqual(seen["timeout"], 4321.0)
-        self.assertIn("did not finish within 4321s", str(ctx.exception))
+        with unittest.mock.patch.dict(os.environ, {"SEAFILE_SNAPSHOT_GIT_TIMEOUT": "1.5"}), self.assertRaises(snap.SnapshotError) as ctx:
+            snap._run([sys.executable, "-c", "import time; time.sleep(30)"])
+        self.assertIn("did not finish within 1.5s", str(ctx.exception))
         self.assertIn("SEAFILE_SNAPSHOT_GIT_TIMEOUT=<seconds>", str(ctx.exception))
 
 
@@ -6425,15 +6411,9 @@ class StatusLineTests(unittest.TestCase):
         """W497: on Linux and macOS the rest was never written, and the child waited for it for ever (a CI run was killed after 30 minutes)."""
         payload = b"x" * 2_000_000
         code = "import sys, time\ntime.sleep(0.8)\nprint(len(sys.stdin.buffer.read()))\n"
-        real = subprocess.Popen.communicate
-
-        def communicate(proc, input=None, timeout=None):          # the hang itself does not show on Windows, so the rule is what is checked everywhere
-            self.assertIsNone(input, "input handed to a wait that is retried")
-            return real(proc, timeout=timeout)
-
         for live in (False, True):
             with self.subTest(live_stderr=live), unittest.mock.patch.object(snap.gitrun, "STATUS_INTERVAL", 0.15), \
-                    unittest.mock.patch.object(subprocess.Popen, "communicate", communicate), contextlib.redirect_stderr(io.StringIO()):
+                    contextlib.redirect_stderr(io.StringIO()):
                 # a stall limit, so that a hang is a failure here and not half an hour of CI
                 proc = snap._run([sys.executable, "-c", code], status="feeding a slow child", stall_limit=20, input=payload, stdout=subprocess.PIPE, stderr=subprocess.PIPE, live_stderr=live)
                 self.assertEqual((proc.returncode, proc.stdout.strip()), (0, str(len(payload)).encode()))

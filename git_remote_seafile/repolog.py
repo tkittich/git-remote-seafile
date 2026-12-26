@@ -9,7 +9,8 @@ writers both are usually told they have the name, and the loser's file is stored
 The one thing asked of the server: every successful read of a plain name returns the same bytes, now
 and later.
 
-Nothing here deletes, overwrites or sends a request twice.
+Nothing here deletes, overwrites or sends a request twice.  One entry is renamed: the writer's own, when the library was put back to an earlier state just before it landed and it follows
+nothing (``_set_aside_own``); left there it would end the log for every reader (W511).
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ import time
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Iterable
 
-from . import __version__
+from . import __version__, numbering
 from .client import SeafileAPIError, SeafileClient, status_of
 from .git_util import HEX_SHA_RE
 from .listing import entries_of
@@ -49,6 +50,8 @@ VOID_ONLY_MAX = 3
 COMMIT_TRIES = 50
 
 ENTRY_NAME = re.compile(r"[0-9]{10}")
+#: An entry out of the log: renamed by its own writer, or by a person whom a message told to.
+STRAY = re.compile(r"([0-9]{10})\.stray(?:-[0-9a-f]{8})?")
 #: A file or folder name a writer made, as one path component: nothing that moves up, down or out of its folder.
 _COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._ ()-]{0,199}")
 #: The name of a list file as every writer makes it, ``<kind>-<start>-<8 hex>``: a server-numbered copy (``index-3-0123abcd (1)``) is never one
@@ -508,6 +511,20 @@ class _Reader:
         return None
 
 
+def _way_out(reader: _Reader, top: int, *, follows_another: bool = False) -> str:
+    """What a person can do when the newest entry stands alone above a gap (or follows an entry that is not the one before it): a library put back while a command ran leaves that, and then there
+    is nothing in the trash to restore.  Said only for one entry: with more above the gap, somebody took an entry out of a good log."""
+    if top < 1:
+        return ""
+    if not follows_another:
+        shard = (top - 1) // SHARD_SIZE
+        if shard in reader.shard_numbers() and top - 1 in reader.sizes(shard):
+            return ""
+    path = entry_path(reader.repo_path, top)
+    return (f". If the library was put back to an earlier state and there is nothing to restore, entry {top} was written by a command that was still running then: in the library's web interface "
+            f"rename {path} to {path.rpartition('/')[2]}.stray (nothing is deleted; that one change is undone, and a clone that saw it asks you to accept the rollback), then run the command again")
+
+
 def read_head(client: SeafileClient, repo_id: str, repo_path: str) -> "Head | None":
     """The repository's state now.  ``None`` when there is no entry at all (not a format-2 repository).
 
@@ -524,11 +541,11 @@ def read_head(client: SeafileClient, repo_id: str, repo_path: str) -> "Head | No
     newest = shards[-1]
     if shards != list(range(shards[0], newest + 1)):
         gone = min(set(range(shards[0], newest + 1)) - set(shards))
-        raise LogDamaged(f"log folder {gone} is missing from {repo_path}{_RESTORE}")
+        raise LogDamaged(f"log folder {gone} is missing from {repo_path}{_RESTORE}{_way_out(reader, max(reader.sizes(newest)))}")
     top = max(reader.sizes(newest))
     missing = set(range(newest * SHARD_SIZE, top + 1)) - set(reader.sizes(newest))
     if missing:
-        raise LogDamaged(f"log entry {min(missing)} is missing from {repo_path}{_RESTORE}")
+        raise LogDamaged(f"log entry {min(missing)} is missing from {repo_path}{_RESTORE}{_way_out(reader, top)}")
     found = reader.newest_at_or_below(top, shards[0] * SHARD_SIZE)
     if found is None:
         if top < VOID_ONLY_MAX:
@@ -537,15 +554,23 @@ def read_head(client: SeafileClient, repo_id: str, repo_path: str) -> "Head | No
         raise LogDamaged(f"no log entry of {repo_path} can be read, and {top + 1} are there")
     seq, digest, parent, state = found
     if shards[0] > state.log_base // SHARD_SIZE:          # folders below the base may be gone (a later version prunes them); none above it may be
-        raise LogDamaged(f"log folder {state.log_base // SHARD_SIZE if state.log_base else 0} is missing from {repo_path}{_RESTORE}")
+        raise LogDamaged(f"log folder {state.log_base // SHARD_SIZE if state.log_base else 0} is missing from {repo_path}{_RESTORE}{_way_out(reader, top)}")
     if state.log_base and seq - 1 < state.log_base:          # the entry before the base was pruned with its folder: what it followed cannot be checked, and the base says so
         return Head(seq=seq, digest=digest, state=state, top=top)
-    below = reader.newest_at_or_below(seq - 1, max(state.log_base, shards[0] * SHARD_SIZE))
+    try:
+        below = reader.newest_at_or_below(seq - 1, max(state.log_base, shards[0] * SHARD_SIZE))
+    except LogDamaged as exc:
+        raise LogDamaged(f"{exc}{_way_out(reader, top)}") from None
     if below is None and state.log_base:          # everything between the base and this entry is void: what it followed was pruned
         return Head(seq=seq, digest=digest, state=state, top=top)
     expected = below[1] if below else ""
     if parent != expected:
-        raise LogDamaged(f"log entry {seq} does not follow the entry before it")
+        if seq > 0 and (below is None or below[0] != seq - 1):          # it was built on an entry that could be read then: that one is what is wrong, and this one is the true head
+            first = 0 if below is None else below[0] + 1
+            which = f"log entry {seq - 1} is" if first == seq - 1 else f"one of the log entries {first} to {seq - 1} is"
+            raise LogDamaged(f"{which} damaged: entry {seq} was built on it and it cannot be read now. Take the earlier version of that file in {log_dir(repo_path)} back from its history in the "
+                             "library's web interface, then run the command again")
+        raise LogDamaged(f"log entry {seq} does not follow the entry before it" + (_way_out(reader, top, follows_another=True) if seq == top else ""))
     return Head(seq=seq, digest=digest, state=state, top=top)
 
 
@@ -573,7 +598,9 @@ def recent_writers(client: SeafileClient, repo_id: str, repo_path: str, entries:
 
 
 LOG_IS_GONE = ("{path} has no log, and {sign}: a log was here and is gone (the log/ folder deleted or moved in the library's web interface?). "
-               "This is not an empty repository, and nothing will be written over it: restore the log/ folder from the library's trash, then run the command again")
+               "This is not an empty repository, and nothing will be written over it: restore the log/ folder from the library's trash, then run the command again. "
+               "If the library was put back to before the first push and there is no log to restore, a push that was running left those files: move its folders objects and lists2 to another "
+               "folder in the web interface, then push again from a clone that has the history")
 
 #: the words for an upgrade that stopped before it wrote the log; the failure sweep tells this state from any other failed clone by them
 UNFINISHED_UPGRADE = "holds an upgrade to the 0.12 format that started and did not finish"
@@ -859,7 +886,127 @@ def _new_packs_not_there(client: SeafileClient, repo_id: str, repo_path: str, pa
     return None
 
 
-def _still_there_after(client: SeafileClient, repo_id: str, repo_path: str, won: "Head", parent: "State | None", wanted: "State") -> None:
+class _Unsettled(OutcomeUnknown):
+    """An entry was renamed and what it was could not be told: the message says what to look at."""
+
+
+def _stands_alone(client: SeafileClient, repo_id: str, repo_path: str, won: "Head", built_on: "Head", name: "str | None" = None) -> bool:
+    """Whether the log as it is listed now has nothing above *won*, holds *won* itself (or, with *name*, holds it under that name and nothing at its number), and not the entry it was built on.
+    Only its writer can tell: it had read that entry a moment before.  To anybody else a missing entry may be one that a person took out of a good log."""
+    reader = _Reader(client, repo_id, repo_path)
+    shards = reader.shard_numbers()
+    folder, _, leaf = entry_path(repo_path, won.seq).rpartition("/")
+    if won.seq // SHARD_SIZE != max(shards, default=-1):
+        return False
+    here = reader.sizes(won.seq // SHARD_SIZE)
+    if max(here, default=-1) > won.seq or (won.seq in here) != (name is None):
+        return False
+    data = client.get_file_bytes(repo_id, f"{folder}/{name or leaf}", max_bytes=MAX_ENTRY_BYTES)
+    try:
+        if data is None or _decode(data, won.seq)[0] != won.digest:          # its digest holds a nonce: no other writer's entry has it
+            return False
+        if built_on.seq // SHARD_SIZE not in shards or built_on.seq not in reader.sizes(built_on.seq // SHARD_SIZE):
+            return True
+        return reader.entry(built_on.seq)[0] != built_on.digest
+    except _Void:
+        return False
+
+
+def _set_aside_own(client: SeafileClient, repo_id: str, repo_path: str, won: "Head", built_on: "Head") -> "str | None":
+    """The library was put back between the read of *built_on* and the write of *won*, so *won* follows nothing and no reader gets past it (W511).  Give it a name no reader takes; nothing is
+    deleted.  The new name, or ``None`` when that was not right or not certain, and then it is where it was.
+
+    The server renames whatever is at a path, so what was renamed is read afterwards: if the library was put forward again meanwhile and somebody else's entry stood there, it goes back."""
+    path = entry_path(repo_path, won.seq)
+    leaf = path.rpartition("/")[2]
+    aside = f"{leaf}.stray-{won.digest[:8]}"
+    if not _stands_alone(client, repo_id, repo_path, won, built_on):
+        return None
+    folder = path.rpartition("/")[0]
+    copies = {n for n in (e.get("name") for e in entries_of(client, repo_id, folder)) if numbering.original_of(str(n)) == leaf}          # of writers that lost a race for the number
+    try:
+        client.rename_entry(repo_id, path, aside)
+    except (SeafileAPIError, OSError):
+        pass          # refused, or the answer was lost: the listing says which
+    why = "another entry has its number"
+    numbered: "list[Any]" = []
+    for look in range(SETTLE_TRIES):
+        try:
+            if _stands_alone(client, repo_id, repo_path, won, built_on, aside):
+                return aside
+            names = {e.get("name") for e in entries_of(client, repo_id, folder)}
+            if aside not in names:
+                numbered = sorted(n for n in names - copies if numbering.original_of(str(n)) == leaf)
+                if numbered:          # its name was taken as it went back
+                    break
+                return None
+            if leaf not in names:
+                client.rename_entry(repo_id, f"{folder}/{aside}", leaf)          # and looked at again
+        except (LogError, SeafileAPIError, OSError) as exc:
+            why = str(exc)
+            time.sleep(look)
+    said = "the library was put back to an earlier state while this ran, and perhaps put forward again. "
+    if numbered:
+        raise _Unsettled(f"{said}Another entry took the number of {path}, and the one that stood there is now {folder}/{numbered[0]}: if a machine pushed just now, its change is in that file and "
+                         "does not count, so push again from there. Then run the command again")
+    raise _Unsettled(f"{said}This command renamed {path} to {aside} and could not settle what holds now ({why}). Leave that file where it is and, before anybody pushes, run "
+                     "'git-remote-seafile doctor <url>': it says whether the file must get its name back. Then run the command again")
+
+
+def entries_set_aside(client: SeafileClient, repo_id: str, repo_path: str) -> "list[str]":
+    """What to do about each entry that was set aside (``<number>.stray...``) and that was built on an entry the log holds now: a library put forward again brings its place back.  Judged by the id
+    it followed, never by a number: another writer may have taken the number of the entry before it.  Only one whose files are all there gets its name back."""
+    reader = _Reader(client, repo_id, repo_path)
+    shards = reader.shard_numbers()
+    held = [shard for shard in shards if reader.sizes(shard)]
+    top = max(reader.sizes(held[-1])) if held else -1
+    said: "list[str]" = []
+    back: "dict[str, list[str]]" = {}          # by the name it must get
+    for shard in shards:
+        folder = f"{log_dir(repo_path)}/{shard}"
+        for name in sorted(str(e.get("name")) for e in entries_of(client, repo_id, folder) if e.get("type") != "dir"):
+            stray = STRAY.fullmatch(name)
+            if stray is None or int(stray.group(1)) > top + 1:
+                continue
+            path, seq = f"{folder}/{name}", int(stray.group(1))
+            try:
+                data = client.get_file_bytes(repo_id, path, max_bytes=MAX_ENTRY_BYTES)
+                if data is None:
+                    raise _Void("it could not be downloaded")
+                digest, parent, state = _decode(data, seq)
+                below = reader.newest_at_or_below(seq - 1, shards[0] * SHARD_SIZE) if seq else None
+                if parent != (below[1] if below else ""):
+                    continue          # what it followed is gone: it was right to set it aside
+                if seq <= top:
+                    lost = "another entry has its number"
+                    if seq in reader.sizes(shard) and _is_entry(reader, seq, digest):
+                        continue
+                else:
+                    gone = something_named_is_gone(client, repo_id, repo_path, state)
+                    if gone is None:
+                        back.setdefault(stray.group(1), []).append(path)
+                        continue
+                    lost = f"{gone}, which it names, is gone"
+                said.append(f"{path} holds a change that does not count: {lost}. If a push was made and its commits are not in the repository, push again; then you may delete the file")
+            except (_Void, LogError) as exc:
+                said.append(f"{path}, an entry that was set aside, could not be judged ({exc or 'its bytes are not a log entry'}): leave it where it is")
+    for number, paths in back.items():
+        if len(paths) == 1:
+            said.append(f"{paths[0]} is the newest entry of the log under another name: rename it back to {number} in the library's web interface before anybody pushes")
+        else:
+            said.append(f"{' and '.join(paths)} each follow the newest entry of the log, and only one can: rename one of them back to {number} in the library's web interface before anybody pushes, "
+                        "and push again what the others held")
+    return said
+
+
+def _is_entry(reader: _Reader, seq: int, digest: str) -> bool:
+    try:
+        return reader.entry(seq)[0] == digest
+    except _Void:
+        return False
+
+
+def _still_there_after(client: SeafileClient, repo_id: str, repo_path: str, won: "Head", parent: "State | None", wanted: "State", built_on: "Head | None") -> None:
     """Ask once more, after the write, for what the new entry names for the first time.  The server takes no write on a condition, so a library put back between the check above and the write
     leaves an entry naming what is gone, or an entry above a gap in the log; that is said, never passed over as done."""
     seq = won.seq
@@ -870,7 +1017,26 @@ def _still_there_after(client: SeafileClient, repo_id: str, repo_path: str, won:
         sys.stderr.write(f"Warning: log entry {seq} was written; what it names could not be checked again ({exc})\n")
         return
     except (LogDamaged, LogRolledBack) as exc:
-        raise OutcomeUnknown(f"log entry {seq} was written, but the log does not hold together now (the library was restored while this ran): {exc}") from None
+        aside, unsure = None, ""
+        if isinstance(exc, LogDamaged) and built_on is not None:
+            try:
+                aside = _set_aside_own(client, repo_id, repo_path, won, built_on)
+            except _Unsettled:
+                raise
+            except (LogError, SeafileAPIError, OSError) as why:
+                unsure = f" (it could not be settled what the log holds: {why})"
+        if aside is None and isinstance(exc, LogDamaged):
+            try:          # what was said above may not be so any more: the library can have been put forward again
+                read_head(client, repo_id, repo_path)
+                raise OutcomeUnknown(f"log entry {seq} was written while the library was being restored, and whether it still counts is not known: run the command again{unsure}") from None
+            except LogDamaged as now:
+                exc = now
+            except (LogRolledBack, SeafileAPIError, OSError):
+                pass
+        if aside is None:
+            raise OutcomeUnknown(f"log entry {seq} was written, but the log does not hold together now (the library was restored while this ran): {exc}{unsure}") from None
+        raise LogRolledBack(f"the library was put back to an earlier state while this ran, so this change does not count: its log entry {seq} followed one that is gone, and was renamed to {aside} "
+                            "(kept, and read by nobody). Run the command again. A clone that had seen the log further on says so and names the step that accepts the restore") from None
     if gone:
         raise OutcomeUnknown(f"log entry {seq} was written, but {gone}, which it names, was gone right after (the library was restored while this ran): "
                              "run 'git-remote-seafile repair <url>' from a clone that has the history, then run the command again")
@@ -965,7 +1131,7 @@ def commit(
             raise LogError(f"{nested} would sit inside another branch or tag, or contain one, which git cannot hold; nothing was written")
         won = append(client, repo_id, repo_path, parent, wanted)
         if won is not None:
-            _still_there_after(client, repo_id, repo_path, won, seen, wanted)
+            _still_there_after(client, repo_id, repo_path, won, seen, wanted, parent)
             return won
     raise LogError(f"other writers took the next log entry {tries} times in a row: run the command again")
 

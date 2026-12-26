@@ -468,6 +468,17 @@ class ALogMadeMeanwhile(_Two):
                 ask()
                 self.assertTrue(fired)
 
+    def test_when_there_is_no_log_to_restore_the_other_way_out_works(self):
+        """A library put back to before the first push while a later one uploaded its pack: there is nothing in the trash (W513)."""
+        self.later_sign()
+        with self.assertRaisesRegex(repolog.LogDamaged, "move its folders objects and lists2 to another folder.*push again"):
+            self.listing()
+        for name in [n for n in self.stub.files[self.rid] if n.startswith((f"{REPO}/objects/", f"{REPO}/lists2/"))]:
+            self.stub.files[self.rid][name.replace(REPO, "/kept", 1)] = self.stub.files[self.rid].pop(name)
+        self.stub.listing_cache.clear()
+        self.git("push", "-q", "origin", "main")
+        self.assertIn("refs/heads/main", self.listing())
+
     def test_a_log_that_is_gone_is_still_said(self):
         self.later_sign()
         with self.assertRaisesRegex(repolog.LogDamaged, "a log was here and is gone"):

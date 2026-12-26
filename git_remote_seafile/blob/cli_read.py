@@ -11,14 +11,14 @@ from typing import Any
 
 from ..client import SeafileAPIError, SeafileConnectionError
 from ..git_util import with_execute_bits
-from . import names, overlay_ops, placement, refs
+from . import names, overlay_ops, placement, recover, refs
 from . import overlay as ov
 from .names import NamesError
 from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
                               require_write, session_of)
-from .store import NotInStore, Store, StoreError, StoreTransportError
+from .store import NotInStore, ReadBackMismatch, Store, StoreError, StoreTransportError
 from .names import is_link_or_junction
-from .cli_common import (EXIT_PARTIAL, EXIT_TRANSPORT, Machine, Printer, _candidates, _folds_case, _pure, _quote, _rescue_any, _sha256, _size, reading_at, _what, _who_wrote)
+from .cli_common import (EXIT_PARTIAL, EXIT_TRANSPORT, Machine, Printer, _candidates, _folds_case, _pure, _quote, _sha256, _size, reading_at, _what, _who_wrote)
 
 
 # ---- reading a name -----------------------------------------------------------------------------------------------------------------------------------
@@ -96,15 +96,18 @@ def _fetch(store: Store, p: Printer, stored: str, h: str, tpath: Path, overwrite
         dest = tpath.with_name(f".sfblob-new-{os.urandom(6).hex()}")
     try:
         try:
-            store.get_to(ref, dest, size=size)
-        except StoreError as exc:
-            if size is not None and not isinstance(exc, (StoreTransportError, NotInStore)):
+            try:
+                store.get_to(ref, dest, size=size)
+            except StoreError as exc:
+                if size is None or isinstance(exc, (StoreTransportError, NotInStore)):
+                    raise
                 store.get_to(ref, dest)                     # the layer's size may be wrong: ask the server's, the bytes are hashed either way
-            elif isinstance(exc, NotInStore) and _rescue_any(store, h):
-                p.note(f"Note: {stored}: the object had been set aside to be freed; it was brought back")
-                store.get_to(ref, dest)
-            else:
+        except (NotInStore, ReadBackMismatch) as exc:          # not there, or read and not the object; a disk that is full here says nothing about it
+            damaged = isinstance(exc, ReadBackMismatch)
+            if not recover.rescue(store, h, size, damaged=damaged):
                 raise
+            p.note(f"Note: {stored}: " + ("the stored file was damaged; a whole copy that had been set aside took its place" if damaged else "the object had been set aside to be freed; it was brought back"))
+            store.get_to(ref, dest)
         if dest != tpath:
             os.replace(dest, tpath)
     finally:

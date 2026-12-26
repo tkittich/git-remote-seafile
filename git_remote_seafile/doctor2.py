@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from .upgrade2 import OLD_OBJECT, UpgradeError, listed_size
-from . import fence2, lists2, remote2, repolog
+from . import fence2, lists2, numbering, payload2, remote2, repolog
 from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient
 from .listing import entries_of
 from .report import shown
@@ -92,6 +92,28 @@ def _list_findings(unreadable: "dict[str, str]", untold: "dict[str, str]", state
     return out
 
 
+def _leftovers(client: SeafileClient, repo_id: str, base: str) -> "list[Finding]":
+    """What a stopped command left in the repository's temporary folder, or beside the pack folder: nothing names it, and until ``gc`` may take it, it takes space (W507)."""
+    try:
+        there = {str(e.get("name")) for e in entries_of(client, repo_id, base)}
+        found = [f"{base}/{payload2.TEMP_FOLDER}/{e['name']}" for e in entries_of(client, repo_id, f"{base}/{payload2.TEMP_FOLDER}")] if payload2.TEMP_FOLDER in there else []
+        packs = remote2.PACK_FOLDER.rpartition("/")
+        found += [f"{base}/{packs[0]}/{e['name']}" for e in entries_of(client, repo_id, f"{base}/{packs[0]}") if e.get("type") == "dir" and numbering.original_of(str(e["name"])) == packs[2]]
+    except SeafileAPIError as exc:
+        return [Finding("warn", f"what stopped commands left could not be looked for ({exc})")]
+    if not found:
+        return []
+    return [Finding("warn", f"{len(found)} folder(s) that no log entry names, left by a command that was stopped or is still running: {', '.join(found[:3])}. "
+                    "They only take space: when no command is running on any machine, you may delete them in the library's web interface")]
+
+
+def _set_aside(client: SeafileClient, repo_id: str, base: str) -> "list[Finding]":
+    try:
+        return [Finding("warn", said) for said in repolog.entries_set_aside(client, repo_id, base)]
+    except SeafileAPIError as exc:
+        return [Finding("warn", f"log entries that were set aside could not be looked for ({exc})")]
+
+
 def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[Finding] | None":
     """``[(level, text)]`` with level ``ok``, ``warn`` or ``FAIL``; ``None`` when the repository has no log (it is not in format 2)."""
     base = repo_path.rstrip("/")
@@ -148,6 +170,7 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[Finding]
         out.append(Finding("ok", f"the log takes {total:,} bytes in {files:,} file(s); nothing removes old entries yet, so it grows with every push and cleanup"))
     except (SeafileAPIError, UpgradeError) as exc:          # an entry listed without a size is one the log cannot be measured by, not a crash
         out.append(Finding("warn", f"the size of the log could not be read ({exc})"))
+    out += _set_aside(client, repo_id, base)
     writers = repolog.recent_writers(client, repo_id, base)
     if writers:
         out.append(Finding("ok", f"written lately by: {shown(', '.join(writers))}"))
@@ -163,6 +186,7 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[Finding]
         out.append(Finding("warn", f"{len(state.lost)} large file(s) are recorded as lost"))
     if not unreadable and not untold:          # an unreadable list says nothing about what it named
         out += _late_findings(client, repo_id, base, retired, indexed)
+    out += _leftovers(client, repo_id, base)
     strays = fence2.strays(client, repo_id, base, state.taken_in)
     if strays:
         out.append(Finding("FAIL", f"an older version wrote into this repository ({', '.join(strays[:3])}): run 'git-remote-seafile upgrade <url>' to take it in", STRAYS))

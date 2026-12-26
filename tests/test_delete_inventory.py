@@ -18,8 +18,10 @@ KINDS = ("delete_entry", "delete_file_checked", "batch_delete_files", "rename_en
 #: (file, function, call) -> (how many, pattern, verdict, what it removes or overwrites)
 INVENTORY: "dict[tuple[str, str, str], tuple[int, str, str, str]]" = {
     ("backup.py", "copy", "copy_entries"): (1, "own", "safe", "a folder copied to a name nothing has, before upgrade changes anything; every file and size is compared afterwards and nothing is removed or overwritten"),
-    ("repair2.py", "_store_packs", "rename_dir"): (1, "own", "safe", "this run's folder of new packs onto the name of a pack folder that is gone; the listing after it decides whether it arrived"),
-    ("repair2.py", "_store_packs", "remove_leftover"): (1, "own", "safe", "the same folder under its random name, when it did not get its place; no entry names what is in it"),
+    ("repair2.py", "_store_packs", "move_entries"): (1, "own", "safe", "this run's folder of new packs to the place of a pack folder that is gone; a taken name is numbered, and the listing after it decides whether it arrived"),
+    ("repair2.py", "_store_packs", "remove_leftover"): (2, "own", "safe", "the staging folder under its random name, and the numbered folder it became: only one that holds exactly the packs this run wrote; no entry names them"),
+    ("blob/recover.py", "_take_the_name", "rename_entry_result"): (1, "content", "residual", "a damaged object set aside as ``.dup-``, only after a whole copy was read and hashed and a fresh listing still shows both; ``free`` deletes it once it has read the object (W512)"),
+    ("repolog.py", "_set_aside_own", "rename_entry"): (2, "own", "residual", "this writer's own newest entry, only when the entry it was built on is gone and nothing stands above it; read and listed again afterwards, and put back when it was not that (W511)"),
     ("blob/batch_put.py", "move_folder", "move_entries"): (1, "content", "safe", "staged objects onto their names: a taken name makes a copy"),
     ("blob/batch_put.py", "upload", "remove_leftover"): (1, "own", "safe", "the own staging folder"),
     ("blob/batch_put.py", "upload", "upload_parts"): (1, "own", "safe", "into the own staging folder"),
@@ -37,7 +39,6 @@ INVENTORY: "dict[tuple[str, str, str], tuple[int, str, str, str]]" = {
     ("blob/overlay_put.py", "delete_copies", "remove_leftover"): (1, "own", "safe", "the own record's copies"),
     ("blob/overlay_put.py", "write_record", "remove_leftover"): (1, "own", "safe", "the own record, cut short"),
     ("blob/pins.py", "remove", "delete_entry"): (1, "shared", "safe", "unpin: the pin files listed, each under a random name no later pin reuses"),
-    ("blob/recover.py", "_delete_duplicate", "delete_file_checked"): (1, "copy", "residual", "a tombstone with the object's own file id, by a listing: the object removed since leaves no second copy"),
     ("blob/recover.py", "_rename_back", "rename_entry_result"): (1, "content", "safe", "a tombstone back onto its name: a taken name makes a copy"),
     ("blob/recover.py", "_revert_one", "remove_leftover"): (1, "shared", "residual", "a tombstone this run brought back from the trash, read whole and found wrong"),
     ("blob/recover.py", "_revert_one", "revert"): (1, "shared", "residual", "a tombstone restored from the library's trash under its old name"),

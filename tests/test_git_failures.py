@@ -9,7 +9,6 @@ from __future__ import annotations
 import ast
 import os
 import pathlib
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -21,24 +20,24 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import format1  # noqa: E402
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git  # noqa: E402
 
-from git_remote_seafile import gc2, git_util, repolog, upgrade2  # noqa: E402
+from git_remote_seafile import children, gc2, git_util, repolog, upgrade2  # noqa: E402
 from git_remote_seafile.client import SeafileClient  # noqa: E402
 
 PACKAGE = ROOT / "git_remote_seafile"
 #: every place that reads git's exit code itself instead of letting a failure raise.  Only fewer.
-READS_THE_EXIT_CODE = {"scratch.py": 1, "upgrade2.py": 2}
+READS_THE_EXIT_CODE = {"scratch.py": 1, "upgrade2.py": 5}          # three of them were ``subprocess.run`` until W499, seen by no list
 
 
 def failing(part: str):
     """git really fails for the command that holds *part* (an option it does not know)."""
-    real = subprocess.run
+    real = children.run
 
     def run(cmd, *args, **kw):
         if isinstance(cmd, list) and part in cmd:
             cmd = [*cmd, "--no-such-option"]
         return real(cmd, *args, **kw)
 
-    return patch.object(git_util.subprocess, "run", run)
+    return patch.object(children, "run", run)
 
 
 class AFailedListingInGc(unittest.TestCase):
