@@ -14,7 +14,8 @@ from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
 from git_remote_seafile.blob import overlay_cli, overlay_session  # noqa: E402
 from git_remote_seafile.blob import cli_common, cli_put  # noqa: E402
-from git_remote_seafile.blob import overlay as ov, overlay_gc, overlay_hk as hk_mod  # noqa: E402
+from git_remote_seafile.blob import overlay as ov, overlay_gc, overlay_hk as hk_mod, overlay_ops  # noqa: E402
+from git_remote_seafile.blob.store import StoreTransportError  # noqa: E402
 from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
 
 
@@ -258,6 +259,40 @@ class WhatIsSetAsideIsNotNothingDue(_Cli):
         self.assertEqual(code, 1, out + err)
         self.assertIn("a rename was refused: HTTP 403 (injected)", err)
         self.assertNotIn("time budget", err)
+
+
+class ARecordThatIsWrittenIsSaid(_Cli):
+    """The read after the write failed, and the command said only "HTTP 500": the delete stood, and its bytes would be freed after the wait."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ok("init", ADDRESS)
+        self.write("a.txt")
+        self.ok("put", "a.txt")
+
+    def unread(self, *argv: str):
+        """A refusal of the server is exit 1; a lost connection stays 3, which a script takes for "run it again"."""
+        for error, want in ((SeafileAPIError("HTTP 500 (injected)"), 1), (StoreTransportError("the connection was dropped (injected)"), 3)):
+            with self.subTest(error), patch.object(overlay_ops, "proved_read", side_effect=error):
+                code, out, err = self.sf(*argv)
+                self.assertEqual(code, want, out + err)
+                self.assertRegex(out + err, "(is|was) written")
+            yield
+
+    def test_a_delete(self):
+        for _ in self.unread("delete", "a.txt", "--yes"):
+            self.assertNotIn("a.txt", self.sf("ls")[1])
+            self.ok("undo", "a.txt")
+
+    def test_a_setting(self):
+        for _ in self.unread("config", "wait", "3d"):
+            self.assertIn("3", self.ok("config", "wait"))
+
+    def test_an_undo(self):
+        self.ok("delete", "a.txt", "--yes")
+        for _ in self.unread("undo", "a.txt"):
+            self.assertIn("a.txt", self.ok("ls"))
+            self.ok("delete", "a.txt", "--yes")
 
 
 class TheReplacedVersion(_Cli):

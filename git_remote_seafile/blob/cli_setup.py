@@ -538,7 +538,7 @@ def cmd_config(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         writer.write_record("setting", rec)
         now = None
         for _ in range(3):                                          # a read through a proved root may still be from before the write: it is taken again before it is believed
-            seen = overlay_ops.proved_read(writer)
+            seen = overlay_ops.read_back(writer, f"the setting {args.name}")
             now = seen.setting(args.name)
             if now is not None and now.obj["value"] == value:
                 break

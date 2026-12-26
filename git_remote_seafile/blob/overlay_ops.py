@@ -20,7 +20,7 @@ from .overlay import Rec
 from .overlay_put import OverlayWriter, Written
 from .settings import DEFAULT_WAIT
 from ..client import SeafileAPIError
-from .store import Store, StoreError
+from .store import Store, StoreError, StoreTransportError, lost_connection
 
 ID_PREFIX = re.compile(r"^[0-9a-f]{6,64}$")
 
@@ -250,12 +250,25 @@ def proved_read(writer: OverlayWriter, tries: int = proof.ROOT_TRIES, witnesses:
     return proof.again(read, tries)
 
 
+def read_back(writer: OverlayWriter, what: str, witnesses: "Iterable[str]" = ()) -> ov.Store:
+    """``proved_read`` after a write.  The record is on the server however this read ends, so the error says that: a lost connection stays one (exit 3), any other failure is "not confirmed"
+    (``freshness.NotFresh``)."""
+    try:
+        return proved_read(writer, witnesses=witnesses)
+    except freshness.NotFresh:
+        raise
+    except (StoreError, SeafileAPIError) as exc:
+        if lost_connection(exc):
+            raise StoreTransportError(f"{what} is written, but it could not be confirmed: {exc}") from exc
+        raise freshness.NotFresh(f"{what} is written, but it could not be confirmed: {exc}") from exc
+
+
 def _prove_hidden(writer: OverlayWriter, out: "list[Deleted]", machine: str, wait: int) -> None:
     """D82/D109: a proved read after the writes (it must list our records) must show every target hidden.  One that a layer listed before its record still shows (the read the
     ``seq`` came from was stale) gets **one** more record with a ``seq`` from the proved read (the first is harmless: it hides what it hides); one still shown after that, or shown by a layer
     in the record's own second, is reported as not hidden, never as deleted."""
     try:
-        st = proved_read(writer, witnesses=[d.record.id for d in out])
+        st = read_back(writer, "the delete", [d.record.id for d in out])
     except freshness.NotFresh:
         for d in out:
             d.proved = False                                            # no proved read: the records are written and nothing is claimed beyond that (the command says so)
@@ -277,7 +290,7 @@ def _prove_hidden(writer: OverlayWriter, out: "list[Deleted]", machine: str, wai
         written = writer.write_record("delete", rec)
         d.record, d.free_after, d.undo_until, d.retried = written, written.listed + wait, written.listed + wait - ov.DRIFT, True
     try:
-        st = proved_read(writer, witnesses=[d.record.id for d in stale])
+        st = read_back(writer, "the delete", [d.record.id for d in stale])
     except freshness.NotFresh:
         for d in stale:
             d.proved = False
@@ -366,7 +379,7 @@ def _judge_back(writer: OverlayWriter, written: "list[tuple[Undone, Written, Rec
     if not written:
         return
     try:
-        fresh = proved_read(writer, witnesses=[w.id for _res, w, _rec, _wanted in written])    # what is back is judged by a proved read, not by one that can be as stale as the read the undo started from
+        fresh = read_back(writer, "the undo", [w.id for _res, w, _rec, _wanted in written])    # what is back is judged by a proved read, not by one that can be as stale as the read the undo started from
     except freshness.NotFresh:
         for res, _w, _rec, _wanted in written:          # the undo is written; that it took effect is not claimed from a read that may be stale
             res.back = []
