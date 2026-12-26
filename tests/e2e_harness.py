@@ -142,7 +142,8 @@ class _Handler(BaseHTTPRequestHandler):
     def _swept(self) -> bool:
         """The failure sweep (``failure_sweep.py``): request number ``sweep_at`` of the measured run fails ("error"), answers success with a sign-in page and does nothing ("lie"), or
         drops the connection ("drop"), or **applies a write and loses the answer** ("late": the connection is closed with no reply; a read is not counted, it changes nothing), or
-        fails **however often it is asked again** while every other request is answered ("stuck": the client asks a failed read again, so a read that fails once is never seen by a command)."""
+        fails **however often it is asked again** while every other request is answered ("stuck": the client asks a failed read again, so a read that fails once is never seen by a command),
+        or answers **one read with "not found"** for what is there ("gone": a proxy or a lagging server; a command must not take that for absent)."""
         stub = self.stub
         if stub.beside_runs:          # what another command does in the middle of the measured one is neither counted nor failed
             return False
@@ -168,8 +169,12 @@ class _Handler(BaseHTTPRequestHandler):
             stub.swept = f"{self.command} {self.path.split('?')[0]} (applied, answer lost)"
             self._late = True          # the request is handled as always; ``send_response`` below drops the reply
             return False
+        if stub.sweep_mode == "gone" and self.command != "GET":
+            return False
         stub.swept = f"{self.command} {self.path.split('?')[0]}"
-        if stub.sweep_mode in ("error", "stuck"):
+        if stub.sweep_mode == "gone":
+            self._send(404, b'{"error_msg": "injected: not found"}')
+        elif stub.sweep_mode in ("error", "stuck"):
             self._send(500, b"injected failure")
         elif stub.sweep_mode == "lie":
             self._send(200, b"<html>please sign in</html>", "text/html")

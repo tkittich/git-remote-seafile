@@ -207,11 +207,9 @@ def probe_link(remote: str, *, force: bool = False) -> dict[str, Any] | None:
     measurement must never fail a run.
     """
     try:
-        library, base, server_url = payload_upload.payload_location(remote)
-        client = payload_upload._open_client(server_url)
-        rid = client.get_repo_id(library)
+        client, rid, repo, _, server_url = payload_upload.open_repository(remote)
         from git_remote_seafile import payload2
-        directory = f"{payload_upload.repo_of(base)}/{payload2.FOLDER}"
+        directory = f"{repo}/{payload2.FOLDER}"
         listed = client.list_dir(rid, directory)
         sweep_probe_debris(client, rid, directory, listed)
         in_use = any(e.get("type") == "dir" for e in listed)

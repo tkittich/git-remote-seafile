@@ -1341,8 +1341,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
         copy, a listing that fails) cannot be told apart from a file somebody else wrote, and raises: **"cannot tell" is never "absent"**
         (round 11, Opus O1: a resend after a lost answer left a numbered fence marker that failed ``doctor`` for good).
         """
-        entries = self.list_dir_checked(repo_id, parent, fresh=True)
-        for entry in entries or []:
+        for entry in self.list_dir(repo_id, parent, fresh=True):          # one "not found" for a folder that is there must not send it again
             name = entry.get("name")
             if not isinstance(name, str):
                 continue

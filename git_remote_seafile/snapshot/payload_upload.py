@@ -11,7 +11,7 @@ import threading
 import time
 import zlib
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from git_remote_seafile.client import UPLOAD_RESTARTS, HashingReader, SeafileAPIError, UploadCorruptedError, UploadSourceChangedError, status_of
 
@@ -131,14 +131,26 @@ def repo_of(base: str) -> str:
     return base[: -len("/payload")] if base.endswith("/payload") else base
 
 
-def named_but_gone(remote: str) -> "str | None":
-    """A file the log of the repository at *remote* names that the server does not hold (``repolog.something_named_is_gone``)."""
-    from git_remote_seafile import repolog
+class Repository(NamedTuple):
+    """The repository a ``seafile://`` remote names, opened: the one place that turns an address into a client, a library and a folder."""
 
-    library, base, server_url = payload_location(remote)
+    client: Any
+    rid: str
+    path: str          # the repository's folder
+    payload: str       # its payload folder, which the large-file functions take
+    server_url: "str | None"          # for a thread that needs its own client
+
+    def missing(self) -> "str | None":
+        """A file the repository's log names that the server does not hold (``repolog.something_named_is_gone``)."""
+        from git_remote_seafile import repolog
+        return _api(lambda: repolog.something_named_is_gone(self.client, self.rid, self.path), "checking that the remote repository is whole")
+
+
+def open_repository(remote: str) -> Repository:
+    library, payload, server_url = payload_location(remote)
     client = _api(lambda: _open_client(server_url), "opening the Seafile client")
     rid = _api(lambda: client.get_repo_id(library), f"finding library {library!r}")
-    return _api(lambda: repolog.something_named_is_gone(client, rid, repo_of(base)), "checking that the remote repository is whole")
+    return Repository(client, rid, repo_of(payload), payload, server_url)
 
 
 def _session(client: Any, rid: str, base: str) -> Any:
@@ -606,9 +618,7 @@ def verify_payload_before_push(
     if not needed:
         return {}
     named = {sha: (size, owners[sha]) for sha, size in needed.items()}
-    library, base, server_url = payload_location(remote)
-    client = _api(lambda: _open_client(server_url), "opening the Seafile client")
-    rid = _api(lambda: client.get_repo_id(library), f"finding library {library!r}")
+    client, rid, _, base, server_url = open_repository(remote)
     held = _remote_objects(client, rid, base, needed)
     missing = {sha for sha, size in needed.items() if held.get(sha) != size}
     current_hashes = {item["sha256"] for item in (manifest or {}).get("files") or []}
@@ -773,6 +783,10 @@ def _hand_over_index(client: Any, rid: str, base: str) -> None:
         _HANDED_OVER.append(f"{payload2.PUSH_OPTION}={','.join(f'{item.name}:{item.sha256}' for item in listed)}")          # the first index file carries the lost list too
 
 
+class RecordedLost(common.SnapshotError):
+    """Every file the after-push check misses is one the repository's log already records as lost: asking again changes nothing."""
+
+
 def verify_payload_after_push(
     source: Path,
     remote: str,
@@ -794,9 +808,7 @@ def verify_payload_after_push(
     needed = {**pushed, **{sha: (item["size"], item["path"]) for sha, item in current.items()}}
     if not needed:
         return
-    library, base, server_url = payload_location(remote)
-    client = _api(lambda: _open_client(server_url), "opening the Seafile client")
-    rid = _api(lambda: client.get_repo_id(library), f"finding library {library!r}")
+    client, rid, _, base, server_url = open_repository(remote)
     held = _remote_objects(client, rid, base, {sha: size for sha, (size, _) in needed.items()})
     missing = {sha for sha, (size, _) in needed.items() if held.get(sha) != size}
     if missing:
@@ -804,7 +816,8 @@ def verify_payload_after_push(
         older = sum(1 for sha in missing if sha not in current)
         which = (f"; {older} of them belong only to an earlier snapshot in this push"
                  if older else "")
-        raise common.SnapshotError(
+        kind = RecordedLost if missing <= set(_session(client, rid, base).lost) else common.SnapshotError
+        raise kind(
             f"the snapshot was pushed, but {len(missing)} payload object(s) it names are missing "
             f"from the server and the source no longer has them as they were (e.g. {sample})"
             f"{which}; a restore of the snapshots that name them would fail. Take a new "

@@ -12,7 +12,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_snapshot_payload import REPO_ID, _PayloadFixture  # noqa: E402
 
-from git_remote_seafile.snapshot import gitrun  # noqa: E402
+from git_remote_seafile.snapshot import common, gitrun, payload_upload  # noqa: E402
 
 
 class TheRemoteLacksWhatItsLogNames(_PayloadFixture):
@@ -51,6 +51,25 @@ class TheRemoteLacksWhatItsLogNames(_PayloadFixture):
 
         with patch.object(gitrun, "git", git):
             self.refused(self.snapshot())
+
+    def test_a_check_that_could_not_be_made_does_not_roll_the_branch_back(self):
+        self.assertEqual(self.snapshot()[0], 0)
+        (self.src / "small.txt").write_bytes(b"changed\n")
+        real = gitrun.git
+
+        def git(git_dir, work_tree, args, **kwargs):
+            done = real(git_dir, work_tree, args, **kwargs)
+            return done if args[0] != "push" else subprocess.CompletedProcess(done.args, 1, done.stdout, done.stderr)
+
+        def unreachable(self):
+            raise common.SnapshotError("checking that the remote repository is whole: no answer")
+
+        with patch.object(gitrun, "git", git), patch.object(payload_upload.Repository, "missing", unreachable):
+            rc, out, err = self.snapshot()
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("could not be checked", err)
+        self.assertNotIn("did not take", out + err)
+        self.assertNotIn("push complete", out)
 
 
 if __name__ == "__main__":

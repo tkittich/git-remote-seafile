@@ -851,8 +851,8 @@ def _new_packs_not_there(client: SeafileClient, repo_id: str, repo_path: str, pa
     new = [p for p in wanted.packs if p.name not in old]
     if not new:
         return None
-    listed = client.list_dir_checked(repo_id, f"{repo_path.rstrip('/')}/objects/pack2", fresh=True)          # a failed listing raises: it is not "gone"; a folder that is not there holds no pack
-    present = {e["name"]: e.get("size") for e in (listed or []) if isinstance(e, dict)}
+    listed = client.list_dir(repo_id, f"{repo_path.rstrip('/')}/objects/pack2", fresh=True)          # a failed listing raises: it is not "gone", and nor is one "not found" for a folder its parent lists
+    present = {e["name"]: e.get("size") for e in listed if isinstance(e, dict)}
     for pack in new:
         if present.get(pack.name) != pack.size:
             return pack.name
@@ -906,8 +906,8 @@ def _new_list_not_there(client: SeafileClient, repo_id: str, repo_path: str, par
     if not new:
         return None
     from . import lists2
-    listed = client.list_dir_checked(repo_id, f"{repo_path.rstrip('/')}/{lists2.FOLDER}", fresh=True)          # a failed listing raises: it is not "gone"
-    gone = new - {e["name"] for e in (listed or []) if isinstance(e, dict)}
+    listed = client.list_dir(repo_id, f"{repo_path.rstrip('/')}/{lists2.FOLDER}", fresh=True)          # a failed listing raises: it is not "gone"
+    gone = new - {e["name"] for e in listed if isinstance(e, dict)}
     return min(gone) if gone else None
 
 

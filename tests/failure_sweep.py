@@ -41,7 +41,7 @@ from git_remote_seafile.repolog import UNFINISHED_UPGRADE as UNFINISHED  # noqa:
 
 ROOT = pathlib.Path(os.environ.get("SWEEP_ROOT") or pathlib.Path(__file__).resolve().parent.parent)
 URL = "seafile://testlib/sweep"
-MODES = ("error", "lie", "drop", "late", "stuck")          # late: the write is applied and its answer is lost (round 11, Opus O1: the first three all fail *before* the write); stuck: the same request fails however often it is sent, so a read fails too
+MODES = ("error", "lie", "drop", "late", "stuck", "gone")          # gone: one read answered "not found"; late: the write is applied and its answer is lost (round 11, Opus O1: the first three all fail *before* the write); stuck: the same request fails however often it is sent, so a read fails too
 _SERVER_STATE = ("files", "dirs", "mtimes", "birth", "heads")
 
 
@@ -100,6 +100,12 @@ def undo_advice(said: str) -> str:
     at = re.search(r"(?im)^.*\berror\b", said)
     text = re.sub(r"(?i)\b(?:(?:do|did|could) not|refused to) [^.;:]*", "", said[at.start():]) if at else ""
     found = re.search(r"(?i)\b(?:restore|move|delete|rename)\b[^.;\n]*", text)
+    return found.group(0) if found else ""
+
+
+def says_lost(said: str) -> str:
+    """The words that tell a person files of the repository are missing, or ``""``."""
+    found = re.search(r"(?i)[^\n]*(?:is not on the server|git-remote-seafile repair)[^\n]*", said)
     return found.group(0) if found else ""
 
 
@@ -385,6 +391,7 @@ def sweep(name: str, modes: "tuple[str, ...]" = MODES, every: int = 1, last: "in
         world.stub.requests = 0
         if act() != 0:
             return [f"{name}: the clean run failed"]
+        whole = not says_lost(world.said)          # a scenario over a damaged repository says so in its clean run too
         count = world.stub.requests
         new = result()
         say(f"{name}: {count} requests")
@@ -404,6 +411,8 @@ def sweep(name: str, modes: "tuple[str, ...]" = MODES, every: int = 1, last: "in
                     found.append(f"{where}: SILENT -- exit 0 and not the result of a clean run")
                 elif got not in (old, new) and not (code != 0 and name in MAY_BE_LEFT and MAY_BE_LEFT[name](got)):
                     found.append(f"{where}: BROKEN -- neither the old nor the new state (exit {code}): {got[:80]!r}")
+                if mode == "gone" and whole and code != 0 and says_lost(world.said):
+                    found.append(f"{where}: ALARM -- one \"not found\" and a whole repository is said to lack files: {says_lost(world.said)[:200]!r}")
                 if advice:
                     found.append(f"{where}: MISLEADING -- the log is there and the error says to undo something: {advice[:200]!r}")
                 if got != new and (act() != 0 or result() != new):

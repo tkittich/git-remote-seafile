@@ -4444,6 +4444,25 @@ class KeptBranchTests(_PayloadFixture):
         self.assertIn(f"Warning: the set-aside branch {kept} was not sent", err.getvalue())
         self.assertTrue(_git(work, "rev-parse", kept).strip(), "it stays in the vault")
 
+    def test_a_branch_whose_check_after_the_push_failed_is_checked_again(self):
+        _big3, _kept = self.diverge(source_still_has_it=True)
+        work = self.vault_b
+        git_dir = work / ".git" if (work / ".git").is_dir() else work
+        _git(work, "config", "--unset-all", "seafilesnapshot.keptpushed")
+
+        def recorded() -> str:
+            return _git(work, "config", "--default", "", "--get", "seafilesnapshot.keptpushed").strip()
+
+        def send(**patched: object) -> bool:
+            with unittest.mock.patch.dict(os.environ, self.env), contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+                with unittest.mock.patch.object(snap.payload_upload, "verify_payload_after_push", **patched):
+                    return snap.remote_ops.push_kept_branches(git_dir, work, self.remote, "snapshot")
+
+        self.assertFalse(send(side_effect=snap.common.SnapshotError("no answer")))
+        self.assertEqual("", recorded())
+        self.assertTrue(send(return_value=None))
+        self.assertNotEqual("", recorded())
+
     def test_a_large_file_that_is_nowhere_is_recorded_lost_and_the_branch_still_goes(self):
         self.diverge(source_still_has_it=False, leftover_gone=True)
 

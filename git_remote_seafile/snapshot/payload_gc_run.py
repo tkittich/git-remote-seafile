@@ -352,12 +352,10 @@ def payload_verify(
     """Download a sample of the newest snapshot's objects and check their SHA-256."""
     from . import remote_ops, runreport
     from . import payload_restore
-    library, base, server_url = payload_upload.payload_location(remote)
-    client = payload_upload._api(lambda: payload_upload._open_client(server_url), "opening the Seafile client")
-    rid = payload_upload._api(lambda: client.get_repo_id(library), f"finding library {library!r}")
-    _require_room_for_history(client, rid, base[: -len("/payload")], allow_low_disk)
+    client, rid, repo_path, base, server_url = payload_upload.open_repository(remote)
+    _require_room_for_history(client, rid, repo_path, allow_low_disk)
     from git_remote_seafile import repolog
-    head = payload_upload._api(lambda: repolog.read_head(client, rid, base[: -len("/payload")]), "reading the repository's log")
+    head = payload_upload._api(lambda: repolog.read_head(client, rid, repo_path), "reading the repository's log")
     wanted = None if head is None or head.seq < 0 else head.state.refs
     history = _hashes_in_history(remote, vault, 1, want_lost=False, newest=True, wanted=wanted)
     sizes, manifests = history.hashes, history.manifests
@@ -468,10 +466,7 @@ def payload_gc(
     from . import payload_history
     if from_vault and delete:
         raise common.SnapshotError("internal error: a vault-only history cannot back a deletion")
-    library, base, server_url = payload_upload.payload_location(remote)
-    repo_path = base[: -len("/payload")]
-    client = payload_upload._api(lambda: payload_upload._open_client(server_url), "opening the Seafile client")
-    rid = payload_upload._api(lambda: client.get_repo_id(library), f"finding library {library!r}")
+    client, rid, repo_path, base, server_url = payload_upload.open_repository(remote)
 
     conflicts = payload_upload._api(lambda: _refs_the_helper_cannot_see(client, rid, repo_path), "listing refs")
     if conflicts:
@@ -490,8 +485,8 @@ def payload_gc(
     from git_remote_seafile import lists2, payload2, repolog
     head = payload_upload._api(lambda: repolog.writer_head(client, rid, repo_path), "reading the repository's log")
     if head is None:
-        there = payload_upload._api(lambda: client.list_dir_checked(rid, repo_path, fresh=True), "looking for the repository")
-        if not {"refs", "objects", "log"} & {entry.get("name") for entry in there or ()}:          # no folder, or no repository in it: nothing to upgrade
+        there = payload_upload._api(lambda: client.list_dir(rid, repo_path, fresh=True), "looking for the repository")
+        if not {"refs", "objects", "log"} & {entry.get("name") for entry in there}:          # no folder, or no repository in it: nothing to upgrade
             raise common.SnapshotError(remote_ops.nothing_at(remote))
     if head is None or head.seq < 0:
         raise common.SnapshotError(

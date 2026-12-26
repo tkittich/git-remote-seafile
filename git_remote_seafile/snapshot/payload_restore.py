@@ -393,11 +393,9 @@ def restore_payload(
     problem = payload_guards.restore_space_problem(files, into, allow_low_disk=allow_low_disk)
     if problem is not None:
         raise common.SnapshotError(problem)
-    library, base, server_url = payload_upload.payload_location(remote)
-    client = payload_upload._api(lambda: payload_upload._open_client(server_url), "opening the Seafile client")
-    rid = payload_upload._api(lambda: client.get_repo_id(library), f"finding library {library!r}")
+    client, rid, repo, base, server_url = payload_upload.open_repository(remote)
     of = f" of {in_manifest}" if len(files) < in_manifest else ""
-    print(f"restoring {len(files)}{of} payload file(s) from {payload_upload.repo_of(base)}/payload2 ...", flush=True)
+    print(f"restoring {len(files)}{of} payload file(s) from {repo}/payload2 ...", flush=True)
     scratch = extended_path(into / ".git" / f"grs-restore-{os.getpid()}")     # one per run
     scratch.mkdir(parents=True, exist_ok=True)
     try:

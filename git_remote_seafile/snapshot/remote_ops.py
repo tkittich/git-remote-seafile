@@ -221,17 +221,19 @@ def push_kept_branches(git_dir: Path, work_tree: Path, remote: str, branch: str)
             print(f"Warning: the set-aside branch {name} was not sent ({with_url(str(exc), remote)}); it is only in this vault, and the next run tries again", file=sys.stderr, flush=True)
             ok = False
             continue
-        gitrun.git(git_dir, work_tree, ["config", "--add", _KEPT_KEY, record], cwd=work_tree, check=False)
         try:
             payload_upload.verify_payload_after_push(work_tree, remote, manifest, pushed)
         except common.SnapshotError as exc:
             print(f"Warning: on the set-aside branch {name}: {with_url(str(exc), remote)}", file=sys.stderr, flush=True)
             ok = False
+            if not isinstance(exc, payload_upload.RecordedLost):          # anything else is asked again by the next run
+                continue
+        gitrun.git(git_dir, work_tree, ["config", "--add", _KEPT_KEY, record], cwd=work_tree, check=False)
     return ok
 
 
 class NotWhole(common.SnapshotError):
-    """The remote's log names files the server lacks.  Not a failed push: nothing is rolled back."""
+    """The push landed, and the files it needs are missing or could not be asked for.  Not a failed push: nothing is rolled back."""
 
 
 def require_whole(remote: str) -> None:
@@ -239,7 +241,10 @@ def require_whole(remote: str) -> None:
     push is refused and the ref is there all the same (two-writer sweep 2026-12-26).  A remote that is no Seafile address has no such log."""
     if not remote.startswith("seafile:"):
         return
-    gone = payload_upload.named_but_gone(remote)
+    try:
+        gone = payload_upload.open_repository(remote).missing()
+    except common.SnapshotError as exc:
+        raise NotWhole(f"{remote} names this snapshot, but whether its files are on the server could not be checked ({exc}). Run the snapshot again") from None
     if gone:
         raise NotWhole(f"{remote} names this snapshot, but {gone}, which holds part of it, is not on the server (a library restore, or a deletion): it is NOT safely stored. "
                                    f"In the vault, run: git-remote-seafile repair {remote} -- then run the snapshot again")

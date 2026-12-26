@@ -76,6 +76,39 @@ class NothingIsBuiltOnWhatIsMissing(test_two_writers._Two):
                 self.assertNotIn("up-to-date", pushed.stderr)
                 self.assertIn("git-remote-seafile repair", pushed.stderr)
 
+    def test_one_false_not_found_on_the_pack_folder_is_not_lost_data(self):
+        real, said = self.client._ask_now, []
+
+        class NotFound:
+            status_code, text, headers = 404, "", {}
+
+        def ask(url, *a, **k):
+            if "objects/pack2" in url and "/dir/" in url and not said:
+                said.append(url)
+                return NotFound()
+            return real(url, *a, **k)
+
+        with patch.object(self.client, "_ask_now", ask):
+            self.assertIsNone(repolog.something_named_is_gone(self.client, self.rid, REPO))
+        self.assertTrue(said, "the folder was listed")
+
+    def test_one_false_not_found_does_not_send_an_upload_that_landed_again(self):
+        name = self.head().state.packs[-1].name
+        size = self.head().state.packs[-1].size
+        real, said = self.client._ask_now, []
+
+        class NotFound:
+            status_code, text, headers = 404, "", {}
+
+        def ask(url, *a, **k):
+            if "objects/pack2" in url and "/dir/" in url and not said:
+                said.append(url)
+                return NotFound()
+            return real(url, *a, **k)
+
+        with patch.object(self.client, "_ask_now", ask):
+            self.assertTrue(self.client._landed_after_lost_answer(self.rid, f"{REPO}/objects/pack2", name, size))
+
     def test_a_cleanup_deletes_nothing(self):
         report = gc2.Report()
         gc2.merge_small(self.client, self.rid, REPO, report, threshold=2, freeze_bytes=10 ** 9)

@@ -372,12 +372,9 @@ def payload_store_line(remote: str) -> str:
     """
     from . import remote_ops
     try:
-        library, base, server_url = payload_upload.payload_location(remote)
-        client = payload_upload._open_client(server_url)
-        rid = client.get_repo_id(library)
+        client, rid, repo, base, server_url = payload_upload.open_repository(remote)
         from git_remote_seafile import payload2
         count = total = 0
-        repo = payload_upload.repo_of(base)
         for entry in client.list_dir(rid, f"{repo}/{payload2.FOLDER}"):
             name = entry.get("name")
             if entry.get("type") != "dir" or not isinstance(name, str):
@@ -431,9 +428,7 @@ def publish_payload(
     ``dry_run`` reads the server and changes nothing.
     """
     from . import payload_history
-    library, base, server_url = payload_upload.payload_location(remote)
-    client = payload_upload._api(lambda: payload_upload._open_client(server_url), "opening the Seafile client")
-    rid = payload_upload._api(lambda: client.get_repo_id(library), f"finding library {library!r}")
+    client, rid, _, base, server_url = payload_upload.open_repository(remote)
 
     by_sha: dict[str, dict[str, Any]] = {}
     for item in sorted(manifest["files"], key=lambda e: e["path"]):

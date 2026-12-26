@@ -731,6 +731,10 @@ M = [
     ('git_remote_seafile/gc2.py', '        repolog.require_nothing_gone(client, repo_id, repo_path, head.state, "nothing was cleaned up")', '        pass', 'test_restore_between'),
     ('git_remote_seafile/repolog.py', '        check_not_rolled_back(client, repo_id, repo_path, read_head(client, repo_id, repo_path), (won.seq, won.digest))', '        pass', 'test_restore_between'),
     ('git_remote_seafile/blob/overlay_put.py', '        if absent:\n            result.outcome', '        if False:\n            result.outcome', 'test_overlay_put'),
+    ('git_remote_seafile/repolog.py', 'listed = client.list_dir(repo_id, f"{repo_path.rstrip(\'/\')}/objects/pack2", fresh=True)', 'listed = client.list_dir_checked(repo_id, f"{repo_path.rstrip(\'/\')}/objects/pack2", fresh=True) or []', 'test_restore_between.NothingIsBuiltOnWhatIsMissing.test_one_false_not_found_on_the_pack_folder_is_not_lost_data'),
+    ('git_remote_seafile/snapshot/remote_ops.py', 'if not isinstance(exc, payload_upload.RecordedLost):', 'if False:', 'test_snapshot_payload.KeptBranchTests.test_a_branch_whose_check_after_the_push_failed_is_checked_again'),
+    ('git_remote_seafile/snapshot/remote_ops.py', '    except common.SnapshotError as exc:\n        raise NotWhole(', '    except ZeroDivisionError as exc:\n        raise NotWhole(', 'test_snapshot_gaps.TheRemoteLacksWhatItsLogNames.test_a_check_that_could_not_be_made_does_not_roll_the_branch_back'),
+    ('git_remote_seafile/client.py', 'for entry in self.list_dir(repo_id, parent, fresh=True):          # one', 'for entry in self.list_dir_checked(repo_id, parent, fresh=True) or []:          # one', 'test_restore_between.NothingIsBuiltOnWhatIsMissing.test_one_false_not_found_does_not_send_an_upload_that_landed_again'),
 ]
 
 def main() -> None:
