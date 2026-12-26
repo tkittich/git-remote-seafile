@@ -14,7 +14,8 @@ from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
 from git_remote_seafile.blob import overlay_cli, overlay_session  # noqa: E402
 from git_remote_seafile.blob import cli_common, cli_put  # noqa: E402
-from git_remote_seafile.blob import overlay as ov, overlay_hk as hk_mod  # noqa: E402
+from git_remote_seafile.blob import overlay as ov, overlay_gc, overlay_hk as hk_mod  # noqa: E402
+from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
 
 
 class TheInit(_Cli):
@@ -124,6 +125,139 @@ class NothingStuckIsCalledDone(_Cli):
         code, out, err = self.sf("status", "--verify", "--deep")
         self.assertEqual(code, 1, out + err)
         self.assertIn("does not read back right", out + err)
+
+
+class WhatIsSetAsideIsNotNothingDue(_Cli):
+    """An object a run renamed aside still takes its space.  ``free`` judged its end by what is due, and what is set aside is no longer due: it said "nothing is due", exit 0."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ok("init", ADDRESS)
+        self.write("a.txt", b"alpha")
+        self.write("b.txt", b"bravo")
+        self.ok("put", "a.txt", "b.txt")
+        self.ok("delete", "a.txt", "--yes")
+        self.stub.clock += 40 * 86400
+        self.sha = hashlib.sha256(b"alpha").hexdigest()
+        self.folder = f"{self.store.root}/blobs/{self.sha[:2]}"
+
+    def aside(self) -> "list[str]":
+        return [k for k in self.stub.files[self.rid] if ".gc-" in k]
+
+    def an_earlier_run_left_it(self) -> None:
+        """A finished run whose delete was refused."""
+        with patch.object(SeafileClient, "batch_delete_files", side_effect=SeafileAPIError("HTTP 403 (injected)")):
+            self.assertEqual(self.sf("free")[0], 1)
+        self.assertEqual(len(self.aside()), 1)
+
+    def test_after_an_interrupted_run_free_says_what_is_still_there_and_when_it_goes(self):
+        with patch.object(SeafileClient, "batch_delete_files", side_effect=KeyboardInterrupt):
+            code, out, _err = self.sf("free")
+        self.assertEqual(code, 130)
+        self.assertIn("what a run had set aside is freed by a `sfblob free` in an hour or more", out)
+        self.assertEqual(len(self.aside()), 1)
+        out = self.ok("free")
+        self.assertNotIn("nothing is due", out.splitlines()[-1])
+        self.assertIn("1 object another run set aside is still there", out.splitlines()[-1])
+        self.stub.clock += 3600 + 200          # what the line advises
+        self.assertIn("freed 1 object ", self.ok("free").splitlines()[-1])
+        self.assertEqual(self.aside(), [])
+
+    def test_a_refused_rename_of_what_a_run_left_is_said_and_fails(self):
+        self.an_earlier_run_left_it()
+        with patch.object(SeafileClient, "rename_entry_result", side_effect=SeafileAPIError("HTTP 403 (injected)")):
+            code, out, err = self.sf("free")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("1 object an earlier run set aside could not be freed", out.splitlines()[-1])
+        self.assertIn("a rename was refused: HTTP 403 (injected)", err)
+        self.assertIn("freed 1 object ", self.ok("free").splitlines()[-1])
+
+    def test_a_folder_that_cannot_be_looked_at_is_not_an_empty_one(self):
+        self.an_earlier_run_left_it()
+        with patch.object(overlay_gc, "_sweep_listing", lambda *a: (None, True)):
+            code, out, err = self.sf("free")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("could not be looked at", out.splitlines()[-1])
+        self.assertEqual(len(self.aside()), 1)
+
+    def test_a_run_with_no_time_left_for_it_is_not_done(self):
+        self.an_earlier_run_left_it()
+        with patch.object(overlay_gc, "BUDGET", -1):
+            code, out, err = self.sf("free")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("could not be freed", out.splitlines()[-1])
+
+    def test_a_pin_that_sends_it_back_is_not_done(self):
+        self.an_earlier_run_left_it()
+        real, calls = hk_mod.Housekeeper.pins_held, []
+
+        def appears(hk, root):
+            calls.append(1)
+            return real(hk, root) if len(calls) == 1 else ["late"]          # listed only from the re-read on
+
+        with patch.object(hk_mod.Housekeeper, "pins_held", appears):
+            code, out, err = self.sf("free")
+        self.assertEqual(code, 1, out + err)
+        self.assertNotIn("nothing is due", out.splitlines()[-1])
+
+    def test_what_another_machine_frees_meanwhile_is_no_failure(self):
+        self.an_earlier_run_left_it()
+        real, taken = SeafileClient.rename_entry_result, []
+
+        def taken_first(client, repo_id, path, target):
+            if ".gc-" in path and not taken:
+                taken.append(self.stub.files[self.rid].pop(path))
+            return real(client, repo_id, path, target)
+
+        with patch.object(SeafileClient, "rename_entry_result", taken_first):
+            out = self.ok("free")
+        self.assertTrue(taken)
+        self.assertIn("nothing is due", out.splitlines()[-1])
+
+    def test_a_delete_that_could_not_be_confirmed_is_said(self):
+        out = self.unconfirmed()          # the next run lists the folder and finds nothing left
+        self.assertIn("in 2 runs; nothing is due", out)
+
+    def test_an_unconfirmed_delete_of_what_a_run_left_is_looked_at_again(self):
+        self.an_earlier_run_left_it()
+        self.assertIn("in 2 runs; nothing is due", self.unconfirmed())
+
+    def unconfirmed(self) -> str:
+        real, sent = SeafileClient.batch_delete_files, []
+
+        def delete(client, *a):
+            sent.append(1)
+            return real(client, *a)
+
+        listing = SeafileClient.list_dir
+
+        def no_answer(client, repo_id, path, **k):
+            if sent and path == self.folder:
+                raise SeafileAPIError("HTTP 500 (injected)")
+            return listing(client, repo_id, path, **k)
+
+        with patch.object(SeafileClient, "batch_delete_files", delete), patch.object(SeafileClient, "list_dir", no_answer):
+            code, out, err = self.sf("free")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("1 delete was sent and could not be confirmed: HTTP 500 (injected)", err)
+        return out
+
+    def test_a_copy_that_differs_from_the_object_beside_it_is_said(self):
+        self.an_earlier_run_left_it()
+        self.ok("put", "a.txt")          # in use again, under its own name
+        self.stub.files[self.rid][self.aside()[0]] = b"other bytes"
+        self.stub.listing_cache.clear()
+        code, out, err = self.sf("free")
+        self.assertEqual(code, 0, out + err)          # kept on purpose: nothing a run could do
+        self.assertIn("1 set-aside copy is kept: the object is listed under its own name beside it with other contents", err)
+        self.ok("status", "--verify", "--deep")          # what the note advises
+
+    def test_a_refused_rename_is_not_called_a_lack_of_time(self):
+        with patch.object(SeafileClient, "rename_entry_result", side_effect=SeafileAPIError("HTTP 403 (injected)")):
+            code, out, err = self.sf("free")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("a rename was refused: HTTP 403 (injected)", err)
+        self.assertNotIn("time budget", err)
 
 
 class TheReplacedVersion(_Cli):

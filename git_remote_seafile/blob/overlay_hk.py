@@ -68,6 +68,9 @@ class Report:
     blocked_why: str = ""                    # the reason it said so, for the message of a run that frees nothing
     notes: "list[str]" = field(default_factory=list)
     unrescued: "list[str]" = field(default_factory=list)        # named by a reading, still set aside after this run
+    unfinished: "set[str]" = field(default_factory=set)     # still set aside, and this run was to free them: ``free`` is not done
+    others: "set[str]" = field(default_factory=set)         # set aside by a run that may still be going, or was stopped lately
+    unlisted: "set[str]" = field(default_factory=set)       # folders of objects that would not list
     wrote: "list[str]" = field(default_factory=list)        # every file this run wrote (the gate: only gc/runs/; the renames of slice 2 are not files)
     sizes: "dict[str, int]" = field(default_factory=dict)   # the listed size of every due object
     runs_entries: "list[dict[str, Any]]" = field(default_factory=list)   # the proved ``gc/runs`` listing the decision was made through (slice 3a deletes from it: D75)
@@ -273,7 +276,7 @@ class Housekeeper:
                 report.refused, report.dead = f"{exc} (after the first rename: this run ends here and a later run adopts its tombstones)", True
                 return report
             report.refused = str(exc)
-        if report.decided and report.due and not report.blocked and not (report.tombstoned or report.deleted or report.rescued or report.adopted or report.dropped):
+        if report.decided and report.due and not report.blocked and not report.renamed and not (report.tombstoned or report.deleted or report.rescued or report.adopted or report.dropped):
             report.notes.append(f"nothing was freed: {len(report.due)} object(s) are due, and this run had spent its share of the time budget before its first rename (if this repeats, reading this store takes longer than a run is allowed: please report it)")      # a run must never be silent about that
         if report.renamed and report.started and self.local_now() - report.started > overlay_gc.BUDGET:
             report.notes.append("this run used its whole time budget: what it could not delete is listed in its done file and the next run adopts it")      # it finishes, it does not die:
@@ -283,7 +286,7 @@ class Housekeeper:
         try:
             done = self.writer.write_named("gc/runs", f"{run}.done", body)   # only on a normal exit: decided, or refused past the run file
         except (StoreError, SeafileAPIError) as exc:
-            report.notes.append(f"the run could not write its done file ({exc}): the next run may call it dead, and it made nothing to adopt")
+            report.notes.append(f"the run could not write its done file ({exc}): " + ("what it left set aside is taken over by a run an hour or more from now" if any(left.values()) else "the next run may call it dead, and it made nothing to adopt"))
             return report
         report.wrote.append(done.path)
         self._remove_closed(report, closed)
@@ -310,6 +313,7 @@ class Housekeeper:
         report.pending_deleted = out.pending_deleted
         report.refused_deletes += out.refused_deletes
         report.unrescued = out.stuck
+        report.unfinished, report.others, report.unlisted = out.unfinished, out.others, out.unlisted
         report.duplicates_deleted = out.duplicates
         report.orphans_adopted = out.orphans
         self.swept = out.swept

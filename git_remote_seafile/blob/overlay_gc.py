@@ -89,6 +89,11 @@ class Outcome:
     notes: "list[str]" = field(default_factory=list)
     sends: "dict[str, int]" = field(default_factory=dict)      # renames sent per object (``recover.tombstone_name``)
     refused_deletes: int = 0
+    dead: "set[str]" = field(default_factory=set)              # the earlier runs whose tombstones this run was to take over
+    refusal: str = ""                                          # why the server refused a rename, the first time it did
+    unfinished: "set[str]" = field(default_factory=set)        # objects still set aside that this run was to free
+    others: "set[str]" = field(default_factory=set)            # ... that are for another run: it may be running, or was stopped too lately to be called dead
+    unlisted: "set[str]" = field(default_factory=set)          # fan-out folders ``blobs/`` shows that would not list: what is set aside there is not known
 
 
 def _tombs(names: "dict[str, dict[str, Any]]", sha: str, run: "str | None" = None) -> "list[str]":
@@ -151,6 +156,7 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
     dead_only = bool(dead)
     if not report.blocked and not report.disagreement:
         dead = sorted(set(dead) | leftovers)                            # one rule, no grace: what a finished run left goes through this run's re-read and its own delete
+    out.dead = set(dead)
     adopted: list[tuple[str, str]] = []                                # (fan-out folder, sha)
     sends: "dict[str, int]" = out.sends                              # how many renames of each object this run has sent: each gets a name of its own
     known = _known_runs(report)
@@ -158,7 +164,7 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
     if dead or sweep:
         left_of_dead: "dict[str, int]" = {}
         left_orphans = 0
-        inventory, whole = _inventory_whole(hk, None if (dead_only or sweep) else folders)
+        inventory, whole = _inventory_whole(hk, None if (dead_only or sweep) else folders, out.unlisted)
         strangers = sweep and any((m := recover.TOMBSTONE.match(n)) and recover.run_of(m.group(3)) not in known | {run} for names in inventory.values() for n in names)
         if strangers:                                                 # runs that began after the decision are not orphans: judged against a run list newer than the inventory
             alive = _runs_listed_now(hk, run)
@@ -184,8 +190,8 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
                     report.renamed = True                               # from here on an exception ends the run dead
                     try:
                         client.rename_entry_result(store.repo_id, f"{root_path}/blobs/{xx}/{n}", recover.tombstone_name(m.group(1), run, sends.get(m.group(1), 0)))
-                    except SeafileAPIError:
-                        pass                                            # the answer is a hint: the listing below decides
+                    except SeafileAPIError as exc:
+                        out.refusal = out.refusal or str(exc)           # the answer is a hint: the listing below decides
                     sends[m.group(1)] = sends.get(m.group(1), 0) + 1
                     adopted.append((xx, m.group(1)))
                     out.adopted_from.append((m.group(1), made))
@@ -244,8 +250,8 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
             out.sends[h] = send + 1
         try:
             client.rename_entry_result(store.repo_id, f"{root_path}/blobs/{h[:2]}/{h}", recover.tombstone_name(h, run, send))
-        except SeafileAPIError:
-            pass                                                    # an answer, or the lack of one, is not an outcome (F3, F4, F9)
+        except SeafileAPIError as exc:
+            out.refusal = out.refusal or str(exc)                   # an answer, or the lack of one, is not an outcome (F3, F4, F9)
         return True
 
     for _ in range(SEND_AGAIN):
@@ -318,7 +324,7 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
             back(h[:2], h, state[h].entries)
     # the earlier runs' tombstones: the inventory is outside the chain (it only drives this; behind, it postpones a rescue)
     own = set(wanted_all)
-    for xx, names in _inventory(hk, folders).items():
+    for xx, names in _inventory_whole(hk, folders, out.unlisted)[0].items():
         for n in sorted(names):
             m = recover.TOMBSTONE.match(n)
             if m is None or m.group(1) in own or (xx, m.group(1)) in renamed:
@@ -326,6 +332,12 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
             sha = m.group(1)
             if sha in keep and sha not in names:
                 back(xx, sha, names)          # and not again for its second tombstone (``renamed``): that is a duplicate, not a rename onto it
+            else:
+                (out.unfinished if recover.run_of(m.group(3)) in out.dead else out.others).add(sha)          # it takes its space still
+    if out.refusal and (todo or out.unfinished):
+        out.notes.append(f"{len(todo) + len(out.unfinished)} object(s) could not be set aside: a rename was refused: {out.refusal}")
+    if everything:
+        out.unfinished.update(wanted_all)                               # sent back: due again
     out.rescued = list(rec.renamed_back)
     out.unrescued = list(rec.failed)
     named_and_gone = [h for h in wanted_all if (h in keep or everything) and not state[h].own and h not in set(out.rescued)]
@@ -347,6 +359,17 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
     return out
 
 
+def _still_listed(hk: "Housekeeper", out: Outcome, parent: str, sent: int) -> "set[str] | None":
+    """The names *parent* lists after *sent* deletes.  ``None``: none was sent, or it cannot be told, which is said: nothing is counted as deleted and every tombstone stays on the list."""
+    if not sent:
+        return None
+    try:
+        return {str(e.get("name")) for e in hk.client.list_dir(hk.store.repo_id, parent, fresh=True)}
+    except SeafileAPIError as exc:
+        out.notes.append(f"{sent} {'delete was' if sent == 1 else 'deletes were'} sent and could not be confirmed: {exc}; not counted as freed, and the next run looks again")
+        return None
+
+
 def _delete_own(hk: "Housekeeper", report: "Report", out: Outcome, state: Settled, left: "list[str]", keep: Reread,
                 over_budget: "Callable[[], bool]") -> "list[str]":
     """**A run deletes, by exact name, the tombstones it made (or adopted) once its re-read and rescue are done**; the server's trash then holds them
@@ -355,7 +378,7 @@ def _delete_own(hk: "Housekeeper", report: "Report", out: Outcome, state: Settle
     the object is listed under its own name with another file id, or when it is not a file.  **A duplicate** (the object listed under its own name beside the tombstone with the same file id, in the proved settle listing) goes at once, whatever the keep set says: the bytes stay under the own name.  Returns what is left, for the done body."""
     kept: "set[str]" = set()
     plan: "dict[str, list[tuple[str, str, int, bool]]]" = {}              # fan-out folder -> (object, tombstone, size, is a duplicate) to delete
-    mine, freed = 0, 0
+    mine, freed, beside = 0, 0, 0
     for h in left:
         if not state[h].tombs:
             kept.add(h)
@@ -368,6 +391,7 @@ def _delete_own(hk: "Housekeeper", report: "Report", out: Outcome, state: Settle
                 continue
             dup = bool(state[h].own and twin is not None and twin.get("type") != "dir" and entry.get("id") and twin.get("id") == entry.get("id"))
             if not dup and (h in keep or state[h].own):
+                beside += bool(state[h].own)
                 kept.add(h)                                             # a reading names it and only the tombstone holds it, or the object is listed beside it with another id
                 continue                                                # (a duplicate, the same file id beside it in the proved settle listing, goes whatever the keep set says: round 26, ONE)
             size = int(entry.get("size") or 0)
@@ -377,30 +401,29 @@ def _delete_own(hk: "Housekeeper", report: "Report", out: Outcome, state: Settle
             plan.setdefault(h[:2], []).append((h, tomb, size, dup))
             mine += 1
             freed += size
+    if beside:
+        out.notes.append(f"{beside} set-aside {'copy is' if beside == 1 else 'copies are'} kept: the object is listed under its own name beside it with other contents "
+                         "(`sfblob status --verify --deep` checks that object)")
     # **Batch delete**: the tombstones of one fan-out folder go in one request per DELETE_BATCH (one library commit: 60 in 0.08 s against 2.6 s one by one on CE 13.0.29), and a fresh listing of the folder says which are gone.  The names are files the proved settle listing showed; a name already gone is ignored by the server, so what the listing shows decides, never the answer.
     for xx, items in sorted(plan.items()):
         parent = f"{hk.store.root}/blobs/{xx}"
         names = [tomb for _h, tomb, _s, _d in items]
-        sent = False
+        sent = 0
         for k in range(0, len(names), DELETE_BATCH):
             if over_budget():
                 break                                                   # the rest stays: it is in the done body and the next run adopts it
             try:
                 hk.client.batch_delete_files(hk.store.repo_id, parent, names[k:k + DELETE_BATCH])
-                sent = True
+                sent += len(names[k:k + DELETE_BATCH])
             except SeafileAPIError as exc:
                 out.refused_deletes += 1
                 out.notes.append(f"a delete was refused and its files stay for the next run: {exc}")
                 break
-        still: "set[str] | None" = None
-        if sent:
-            try:
-                still = {str(e.get("name")) for e in hk.client.list_dir(hk.store.repo_id, parent, fresh=True)}
-            except SeafileAPIError:
-                still = None                                            # cannot confirm: nothing is counted as deleted, every tombstone stays on the list
+        still = _still_listed(hk, out, parent, sent)
         for h, tomb, size, dup in items:
             if still is None or tomb in still or (not dup and h in still):
                 kept.add(h)                                             # still listed, not confirmed, or renamed back to its own name under us: nothing was freed of it
+                out.unfinished |= {h} if still is None or tomb in still else set()
                 continue
             out.deleted.append(tomb)
             if dup:
@@ -736,7 +759,9 @@ def _give_back(hk: "Housekeeper", report: "Report", shas: "list[str]", out: Outc
     store, run = hk.store, report.run
     rec = recover.Recovery()
     want = set(shas)
-    for xx, names in _inventory(hk, sorted({h[:2] for h in shas})).items():
+    out.unfinished.update(want)
+    listed = _inventory(hk, sorted({h[:2] for h in shas}))
+    for xx, names in listed.items():
         for n in sorted(names):
             m = recover.TOMBSTONE.match(n)
             if m and recover.run_of(m.group(3)) == run and m.group(1) in want and m.group(1) not in names:
@@ -748,7 +773,9 @@ def _give_back(hk: "Housekeeper", report: "Report", shas: "list[str]", out: Outc
     out.tombstoned = [h for h in out.tombstoned if h not in back]
     out.adopted = [h for h in out.adopted if h not in back]
     out.stuck = sorted({name[:64] for name in rec.failed})          # listed as tombstones and not renamed back; what was never renamed is not among them
-    kept = f"{len(out.stuck)} stay set aside; a later run takes them over" if out.stuck else "ended with nothing quarantined; it runs again by itself"
+    lost = [h for h in want - back - set(out.stuck) if h not in listed.get(h[:2], {})]
+    kept = (f"{len(out.stuck)} stay set aside; a later run takes them over" if out.stuck else f"{len(lost)} were not found: a later run looks for them" if lost
+            else "ended with nothing quarantined; run `sfblob free` again")
     out.notes.append(f"{why}: this run renamed its tombstones back ({len(back)} of {len(want)} found) and {kept}")
     out.left = _group([h for h in shas if h not in back])
     for h in shas:
@@ -911,9 +938,9 @@ def _sweep_listing(hk: "Housekeeper", xx: str, parent_id: Any) -> "tuple[freshne
     return listing, listing is None or listing.oid == parent_id
 
 
-def _inventory_whole(hk: "Housekeeper", folders: "list[str] | None") -> "tuple[dict[str, dict[str, dict[str, Any]]], bool]":
+def _inventory_whole(hk: "Housekeeper", folders: "list[str] | None", unlisted: "set[str] | None" = None) -> "tuple[dict[str, dict[str, dict[str, Any]]], bool]":
     """The names listed in these fan-out folders (``None``: every one), by a fresh listing of ``blobs/`` and then each folder.  **Not proved**: it only drives the rescue and the adoption;
-    a folder whose id no longer matches is listed once more, and none of it can free a byte."""
+    a folder whose id no longer matches is listed once more, and none of it can free a byte.  *unlisted* gets the folders ``blobs/`` shows that would not list."""
     store = hk.store
     blobs = store._listing(f"{store.root}/blobs", fresh=True)
     if blobs is None:
@@ -928,6 +955,8 @@ def _inventory_whole(hk: "Housekeeper", folders: "list[str] | None") -> "tuple[d
             out[xx] = {str(e.get("name")): e for e in listing.entries}
         else:
             whole = False                                               # a folder the blobs listing shows but its own listing refused: not whole
+            if unlisted is not None:
+                unlisted.add(xx)
     return out, whole
 
 

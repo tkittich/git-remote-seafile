@@ -414,6 +414,9 @@ def cmd_free(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 break
             progress = deleted + moved          # what was deleted, or newly set aside: taking back its own leftovers is not progress (round 12, F1: a refused delete looped to --max-time and exited 0)
             if not report.due and not progress:
+                why, ended = _left_aside(report)
+                if ended == "stopped" and _worth_another_look(report, runs) and clock() - started < limit:
+                    continue
                 break
             if progress == 0:
                 why, ended = "a run made no progress: see the notes above", "stopped"
@@ -422,13 +425,30 @@ def cmd_free(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 why, ended = f"--max-time {args.max_time} reached; run `sfblob free` again for the rest", "time"
                 break
     except KeyboardInterrupt:
-        why, ended = "interrupted: what a run left is adopted by the next one", "interrupted"
+        why, ended = "interrupted: what a run had set aside is freed by a `sfblob free` in an hour or more", "interrupted"
     why, ended = _free_ending(store, why, ended, refused, stuck)
     p.line(f"store {sess.name}: freed {_n(total_objects, 'object')} ({_size(total_bytes)}) in {_n(len(runs), 'run')}; {why}")
     p.result({"store": sess.name, "runs": runs, "objects": total_objects, "bytes": total_bytes, "stopped": why})
     if ended == "interrupted":
         return 130
     return 0 if ended in ("done", "time") and not refused else 1
+
+
+def _worth_another_look(report: "hk_mod.Report", runs: "list[dict[str, Any]]") -> bool:
+    """One more run, not two: another machine's run may have taken what this one could not."""
+    return not report.refused_deletes and not any(r["due"] == r["deleted"] == 0 for r in runs[:-1])
+
+
+def _left_aside(report: "hk_mod.Report") -> "tuple[str, str]":
+    """How ``free`` ended when nothing more is due.  An object set aside is not due any more and still takes its space, so what is due does not say it."""
+    if report.unfinished:
+        return f"{_n(len(report.unfinished), 'object')} an earlier run set aside could not be freed: see the notes above, and run `sfblob free` again", "stopped"
+    if report.unlisted:
+        return f"{_n(len(report.unlisted), 'folder')} of stored objects could not be looked at, so what is set aside there is not known: run `sfblob free` again", "stopped"
+    if report.others:
+        return (f"{_n(len(report.others), 'object')} another run set aside {'is' if len(report.others) == 1 else 'are'} still there (a `sfblob free` is running elsewhere, or one was stopped): "
+                "run `sfblob free` again in an hour or more"), "time"
+    return "nothing is due", "done"
 
 
 def _free_ending(store: Store, why: str, ended: str, refused: int, stuck: "set[str]") -> "tuple[str, str]":
