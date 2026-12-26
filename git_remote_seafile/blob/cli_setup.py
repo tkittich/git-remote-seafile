@@ -309,7 +309,9 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 p.line(f"{layer.folder}/: {_n(len(layer.files), 'file')}")
             else:
                 failed.append(layer.folder)
-                p.note(f"Note: {layer.folder}/ was not written: {result.why or result.outcome}")
+                gone = result.outcome == "not stored" and result.layer is not None          # the put's own words speak of files on this machine
+                p.note(f"Note: {layer.folder}/ was written, and stored objects it names are gone (the library changed while this ran): run `sfblob upgrade` again, which says which" if gone
+                       else f"Note: {layer.folder}/ was not written: {result.why or result.outcome}")
 
     write(plan)
     if not failed and not store.locked:

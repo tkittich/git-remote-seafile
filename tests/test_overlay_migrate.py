@@ -157,6 +157,27 @@ class ALibraryPutBackDuringTheUpgrade(_Old):
         self.assertNotIn("migrated 1 folder", out)
 
 
+    def test_an_object_lost_after_its_folder_was_named_is_not_called_unwritten(self):
+        a = self.old_put("a.txt", b"alpha")
+        pins.write(self.store, "trip", [refs.parse("sha256:" + a)])
+        real = overlay_put.OverlayWriter._require_stored
+
+        def lost(writer, *args):
+            files = self.stub.files[self.rid]
+            for key in [k for k in self.blob_names() if k.endswith("/" + a)]:
+                files.pop(key)
+            self.stub.listing_cache.clear()
+            writer._seen_folders = {}
+            real(writer, *args)
+
+        with mock.patch.object(overlay_put.OverlayWriter, "_require_stored", lost):
+            code, _out, err = self.sf("upgrade")
+        self.assertEqual(code, 1)
+        self.assertIn("migrated/trip/ was written, and stored objects it names are gone", err)
+        self.assertNotIn("run the put again", err)
+        self.assertIn("has no stored object", self.sf("upgrade")[2])          # what the note advises says which
+
+
 class TheWayBackOfAStore(_Old):
     def test_the_store_is_copied_before_old_versions_are_locked_out(self):
         root = self.store.root
