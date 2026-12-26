@@ -181,10 +181,11 @@ def cmd_undo(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         return 0
     try:
         results = overlay_ops.undo(writer, targets, machine=m.label)
-        for said in writer.notes:
-            p.note(said)
     except overlay_ops.OpsRefusal as exc:
         raise Refusal(exc.code, exc.reason, exc.hint) from None
+    finally:          # said when a later record was refused too
+        for said in writer.notes:
+            p.note(said)
     bad = 0
     docs = []
     returned = {r.target for r in results if not r.late and r.back}      # a path that came back through one record is not failed by an older record past its deadline

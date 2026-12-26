@@ -287,7 +287,13 @@ def _prove_hidden(writer: OverlayWriter, out: "list[Deleted]", machine: str, wai
         rec = {"v": 1, "kind": "delete", "nonce": writer.token(), "seq": seq, "wait": wait, "machine": machine,
                "path": None if d.layer else d.target, "layer": d.target if d.layer else None}
         seq += 1
-        written = writer.write_record("delete", rec)
+        try:
+            written = writer.write_record("delete", rec)
+        except (StoreError, SeafileAPIError) as exc:
+            done = ", ".join(x.target for x in out if x.retried or states[id(x)] == "ok")
+            rest = ", ".join(x.target for x in stale if not x.retried)
+            raise StoreError(f"{exc}; " + (f"deleted before this failed: {done} (`sfblob undo` brings them back); " if done else "")
+                             + f"the delete of {rest} is written and may not hide it: run `sfblob ls`, and delete again what it still shows") from exc
         d.record, d.free_after, d.undo_until, d.retried = written, written.listed + wait, written.listed + wait - ov.DRIFT, True
     try:
         st = read_back(writer, "the delete", [d.record.id for d in stale])
@@ -356,7 +362,13 @@ def undo(writer: OverlayWriter, targets: "list[tuple[Rec, list[str] | str]]", *,
             continue
         obj = {"v": 1, "kind": "undo", "nonce": writer.token(), "seq": seq, "cancels": rec.id, "paths": paths, "expires": deadline, "machine": machine}
         seq += 1
-        w = writer.write_record("undo", obj)
+        try:
+            w = writer.write_record("undo", obj)
+        except (StoreError, SeafileAPIError) as exc:
+            if not written:
+                raise
+            done = ", ".join(dict.fromkeys(r.target for r, *_ in written))          # as in ``delete`` (W387)
+            raise StoreError(f"{exc}; undo written before this failed: {done} (`sfblob ls` shows what is back); the rest is as it was") from exc
         if w.listed > deadline:                               # listed late: it counts for nobody (every reader ignores it); remove it by exact name
             writer.delete_copies(w)
             res.late = True

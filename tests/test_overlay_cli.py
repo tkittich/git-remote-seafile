@@ -484,13 +484,29 @@ class TheRevertGuardThatCannotWork(_Cli):
         self.stub.listing_cache.clear()
         self.next_command()
         self.write("more.txt", b"m")
-        code, out, err = self.sf("put", "more.txt")
-        self.assertEqual(code, 1, out + err)
-        self.assertIn("holds no store now", err)
+        for dry in (["--dry-run"], []):          # a dry run must not promise what the put then refuses
+            self.next_command()
+            code, out, err = self.sf("put", *dry, "more.txt")
+            self.assertEqual(code, 1, out + err)
+            self.assertIn("holds no store now", err)
+            self.assertIn("this machine has seen a store here", err)          # it may only have listed it
         self.assertEqual([k for k in files if k.startswith(root + "/")], [])
         self.next_command()
         self.ok("init", "--remove", "--store", "lib")          # what the refusal advises
         self.ok("init", ADDRESS)
+        self.next_command()
+        self.ok("put", "more.txt")
+
+    def test_a_dry_put_into_a_folder_that_is_not_there_yet_is_no_refusal(self):
+        """No store was ever seen here: the put makes one, and the dry run says what it would put."""
+        for key in [k for k in self.stub.files[self.rid] if k.startswith(self.store.root + "/")]:
+            del self.stub.files[self.rid][key]
+        self.stub.listing_cache.clear()
+        for name in (self.work / "meta").glob("*"):
+            name.unlink()
+        self.next_command()
+        self.write("more.txt", b"m")
+        self.assertIn("would put 1 file", self.ok("put", "--dry-run", "more.txt"))
         self.next_command()
         self.ok("put", "more.txt")
 

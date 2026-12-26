@@ -374,9 +374,8 @@ class Store:
                 self._read_marker()
                 self._marker_checked = True
                 return
-            if known:          # ``put`` of a machine that has stored here: a second, nearly empty store must not appear in place of one renamed or removed (W383)
-                raise StoreError(f"{self.root or '/'} holds no store now (no {MARKER}), and this machine has stored into it: if it was renamed or moved, use its new "
-                                 "address with `sfblob init`; to start a new store here on purpose, run `sfblob init --remove --store NAME`, then `sfblob init` with this address")
+            if known:
+                self._refuse_a_second_store()
             if not create:
                 raise StoreError(
                     f"{self.root or '/'} is not a blob store (no {MARKER}); put something in it first with `put`")
@@ -385,16 +384,23 @@ class Store:
             self.made_here = True
             self._marker_checked = True
 
+    def _refuse_a_second_store(self) -> None:
+        """``put`` of a machine that has seen a store here: a second, nearly empty one must not appear in place of one renamed or removed (W383)."""
+        raise StoreError(f"{self.root or '/'} holds no store now (no {MARKER}), and this machine has seen a store here: if it was renamed or moved, use its new "
+                         "address with `sfblob init`; to start a new store here on purpose, run `sfblob init --remove --store NAME`, then `sfblob init` with this address")
+
     def _root_listing(self) -> "tuple[list[dict[str, Any]], set[str]]":
         """The root folder's entries and their names, for the one question of whether a store is there."""
         entries = self._list(self.root)
         return entries, {str(e.get("name", "")) for e in entries}
 
-    def would_make(self) -> bool:
-        """``init --dry-run``: would ``check_root(create=True)`` make a new store here (True) or find one (False)?  Refuses what it would refuse; writes nothing."""
+    def would_make(self, *, known: bool = False) -> bool:
+        """A dry run (``init``, ``put``): would ``check_root(create=True)`` make a new store here (True) or find one (False)?  Refuses what it would refuse; writes nothing."""
         entries, names = self._root_listing()
         if MARKER in names:
             return False
+        if known:
+            self._refuse_a_second_store()
         self._refuse_unfit_root(entries, names)
         return True
 

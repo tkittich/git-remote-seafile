@@ -199,7 +199,7 @@ class MetaCache:
         return len(ids), ids
 
     def stored_here(self) -> bool:
-        """Has this account on this machine seen a layer at this place, under **any** marker id?  Asked when the folder shows no marker, so :attr:`key` has no id (W383)."""
+        """Has this machine seen a layer at this place (read or written), under **any** marker id?  Asked when the folder shows no marker, so :attr:`key` has no id (W383)."""
         if self.db is None:
             return False
         try:

@@ -178,6 +178,41 @@ class ALibraryPutBackDuringTheUpgrade(_Old):
         self.assertIn("has no stored object", self.sf("upgrade")[2])          # what the note advises says which
 
 
+class AnUpgradeThatStopsHalfWay(_Old):
+    def setUp(self) -> None:
+        super().setUp()
+        for name in ("one", "two"):
+            pins.write(self.store, name, [refs.parse("sha256:" + self.old_put(name + ".txt", name.encode()))])
+
+    def test_the_folders_it_wrote_are_said(self):
+        real, puts = overlay_put.OverlayWriter.put, []
+
+        def put(writer, *args, **kwargs):
+            puts.append(1)
+            if len(puts) == 2:
+                raise store_mod.StoreError("HTTP 500 (injected)")
+            return real(writer, *args, **kwargs)
+
+        with mock.patch.object(overlay_put.OverlayWriter, "put", put):
+            code, out, err = self.sf("upgrade")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("migrated/one/: 1 file", out)
+
+    def test_a_store_that_is_locked_and_not_named_again_is_said(self):
+        real = overlay_migrate.make_plan
+
+        def make_plan(store, *args, **kwargs):
+            if store.locked:
+                raise store_mod.StoreError("HTTP 500 (injected)")
+            return real(store, *args, **kwargs)
+
+        with mock.patch.object(overlay_migrate, "make_plan", make_plan):
+            code, out, err = self.sf("upgrade")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("run `sfblob upgrade --name-all`", err)
+        self.ok("upgrade", "--name-all")
+
+
 class TheWayBackOfAStore(_Old):
     def test_the_store_is_copied_before_old_versions_are_locked_out(self):
         root = self.store.root

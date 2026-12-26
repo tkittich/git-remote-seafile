@@ -365,6 +365,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                "`sfblob root NAME FOLDER` names a folder the same on every machine")
     acc = require_write(store)                                          # before a dry run too: it must not predict a success the real run refuses
     if args.dry_run:
+        store.would_make(known=sess.writer.saw_a_store())          # refuses what the put would: no store here any more, or a folder that may not become one
         p.line(f"store {name}: would put {_n(len(plan.specs), 'file')}")
         for ln in plan.lines:
             p.line(ln)

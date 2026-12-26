@@ -148,7 +148,7 @@ def open_address(m: Machine, address: str) -> Store:
 
 def _meta_cache(m: Machine, store: Store, entry: "dict[str, Any] | None" = None) -> "MetaCache | None":
     """The machine's record cache for this store: one file per schema (``meta-v2.sqlite``: two installed versions never rebuild each other's), keyed by server,
-    library, folder and account.  A convenience: missing, locked or wrong costs requests and never correctness.  ``None`` when the machine names no cache folder."""
+    library, folder and marker id (the key's account is empty: no entry names one).  A convenience: missing, locked or wrong costs requests and never correctness.  ``None`` when the machine names no cache folder."""
     if m.cache_dir is None:
         return None
     try:

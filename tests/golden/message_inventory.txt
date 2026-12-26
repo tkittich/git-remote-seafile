@@ -41,6 +41,7 @@ blob/cli_setup.py:cmd_migrate | Note | p.note | empty pins, nothing to name:
 blob/cli_setup.py:cmd_migrate | Note | p.note | pins that name objects the
 blob/cli_setup.py:cmd_migrate | Note | p.note | {}
 blob/cli_setup.py:cmd_migrate.write | Note | p.note | {}/ was not written: {}
+blob/cli_setup.py:cmd_migrate.write | Note | p.note | {}/ was written, and stored
 blob/cli_status.py:_losses | Note | p.note | {} is not a name
 blob/cli_status.py:_losses | Note | p.note | {} looks like a copy
 blob/cli_status.py:cmd_status | Note | p.note | the library was restored to

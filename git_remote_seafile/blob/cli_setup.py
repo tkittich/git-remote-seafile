@@ -369,10 +369,13 @@ def _stop_and_name_again(p: Printer, store: Store, sess: Any, args: argparse.Nam
     from . import overlay_migrate
     overlay_ops.require_known_format(overlay_ops.proved_read(sess.writer))
     store.lock()
-    before = len(failed)
-    write(overlay_migrate.make_plan(store, overlay_ops.require_known_format(sess.writer.read_store()), [Path(x) for x in args.record], every=True))
-    if len(failed) > before:
-        p.note("Note: the store is now stopped for 0.11 machines, but the last naming pass did not finish: run `sfblob upgrade --name-all` to name what is left")
+    before, ended = len(failed), False
+    try:
+        write(overlay_migrate.make_plan(store, overlay_ops.require_known_format(sess.writer.read_store()), [Path(x) for x in args.record], every=True))
+        ended = len(failed) == before
+    finally:
+        if not ended:
+            p.note("Note: the store is now stopped for 0.11 machines, but the last naming pass did not finish: run `sfblob upgrade --name-all` to name what is left")
 
 
 # ---- free ----------------------------------------------------------------------------------------------------------------------------------------------

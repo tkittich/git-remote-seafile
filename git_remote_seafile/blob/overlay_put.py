@@ -863,12 +863,15 @@ class OverlayWriter:
             presence[digest] = todo[digest][1]
         return {digest: todo[digest][0] for digest in done}
 
+    def saw_a_store(self) -> bool:
+        """Has this machine seen a store at this address?  One that is not there now was renamed or removed: ``put`` made a second, nearly empty one in its place (W383)."""
+        return self.cache is not None and self.cache.stored_here()
+
     # ---- one put ---------------------------------------------------------------------------------------------------------------------------------
     def put(self, files: "list[FileSpec]", *, complete: "tuple[str, ...]" = (), attempts: int = 3, skipped: "tuple[str, ...]" = (),
             folders: "dict[str, int] | None" = None, supersede: "tuple[str, ...]" = ()) -> PutResult:
         """Plan, claim, protect, store the objects, write the layer, list it in time, release the pending file (the module docstring has the steps)."""
-        # a folder this machine has stored into, which holds no store now, was renamed or removed: ``put`` made a second, nearly empty store in its place (W383)
-        self.store.check_root(create=True, known=self.cache is not None and self.cache.stored_here())
+        self.store.check_root(create=True, known=self.saw_a_store())
         self.store.require_writable()
         risk = self.client.hidden_history_risk(self.repo, "objects", lost_raises=True) if hasattr(self.client, "hidden_history_risk") else None
         if risk:

@@ -14,8 +14,8 @@ from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
 from git_remote_seafile.blob import overlay_cli, overlay_session  # noqa: E402
 from git_remote_seafile.blob import cli_common, cli_put  # noqa: E402
-from git_remote_seafile.blob import overlay as ov, overlay_gc, overlay_hk as hk_mod, overlay_ops  # noqa: E402
-from git_remote_seafile.blob.store import StoreTransportError  # noqa: E402
+from git_remote_seafile.blob import overlay as ov, overlay_gc, overlay_hk as hk_mod, overlay_ops, overlay_put  # noqa: E402
+from git_remote_seafile.blob.store import StoreError, StoreTransportError  # noqa: E402
 from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
 
 
@@ -293,6 +293,61 @@ class ARecordThatIsWrittenIsSaid(_Cli):
         for _ in self.unread("undo", "a.txt"):
             self.assertIn("a.txt", self.ok("ls"))
             self.ok("delete", "a.txt", "--yes")
+
+
+class WhatWasWrittenBeforeARefusal(_Cli):
+    """A command that writes several records and is refused half way says which are written: the error alone reads as "nothing was done"."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ok("init", ADDRESS)
+        for name in ("a.txt", "b.txt"):
+            self.write(name, name.encode())
+            self.ok("put", name)
+
+    def refused(self, kind: str, nth: int, *argv: str) -> str:
+        """*argv* with the *nth* record of *kind*, and each one after it, refused."""
+        real, seen = overlay_put.OverlayWriter.write_record, [0]
+
+        def write(writer, k, obj):
+            seen[0] += k == kind
+            if k == kind and seen[0] >= nth:
+                raise StoreError("HTTP 500 (injected)")
+            return real(writer, k, obj)
+
+        with patch.object(overlay_put.OverlayWriter, "write_record", write):
+            code, out, err = self.sf(*argv)
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("HTTP 500 (injected)", err)
+        return out + err
+
+    def test_undo(self):
+        self.ok("delete", "a.txt", "b.txt", "--yes")
+        said = self.refused("undo", 3, "undo", "a.txt", "b.txt")          # two records for each name
+        self.assertIn("undo written before this failed: a.txt", said)
+        self.assertNotIn("b.txt", said)
+        self.assertEqual([x.split()[0] for x in self.ok("ls").split("\n") if x.strip()], ["a.txt"])
+
+    def test_undo_whose_second_copy_failed_too(self):
+        self.ok("delete", "a.txt", "b.txt", "--yes")
+        said = self.refused("undo", 2, "undo", "a.txt", "b.txt")
+        self.assertIn("the second copy of its undo could not be written", said)
+
+    def test_the_second_record_of_a_delete(self):
+        for nth, done, left in ((3, "", "a.txt, b.txt"), (4, "deleted before this failed: a.txt", "b.txt")):
+            with self.subTest(nth), patch.object(overlay_ops, "_state", lambda _st, _d: "stale"):
+                said = self.refused("delete", nth, "delete", "a.txt", "b.txt", "--yes")
+                self.assertIn(done, said)
+                self.assertIn(f"the delete of {left} is written and may not hide it", said)
+            self.ok("undo", "a.txt", "b.txt")
+
+    def test_a_repair(self):
+        files = self.stub.files[self.rid]
+        for key in [k for k in files if "/layers/" in k]:
+            files[key] = b"cut"
+        self.stub.listing_cache.clear()
+        self.assertIn("recorded 1 layer as lost", self.refused("setting", 2, "status", "--repair", "--yes"))
+        self.assertIn("recorded 1 layer as lost", self.sf("status", "--repair", "--yes")[1])          # the other one
 
 
 class TheReplacedVersion(_Cli):

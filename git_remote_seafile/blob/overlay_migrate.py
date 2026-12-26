@@ -10,6 +10,7 @@ modification time nor the executable bit: every migrated file has the migration'
 from __future__ import annotations
 
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
@@ -189,13 +190,11 @@ def make_plan(store: Store, st: Any, records: "list[Path]", *, every: "bool | No
     return plan
 
 
-def write_plan(writer: OverlayWriter, plan: Plan, *, now_ns: "int | None" = None) -> "list[tuple[Layer, Any]]":
-    """One put per layer that is not already there; returns ``(layer, PutResult)`` for each.  The objects are in the store: a spec has a hash and a size and no source."""
+def write_plan(writer: OverlayWriter, plan: Plan, *, now_ns: "int | None" = None) -> "Iterator[tuple[Layer, Any]]":
+    """One put per layer that is not already there; gives ``(layer, PutResult)`` after each, so that what is written is said when a later one stops.  The objects are in the store: a spec has a hash and a size and no source."""
     when = now_ns if now_ns is not None else time.time_ns()
-    out = []
     for layer in plan.layers:
         if layer.already or layer.hollow:          # a hollow one cannot be written (the put refuses it); it is in ``plan.missing``, and the others go on
             continue
         specs = [FileSpec(path, None, *layer.meta.get(path, (when, False)), digest=h, size=s) for path, (h, s) in sorted(layer.files.items())]
-        out.append((layer, writer.put(specs, complete=(layer.folder,))))
-    return out
+        yield layer, writer.put(specs, complete=(layer.folder,))

@@ -233,12 +233,16 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
     deletion = f"delete {_n(len(ours), 'unreadable file')} by name" if ours else ""
     record = f"record {_n(len(lost), 'layer')} as lost" if lost else ""
     _ask(m, f"{' and '.join(x for x in (record, deletion) if x)}?", yes)
-    for layer in lost:          # before the file goes: a run stopped between the two leaves the record, not a loss nobody remembers
-        st = writer.read_store()
-        writer.write_record("setting", {"v": 1, "kind": "setting", "nonce": writer.token(), "seq": st.next_seq(), "name": "lost", "value": layer, "machine": m.label, "needs": ["lost-layer"]})
-    if lost:
-        doc["recorded"] = lost
-        p.line(f"  recorded {_n(len(lost), 'layer')} as lost")
+    recorded: "list[str]" = []
+    try:
+        for layer in lost:          # before the file goes: a run stopped between the two leaves the record, not a loss nobody remembers
+            st = writer.read_store()
+            writer.write_record("setting", {"v": 1, "kind": "setting", "nonce": writer.token(), "seq": st.next_seq(), "name": "lost", "value": layer, "machine": m.label, "needs": ["lost-layer"]})
+            recorded.append(layer)
+    finally:          # said when a later one was refused too
+        if recorded:
+            doc["recorded"] = recorded
+            p.line(f"  recorded {_n(len(recorded), 'layer')} as lost")
     return _delete_unreadable(p, writer, ours)
 
 
