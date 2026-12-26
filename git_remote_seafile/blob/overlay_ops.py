@@ -164,6 +164,13 @@ def resolve_layer(st: ov.Store, given: str) -> str:
     return hits[0]
 
 
+def _stopped(exc: Exception, before: str, name: str, done: str, rest: "Iterable[str]") -> StoreError:
+    """The error of a command that stopped at the record for *name*.  That record may have landed (the listing that looks for it can fail too), so nothing is claimed of it; the ones
+    after it were not sent.  *before*: what is written already."""
+    later = ", ".join(dict.fromkeys(rest))
+    return StoreError(f"{exc}; {before}whether {name} was {done} is not known (`sfblob ls` shows it)" + (f"; not sent: {later}" if later else ""))
+
+
 # ---- delete -------------------------------------------------------------------------------------------------------------------------------------------
 def delete(writer: OverlayWriter, *, paths: "list[str]", layers: "list[str]", machine: str, wait: "int | None" = None) -> "list[Deleted]":
     """Write one delete record per path or layer, each with a fresh ``seq`` above everything listed.  The caller has resolved and confirmed the targets."""
@@ -172,17 +179,17 @@ def delete(writer: OverlayWriter, *, paths: "list[str]", layers: "list[str]", ma
     wait = store_wait(st) if wait is None else wait
     seq = st.next_seq()
     out: "list[Deleted]" = []
-    for target, is_layer in [*((p, False) for p in paths), *((i, True) for i in layers)]:
+    targets = [*((p, False) for p in paths), *((i, True) for i in layers)]
+    for target, is_layer in targets:
         rec = {"v": 1, "kind": "delete", "nonce": writer.token(), "seq": seq, "wait": wait, "machine": machine,
                "path": None if is_layer else target, "layer": target if is_layer else None}
         seq += 1
         try:
             written = writer.write_record("delete", rec)
         except (StoreError, SeafileAPIError) as exc:
-            if not out:
-                raise
             done = ", ".join(d.target for d in out)          # these are hidden and their undo window runs: said, not left to be found (W387)
-            raise StoreError(f"{exc}; deleted before this failed: {done} (`sfblob undo` brings them back); the rest is as it was") from exc
+            before = f"deleted before this failed: {done} (`sfblob undo` brings them back); " if out else ""
+            raise _stopped(exc, before, target, "deleted", [t for t, _ in targets[len(out) + 1:]]) from exc
         freed = 0 if is_layer else unique_bytes(view, [target])
         out.append(Deleted(target, is_layer, written, wait, written.listed + wait, written.listed + wait - ov.DRIFT, freed))
     _prove_hidden(writer, out, machine, wait)
@@ -339,6 +346,13 @@ def below(st: ov.Store, name: str) -> "list[str]":
     return sorted({d.obj["path"] for d in live_records(st) if d.obj["path"] is not None and d.obj["path"].startswith(name + "/")})
 
 
+def _asked_back(rec: Rec, paths: "list[str] | str") -> "tuple[list[str], str]":
+    """The paths an undo of *rec* asks back, and the name it is called by."""
+    wanted = [rec.obj["path"]] if paths == "all" and rec.obj["path"] is not None else (list(paths) if isinstance(paths, list) else [])
+    label = rec.obj["path"] if rec.obj["path"] is not None else f"layer {rec.obj['layer'][:12]}"
+    return wanted, wanted[0] if len(wanted) == 1 else label
+
+
 def undo(writer: OverlayWriter, targets: "list[tuple[Rec, list[str] | str]]", *, machine: str, now: "float | None" = None) -> "list[Undone]":
     """One undo record per target still in time; each listed, and the ones that landed late removed.  Then a fresh read decides what is back."""
     st = _gate(writer)
@@ -346,11 +360,10 @@ def undo(writer: OverlayWriter, targets: "list[tuple[Rec, list[str] | str]]", *,
     written: "list[tuple[Undone, Written, Rec, list[str]]]" = []
     floor = server_floor(st)
     seq = st.next_seq()
-    for rec, paths in targets:
+    for at, (rec, paths) in enumerate(targets):
         deadline = rec.mtime + rec.obj["wait"] - ov.DRIFT
-        label = rec.obj["path"] if rec.obj["path"] is not None else f"layer {rec.obj['layer'][:12]}"
-        wanted = [rec.obj["path"]] if paths == "all" and rec.obj["path"] is not None else (list(paths) if isinstance(paths, list) else [])
-        res = Undone(rec.id, wanted[0] if len(wanted) == 1 else label)
+        wanted, name = _asked_back(rec, paths)
+        res = Undone(rec.id, name)
         results.append(res)
         too_late = f"{res.target} was deleted too long ago to undo (the undo window ended {_iso(deadline)}): put the files again"
         if floor > deadline:                                  # the server's own newest listed time is already past the deadline (no client clock is compared)
@@ -365,10 +378,9 @@ def undo(writer: OverlayWriter, targets: "list[tuple[Rec, list[str] | str]]", *,
         try:
             w = writer.write_record("undo", obj)
         except (StoreError, SeafileAPIError) as exc:
-            if not written:
-                raise
             done = ", ".join(dict.fromkeys(r.target for r, *_ in written))          # as in ``delete`` (W387)
-            raise StoreError(f"{exc}; undo written before this failed: {done} (`sfblob ls` shows what is back); the rest is as it was") from exc
+            before = f"undo written before this failed: {done}; " if written else ""
+            raise _stopped(exc, before, name, "brought back", [_asked_back(*later)[1] for later in targets[at + 1:]]) from exc
         if w.listed > deadline:                               # listed late: it counts for nobody (every reader ignores it); remove it by exact name
             writer.delete_copies(w)
             res.late = True
@@ -379,7 +391,7 @@ def undo(writer: OverlayWriter, targets: "list[tuple[Rec, list[str] | str]]", *,
             if twin.listed > deadline:
                 writer.delete_copies(twin)
         except (StoreError, SeafileAPIError) as exc:          # the first copy is in place and counts: the files are back (W388)
-            writer.notes.append(f"Note: {res.target} is back; the second copy of its undo could not be written ({exc})")
+            writer.notes.append(f"Note: {res.target} is back; the second copy of its undo could not be confirmed ({exc})")
         seq += 1
         written.append((res, w, rec, wanted))
     _judge_back(writer, written)

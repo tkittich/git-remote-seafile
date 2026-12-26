@@ -243,6 +243,8 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
         if recorded:
             doc["recorded"] = recorded
             p.line(f"  recorded {_n(len(recorded), 'layer')} as lost")
+        if len(recorded) < len(lost):
+            p.note(f"Note: whether layer {lost[len(recorded)][:12]} was recorded is not known: run `sfblob status --repair` again, which goes on from what is there")
     return _delete_unreadable(p, writer, ours)
 
 
@@ -263,7 +265,7 @@ def _delete_unreadable(p: Printer, writer: OverlayWriter, ours: "list[dict[str, 
         try:
             still = _delete_by_name(writer, x["path"])
         except SeafileAPIError as exc:
-            p.line(f"  not deleted: {x['path']} ({exc})")
+            p.line(f"  not known to be deleted: {x['path']} ({exc})")
             continue
         if still:
             p.line(f"  not deleted: {x['path']} (the server answered, and the file is still there)")

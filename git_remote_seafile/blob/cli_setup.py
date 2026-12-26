@@ -273,6 +273,15 @@ def _keep_a_way_back(p: Printer, args: argparse.Namespace, store: Store) -> None
         p.line(backup.steps(store.root, copied))
 
 
+def _why_not_stored(folder: str, result: Any) -> str:
+    """What ``upgrade`` says of a folder whose put did not end "stored": gone after it was written, not known, or not written."""
+    if result.outcome == "not stored" and result.layer is not None:          # the put's own words speak of files on this machine
+        return f"Note: {folder}/ was written, and stored objects it names are gone (the library changed while this ran): run `sfblob upgrade` again, which says which"
+    if result.outcome == "unknown":
+        return f"Note: whether {folder}/ was stored completely is not known: {result.why or result.outcome}; run `sfblob upgrade` again"
+    return f"Note: {folder}/ was not written: {result.why or result.outcome}"
+
+
 def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     """A 0.11 store becomes readable here (BLOB_FOR_A_PERSON.md section 11): one layer per pin, one for what no pin holds; additive, nothing is freed."""
     from . import overlay_migrate
@@ -309,9 +318,7 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 p.line(f"{layer.folder}/: {_n(len(layer.files), 'file')}")
             else:
                 failed.append(layer.folder)
-                gone = result.outcome == "not stored" and result.layer is not None          # the put's own words speak of files on this machine
-                p.note(f"Note: {layer.folder}/ was written, and stored objects it names are gone (the library changed while this ran): run `sfblob upgrade` again, which says which" if gone
-                       else f"Note: {layer.folder}/ was not written: {result.why or result.outcome}")
+                p.note(_why_not_stored(layer.folder, result))
 
     write(plan)
     if not failed and not store.locked:
@@ -368,7 +375,11 @@ def _stop_and_name_again(p: Printer, store: Store, sess: Any, args: argparse.Nam
     (round 8, W167 row 1)."""
     from . import overlay_migrate
     overlay_ops.require_known_format(overlay_ops.proved_read(sess.writer))
-    store.lock()
+    try:
+        store.lock()
+    except (StoreError, SeafileAPIError):
+        p.note("Note: whether the store is stopped for 0.11 machines is not known: run `sfblob upgrade --name-all`, which stops them and names what they added")
+        raise
     before, ended = len(failed), False
     try:
         write(overlay_migrate.make_plan(store, overlay_ops.require_known_format(sess.writer.read_store()), [Path(x) for x in args.record], every=True))
@@ -535,8 +546,10 @@ def cmd_config(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         p.line(f"would set {args.name} = {args.value}")
         p.result({"store": name, "name": args.name, "value": value, "dry_run": True})
         return 0
+    sent = False
     try:
         st = overlay_ops._gate(writer)
+        sent = True
         rec = {"v": 1, "kind": "setting", "nonce": writer.token(), "seq": st.next_seq(), "name": args.name, "value": value, "machine": m.label}
         writer.write_record("setting", rec)
         now = None
@@ -548,7 +561,7 @@ def cmd_config(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     except freshness.NotFresh:
         raise Refusal("setting-unconfirmed", f"{args.name} was written, but the store could not be read back through a proved listing, so it is not known to be set", f"look with: sfblob config {args.name}") from None
     except (StoreError, SeafileAPIError) as exc:
-        raise Refusal("setting", str(exc)) from None
+        raise Refusal("setting", f"{exc}; whether {args.name} was set is not known" if sent else str(exc), f"look with: sfblob config {args.name}" if sent else "") from None
     if now is None or now.obj["value"] != value:
         raise Refusal("setting-lost", f"another setting of {args.name} was written at the same moment and wins", f"run it again: sfblob config {args.name} {args.value}")
     p.line(f"{args.name} = {args.value}")

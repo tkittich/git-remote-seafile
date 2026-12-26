@@ -35,15 +35,18 @@ blob/cli_setup.py:_say_made_or_found | Note | p.note | this machine already has 
 blob/cli_setup.py:_say_missing | Warning | p.note | {} {} no stored object,
 blob/cli_setup.py:_say_plan | Warning | p.note | --forget-pins would keep {}: an
 blob/cli_setup.py:_stop_and_name_again | Note | p.note | the store is now stopped
+blob/cli_setup.py:_stop_and_name_again | Note | p.note | whether the store is stopped
+blob/cli_setup.py:_why_not_stored | Note | value | whether {}/ was stored completely
+blob/cli_setup.py:_why_not_stored | Note | value | {}/ was not written: {}
+blob/cli_setup.py:_why_not_stored | Note | value | {}/ was written, and stored
 blob/cli_setup.py:cmd_free | Note | p.note | {}
 blob/cli_setup.py:cmd_init | Note | p.note | {}
 blob/cli_setup.py:cmd_migrate | Note | p.note | empty pins, nothing to name:
 blob/cli_setup.py:cmd_migrate | Note | p.note | pins that name objects the
 blob/cli_setup.py:cmd_migrate | Note | p.note | {}
-blob/cli_setup.py:cmd_migrate.write | Note | p.note | {}/ was not written: {}
-blob/cli_setup.py:cmd_migrate.write | Note | p.note | {}/ was written, and stored
 blob/cli_status.py:_losses | Note | p.note | {} is not a name
 blob/cli_status.py:_losses | Note | p.note | {} looks like a copy
+blob/cli_status.py:_repair | Note | p.note | whether layer {} was recorded
 blob/cli_status.py:cmd_status | Note | p.note | the library was restored to
 blob/cli_status.py:cmd_status | Note | p.note | {}
 blob/cli_status.py:cmd_status | Note | p.note | {} of this store recorded

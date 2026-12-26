@@ -464,10 +464,13 @@ class Store:
         marker = dict(self.marker, ro_compat=sorted([*self.marker.get("ro_compat", []), LOCK]))
         try:
             self.client.upload_file(self.repo_id, self.root or "/", MARKER, json.dumps(marker).encode("utf-8"), replace=True)
-        except SeafileAPIError as exc:
-            raise _failure(f"could not lock the store against 0.11 writers: {exc}", exc) from None
+            refused: "SeafileAPIError | None" = None
+        except SeafileAPIError as exc:          # it may have landed all the same: the marker says
+            refused = exc
         self._read_marker()
         if LOCK not in self.marker.get("ro_compat", []):
+            if refused is not None:
+                raise _failure(f"could not lock the store against 0.11 writers: {refused}", refused) from None
             raise StoreError(f"{self.root}/{MARKER} does not show the lock written a moment ago: run the command again")
 
     def require_writable(self, *, removes_old: bool = False) -> None:

@@ -96,6 +96,8 @@ class Printer:
         r = Refusal(r.code, names.with_store(r.reason, store), names.with_store(r.hint, store), r.exit_code, diagnosed=r.diagnosed)
         if self.json:
             said = self._details()
+            if self.lines:          # what was done before it stopped: a person has read it by now
+                said["lines"] = self.lines
             self.out.write(json.dumps({"schema": 1, "ok": False, "code": r.code, "reason": r.reason, "hint": r.hint, **said}, sort_keys=True) + "\n")
         else:
             self.err.write(f"Error: {_shown(r.reason)}\n" + (f"Hint: {_shown(r.hint)}\n" if r.hint else ""))

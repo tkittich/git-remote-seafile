@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import pathlib
 import sys
@@ -346,13 +347,13 @@ class WhatWasWrittenBeforeARefusal(_Cli):
         self.ok("delete", "a.txt", "b.txt", "--yes")
         said = self.refused("undo", 3, "undo", "a.txt", "b.txt")          # two records for each name
         self.assertIn("undo written before this failed: a.txt", said)
-        self.assertNotIn("b.txt", said)
+        self.assertIn("whether b.txt was brought back is not known", said)
         self.assertEqual([x.split()[0] for x in self.ok("ls").split("\n") if x.strip()], ["a.txt"])
 
     def test_undo_whose_second_copy_failed_too(self):
         self.ok("delete", "a.txt", "b.txt", "--yes")
         said = self.refused("undo", 2, "undo", "a.txt", "b.txt")
-        self.assertIn("the second copy of its undo could not be written", said)
+        self.assertIn("the second copy of its undo could not be confirmed", said)
 
     def test_the_second_record_of_a_delete(self):
         for nth, done, left in ((3, "", "a.txt, b.txt"), (4, "deleted before this failed: a.txt", "b.txt")):
@@ -369,6 +370,103 @@ class WhatWasWrittenBeforeARefusal(_Cli):
         self.stub.listing_cache.clear()
         self.assertIn("recorded 1 layer as lost", self.refused("setting", 2, "status", "--repair", "--yes"))
         self.assertIn("recorded 1 layer as lost", self.sf("status", "--repair", "--yes")[1])          # the other one
+
+
+class ARecordThatLandedUnseen(_Cli):
+    """The upload landed and the listing that looks for it failed: what was said about that record was false ("the rest is as it was")."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ok("init", ADDRESS)
+        for name in ("a.txt", "b.txt", "c.txt"):
+            self.write(name, name.encode())
+            self.ok("put", name)
+
+    REFUSED, DROPPED = (SeafileAPIError("HTTP 500 (injected)"), 1), (StoreTransportError("the connection was dropped (injected)"), 3)
+
+    def unseen(self, kind: str, nth: int, *argv: str, errors=(REFUSED, DROPPED)):
+        """*argv* with the listing after the *nth* record of *kind* failing: refused by the server, then a lost connection.  Gives ``(exit code, said)`` for each."""
+        real, entries = overlay_put.OverlayWriter.write_record, overlay_put.OverlayWriter._entries
+        for error, want in errors:
+            seen = [0, False]
+
+            def write(writer, k, obj, seen=seen):
+                seen[0] += k == kind
+                seen[1] = k == kind and seen[0] == nth
+                try:
+                    return real(writer, k, obj)
+                finally:
+                    seen[1] = False
+
+            def listed(writer, folder, seen=seen, error=error):
+                if seen[1]:
+                    raise error
+                return entries(writer, folder)
+
+            with self.subTest(error), patch.object(overlay_put.OverlayWriter, "write_record", write), patch.object(overlay_put.OverlayWriter, "_entries", listed):
+                code, out, err = self.sf(*argv)
+                self.assertEqual(code, want, out + err)
+                yield out + err
+
+    def names(self) -> "list[str]":
+        return [x.split()[0] for x in self.ok("ls").split("\n") if x.strip()]
+
+    def test_the_second_of_three_deletes(self):
+        for said in self.unseen("delete", 2, "delete", "a.txt", "b.txt", "c.txt", "--yes"):
+            self.assertEqual(self.names(), ["c.txt"], "b.txt is deleted too")
+            self.assertIn("deleted before this failed: a.txt", said)
+            self.assertIn("whether b.txt was deleted is not known", said)
+            self.assertIn("not sent: c.txt", said)
+            self.assertNotIn("as it was", said)
+            self.ok("undo", "a.txt", "b.txt")
+
+    def test_the_only_delete(self):
+        for said in self.unseen("delete", 1, "delete", "a.txt", "--yes"):
+            self.assertIn("whether a.txt was deleted is not known", said)
+            self.assertNotIn("not sent", said)
+            self.ok("undo", "a.txt")
+
+    def test_the_second_of_three_undos(self):
+        self.ok("delete", "a.txt", "b.txt", "c.txt", "--yes")
+        for said in self.unseen("undo", 3, "undo", "a.txt", "b.txt", "c.txt"):          # two records for each name
+            self.assertEqual(self.names(), ["a.txt", "b.txt"], "b.txt is back too")
+            self.assertIn("undo written before this failed: a.txt", said)
+            self.assertIn("whether b.txt was brought back is not known", said)
+            self.assertIn("not sent: c.txt", said)
+            self.assertNotIn("as it was", said)
+            self.ok("delete", "a.txt", "b.txt", "--yes")
+
+    def test_a_setting(self):
+        for said in self.unseen("setting", 1, "config", "wait", "3d"):
+            self.assertIn("whether wait was set is not known", said)
+
+    def test_a_repair(self):
+        files = self.stub.files[self.rid]
+        for key in [k for k in files if "/layers/" in k]:
+            files[key] = b"cut"
+        self.stub.listing_cache.clear()
+        (said,) = self.unseen("setting", 2, "status", "--repair", "--yes", "--json", errors=[self.REFUSED])
+        document = json.loads(said)
+        self.assertIn("  recorded 1 layer as lost", document.get("lines", []))
+        self.assertRegex(" ".join(document.get("messages", [])), "whether layer [0-9a-f]{12} was recorded is not known")
+        self.assertIn("recorded 1 layer as lost", self.sf("status", "--repair", "--yes")[1], "the second one is recorded already, and the third is left")
+
+    def test_an_unreadable_file_whose_delete_was_not_answered(self):
+        files = self.stub.files[self.rid]
+        key = next(k for k in files if "/layers/" in k)
+        files[key] = b"cut"
+        self.stub.listing_cache.clear()
+        real = SeafileClient.delete_file_checked
+
+        def delete(client, *args):
+            real(client, *args)
+            raise SeafileAPIError("HTTP 500 (injected)")
+
+        with patch.object(SeafileClient, "delete_file_checked", delete):
+            _code, out, _err = self.sf("status", "--repair", "--yes")
+        self.assertNotIn(key, files)
+        self.assertNotIn("not deleted:", out)
+        self.assertIn("not known to be deleted:", out)
 
 
 class TheReplacedVersion(_Cli):

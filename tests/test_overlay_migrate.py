@@ -198,6 +198,62 @@ class AnUpgradeThatStopsHalfWay(_Old):
         self.assertEqual(code, 1, out + err)
         self.assertIn("migrated/one/: 1 file", out)
 
+    def test_the_folders_it_wrote_are_in_the_json_document_too(self):
+        real, puts = overlay_put.OverlayWriter.put, []
+
+        def put(writer, *args, **kwargs):
+            puts.append(1)
+            if len(puts) == 2:
+                raise store_mod.StoreError("HTTP 500 (injected)")
+            return real(writer, *args, **kwargs)
+
+        with mock.patch.object(overlay_put.OverlayWriter, "put", put):
+            _code, out, _err = self.sf("upgrade", "--json")
+        self.assertIn("migrated/one/: 1 file", json.loads(out).get("lines", []))
+
+    def test_a_folder_that_landed_unseen_is_not_called_unwritten(self):
+        real = overlay_put.OverlayWriter.write_record
+
+        def write(writer, kind, obj):
+            real(writer, kind, obj)
+            raise store_mod.StoreError("HTTP 500 (injected)")          # it landed, and the listing that looks for it failed
+
+        def once(writer, kind, obj):
+            return (write if kind == "layer" else real)(writer, kind, obj)
+
+        with mock.patch.object(overlay_put.OverlayWriter, "write_record", once):
+            code, out, err = self.sf("upgrade")
+        self.assertEqual(code, 1, out + err)
+        self.assertNotIn("was not written", err)
+        self.assertIn("whether migrated/one/ was stored completely is not known:", err)
+        self.assertIn("2 folders already there", self.ok("upgrade"))
+
+    def marker_upload(self, lands: bool):
+        real = type(self.store.client).upload_file
+
+        def upload(client, repo, folder, name, data, **kwargs):
+            if name != store_mod.MARKER:
+                return real(client, repo, folder, name, data, **kwargs)
+            if lands:
+                real(client, repo, folder, name, data, **kwargs)
+            raise store_mod.SeafileAPIError("HTTP 500 (injected)")
+
+        return mock.patch.object(type(self.store.client), "upload_file", upload)
+
+    def test_a_lock_that_landed_unanswered_is_a_lock(self):
+        """The run ended there, and the next one, over a locked store, did not name what a 0.11 machine had added meanwhile."""
+        with self.marker_upload(lands=True):
+            out = self.ok("upgrade")
+        self.assertIn("can no longer write to it", out)
+
+    def test_a_lock_that_was_refused_says_so(self):
+        with self.marker_upload(lands=False):
+            code, out, err = self.sf("upgrade")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("could not lock the store", err)
+        self.assertIn("run `sfblob upgrade --name-all`", err)
+        self.assertNotIn("is now stopped", err)
+
     def test_a_store_that_is_locked_and_not_named_again_is_said(self):
         real = overlay_migrate.make_plan
 
