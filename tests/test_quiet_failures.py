@@ -31,7 +31,8 @@ REPORTED = "the caller turns this answer into its own message"
 REVIEWED: dict[tuple[str, str], tuple[int, str]] = {
     ("cli.py", "_cmd_lfs_transfer"): (1, FALLBACK),
     ("cli.py", "_cmd_login"): (1, FALLBACK),
-    ("cli.py", "_is_git_invoking_the_helper"): (1, "not git: the subcommand runs and prints"),
+    ("cli.py", "_a_program_is_talking"): (1, "no program: the unknown command is refused, and said"),
+    ("cli.py", "_git_is_talking"): (1, "not git: the subcommand runs and prints"),
     ("cli.py", "_main"): (3, COSMETIC),
     ("client.py", "__init__"): (1, FALLBACK),
     ("client.py", "_account_row"): (1, FALLBACK),

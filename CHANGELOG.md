@@ -7,8 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.25] - 2026-12-26
+
+A restore that never ended, and two things that went wrong without a word.
+
 - Snapshot restore on Linux and macOS: the check of a large restore could wait for ever, with its "still verifying" lines going on. What git had not read of its input after the first minute was never sent. The checkout of a partial restore could be stopped after the stall limit for the same reason, and git steps of a push, `gc`, `prune` or `repair` that take a long list of objects, at the git time limit.
 - A push, `gc`, `prune` or `repair` that loses its lock while git computes stops the git command it had started; it went on in the background (a process git itself had started may still finish).
+- Snapshot: a `--dry-run` as a vault's very first run staged the files before the vault was set to keep every byte, and the snapshots after it kept what it had staged. With `core.autocrlf` on (the default of Git for Windows), text files with Windows line endings were stored, and restored, with changed ones. A preview now sets that first, and in an existing vault the files it happened to are found once, by their size, and read again, so the next snapshot is right (a conversion that keeps the size is not found this way; `--rebuild-index` reads every file again). Snapshots already taken stay as they were stored.
+- A misspelt command before a `seafile://` address (`repiar` for `repair`, say) is refused, with exit 2. It was taken for a call by git and ended 0 without a word.
 
 ## [0.10.24] - 2026-12-14
 
@@ -2515,6 +2521,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
+[0.10.25]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.24...v0.10.25
 [0.10.24]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.23...v0.10.24
 [0.10.23]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.22...v0.10.23
 [0.10.22]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.21...v0.10.22

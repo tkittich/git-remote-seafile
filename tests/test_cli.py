@@ -851,13 +851,47 @@ class TestCLIUnknownCommand(unittest.TestCase):
         mock_helper_cls.assert_not_called()
 
 
+def _as_git_calls() -> io.TextIOWrapper:
+    """git's first word on stdin: without it ``<word> <address>`` is a misspelt command, not git."""
+    return io.TextIOWrapper(io.BufferedReader(io.BytesIO(b"capabilities\n")), encoding="utf-8")
+
+
+class TestAMisspeltCommandBeforeAnAddress(unittest.TestCase):
+    """It has the shape of git's own call, and ended 0 without a word (W432)."""
+
+    @patch("git_remote_seafile.cli.RemoteHelper")
+    def test_it_is_refused_whatever_stdin_holds(self, mock_helper_cls):
+        empty = io.TextIOWrapper(io.BufferedReader(io.BytesIO(b"")), encoding="utf-8")
+        other = io.TextIOWrapper(io.BufferedReader(io.BytesIO(b"yes\n")), encoding="utf-8")
+        for stdin in (empty, other, None):
+            with patch.object(sys, "argv", ["git-remote-seafile", "repiar", "seafile://code/repo"]), patch("sys.stdin", stdin), \
+                    patch("sys.stdout", new_callable=io.StringIO), patch("sys.stderr", new_callable=io.StringIO) as err:
+                self.assertEqual(main(), 2)
+            self.assertIn("unknown command 'repiar'", err.getvalue())
+        mock_helper_cls.assert_not_called()
+
+    @patch("git_remote_seafile.cli.RemoteHelper")
+    def test_a_program_that_starts_with_another_word_or_in_pieces_is_served(self, mock_helper_cls):
+        for said in (b"cap", b"list for-push\n", b"option verbosity 1\n"):
+            stdin = io.TextIOWrapper(io.BufferedReader(io.BytesIO(said)), encoding="utf-8")
+            with patch.object(sys, "argv", ["git-remote-seafile", "origin", "seafile://code/repo"]), patch("sys.stdin", stdin):
+                self.assertEqual(main(), 0, said)
+
+    @patch("git_remote_seafile.cli.RemoteHelper")
+    def test_a_misspelt_command_with_options_is_refused_too(self, mock_helper_cls):
+        with patch.object(sys, "argv", ["git-remote-seafile", "gcc", "seafile://code/repo", "--tail"]), patch("sys.stdin", _as_git_calls()), \
+                patch("sys.stdout", new_callable=io.StringIO), patch("sys.stderr", new_callable=io.StringIO):
+            self.assertEqual(main(), 2)
+        mock_helper_cls.assert_not_called()
+
+
 class TestCLIRemoteHelperInvocation(unittest.TestCase):
     @patch("git_remote_seafile.cli.RemoteHelper")
     def test_remote_helper_run(self, mock_helper_cls):
         mock_helper = MagicMock()
         mock_helper_cls.return_value = mock_helper
 
-        with patch.object(sys, "argv", ["git-remote-seafile", "origin", "seafile://code/repo"]):
+        with patch.object(sys, "argv", ["git-remote-seafile", "origin", "seafile://code/repo"]), patch("sys.stdin", _as_git_calls()):
             code = main()
             self.assertEqual(code, 0)
             mock_helper.run.assert_called_once()
@@ -868,7 +902,7 @@ class TestCLIRemoteHelperInvocation(unittest.TestCase):
         mock_helper_cls.return_value = mock_helper
         mock_helper.run.side_effect = RuntimeError("Fatal crash")
 
-        with patch.object(sys, "argv", ["git-remote-seafile", "origin", "seafile://code/repo"]):
+        with patch.object(sys, "argv", ["git-remote-seafile", "origin", "seafile://code/repo"]), patch("sys.stdin", _as_git_calls()):
             with patch("sys.stderr", new_callable=io.StringIO) as mock_err:
                 code = main()
                 self.assertEqual(code, 1)
@@ -1187,7 +1221,7 @@ class TestCLILockManagement(unittest.TestCase):
     def test_cli_uppercase_scheme_dispatches_to_helper(self, mock_helper_cls):
         mock_helper = MagicMock()
         mock_helper_cls.return_value = mock_helper
-        with patch.object(sys, "argv", ["git-remote-seafile", "origin", "SEAFILE://code/myrepo"]):
+        with patch.object(sys, "argv", ["git-remote-seafile", "origin", "SEAFILE://code/myrepo"]), patch("sys.stdin", _as_git_calls()):
             code = main()
             self.assertEqual(code, 0)
             mock_helper_cls.assert_called_once_with("origin", "SEAFILE://code/myrepo")

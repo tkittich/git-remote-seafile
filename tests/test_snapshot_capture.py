@@ -405,5 +405,71 @@ class RestoreTests(_Fixture):
         self.assertIn("disk is full", str(ctx.exception))
 
 
+class PreviewFirstTests(_Fixture):
+    """W369: a preview staged before the vault was made byte-exact, and the next run stored what the preview had converted."""
+
+    def stored(self, rel: str) -> bytes:
+        return subprocess.run(["git", "-C", str(self.vault), "cat-file", "blob", f"snapshot:{rel}"], check=True, capture_output=True).stdout
+
+    def tree(self) -> None:
+        self.write(".gitattributes", b"* text=auto\n")
+        self.write("dos.txt", b"one\r\ntwo\r\n")
+
+    def test_a_preview_before_the_first_snapshot_changes_no_byte(self):
+        self.tree()
+        rc, out, err = self.snapshot("--dry-run")
+        self.assertEqual(rc, 0, out + err)
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertNotIn("again, once", out)          # the preview staged nothing converted, so there is nothing to read again
+        self.assertEqual(self.stored("dos.txt"), b"one\r\ntwo\r\n")
+
+    def test_a_vault_an_older_preview_had_converted_is_read_again_once(self):
+        self.tree()
+        with unittest.mock.patch.object(snap, "ensure_byte_exact", lambda *a, **k: None):          # what a preview did up to 0.10.24
+            rc, out, err = self.snapshot("--dry-run")
+        self.assertEqual(rc, 0, out + err)
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("reading 1 file(s) again, once", out)
+        self.assertEqual(self.stored("dos.txt"), b"one\r\ntwo\r\n")
+        self.write("more.txt")
+        rc, out, err = self.snapshot()
+        self.assertNotIn("again, once", out)
+
+    def test_a_file_that_could_not_be_looked_at_is_checked_by_the_next_run(self):
+        """The check was called done, so once its folder could be entered again the file stayed converted for good."""
+        self.tree()
+        with unittest.mock.patch.object(snap, "ensure_byte_exact", lambda *a, **k: None):
+            self.assertEqual(self.snapshot("--dry-run")[0], 0)
+        real = os.lstat
+
+        def closed(path, *args, **kwargs):
+            if os.fspath(path).endswith("dos.txt"):
+                raise PermissionError(13, "Permission denied", os.fspath(path))
+            return real(path, *args, **kwargs)
+
+        with unittest.mock.patch.object(os, "lstat", closed):
+            self.snapshot()          # refused or not, it must not call the check done
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.stored("dos.txt"), b"one\r\ntwo\r\n")
+
+    def test_an_older_vault_with_nothing_converted_is_not_read_again(self):
+        """The whole index was dropped at first: a large vault was then read for longer than the stall limit, and one locked file stopped every run."""
+        self.tree()
+        self.write("sub/plain.txt", b"one\ntwo\n")
+        self.assertEqual(self.snapshot()[0], 0)
+        payload._git(self.vault, "config", "--unset", "snapshot.indexchecked")
+        found = []
+        real = snap._stored_with_another_size
+        with unittest.mock.patch.object(snap, "_stored_with_another_size", lambda *a: found.append(real(*a)) or found[-1]):
+            rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(found, [([], True)], "asked once, and nothing found")
+        self.assertNotIn("again, once", out)
+        self.assertEqual(payload._git(self.vault, "config", "snapshot.indexchecked").strip(), "true")
+
+
 if __name__ == "__main__":
     unittest.main()

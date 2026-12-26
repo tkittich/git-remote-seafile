@@ -295,6 +295,62 @@ def ensure_byte_exact(
         attributes.write_text(existing + BYTE_EXACT_ATTRIBUTES, encoding="utf-8")
 
 
+#: Written once the vault's index is known to hold what the files hold (the same key 0.12 uses).
+INDEX_CHECKED_KEY = "snapshot.indexchecked"
+
+
+def _stored_with_another_size(git_dir: Path, source: Path) -> "tuple[list[str], bool]":
+    """The staged files whose stored bytes are not as many as the file on the disk: a converted line ending, a git-lfs pointer, or simply a file that changed since (staging reads that one
+    anyway).  Sizes only, so no file is opened: dropping the whole index instead made a large vault read for longer than the stall limit allows, and one locked file stop every run.
+    The second answer is whether every file could be looked at."""
+    staged: "dict[str, str]" = {}
+    for record in git(git_dir, source, ["ls-files", "-s", "-z"], cwd=source).stdout.split("\0"):
+        head, tab, path = record.partition("\t")
+        if tab and head[:6] in ("100644", "100755"):          # a symlink or a submodule is never converted
+            staged[path] = head.split()[1]
+    if not staged:
+        return [], True
+    specs = "".join(f"{sha}\n" for sha in sorted(set(staged.values())))
+    stored: "dict[str, int]" = {}
+    for line in git(git_dir, source, ["cat-file", "--batch-check"], cwd=source, stdin=specs).stdout.split("\n"):
+        words = line.split()
+        if len(words) == 3:          # "<sha> missing" is for the staging and the commit to say
+            stored[words[0]] = int(words[2])
+    found, all_seen = [], True
+    for path, sha in staged.items():
+        try:
+            size = os.lstat(extended_path(source / path)).st_size
+        except (FileNotFoundError, NotADirectoryError, ValueError):          # deleted meanwhile, or the tool's own record, which no file on the disk holds
+            continue
+        except OSError:          # a folder that cannot be entered now: nothing is known of this file, so the check is not done yet
+            all_seen = False
+            continue
+        if stored.get(sha, size) != size:
+            found.append(path)
+    return found, all_seen
+
+
+def rebuild_index_if_asked_or_due(vault: Path, git_dir: Path, source: Path, vault_config: dict[str, list[str]], *, asked: bool) -> None:
+    """With ``--rebuild-index``, drop the vault's index, so that staging reads every file again: an edit that left the stat cache's fields untouched (a memory-mapped writer, a volume with
+    no change time) is caught by the bytes.
+
+    Once for a vault from before 0.10.25, forget only the files staged with other bytes than the disk holds: a preview that was a vault's first run staged before the vault was made
+    byte-exact, and every run since kept what it staged (W369).
+    """
+    index = git_dir / "index"
+    if asked and index.exists():
+        index.unlink()
+        print("rebuilding the vault index: every git-stored file is re-read")
+    if vault_config.get(INDEX_CHECKED_KEY):
+        return
+    again, all_seen = _stored_with_another_size(git_dir, source) if index.exists() else ([], True)
+    if again:
+        drop_from_index(git_dir, source, again)
+        print(f"reading {len(again)} file(s) again, once: they changed, or a `--dry-run` before the vault's first snapshot stored them converted")
+    if all_seen:
+        git(git_dir, vault, ["config", INDEX_CHECKED_KEY, "true"], cwd=vault)
+
+
 #: Off only in tests that set ``core.ignorecase`` by hand to run the folding code on a
 #: case-sensitive disk; a real run always lets the source decide.
 _SOURCE_CASE_PROBE = True

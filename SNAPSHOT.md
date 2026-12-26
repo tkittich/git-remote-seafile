@@ -154,7 +154,8 @@ alone:
 - **`--dry-run`** — previews the run: the vault is initialised if missing and
   the snapshot is built into its index (so the reported diff is real), but the
   branch does not move, nothing is pushed, and the remembered settings are
-  untouched.
+  untouched (only the vault's own byte-exact settings are written: a later run takes
+  what a preview staged as it is).
 
 The vault is the bottom of the chain *and* the place the chain is stored, which
 is what makes the second run argument-free. It also means the vault remembers

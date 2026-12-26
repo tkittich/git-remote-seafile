@@ -1237,17 +1237,12 @@ def _run_helper(args: list[str]) -> int:
         return 1
 
 
-def _is_git_invoking_the_helper(args: list[str]) -> bool:
-    """True when ``<subcommand-name> <seafile url>`` is git talking, not a person.
+def _git_is_talking(args: list[str]) -> bool:
+    """True when ``<name> <seafile url>`` has git's first word waiting on stdin, which is not a terminal.
 
-    Both shapes are ``name url``, so argv cannot tell them apart.  Git, and only
-    git, runs a helper with ``GIT_DIR`` set, no terminal on stdin, and the
-    protocol's first word waiting on it, so all three must hold.  Peeking does
-    not consume the byte stream: the helper still reads ``capabilities`` itself.
+    Peeking does not consume the byte stream: the helper still reads ``capabilities`` itself.
     """
     if len(args) != 2 or not args[1].lower().startswith("seafile://"):
-        return False
-    if not os.environ.get("GIT_DIR"):
         return False
     try:
         stdin = sys.stdin
@@ -1257,6 +1252,33 @@ def _is_git_invoking_the_helper(args: list[str]) -> bool:
         return bool(raw.peek(12)[:12].startswith(b"capabilities"))
     except Exception:
         return False
+
+
+#: The words a program that drives a remote helper can send first; git itself sends ``capabilities``.
+_PROTOCOL_WORDS = (b"capabilities", b"list", b"option", b"fetch", b"push", b"import", b"export", b"connect", b"stateless-connect")
+
+
+def _a_program_is_talking() -> bool:
+    """True when a word of the helper protocol, or the start of one, waits on stdin: another program than git may send ``list`` first, or a word in pieces."""
+    try:
+        stdin = sys.stdin
+        if stdin is None or stdin.isatty():
+            return False
+        raw: Any = stdin.buffer
+        head = bytes(raw.peek(12)[:12]).split(b"\n")[0].split(b" ")[0]
+    except Exception:
+        return False
+    return bool(head) and any(word.startswith(head) for word in _PROTOCOL_WORDS)
+
+
+def _is_git_invoking_the_helper(args: list[str]) -> bool:
+    """True when ``<subcommand-name> <seafile url>`` is git talking, not a person.
+
+    Both shapes are ``name url``, so argv cannot tell them apart.  Git, and only
+    git, runs a helper with ``GIT_DIR`` set, no terminal on stdin, and the
+    protocol's first word waiting on it, so all three must hold.
+    """
+    return bool(os.environ.get("GIT_DIR")) and _git_is_talking(args)
 
 
 class _Terminated(SystemExit):
@@ -1401,6 +1423,12 @@ def _main() -> int:
                 return 2
         return _HANDLERS[command](args[1:])
 
+    # A misspelt command before an address has the shape of git's own call, and ended 0 without a word (W432).
+    # Not by GIT_DIR: ``git ls-remote <address>`` outside a repository sets none.
+    if len(args) > 1 and not command.lower().startswith("seafile://") and (len(args) != 2 or not _a_program_is_talking()):
+        sys.stderr.write(f"git-remote-seafile: unknown command '{command}'\n\n")
+        print_help()
+        return 2
     return _run_helper(args)
 
 
