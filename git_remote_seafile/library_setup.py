@@ -8,9 +8,12 @@ do either on request (``--create-library``, ``--set-history``).
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING
 
 from .client import SeafileAPIError
+
+if TYPE_CHECKING:
+    from .client import SeafileClient
 
 #: What a new library is given, and what the README recommends: long enough to
 #: undo a mistaken gc, short enough that removed packs do not accumulate.
@@ -24,7 +27,7 @@ def looks_like_library_id(name: str) -> bool:
     return len(name) == 36 and set(name.lower()) <= _HEX and name.count("-") == 4
 
 
-def create_library(client: Any, name: str) -> tuple[str, bool]:
+def create_library(client: SeafileClient, name: str) -> tuple[str, bool]:
     """Create *name* with the recommended history; return ``(repo_id, history_was_set)``."""
     rid = client.create_library(name)
     try:

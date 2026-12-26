@@ -16,7 +16,7 @@ import tempfile
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from . import fence2, payload2, remote2, repolog
 from .client import SeafileAPIError, UploadCorruptedError, status_of
@@ -28,6 +28,9 @@ from .git_util import (
 )
 from .refs import is_valid_ref_name
 from .units import format_bytes
+
+if TYPE_CHECKING:
+    from .client import SeafileClient
 
 #: How often the pack is built again because the remote may no longer have what it left out.
 REBUILDS = 3
@@ -237,7 +240,7 @@ def _upload_one(helper: Any, folder: str, pack_path: Path, idx_path: Path, stem:
     return upload_pack(helper.client, helper.repo_id, folder, pack_path, idx_path, stem, start)
 
 
-def upload_pack(client: Any, repo_id: str, folder: str, pack_path: Path, idx_path: Path, stem: str, start: int) -> repolog.Pack:
+def upload_pack(client: SeafileClient, repo_id: str, folder: str, pack_path: Path, idx_path: Path, stem: str, start: int) -> repolog.Pack:
     """Upload a pack and its index under a name nobody has used, and check the server lists both at the right size."""
     helper = type("Target", (), {"repo_id": repo_id})()
     size, idx_size = pack_path.stat().st_size, idx_path.stat().st_size

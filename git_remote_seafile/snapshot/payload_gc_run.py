@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import shlex
 
 import argparse
@@ -12,7 +13,7 @@ import shutil
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from .. import fence2
 from ..client import SeafileAPIError
@@ -26,12 +27,15 @@ from . import payload_manifest
 from . import payload_upload
 from . import vault_store
 
+if TYPE_CHECKING:
+    from ..client import SeafileClient
+
 
 #: ``<ref>=<id>`` as a refusal prints it (``--payload-accept-rewrite``).
 _ACCEPT_VALUE = re.compile(r"^(refs/.+)=([0-9a-f]{12,64})$")
 
 
-def _set_aside_record(client: Any, rid: str, repo_path: str, retired: "tuple[Any, ...]") -> "str | None":
+def _set_aside_record(client: SeafileClient, rid: str, repo_path: str, retired: "tuple[Any, ...]") -> "str | None":
     """The name of a record of what a cleanup saw that ``repair`` set aside as damaged, if the log still holds one."""
     from git_remote_seafile import lists2
     for item in retired:
@@ -329,7 +333,7 @@ def _hashes_in_history(
         return _History(hashes, len(commits), len(blobs), tips, dropped, expired, lost)
 
 
-def _refs_the_helper_cannot_see(client: Any, rid: str, repo_path: str) -> list[str]:
+def _refs_the_helper_cannot_see(client: SeafileClient, rid: str, repo_path: str) -> list[str]:
     """Names under ``refs/`` that are copies Seafile made (invisible to git): conflict copies, and numbered ones
     (``snapshot (1)``), which no ref can be called."""
     found: list[str] = []
@@ -401,7 +405,7 @@ def payload_verify(
 
 
 def history_fetch_space_problem(
-    client: Any, rid: str, repo_path: str, scratch: Path, *, allow_low_disk: bool
+    client: SeafileClient, rid: str, repo_path: str, scratch: Path, *, allow_low_disk: bool
 ) -> str | None:
     """A reason the remote's history would not fit in *scratch*, or ``None``.
 
@@ -433,7 +437,7 @@ def history_fetch_space_problem(
     )
 
 
-def _require_room_for_history(client: Any, rid: str, repo_path: str, allow_low_disk: bool) -> None:
+def _require_room_for_history(client: SeafileClient, rid: str, repo_path: str, allow_low_disk: bool) -> None:
     """Refuse before a command that fetches the remote's history into the temp volume.
 
     ``payload verify`` reads the same history as retention does and is the
@@ -516,7 +520,7 @@ def payload_gc(
     named = {name for names in listing.names.values() for name in names}
     for prefix in (f"{n:02x}" for n in range(256)):
         entries = payload_upload._api(
-            lambda p=prefix: client.list_dir(rid, f"{repo_path}/{payload2.FOLDER}/{p}", fresh=True),
+            functools.partial(client.list_dir, rid, f"{repo_path}/{payload2.FOLDER}/{prefix}", fresh=True),
             f"listing {repo_path}/{payload2.FOLDER}/{prefix}",
         )
         for entry in entries:

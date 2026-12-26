@@ -13,11 +13,14 @@ reports as it always did.  So any failure of any request only ends the batching.
 from __future__ import annotations
 
 import hashlib
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
 from ..client import SeafileAPIError, _server_writes
 from . import transfer
 from .store import StoreError
+
+if TYPE_CHECKING:
+    from .overlay_put import OverlayWriter
 
 STAGING = "staging"
 ENABLED = not transfer.switched_off("SFBLOB_NO_BATCH")
@@ -29,7 +32,7 @@ POST_BYTES = 8 << 20                  # and at most this many bytes of parts
 POST_FLOOR = 256 << 10                # a 413 halves the bytes of a POST down to this
 
 
-def upload(writer: Any, wanted: "list[tuple[Any, str, int]]", pending_id: str) -> "list[str]":
+def upload(writer: OverlayWriter, wanted: "list[tuple[Any, str, int]]", pending_id: str) -> "list[str]":
     """Store what it can of *wanted* (``(spec with a source, digest, size)``, absent from the store) by batch; returns the digests it moved into ``blobs/`` (to be proved by the caller).
     Raises ``StoreError`` only for a source that changed; every other trouble ends the batching quietly."""
     store, client, repo = writer.store, writer.client, writer.repo
@@ -90,7 +93,7 @@ def upload(writer: Any, wanted: "list[tuple[Any, str, int]]", pending_id: str) -
     return moved
 
 
-def _move_into_place(writer: Any, staging: str, landed: "list[str]", moved: "list[str]") -> str:
+def _move_into_place(writer: OverlayWriter, staging: str, landed: "list[str]", moved: "list[str]") -> str:
     """Move the *landed* digests from *staging* into their folders, adding to *moved* as they go; returns why the first refused move failed, or ``""``."""
     store, client, repo = writer.store, writer.client, writer.repo
     groups: "dict[str, list[str]]" = {}

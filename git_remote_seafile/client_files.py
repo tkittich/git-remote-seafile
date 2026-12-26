@@ -8,14 +8,17 @@ from __future__ import annotations
 from __future__ import annotations
 import sys
 import time
-from typing import Any, Callable
+from typing import Any, Callable, TYPE_CHECKING
 from urllib.parse import quote, unquote, urlparse
 import requests
 from .client_base import ListedButUnreadableError, MAX_TEXT_FILE_BYTES, NotAFileError, RefusedWrite, SeafileAPIError, SeafileAuthError, SeafileConnectionError, SeafilePermanentError, TransferAborted, UploadCorruptedError, UploadSourceChangedError, WriteRefused, _FAN_OUT, _HEX2, _LAYOUT_DIR_NAMES, _LINK_IN_ERROR, _STORE_LAYOUT, _denied_hint, _inside_scope, _is_layout_dir, _is_seafile_copy_of, _link_authority_is_sane, _refuse_write, _scrub_transfer_error, _transfer_authority  # noqa: F401
 
 from .client_host import ClientHost
 
-def _client():
+if TYPE_CHECKING:
+    from types import ModuleType
+
+def _client() -> "ModuleType":
     """The ``client`` module, looked up when needed: it imports this one, and tests patch names on it."""
     from . import client
 

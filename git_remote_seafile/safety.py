@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import fnmatch
 import os
 import sys
@@ -11,6 +13,9 @@ from .client_base import AmbiguousLibraryError, LibraryNotFoundError, status_of
 from .git_util import get_trusted_git_config_bool, run_git
 from .seafile_paths import get_candidate_db_paths
 from .sqlite_read import open_live_sqlite_ro, read_repo_properties
+
+if TYPE_CHECKING:
+    from .client import SeafileClient
 
 
 class SafetyError(Exception):
@@ -227,7 +232,7 @@ def is_path_ignored(rel_path: str, rules: list[str]) -> bool:
 
 
 def check_preflight_safety(
-    client,
+    client: SeafileClient,
     library_name: str,
     repo_path: str,
     local_worktree: Path | None = None,

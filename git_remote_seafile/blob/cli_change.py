@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
 
 from . import overlay_hk as hk_mod, overlay_ops
@@ -13,6 +13,9 @@ from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Sessio
 from .cli_common import (EXIT_PARTIAL, Machine, Printer, _ask, _candidates, _quote, _show_wait, _size, _what)
 from .cli_put import (_is_place)
 from .cli_read import _resolve, paths_under
+
+if TYPE_CHECKING:
+    from .overlay_put import OverlayWriter
 
 
 def _delete_paths(m: Machine, entry: dict[str, Any], view: dict[str, Any], folders: dict[str, int], requested: list[str]) -> list[str]:
@@ -33,7 +36,7 @@ def _under(view: "dict[str, Any]", paths: "list[str]") -> "dict[str, Any]":
     return {x: v for x, v in view.items() if any(x == t or x.startswith(t + "/") for t in paths)}
 
 
-def _ask_to_delete(m: Machine, writer: Any, view: "dict[str, Any]", paths: "list[str]", question: str, yes: bool) -> None:
+def _ask_to_delete(m: Machine, writer: OverlayWriter, view: "dict[str, Any]", paths: "list[str]", question: str, yes: bool) -> None:
     """Ask, then look again: the delete hides what is there when it is written, not what was asked about."""
     _ask(m, question, yes)
     if paths and not yes and _under(writer.read_store().reading()[0], paths) != _under(view, paths):

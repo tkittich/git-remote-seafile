@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from __future__ import annotations
 import sys
-from typing import Any
+from typing import Any, TYPE_CHECKING
 from urllib.parse import quote
 import requests
 from .listing import Listing, entries_of
@@ -15,7 +15,10 @@ from .client_base import ListedButUnreadableError, MAX_TEXT_FILE_BYTES, NotAFile
 
 from .client_host import ClientHost
 
-def _client():
+if TYPE_CHECKING:
+    from types import ModuleType
+
+def _client() -> "ModuleType":
     """The ``client`` module, looked up when needed: it imports this one, and tests patch names on it."""
     from . import client
 

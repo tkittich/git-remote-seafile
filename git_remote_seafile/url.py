@@ -5,7 +5,7 @@ from __future__ import annotations
 import ipaddress
 import re
 from dataclasses import dataclass
-from urllib.parse import unquote, urlparse
+from urllib.parse import ParseResult, unquote, urlparse
 
 # One DNS label: alphanumeric, may carry inner hyphens, 1-63 characters.
 _LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
@@ -19,7 +19,7 @@ _LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
 _HOSTNAME_RE = re.compile(rf"(?:{_LABEL}\.)+[A-Za-z]{{2,63}}")
 
 
-def _port_or_none(parsed, url: str) -> int | None:
+def _port_or_none(parsed: ParseResult, url: str) -> int | None:
     """Read ``parsed.port`` without letting urllib's raw error escape.
 
     ``urlparse().port`` raises a bare ``ValueError`` -- "Port could not be cast

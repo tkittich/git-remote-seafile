@@ -9,7 +9,7 @@ import sys
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
 
 from ..client import SeafileAPIError, SeafileConnectionError
@@ -24,6 +24,9 @@ from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Sessio
 from .store import Store, StoreError, StoreTransportError
 from .names import is_link_or_junction
 from .cli_common import (EXIT_TRANSPORT, Machine, Printer, _me, _modifier_of, _name_of, _quota_full, _quote, _sha256, _size, _store_made_by_011)
+
+if TYPE_CHECKING:
+    from .overlay_put import OverlayWriter
 
 
 def replaced_versions(store: Store, st: Any, specs: "list[FileSpec]", me: "str | None", limit: int = 5, known: "dict[Path, tuple[str, int]] | None" = None) -> "list[str]":
@@ -142,7 +145,7 @@ def _already_there(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan",
     return bool(plan.specs or plan.folders)
 
 
-def _objects_listed(writer: Any, view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan") -> bool:
+def _objects_listed(writer: OverlayWriter, view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan") -> bool:
     """Whether every object those files name is on the server at its size.  The view only says what was stored once; a person deletes the local copy after "already there", so the bytes are looked for.
     A listing that cannot be proved answers no: the ordinary put then says what is wrong."""
     wanted = {view[sp.path][0]: view[sp.path][1] for sp in plan.specs}

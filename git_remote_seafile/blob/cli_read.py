@@ -186,7 +186,7 @@ class _FolderTimes:
         return unset
 
 
-def _get_by_hash(m: Machine, p: Printer, args: argparse.Namespace, store: Any) -> int:
+def _get_by_hash(m: Machine, p: Printer, args: argparse.Namespace, store: Store) -> int:
     """``get sha256:HEX -o PATH``: the object with those bytes, whatever it is called (0.11 gave out these references, and scripts and git files still hold them)."""
     if not args.output or not all(x.startswith(refs.PREFIX) for x in args.paths):
         raise Refusal("needs-output", "a sha256: reference is not a place: it needs -o, and does not mix with paths", "sfblob get sha256:HEX -o FILE")

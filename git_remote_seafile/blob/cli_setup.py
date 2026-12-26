@@ -240,7 +240,7 @@ def _forget_pins(p: Printer, sess: Session) -> int:
     return hollow
 
 
-def _keep_a_way_back(p: Printer, args: argparse.Namespace, store: Any) -> None:
+def _keep_a_way_back(p: Printer, args: argparse.Namespace, store: Store) -> None:
     """The store's folder as it is, copied inside the library before 0.11 is stopped from writing to it (``--no-backup``: only the library's history could take that back)."""
     from .. import backup
     if store.locked:
@@ -431,7 +431,7 @@ def cmd_free(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     return 0 if ended in ("done", "time") and not refused else 1
 
 
-def _free_ending(store: Any, why: str, ended: str, refused: int, stuck: "set[str]") -> "tuple[str, str]":
+def _free_ending(store: Store, why: str, ended: str, refused: int, stuck: "set[str]") -> "tuple[str, str]":
     """What ``free`` says at its end, and how it ended: it is not "nothing is due" when a delete was refused or an object a file needs is still set aside."""
     if ended == "interrupted":
         return why, ended

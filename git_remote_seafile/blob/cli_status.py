@@ -186,7 +186,7 @@ def _delete_by_name(writer: OverlayWriter, path: str) -> bool:
         return True
 
 
-def _not_of_a_running_put(p: Printer, store: Any, st: Any, ours: "list[dict[str, Any]]") -> "list[dict[str, Any]]":
+def _not_of_a_running_put(p: Printer, store: Store, st: Any, ours: "list[dict[str, Any]]") -> "list[dict[str, Any]]":
     """*ours* without the pending files a put may still be working under: its pending file is all that keeps what it uploaded, so it goes only once no put's lease can reach it (W353)."""
     if not any(x["path"].startswith("pending/") for x in ours):
         return ours

@@ -2229,7 +2229,7 @@ def owner_advice(risk: str) -> str:
     return "run it as the library's owner"
 
 
-def is_listed_file(client: Any, repo_id: str, file_path: str) -> bool:
+def is_listed_file(client: SeafileClient, repo_id: str, file_path: str) -> bool:
     """True when *file_path*'s folder lists it as a file (a missing folder lists as empty).
 
     The listing is asked twice before giving up, and one that fails both times
@@ -2251,7 +2251,7 @@ def _unreadable(file_path: str, got: object) -> ListedButUnreadableError:
     return ListedButUnreadableError(f"{file_path} is listed but its content could not be read ({how})")
 
 
-def read_listed_text(client: Any, repo_id: str, file_path: str) -> str | None:
+def read_listed_text(client: SeafileClient, repo_id: str, file_path: str) -> str | None:
     """A state file's text, stripped; ``None`` only when its folder does not list it.
 
     The tool's state files (refs, ``HEAD``, lock tickets, the payload markers) are
@@ -2270,7 +2270,7 @@ def read_listed_text(client: Any, repo_id: str, file_path: str) -> str | None:
 
 
 def read_listed_bytes(
-    client: Any, repo_id: str, file_path: str, max_bytes: int | None = None
+    client: SeafileClient, repo_id: str, file_path: str, max_bytes: int | None = None
 ) -> bytes | None:
     """:func:`read_listed_text` for a file read as bytes (the payload's mark list)."""
     data = client.get_file_bytes(repo_id, file_path, max_bytes=max_bytes)

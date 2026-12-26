@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 
+import functools
 import hashlib
 import json
 import os
@@ -11,7 +12,7 @@ import threading
 import time
 import zlib
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, Callable, NamedTuple, TYPE_CHECKING, TypeVar
 
 from git_remote_seafile.client import UPLOAD_RESTARTS, HashingReader, SeafileAPIError, UploadCorruptedError, UploadSourceChangedError, status_of
 
@@ -23,6 +24,12 @@ from . import profile
 from . import climb
 from . import payload_guards
 from . import payload_manifest
+
+if TYPE_CHECKING:
+    from .. import payload2
+    from ..client import SeafileClient
+
+_T = TypeVar("_T")
 
 
 # -- Payload mode --------------------------------------------------------------
@@ -134,7 +141,7 @@ def repo_of(base: str) -> str:
 class Repository(NamedTuple):
     """The repository a ``seafile://`` remote names, opened: the one place that turns an address into a client, a library and a folder."""
 
-    client: Any
+    client: SeafileClient
     rid: str
     path: str          # the repository's folder
     payload: str       # its payload folder, which the large-file functions take
@@ -153,12 +160,12 @@ def open_repository(remote: str) -> Repository:
     return Repository(client, rid, repo_of(payload), payload, server_url)
 
 
-def _session(client: Any, rid: str, base: str) -> Any:
+def _session(client: SeafileClient, rid: str, base: str) -> "payload2.Session":
     from git_remote_seafile import payload2
     return _api(lambda: payload2.session(client, rid, repo_of(base)), "reading the repository's large-file index")
 
 
-def _open_client(server_url: str | None) -> Any:
+def _open_client(server_url: str | None) -> SeafileClient:
     try:
         from git_remote_seafile.client import SeafileClient
     except ImportError as exc:  # pragma: no cover - environment problem
@@ -166,7 +173,7 @@ def _open_client(server_url: str | None) -> Any:
     return SeafileClient(server_url=server_url)
 
 
-def _api(call: Any, what: str) -> Any:
+def _api(call: "Callable[[], _T]", what: str) -> _T:
     """Run a server call, turning transport and API errors into a snapshot error."""
     try:
         return call()
@@ -320,7 +327,7 @@ def find_payload_files(
 # -- the server side -----------------------------------------------------------
 
 
-def _remote_objects(client: Any, rid: str, base: str, shas: "set[str] | dict[str, int]") -> dict[str, int]:
+def _remote_objects(client: SeafileClient, rid: str, base: str, shas: "set[str] | dict[str, int]") -> dict[str, int]:
     """``{sha: size}`` of the objects among *shas* that a live name holds (with the size it holds).
 
     Given ``{sha: size}``, a copy at that size is preferred over one at another size.  Lists only the fan-out folders the hashes fall in.
@@ -341,7 +348,7 @@ def _unchanged(source: Path, rel: str, size: int, mtime_ns: int) -> bool:
     return st.st_size == size and payload_mtime(st.st_mtime_ns) == mtime_ns
 
 
-def _commit_object(client: Any, rid: str, directory: str, temp: str, name: str, size: int) -> bool:
+def _commit_object(client: SeafileClient, rid: str, directory: str, temp: str, name: str, size: int) -> bool:
     """Give the verified temporary file its name, and say whether the object is stored.  Used by the file store (``sfblob``), whose objects are named by their hash;
     the snapshot tool's objects are uploaded under names used once and need no rename.
 
@@ -360,7 +367,7 @@ def _commit_object(client: Any, rid: str, directory: str, temp: str, name: str, 
     return stored
 
 
-def _stored(client: Any, rid: str, directory: str, name: str, size: int) -> bool:
+def _stored(client: SeafileClient, rid: str, directory: str, name: str, size: int) -> bool:
     """Whether a fresh listing shows a **file** with this name at the expected size (RESUME.md D1 step 5: no reply names anything).  The name is used once: nothing
     else could have put it there."""
     from . import payload_repair
@@ -381,14 +388,14 @@ def _progress_line(done: int, total: int, elapsed: float, verb: str = "uploaded"
             f"{rate:.0f} MiB/s{left}")
 
 
-def _require_writable(client: Any, rid: str, base: str) -> None:
+def _require_writable(client: SeafileClient, rid: str, base: str) -> None:
     """A repository written by a newer version is only read: nothing is uploaded into it (the push that follows would be refused and the upload left behind)."""
     from git_remote_seafile import repolog
     _api(lambda: repolog.writer_head(client, rid, repo_of(base)), "checking that the repository can be written")
 
 
 def _upload_all(
-    client: Any, rid: str, server_url: str | None, base: str, source: Path,
+    client: SeafileClient, rid: str, server_url: str | None, base: str, source: Path,
     todo: dict[str, dict[str, Any]], skip_changing: bool = False,
 ) -> list[str]:
     """Upload each object in *todo* (``sha -> manifest entry``), as many at once as the link can use.
@@ -426,7 +433,7 @@ def _upload_all(
     repo = repo_of(base)
     run = _session(client, rid, base)
     for prefix in sorted({sha[:2] for sha in todo}):
-        _api(lambda p=prefix: client.mkdir_p(rid, f"{repo}/payload2/{p}"),
+        _api(functools.partial(client.mkdir_p, rid, f"{repo}/payload2/{prefix}"),
              f"creating {repo}/payload2/{prefix}")
     order = sorted(todo, key=lambda sha: (-todo[sha]["size"], todo[sha]["path"]))
     local = threading.local()
@@ -695,7 +702,7 @@ def end_of_push(address: str = "") -> None:
     payload2.reset()
 
 
-def _unlisted_paths(client: Any, rid: str, base: str, sha: str) -> "list[str]":
+def _unlisted_paths(client: SeafileClient, rid: str, base: str, sha: str) -> "list[str]":
     """Uploads of this object that no index lists: what a push that failed, or a run that was killed, left behind.  Trusted, like any copy, only once its bytes hash right."""
     from git_remote_seafile import payload2
     repo = repo_of(base)
@@ -704,7 +711,7 @@ def _unlisted_paths(client: Any, rid: str, base: str, sha: str) -> "list[str]":
     return [payload2.object_path(repo, n) for n in names if (payload2.parse_name(n) or ("", 0))[0] == sha]
 
 
-def _list_where_it_is(client: Any, rid: str, base: str, sha: str, size: int, scratch: Path) -> bool:
+def _list_where_it_is(client: SeafileClient, rid: str, base: str, sha: str, size: int, scratch: Path) -> bool:
     """Put an upload nothing lists into this run's index under the name it has, once its bytes hash right: no second copy, no second quota.  Not one that started below the
     log's floor, which the sweep may be deleting."""
     from git_remote_seafile import payload2, repolog
@@ -734,7 +741,7 @@ def _list_where_it_is(client: Any, rid: str, base: str, sha: str, size: int, scr
     return False
 
 
-def _recover_retired(client: Any, rid: str, server_url: "str | None", base: str, wanted: dict[str, int]) -> set[str]:
+def _recover_retired(client: SeafileClient, rid: str, server_url: "str | None", base: str, wanted: dict[str, int]) -> set[str]:
     """Large files only a retired copy still holds: download each (checked against its hash and size) and upload it as a new object.
 
     Returns the hashes that are stored again.  Nothing here deletes anything; a copy that does not check out is left where it is."""
@@ -774,7 +781,7 @@ def _recover_retired(client: Any, rid: str, server_url: "str | None", base: str,
         remove_tree(scratch)
 
 
-def _hand_over_index(client: Any, rid: str, base: str) -> None:
+def _hand_over_index(client: SeafileClient, rid: str, base: str) -> None:
     """Write the index of this run's uploads and give it to the push, which the helper checks the one rule against (3.4)."""
     from git_remote_seafile import payload2
     run = _session(client, rid, base)

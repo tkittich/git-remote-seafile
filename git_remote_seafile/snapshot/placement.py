@@ -6,12 +6,15 @@ import time
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import vault_store
 from . import payload_upload
 from . import payload_restore
 from . import remote_ops
+
+if TYPE_CHECKING:
+    from ..client import SeafileClient
 
 
 # -- Where files go: the placement report and its what-if -----------------------------
@@ -152,7 +155,7 @@ _PROBE_NAME = re.compile(r"^probe-[0-9a-f]{8}-\d+\.part-[0-9a-f]{8}$")
 _PROBE_DEBRIS_SECONDS = 86400
 
 
-def sweep_probe_debris(client: Any, rid: str, directory: str, entries: list | None = None) -> int:
+def sweep_probe_debris(client: SeafileClient, rid: str, directory: str, entries: list | None = None) -> int:
     """Delete the ``probe-*`` files a killed link probe left in *directory*; the count.
 
     A probe file is never referenced by anything -- it lives beside the fan-out

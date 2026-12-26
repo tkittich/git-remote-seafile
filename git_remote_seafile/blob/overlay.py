@@ -42,7 +42,7 @@ def under(p: str, q: str) -> bool:
     return q == "" or p == q or p.startswith(q + "/")
 
 
-def prefixes(p: str):
+def prefixes(p: str) -> "Iterator[str]":
     """``p`` and every folder above it, longest first, ending with the empty path."""
     while p:
         yield p
@@ -232,7 +232,7 @@ class Store:
                 return True
         return False
 
-    def hiding(self, layer: Rec, path: str, *, _undos=None, _index=None) -> "list[Rec]":
+    def hiding(self, layer: Rec, path: str, *, _undos: "dict[str, list[Rec]] | None" = None, _index: "dict[str, list[Rec]] | None" = None) -> "list[Rec]":
         """The live delete records that hide ``path`` of ``layer``: newer than the layer, at or above the path, not cancelled for it by a live undo."""
         undos = _undos if _undos is not None else self._undos_by_record()
         index = _index if _index is not None else self._path_deletes()

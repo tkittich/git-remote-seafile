@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import sys
 import tempfile
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -289,7 +288,6 @@ def _rebuild_indexes(client: SeafileClient, repo_id: str, base: str, head: repol
     adopted, skipped = payload2.copy_under_new_names(client, repo_id, base, f"{base}/{payload2.FOLDER}", candidates, start)
     if skipped:          # an index rebuilt without them would be readable, so no later run would look again, and `gc` would delete them as named by nothing
         raise UpgradeError(f"{skipped} large-file object(s) could not be copied to a new name, so the index was not rebuilt and nothing was changed; run repair again")
-        sys.stderr.flush()
     new_indexes = payload2.write_indexes(client, repo_id, base, start, sorted(adopted))
     gone = {item.name for item in bad}
     # A folder moved away altogether looks like one that was never there, and what is in it would be swept once it came back: `gc` sweeps nothing that started below this entry (W363).

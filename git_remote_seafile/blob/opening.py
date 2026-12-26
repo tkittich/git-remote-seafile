@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING
 
 from ..units import format_bytes
 from . import cache as cache_mod
 from . import store
+
+if TYPE_CHECKING:
+    from ..client import SeafileClient
 
 
 class UsageError(Exception):
@@ -43,7 +46,7 @@ def open_store(url: str, cache_dir: "str | None") -> store.Store:
     return factory()
 
 
-def quota_warning(client: Any, need_bytes: int) -> "str | None":
+def quota_warning(client: SeafileClient, need_bytes: int) -> "str | None":
     """A warning when the files to put could not fit the account's quota; ``None`` when they fit or it cannot be told.
 
     *need_bytes* is an upper bound (objects already in the store are not uploaded again), so this is a warning and

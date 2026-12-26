@@ -4,13 +4,16 @@ import json
 import os
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .. import git_util
 from . import common
 from . import gitrun
 from . import payload_manifest
 from . import payload_upload
+
+if TYPE_CHECKING:
+    from ..client import SeafileClient
 
 
 def _scratch_history_repo(td: str, vault: "Path | None" = None) -> Path:
@@ -80,7 +83,7 @@ def lost_paths_line(paths: "tuple[str, ...]") -> str:
 
 
 def drop_changed_files(
-    client: Any, rid: str, server_url: str | None, base: str, source: Path,
+    client: SeafileClient, rid: str, server_url: str | None, base: str, source: Path,
     todo: dict[str, dict[str, Any]], manifest: dict[str, Any], left_out: list[str],
 ) -> tuple[list[str], dict[str, dict[str, Any]]]:
     """Take the files that changed during the upload out of *manifest*; ``(all left out, by_sha)``.

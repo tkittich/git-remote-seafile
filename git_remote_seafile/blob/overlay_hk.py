@@ -25,7 +25,7 @@ import os
 import time
 from dataclasses import dataclass, field
 from datetime import timezone
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from . import format_v1 as fmt, proof
 from . import freshness
@@ -38,6 +38,9 @@ from .overlay_put import OverlayWriter
 from ..client import SeafileAPIError
 from ..units import parse_iso_time
 from .store import Store, StoreError
+
+if TYPE_CHECKING:
+    from ..client import SeafileClient
 
 DAY = settings.DAY
 
@@ -119,7 +122,7 @@ HISTORY_PER_PAGE = 1000
 HISTORY_MAX_PAGES = 100
 
 
-def last_revert(client: Any, repo_id: str, since: "int | None" = None) -> "int | None":
+def last_revert(client: SeafileClient, repo_id: str, since: "int | None" = None) -> "int | None":
     """The time of the newest **library restore** in the library's own commit history (a restore is a new commit named "Reverted library to status at ..."), or ``None`` when the history
     answered and holds none.  The server keeps this, so it is known on a new machine and with no cache.  The history is read **page by page** until a commit older
     than *since* is met (one big put makes more than 100 commits), and a page that does not answer raises ``HistoryUnanswered`` instead of reading as "no restore"."""

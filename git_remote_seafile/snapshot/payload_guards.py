@@ -7,12 +7,15 @@ import shutil
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..client import MAX_TEXT_FILE_BYTES
 from ..listing import file_of
 from . import common
 from . import gitrun
+
+if TYPE_CHECKING:
+    from ..client import SeafileClient
 
 
 # -- Payload safeguards: provenance, preflight, markers (see PAYLOAD.md D13) --------
@@ -89,7 +92,7 @@ def check_min_tool(manifest: dict[str, Any], where: str) -> None:
 # -- preflight: say it before hours of upload, not after -------------------------
 
 
-def _account_quota(client: Any) -> tuple[int, int] | None:
+def _account_quota(client: SeafileClient) -> tuple[int, int] | None:
     """``(usage, total)`` bytes of the signed-in account, or ``None`` if unknown/unlimited."""
     resp = client.session.get(f"{client.server_url}/api2/account/info/", timeout=client.timeout)
     if resp.status_code != 200:
@@ -103,7 +106,7 @@ def _account_quota(client: Any) -> tuple[int, int] | None:
     return usage, total
 
 
-def quota_note(client: Any, need_bytes: int, *, action: str = "uploads") -> str | None:
+def quota_note(client: SeafileClient, need_bytes: int, *, action: str = "uploads") -> str | None:
     """A warning when the upload would not fit the account's quota.
 
     *action* names what the run does with the bytes: a payload view copies
@@ -150,7 +153,7 @@ def synced_payload_library_note(rid: str) -> str | None:
     return None
 
 
-def payload_preflight(client: Any, rid: str, need_bytes: int, *, action: str = "uploads") -> None:
+def payload_preflight(client: SeafileClient, rid: str, need_bytes: int, *, action: str = "uploads") -> None:
     for note in (synced_payload_library_note(rid), quota_note(client, need_bytes, action=action)):
         if note:
             print(note, file=sys.stderr, flush=True)
@@ -185,7 +188,7 @@ def restore_space_problem(
 # -- server-side markers ----------------------------------------------------------
 
 
-def _read_json_marker(client: Any, rid: str, base: str, name: str) -> "dict[str, Any] | None":
+def _read_json_marker(client: SeafileClient, rid: str, base: str, name: str) -> "dict[str, Any] | None":
     """The marker; ``{}`` when there is none, ``None`` when it could not be read."""
     try:
         raw = file_of(client, rid, f"{base}/{name}", max_bytes=MAX_TEXT_FILE_BYTES)
@@ -195,7 +198,7 @@ def _read_json_marker(client: Any, rid: str, base: str, name: str) -> "dict[str,
     return data if isinstance(data, dict) else None
 
 
-def _write_json_marker(client: Any, rid: str, base: str, name: str, data: dict[str, Any]) -> bool:
+def _write_json_marker(client: SeafileClient, rid: str, base: str, name: str, data: dict[str, Any]) -> bool:
     """Write a small JSON file; ``True`` only when it reads back as written."""
     try:
         client.mkdir_p(rid, base)
@@ -223,12 +226,12 @@ def _write_json_marker(client: Any, rid: str, base: str, name: str, data: dict[s
     return True
 
 
-def record_verification(client: Any, rid: str, base: str, checked: int, total: int) -> None:
+def record_verification(client: SeafileClient, rid: str, base: str, checked: int, total: int) -> None:
     _write_json_marker(client, rid, base, _VERIFIED_NAME,
                        {"at": int(time.time()), "checked": checked, "of": total})
 
 
-def verification_note(client: Any, rid: str, base: str) -> str:
+def verification_note(client: SeafileClient, rid: str, base: str) -> str:
     data = _read_json_marker(client, rid, base, _VERIFIED_NAME)
     if data is None:
         return "last payload verify: the record of it could not be read"
@@ -240,7 +243,7 @@ def verification_note(client: Any, rid: str, base: str) -> str:
             f"({data.get('checked', '?')} of {data.get('of', '?')} object(s))")
 
 
-def lost_note(client: Any, rid: str, base: str) -> str:
+def lost_note(client: SeafileClient, rid: str, base: str) -> str:
     """One line when the repository records large files as lost (3.4), else ``""``: the person must not learn it only from a failed restore."""
     from git_remote_seafile import payload2
     from . import payload_upload
@@ -359,7 +362,7 @@ def require_complete_history(repo: Path, *, walk: bool) -> None:
         )
 
 
-def _require_whole_history(client: Any, rid: str, delete: bool, *, check: bool = True) -> bool:
+def _require_whole_history(client: SeafileClient, rid: str, delete: bool, *, check: bool = True) -> bool:
     """Refuse a deletion by an account that may not see the whole history (ROADMAP B2).
 
     On Seafile Professional an ``invisible`` folder permission hides the folder from

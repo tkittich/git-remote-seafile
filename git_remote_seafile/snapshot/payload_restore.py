@@ -12,13 +12,16 @@ import sys
 import time
 import unicodedata
 from pathlib import Path
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from . import common
 from . import gitrun
 from . import payload_guards
 from . import payload_manifest
 from . import payload_upload
+
+if TYPE_CHECKING:
+    from ..client import SeafileClient
 
 
 # -- Payload restore (see 75_payload.py) -------------------------------------------
@@ -85,7 +88,7 @@ def _retries_a_held_placement() -> bool:
     return os.name == "nt"
 
 
-def candidate_paths(client: Any, rid: str, base: str, sha: str) -> "list[str]":
+def candidate_paths(client: SeafileClient, rid: str, base: str, sha: str) -> "list[str]":
     """Where a copy of the object may be: every live name of it in the repository's index, and the old layout's place for a repository with no log.
 
     A copy is trusted only after its bytes hash right (the caller checks), so a name that holds something else just fails and the next is tried.
@@ -115,7 +118,7 @@ class NotFetched(str):
 
 
 def _download_verified(
-    client: Any, rid: str, source_paths: "list[str]", dest: Path, item: dict[str, Any], scratch: Path
+    client: SeafileClient, rid: str, source_paths: "list[str]", dest: Path, item: dict[str, Any], scratch: Path
 ) -> str | None:
     """Fetch one object to ``dest`` via a temporary file; ``None`` on success, else why not.
 
@@ -453,7 +456,7 @@ def _what_is_in_the_way(dest: Path, listings: "dict[Path, set[str]]", rel: str) 
 
 
 def _restore_payload_files(
-    client: Any, rid: str, base: str, files: list[dict[str, Any]], into: Path, scratch: Path
+    client: SeafileClient, rid: str, base: str, files: list[dict[str, Any]], into: Path, scratch: Path
 ) -> int:
     from . import remote_ops, restore_names
     problems: list[str] = []

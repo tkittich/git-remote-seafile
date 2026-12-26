@@ -125,6 +125,13 @@ python_version = "3.10"
 # itself a defect: it would silently absorb the next real error on that line.
 warn_unused_ignores = true
 
+# Without types on a function mypy does not look inside it.  All of the package has them (2026-12-26); tools/ does not yet.
+[[tool.mypy.overrides]]
+module = "git_remote_seafile.*"
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+check_untyped_defs = true
+
 [tool.coverage.run]
 # Read by the `coverage` job in .github/workflows/ci.yml.
 #

@@ -39,7 +39,7 @@ def _is_copy(name: str) -> bool:
     return name.startswith(backup.ROOT_NAME) or name.endswith(backup.SUFFIX) or (number.isdigit() and stem.endswith(backup.SUFFIX))
 
 
-def find(client: Any, repo_id: str, start: str = "") -> Found:
+def find(client: SeafileClient, repo_id: str, start: str = "") -> Found:
     """The repositories and stores under *start*; neither is looked into.  What is in a backup copy counts when somebody wrote to it since (upgrade review 2026-12-25, 3); else it is listed apart."""
     found = Found([], [], [], [])
     upgrade2.require_folder(client, repo_id, start.rstrip("/"))
@@ -140,7 +140,7 @@ def _convert(client: SeafileClient, repo_id: str, url: str, old: "list[str]", la
     return sum(len(names) for names in lists.values())
 
 
-def run(client: Any, repo_id: str, url: str, start: str, *, say: Callable[[str], None], confirm: "Callable[[str], bool] | None",
+def run(client: SeafileClient, repo_id: str, url: str, start: str, *, say: Callable[[str], None], confirm: "Callable[[str], bool] | None",
         dry_run: bool = False, no_backup: bool = False) -> int:
     """Show every repository of the library and, unless *dry_run*, convert the old ones after one question.  Returns the number that failed."""
     say("Looking for repositories and file stores...")

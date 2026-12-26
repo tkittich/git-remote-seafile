@@ -11,11 +11,14 @@ limit) in the container workflow.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING
 
 from .client_base import SeafileConnectionError, status_of
 from .listing import entries_of
 from .refs import is_conflict_copy
+
+if TYPE_CHECKING:
+    from .client import SeafileClient
 
 MIB = 1024 * 1024
 
@@ -27,7 +30,7 @@ CONFLICT_WALK_MAX_DIRS = 5000
 
 
 def find_conflict_copies(
-    client: Any, repo_id: str, repo_path: str, *, max_dirs: int = CONFLICT_WALK_MAX_DIRS
+    client: SeafileClient, repo_id: str, repo_path: str, *, max_dirs: int = CONFLICT_WALK_MAX_DIRS
 ) -> tuple[list[str], bool]:
     """Conflict copies under *repo_path*, and whether the walk stopped at the cap.
 

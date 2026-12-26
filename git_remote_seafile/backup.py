@@ -24,11 +24,11 @@ class BackupError(SeafileAPIError):
     """The copy could not be made or does not match; nothing of the original was touched."""
 
 
-def _listing(client: Any, repo_id: str, folder: str) -> "list[dict[str, Any]]":
+def _listing(client: SeafileClient, repo_id: str, folder: str) -> "list[dict[str, Any]]":
     return [e for e in entries_of(client, repo_id, folder) if e.get("name")]
 
 
-def tree(client: Any, repo_id: str, folder: str, skip: "tuple[str, ...]" = ()) -> "dict[str, int]":
+def tree(client: SeafileClient, repo_id: str, folder: str, skip: "tuple[str, ...]" = ()) -> "dict[str, int]":
     """``{path under folder: size}`` of every file (a folder is ``path/`` with -1), the top names in *skip* left out."""
     found: "dict[str, int]" = {}
     stack = [""]
@@ -63,7 +63,7 @@ def _places(folder: str, n: int) -> "tuple[str, str]":
     return parent, name + SUFFIX + tail
 
 
-def copies(client: Any, repo_id: str, folder: str) -> "list[tuple[str, bool]]":
+def copies(client: SeafileClient, repo_id: str, folder: str) -> "list[tuple[str, bool]]":
     """``(path, complete)`` of every copy of *folder* an earlier run made, oldest first; an incomplete one is what a stopped run left."""
     folder = folder.rstrip("/")
     parent = _places(folder, 1)[0]
@@ -113,12 +113,12 @@ def used(client: SeafileClient, repo_id: str, copied: str, folder: "str | None" 
     return False
 
 
-def existing(client: Any, repo_id: str, folder: str) -> "str | None":
+def existing(client: SeafileClient, repo_id: str, folder: str) -> "str | None":
     """The newest complete copy of *folder* an earlier run made, or ``None``."""
     return next((path for path, complete in reversed(copies(client, repo_id, folder)) if complete), None)
 
 
-def copy(client: Any, repo_id: str, folder: str, *, skip: "tuple[str, ...]" = (), say: "Callable[[str], None]", confirm: "Callable[[], None] | None" = None) -> str:
+def copy(client: SeafileClient, repo_id: str, folder: str, *, skip: "tuple[str, ...]" = (), say: "Callable[[str], None]", confirm: "Callable[[], None] | None" = None) -> str:
     """Copy *folder* (without the top names in *skip*) beside itself under a name nothing has, check every file and size, and return the copy's path.  *confirm* is asked before the copy
     is marked complete and raises when what was copied is not what should be kept."""
     folder = folder.rstrip("/")

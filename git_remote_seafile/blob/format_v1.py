@@ -13,6 +13,8 @@ records, while a retried upload of the *same* write (same bytes) is one record w
 
 from __future__ import annotations
 
+from typing import Any, Callable, Iterable, Iterator, NoReturn
+
 import gzip
 import hashlib
 import json
@@ -46,15 +48,15 @@ class TooNew(FormatError):
     """A record of a later format (``v`` above 1, or an unknown ``needs``): the store is read-only for this version and frees nothing."""
 
 
-def _no_constant(name):
+def _no_constant(name: str) -> "NoReturn":
     raise FormatError(f"{name} is not JSON")
 
 
-def canon(obj) -> bytes:
+def canon(obj: Any) -> bytes:
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode("ascii")
 
 
-def record_id(obj) -> str:
+def record_id(obj: Any) -> str:
     return hashlib.sha256(canon(obj)).hexdigest()
 
 
@@ -62,15 +64,15 @@ def record_id(obj) -> str:
 MAX_INT = 2 ** 63 - 1
 
 
-def _is_int(x, signed=False) -> bool:
+def _is_int(x: Any, signed: bool = False) -> bool:
     return type(x) is int and (-MAX_INT - 1 if signed else 0) <= x <= MAX_INT
 
 
-def _bounded(x, hi, lo=0) -> bool:
+def _bounded(x: Any, hi: int, lo: int = 0) -> bool:
     return _is_int(x) and lo <= x <= hi
 
 
-def _check_name(n) -> None:
+def _check_name(n: Any) -> None:
     if not isinstance(n, str) or n in ("", ".", "..") or "/" in n or "\\" in n:
         raise FormatError(f"bad name {n!r}")
     for c in n:
@@ -79,7 +81,7 @@ def _check_name(n) -> None:
             raise FormatError(f"bad character in a name {n!r}")
 
 
-def _check_path(p, allow_empty=False) -> None:
+def _check_path(p: Any, allow_empty: bool = False) -> None:
     if p == "" and allow_empty:
         return
     if not isinstance(p, str) or not p:
@@ -88,7 +90,7 @@ def _check_path(p, allow_empty=False) -> None:
         _check_name(part)
 
 
-def _sorted_distinct(xs, check, what) -> None:
+def _sorted_distinct(xs: Any, check: "Callable[[Any], None]", what: str) -> None:
     """A list of strings sorted by UTF-8 bytes and distinct, each passing ``check``."""
     if not isinstance(xs, list):
         raise FormatError(f"{what}: a list is required")
@@ -99,12 +101,12 @@ def _sorted_distinct(xs, check, what) -> None:
         raise FormatError(f"{what}: sorted by UTF-8 bytes and distinct")
 
 
-def _check_hex(x) -> None:
+def _check_hex(x: Any) -> None:
     if not (isinstance(x, str) and HEX.match(x)):
         raise FormatError("a sha256 hex string is required")
 
 
-def _common(o, kind) -> None:
+def _common(o: Any, kind: str) -> None:
     if not isinstance(o, dict):
         raise FormatError("not an object")
     if not _is_int(o.get("v")) or o["v"] < 1:
@@ -126,7 +128,7 @@ def _common(o, kind) -> None:
         raise FormatError("nonce")
 
 
-def validate(o, kind) -> None:
+def validate(o: Any, kind: str) -> None:
     """Raise FormatError (or TooNew) when ``o`` is not a valid v1 record of ``kind``.  Unknown optional fields are ignored.  Never raises anything else."""
     try:
         _validate(o, kind)
@@ -136,7 +138,7 @@ def validate(o, kind) -> None:
         raise FormatError(f"malformed: {type(exc).__name__}") from None
 
 
-def _validate(o, kind) -> None:
+def _validate(o: Any, kind: str) -> None:
     _common(o, kind)
     if kind == "layer":
         if not _is_int(o.get("expires")):
@@ -261,7 +263,7 @@ def is_ours(path: str) -> bool:
     return path.split("/", 1)[0] in OUR_FOLDERS and "/" in path
 
 
-def _strip_copy(path: str):
+def _strip_copy(path: str) -> "tuple[str, int | None]":
     """``(path without a server-made `` (n)``, n)``; ``(path, None)`` when it has none or the stripped name is not one of ours."""
     if any(p.match(path) for p in _NAME.values()):
         return path, None
@@ -273,7 +275,7 @@ def _strip_copy(path: str):
     return path, None
 
 
-def parse_path(path: str):
+def parse_path(path: str) -> "tuple[str, int | None, str, int | None] | None":
     """``(kind, seq or None, id, copy)`` of a file's path, or None for a path that is not one of ours.  ``copy`` is the ``(n)`` of a server-made `` (n)`` name
     (the server inserts it before the extension: ``x.undo`` becomes ``x (1).undo``), else None."""
     path, copy = _strip_copy(path)
@@ -295,7 +297,7 @@ def parse_path(path: str):
 
 # ---- encode, decode ---------------------------------------------------------------------------------------------------------------------------------
 
-def _names_of(kind: str, o: dict):
+def _names_of(kind: str, o: dict) -> "Iterator[str]":
     """Every name and path a record spells (for the NFC rule of a writer)."""
     if kind == "layer":
         for folder, node in o["tree"].items():
@@ -345,7 +347,7 @@ def inflate(data: bytes) -> bytes:
     return out
 
 
-def _refuse_later(obj) -> None:
+def _refuse_later(obj: Any) -> None:
     """``TooNew`` for a record that says it is of a later format, **before anything of v1's spelling is asked of it**."""
     if not isinstance(obj, dict):
         return
@@ -383,7 +385,7 @@ def decode(path: str, data: bytes) -> "tuple[str, dict, str]":
     return kind, obj, rid
 
 
-def one_record(copies):
+def one_record(copies: "Iterable[tuple[str, int, bytes]]") -> "tuple[str, dict[str, Any], str, int] | None":
     """The same record under several names: ``copies`` is ``[(path, listed_mtime, data)]``.  Returns ``(kind, record, id, listed_mtime)`` where the time is the
     **earliest** of the copies whose content is valid (the original keeps its first time; a retried upload's copy is later: PROTOCOL F28), or None when no copy is
     valid.  A copy whose content differs from the name's id is ignored."""

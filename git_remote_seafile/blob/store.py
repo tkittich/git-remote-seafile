@@ -23,12 +23,15 @@ from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import TYPE_CHECKING, Any, BinaryIO
 
 from ..listing import entries_of, folder_is_there_in_parent, judged, Listing
 from ..client import UPLOAD_RESTARTS, HashingReader, SeafileAPIError, TransferAborted, UploadCorruptedError, UploadSourceChangedError, _server_reads, status_of
 from . import cache as cache_mod
 from . import refs
+
+if TYPE_CHECKING:
+    from ..client import SeafileClient
 
 PREFETCH_SMALL = 1 << 20                          # an object over this is fetched by itself: zip is for many small files
 PREFETCH_MIN = 2                                  # a zip task costs 4 requests with its listing, two objects one by one cost 6 (600 files over 256 folders are 2 or 3 a folder: at 4 `get` gained nothing)
@@ -212,7 +215,7 @@ class Store:
     OBJECTS = "blobs"
 
     def __init__(
-        self, client: Any, repo_id: str, root: str, cache: "cache_mod.Cache | None" = None,
+        self, client: SeafileClient, repo_id: str, root: str, cache: "cache_mod.Cache | None" = None,
         *, verify_by_download: bool = False, factory: "Callable[[], Store] | None" = None,
     ) -> None:
         self.client = client
@@ -234,7 +237,7 @@ class Store:
         self._configure_client(client)
         self._lock = threading.Lock()
 
-    def _configure_client(self, client: Any) -> None:
+    def _configure_client(self, client: SeafileClient) -> None:
         try:
             client.reuse_upload_links = True          # one upload link per folder, not one per object
         except AttributeError:

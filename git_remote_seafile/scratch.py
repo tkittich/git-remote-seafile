@@ -11,7 +11,7 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .client import SeafileAPIError, SeafileClient
 from .git_util import hash_env, run_git_checked
@@ -93,7 +93,7 @@ def fetch_and_verify_pack_pair(
     local_pack_dir: Path,
     bare_repo: Path,
     scratch_env: dict[str, str],
-    on_download_progress,
+    on_download_progress: "Callable[..., None] | None",
     op: str = "tail merge",
 ) -> str | None:
     """Download one remote .pack/.idx pair into the scratch object store.

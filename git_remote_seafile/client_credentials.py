@@ -12,7 +12,7 @@ import os
 import threading
 from pathlib import Path
 import sys
-from typing import Any
+from typing import Any, TYPE_CHECKING
 from urllib.parse import urlparse
 from . import gitcred
 from .url import is_loopback_host, normalize_netloc
@@ -21,7 +21,10 @@ from .client_base import ListedButUnreadableError, MAX_TEXT_FILE_BYTES, NotAFile
 
 from .client_host import ClientHost
 
-def _client():
+if TYPE_CHECKING:
+    from types import ModuleType
+
+def _client() -> "ModuleType":
     """The ``client`` module, looked up when needed: it imports this one, and tests patch names on it."""
     from . import client
 

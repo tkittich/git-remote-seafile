@@ -23,8 +23,11 @@ import time
 import zipfile
 import zlib
 from dataclasses import dataclass, field
-from typing import Any, Iterable
+from typing import TYPE_CHECKING, Any, Iterable
 from urllib.parse import quote
+
+if TYPE_CHECKING:
+    from ..client import SeafileClient
 
 MAX_NAMES = 80                       # the server accepts about 108 names a request (F32); 414 came at 120
 MAX_URL = 4096                       # encoded query-line bytes of one task: nginx's default line limit is 8,192
@@ -58,7 +61,7 @@ class ZipStats:
 class Zip:
     """Session state for zip reads: the adaptive ceilings and whether zipping is still on."""
 
-    def __init__(self, client: Any, *, max_names: int = MAX_NAMES, max_url: int = MAX_URL, max_zip: int = MAX_ZIP, sleep: Any = time.sleep) -> None:
+    def __init__(self, client: SeafileClient, *, max_names: int = MAX_NAMES, max_url: int = MAX_URL, max_zip: int = MAX_ZIP, sleep: Any = time.sleep) -> None:
         self.client = client
         self.max_names, self.max_url, self.max_zip = max_names, max_url, max_zip
         self.stats = ZipStats()

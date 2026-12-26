@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 import hashlib
 import os
 import socket
@@ -15,13 +17,13 @@ from . import common
 _KERNEL32: "object | None" = None
 
 
-def _win_kernel32():
+def _win_kernel32() -> Any:
     """Build (once) a properly prototyped kernel32 for the pid probe."""
     global _KERNEL32
     if _KERNEL32 is None:
         import ctypes
 
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32 = getattr(ctypes, "WinDLL")("kernel32", use_last_error=True)          # noqa: B009 - Windows only, and unknown to a type checker elsewhere
         kernel32.OpenProcess.restype = ctypes.c_void_p
         kernel32.OpenProcess.argtypes = (
             ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong,

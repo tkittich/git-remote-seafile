@@ -10,7 +10,10 @@ import hashlib
 import shutil
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ..client import SeafileClient
 
 
 # -- Repair of a damaged object, without deleting or renaming anything -----------
@@ -63,7 +66,7 @@ def _scratch_copy(source: Path, rel: str, sha: str, size: int) -> "Path | None":
 
 
 def repair_object(
-    client: Any, rid: str, directory: str, source: Path, rel: str, sha: str, size: int,
+    client: SeafileClient, rid: str, directory: str, source: Path, rel: str, sha: str, size: int,
     meter: "climb._ByteMeter | None",
 ) -> str:
     """Overwrite a damaged ``<sha>`` with bytes proven to hash to it.  One of ``stored``, ``present``, ``changed``, ``failed:<why>``, ``fresh``.

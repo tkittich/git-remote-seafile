@@ -13,7 +13,6 @@ import re
 import time
 from dataclasses import dataclass, field
 from collections.abc import Iterable
-from typing import Any
 
 from . import freshness, proof
 from . import overlay as ov
@@ -21,7 +20,7 @@ from .overlay import Rec
 from .overlay_put import OverlayWriter, Written
 from .settings import DEFAULT_WAIT
 from ..client import SeafileAPIError
-from .store import StoreError
+from .store import Store, StoreError
 
 ID_PREFIX = re.compile(r"^[0-9a-f]{6,64}$")
 
@@ -122,7 +121,7 @@ def server_floor(st: ov.Store) -> int:
     return max((x.mtime for x in (*st.layers, *st.pending, *st.deletes, *st.undos, *st.settings)), default=0)
 
 
-def server_now(store: Any, st: ov.Store, *, local_fallback: bool = False) -> int:
+def server_now(store: Store, st: ov.Store, *, local_fallback: bool = False) -> int:
     """What time the server says it is, as well as it is known **without writing**: the newest record's listed time, or the server's own ``Date`` header (a store nobody writes to has no newer
     record: round 27, Opus 2a/b: a delete you walk away from looked "inside its window" for ever).  With no ``Date`` header the local clock is used only when asked (``local_fallback``): as a
     hint to *try* a housekeeping run, never to decide one (a run decides from the listed time of its own run file)."""
@@ -390,7 +389,7 @@ def _judge_back(writer: OverlayWriter, written: "list[tuple[Undone, Written, Rec
     _split_hollow(writer.store, view, judged)
 
 
-def _split_hollow(store: Any, view: "dict[str, tuple[str, int, int, bool]]", judged: "list[Undone]") -> None:
+def _split_hollow(store: Store, view: "dict[str, tuple[str, int, int, bool]]", judged: "list[Undone]") -> None:
     """A path in the view is a name, not bytes: what was deleted may have lost its object since, and "back" is what people trust (Opus review 2026-12-26)."""
     try:
         gone = store.lacking({view[p][0]: view[p][1] for res in judged for p in res.back})
