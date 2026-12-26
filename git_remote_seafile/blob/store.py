@@ -376,7 +376,7 @@ class Store:
                 return
             if known:          # ``put`` of a machine that has stored here: a second, nearly empty store must not appear in place of one renamed or removed (W383)
                 raise StoreError(f"{self.root or '/'} holds no store now (no {MARKER}), and this machine has stored into it: if it was renamed or moved, use its new "
-                                 "address; to start a new store here on purpose, run `sfblob init <address>`")
+                                 "address with `sfblob init`; to start a new store here on purpose, run `sfblob init --remove --store NAME`, then `sfblob init` with this address")
             if not create:
                 raise StoreError(
                     f"{self.root or '/'} is not a blob store (no {MARKER}); put something in it first with `put`")

@@ -475,6 +475,29 @@ class TheRevertGuardThatCannotWork(_Cli):
         self.assertEqual(code, 0, out + err)
         self.assertIn(self.WARNING + ": its cache was damaged and has been made again", out + err)
 
+    def test_a_put_where_the_store_was_moved_away_makes_no_second_store(self):
+        """W383 was tested on the writer only: the command keys its memory by the marker's id, and a folder with no marker looked new."""
+        files = self.stub.files[self.rid]
+        root = self.store.root
+        for key in [k for k in files if k.startswith(root + "/")]:          # renamed in the web interface
+            files["/elsewhere" + key] = files.pop(key)
+        self.stub.listing_cache.clear()
+        self.next_command()
+        self.write("more.txt", b"m")
+        code, out, err = self.sf("put", "more.txt")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("holds no store now", err)
+        self.assertEqual([k for k in files if k.startswith(root + "/")], [])
+        self.next_command()
+        self.ok("init", "--remove", "--store", "lib")          # what the refusal advises
+        self.ok("init", ADDRESS)
+        self.next_command()
+        self.ok("put", "more.txt")
+
+    def next_command(self) -> None:
+        """A real command opens the store anew: it knows no marker yet."""
+        self.store._marker_checked, self.store.marker = False, {}
+
     def test_a_locked_cache_says_so_and_never_that_it_forgot(self):
         import sqlite3
 

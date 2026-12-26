@@ -198,6 +198,18 @@ class MetaCache:
         ids = self._layers() or set()
         return len(ids), ids
 
+    def stored_here(self) -> bool:
+        """Has this account on this machine seen a layer at this place, under **any** marker id?  Asked when the folder shows no marker, so :attr:`key` has no id (W383)."""
+        if self.db is None:
+            return False
+        try:
+            keys = [str(r[0]).split("\x1f") for r in self.db.execute("SELECT DISTINCT store FROM layers_seen")]
+        except sqlite3.Error as exc:
+            self.blind = f"what it has seen of this store cannot be read ({exc})"
+            return False
+        mine = self.key.split("\x1f")
+        return any(k[:3] == mine[:3] and k[4:] == mine[4:] for k in keys)
+
     def note_layers(self, valid_ids: "set[str]") -> None:
         """Remember the valid layers seen; the set only grows, and two processes cannot lose each other's ids (one row per layer: a finished put deletes its pending file and a late layer
         is removed: those are not layers)."""
