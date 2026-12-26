@@ -1090,6 +1090,12 @@ def _new_nested_ref(parent: "State | None", wanted: "State") -> "str | None":
     return None
 
 
+class NothingToWrite(Exception):
+    """Raised by a *change* of ``commit`` that finds nothing to write.  ``judged`` is the head it was decided on: before saying that it is as asked, that entry must still be in the log."""
+
+    judged: "Head | None" = None
+
+
 def commit(
     client: SeafileClient, repo_id: str, repo_path: str,
     change: "Callable[..., State]", *, started_from: "tuple[int, str] | None", tries: int = COMMIT_TRIES,
@@ -1115,7 +1121,11 @@ def commit(
         if started_from is not None:
             check_not_rolled_back(client, repo_id, repo_path, parent, started_from)
         seen = None if parent is None or parent.seq < 0 else replace(parent.state, refs=dict(parent.state.refs))
-        wanted = change(seen, 0 if parent is None else parent.top + 1) if numbered else change(seen)
+        try:
+            wanted = change(seen, 0 if parent is None else parent.top + 1) if numbered else change(seen)
+        except NothingToWrite as exc:
+            exc.judged = parent
+            raise
         if seen is not None:
             below = _new_names_below_floor(seen, wanted)
             if below:

@@ -19,7 +19,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git  # noqa: E402
 
-from git_remote_seafile import cli, doctor2, fence2, gc2, lists2, payload2, remote2, repair2, repolog, upgrade2  # noqa: E402
+from git_remote_seafile import cli, doctor2, fence2, gc2, lists2, payload2, push2, remote2, repair2, repolog, upgrade2  # noqa: E402
 from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
 from git_remote_seafile.helper import RemoteHelper  # noqa: E402
 
@@ -161,6 +161,74 @@ class AForcedPushReplacesWhatGitListed(_Two):
         for window in self.WINDOWS:
             with self.subTest(window=window):
                 self.assertEqual(self._push("refs/heads/t", "main", "other", "+other", None, window), "ok refs/heads/t\n\n")
+
+    def already_there(self, *, put_back: bool = False, cut: str = "", then: "str | None" = "other") -> str:
+        """A push whose value landed after git listed the refs; with *put_back* the library goes back to before that, once the push has judged it."""
+        self.setUp()
+        before = dict(self.files)
+        fired = self.at_request(*self.WINDOWS["after git listed"], lambda: self.someone_sets("refs/heads/t", self.shas["other"]))
+        real = repolog.commit
+
+        def commit(*args, **kw):
+            try:
+                return real(*args, **kw)
+            except push2._NothingToWrite:
+                if put_back:
+                    self.files.clear()
+                    self.files.update(before)
+                if then != "other":
+                    self.someone_sets("refs/heads/t", then and self.shas[then])
+                if cut:
+                    where = remote2 if cut == "read_log" else repolog
+                    whole = getattr(where, cut)
+
+                    def dropped(*args, **kw):
+                        if kw.get("clone"):          # what the clone remembers is compared inside read_log: only the push's own question is cut
+                            return whole(*args, **kw)
+                        raise SeafileAPIError("connection dropped")
+
+                    patcher = patch.object(where, cut, dropped)
+                    patcher.start()
+                    self.addCleanup(patcher.stop)
+                raise
+
+        with patch.object(repolog, "commit", commit):
+            said = self.helper_push("+other:refs/heads/t")
+        self.assertTrue(fired)
+        return said
+
+    def test_ok_for_a_ref_that_is_there_already_is_remembered_like_a_write(self):
+        """A clone notices an earlier state of the library by the newest entry it remembers: one it answered ok from counts."""
+        self.assertEqual(self.already_there(put_back=False), "ok refs/heads/t\n\n")
+        head = self.head()
+        self.assertEqual(remote2.load_seen(self.src / ".git", self.rid, "/two"), (head.seq, head.digest))
+
+    def test_a_second_look_that_fails_does_not_undo_the_answer(self):
+        """...and the entry the answer rests on is what the clone remembers: not a newer one that was never compared with it, which may be of another line."""
+        for cut in "read_log", "check_not_rolled_back":
+            judged: "list[tuple[int, str]]" = []
+            real = push2._already_there
+
+            def look(helper, head, *rest):
+                judged.append((head.seq, head.digest))          # noqa: B023
+                return real(helper, head, *rest)          # noqa: B023
+
+            with self.subTest(cut), patch.object(push2, "_already_there", look):
+                self.assertEqual(self.already_there(cut=cut, then="mine"), "ok refs/heads/t\n\n")
+                self.assertEqual(remote2.load_seen(self.src / ".git", self.rid, "/two"), judged[0])
+            patch.stopall()
+
+    def test_a_ref_that_was_there_and_is_gone_with_a_restore_is_not_ok(self):
+        said = self.already_there(put_back=True)
+        self.assertTrue(said.startswith("error refs/heads/t "), said)
+        self.assertIn("put back to an earlier state", said)
+
+    def test_what_somebody_else_does_to_it_next_is_no_error(self):
+        """The value was there and was replaced by the next writer: "push again" would take that away."""
+        for then in "mine", None:
+            with self.subTest(then):
+                self.assertEqual(self.already_there(then=then), "ok refs/heads/t\n\n")
+                self.assertEqual(self.head().state.refs.get("refs/heads/t"), then and self.shas[then])
 
     def test_the_other_branches_of_a_forced_push_still_land_and_with_atomic_none_does(self):
         for atomic, landed in (False, "mine"), (True, "main"):

@@ -259,6 +259,7 @@ packs.py:fetch_pack_artifact | Warning | stderr | streaming download of {} faile
 packs.py:record_installed_packs | Warning | stderr | could not record the fetched
 payload2.py:Session._read_retired | Warning | stderr | a retired list is damaged
 payload2.py:Session.retired_names_for | Warning | stderr | the retired list {} could
+push2.py:_already_there | Warning | stderr | what is pushed was there
 push2.py:_build_and_upload | Warning | stderr | the server refused an upload
 push2.py:_max_pack_bytes | Note | stderr | the pack size setting could
 push2.py:_ready_to_write | Note | stderr | {} was missing from this

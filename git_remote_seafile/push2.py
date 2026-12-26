@@ -66,7 +66,7 @@ class _Rebuild(Exception):
     """The remote may no longer have an object the pack left out."""
 
 
-class _NothingToWrite(Exception):
+class _NothingToWrite(repolog.NothingToWrite):
     """Every ref this push meant to change has moved since it decided."""
 
 
@@ -511,16 +511,14 @@ def push(helper: Any, specs: list[str], reported: set[str], proto_error: Callabl
             sys.stderr.write("Note: the repository changed while the pack was uploading, so the pack is built again.\n")
             sys.stderr.flush()
             continue
-        except _NothingToWrite:
+        except _NothingToWrite as nothing:
             if atomic and entry.stale:
                 _fail_all(specs, helper, entry.stale, proto_error, reported)
                 return
             for dst, why in entry.stale.items():
                 proto_error(dst, why)
                 reported.add(dst)
-            for dst in sorted(entry.already):
-                sys.stdout.write(f"ok {dst}\n")
-                reported.add(dst)
+            _already_there(helper, nothing.judged, sorted(entry.already), reported, proto_error)
             return
         except (repolog.OutcomeUnknown, repolog.LogRolledBack, payload2.PayloadNotListed) as exc:
             for upd in updates:
@@ -545,6 +543,32 @@ def push(helper: Any, specs: list[str], reported: set[str], proto_error: Callabl
     for upd in updates:
         proto_error(upd.dst, f"the repository kept changing under this push ({REBUILDS} packs were built); push again")
         reported.add(upd.dst)
+
+
+def _already_there(helper: Any, judged: "repolog.Head | None", dsts: "list[str]", reported: "set[str]", proto_error: "Callable[[str, object], None]") -> None:
+    """Answer for refs that held what is pushed in *judged*, the entry they were looked at in.  As after a write, the log must still hold that entry (the library can be put back at any
+    moment), and the clone remembers it.  Where the refs point *now* is not asked: somebody who moved one on since replaced what was there, and "push again" would undo that."""
+    if not dsts:
+        return
+    head = judged
+    try:
+        now = remote2.read_log(helper)
+        assert judged is not None          # a ref was there
+        repolog.check_not_rolled_back(helper.client, helper.repo_id, helper.repo_path, now, (judged.seq, judged.digest))
+        head = now          # remembered only once it is known to follow the judged one
+    except SeafileAPIError as exc:          # it was read there: a look that fails now does not undo it (as after a write)
+        sys.stderr.write(f"Warning: what is pushed was there already; it could not be checked again ({exc})\n")
+    except repolog.LogError as exc:
+        for dst in dsts:
+            proto_error(dst, exc)
+            reported.add(dst)
+        return
+    for dst in dsts:
+        sys.stdout.write(f"ok {dst}\n")
+        reported.add(dst)
+    if head is not None:
+        helper._log = head
+        remote2.remember_head(helper, head)
 
 
 def _server_tested(helper: Any, specs: list[str], reported: set[str], proto_error: Callable[[str, object], None]) -> bool:
