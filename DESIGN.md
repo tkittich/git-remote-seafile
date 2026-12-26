@@ -325,6 +325,7 @@ Implausible values — a sub-1 threshold, a non-positive git ceiling — fall ba
 | `client.py`                          | Seafile Web API client, token discovery, server-time estimation                                                                                                       |
 | `refs.py` | Ref name rules, and the refs of the old layout (what `upgrade` reads) |
 | `packs.py`                           | Remote packfile discovery, streaming download, integrity verification, atomic installation (`fetch_and_install_pack`, `check_remote_has_packs`, `is_valid_pack_name`) |
+| `later.py` | What says that a later version wrote a file: its version, the first bytes of its compression (§4.4) |
 | `repolog.py`, `remote2.py` | The log: encode and decode, read, write-once commit with read-back, the rollback memory (§4.4) |
 | `gc2.py`, `lists2.py` | `gc`: forget, sweep, merge, `--full`; the retired lists (§4.5) |
 | `repair2.py`, `doctor2.py`, `upgrade2.py`, `fence2.py`, `push2.py` | `repair` (adds only), the log checks of `doctor`, `upgrade` and the fence it leaves, the push decision and upload (§4.4) |

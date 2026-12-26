@@ -19,9 +19,10 @@ import sys
 from dataclasses import dataclass, replace
 from typing import Any, Iterable, Iterator
 
-from . import freshcopy, lists2, repolog
+from . import freshcopy, later, lists2, repolog
 from .client import SeafileAPIError, SeafileClient
 from .listing import file_sizes
+from .report import shown
 
 FOLDER = "payload2"
 #: What a snapshot run hands to the push it makes: ``git push -o seafile-payload-index=<index file name>:<its SHA-256>`` (the objects and the index are uploaded and read back
@@ -30,6 +31,8 @@ FOLDER = "payload2"
 PUSH_OPTION = "seafile-payload-index"
 #: The path of the manifest in a snapshot commit (the snapshot tool's ``PAYLOAD_MANIFEST``).  Kept here so the helper does not import the tool.
 MANIFEST_PATH = ".seafile-payload/manifest.json"
+#: The newest manifest format this version understands (the snapshot tool's ``PAYLOAD_FORMAT``)
+MANIFEST_FORMAT = 2
 #: A name made by 0.12 (``<sha>-<start>-<rand>``), or one an upgrade took in with its old name (``<sha>``, or ``<sha>.gc-<run>`` for a copy a 0.10 cleanup had set aside): start 0.
 _NAME = re.compile(r"^([0-9a-f]{64})(?:-(\d+)-[0-9a-f]{8}|\.gc-[0-9a-f]{16})?$")
 _HASH = re.compile(r"^[0-9a-f]{64}$")
@@ -174,12 +177,24 @@ def copy_under_new_names(client: SeafileClient, repo_id: str, base: str, source_
 # -- the hashes a commit needs ---------------------------------------------------------------------
 
 
+def _refuse_later(manifest: "dict[str, Any]", where: str) -> None:
+    fmt, needed = manifest.get("format"), manifest.get("min_git_remote_seafile")
+    if isinstance(fmt, int) and fmt > MANIFEST_FORMAT:
+        raise repolog.NewerFormat(f"the payload manifest of {where} is in format {fmt}: upgrade git-remote-seafile to use this snapshot")
+    if later.asks_for_newer(needed):
+        raise repolog.NewerFormat(f"the payload manifest of {where} needs git-remote-seafile {shown(str(needed)[:40])} or newer: upgrade git-remote-seafile to use this snapshot")
+
+
 def manifest_hashes(text: "str | bytes", where: str) -> "set[str]":
-    """The SHA-256 of every large file a manifest names.  A manifest that cannot be understood is an error, never "names nothing"."""
+    """The SHA-256 of every large file a manifest names.  A manifest that cannot be understood is an error, never "names nothing".
+
+    One of a later format, or that asks for a later version, is ``NewerFormat`` whatever else is in it: it may name its files elsewhere too, and a push would pass with files missing."""
     try:
         data = json.loads(text)
     except (ValueError, RecursionError):
         raise SeafileAPIError(f"the payload manifest of {where} is not valid JSON") from None
+    if isinstance(data, dict):
+        _refuse_later(data, where)
     files = data.get("files") if isinstance(data, dict) else None
     if not isinstance(files, list):
         raise SeafileAPIError(f"the payload manifest of {where} has no file list")
@@ -242,6 +257,7 @@ def needed_by(run_git: Any, tips: "list[str]", parent_tips: "list[str]", unreada
 
     *run_git* is ``git_util.run_git``.  A commit with no manifest needs nothing.  Anything git cannot answer is an error, and so is a manifest that makes no
     sense, unless the caller passes *unreadable*: the reason of each such manifest is then added there, once, and what only it names is left out.
+    A later version's manifest is ``NewerFormat`` in every case: it makes sense, to a later version.
     """
     if not tips:
         return set()

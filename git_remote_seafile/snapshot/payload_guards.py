@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .. import later
 from ..client import MAX_TEXT_FILE_BYTES
 from ..listing import file_of
 from . import common
@@ -30,7 +30,6 @@ TOOL_TRAILER = "Git-Remote-Seafile"
 #: Raised only when a change to the manifest's meaning needs it, never per release.
 PAYLOAD_MIN_TOOL = "0.9.0"
 _VERIFIED_NAME = "verified.json"
-_VERSION_RE = re.compile(r"^\s*v?(\d+(?:\.\d+)*)")
 
 
 def tool_version() -> str:
@@ -39,11 +38,6 @@ def tool_version() -> str:
     except Exception:  # a copy of this file run on its own
         return "unknown"
     return str(__version__)
-
-
-def _version_tuple(text: str | None) -> tuple[int, ...] | None:
-    match = _VERSION_RE.match(text or "")
-    return tuple(int(part) for part in match.group(1).split(".")) if match else None
 
 
 def with_tool_trailer(message: str) -> str:
@@ -66,7 +60,7 @@ def tool_of_commit(git_dir: Path, work_tree: Path, rev: str | None) -> str | Non
 def warn_if_newer_tool(git_dir: Path, work_tree: Path, rev: str | None) -> None:
     """Say so when the snapshot this run builds on was written by a newer tool."""
     theirs, ours = tool_of_commit(git_dir, work_tree, rev), tool_version()
-    a, b = _version_tuple(theirs), _version_tuple(ours)
+    a, b = later.version_tuple(theirs), later.version_tuple(ours)
     if a is not None and b is not None and a > b:
         print(
             f"Warning: the snapshot this run builds on was written by git-remote-seafile {theirs}; this is "
@@ -80,9 +74,7 @@ def warn_if_newer_tool(git_dir: Path, work_tree: Path, rev: str | None) -> None:
 def check_min_tool(manifest: dict[str, Any], where: str) -> None:
     """Refuse a manifest that says it needs a newer tool than this one."""
     needed = manifest.get("min_git_remote_seafile")
-    need, have = _version_tuple(needed if isinstance(needed, str) else None), \
-        _version_tuple(tool_version())
-    if need is not None and have is not None and need > have:
+    if later.asks_for_newer(needed):
         raise common.SnapshotError(
             f"{where} needs git-remote-seafile {needed} or newer (this is {tool_version()}). "
             "Upgrade it before restoring or running retention"
