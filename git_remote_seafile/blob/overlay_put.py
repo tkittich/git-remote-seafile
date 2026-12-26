@@ -680,6 +680,10 @@ class OverlayWriter:
 
         return proof.while_progressing(attempt, lambda: len(folders), lambda exc: freshness.NotFresh(f"{gave_up} ({exc})"))
 
+    def _presence_beside(self, objects: "list[str]", pending: "Written") -> "dict[str, int]":
+        """The listed size of each of *objects* that is there, through roots that show *pending*."""
+        return self.presence_folder_by_folder(sorted(set(objects)), self.witness(pending), lambda: self.witness(pending), gave_up="the store kept changing while it was looked at")
+
     def proved_entries(self, root: "freshness.Listing", xx: str) -> "dict[str, dict[str, Any]]":
         """The files of ``blobs/<xx>`` as listed **through the root** (entries with their file ids), for the duplicate rule of slice 3c; a folder that is not there holds nothing.  Raises ``NotFresh``."""
         if root.entry("blobs") is None:
@@ -894,6 +898,18 @@ class OverlayWriter:
                     result.restarts.append("lost")
                     previous = pending
                     continue
+                # The layer is written; "stored" also says its objects are there.  A library put back between the upload and the layer leaves a layer that names nothing, and people delete
+                # local files on the strength of "stored" (Opus review 2026-12-26).  The pending file is still there, so it is the witness.
+                try:
+                    present = self._presence_beside([d for _, d, _ in hashed], pending)
+                except (StoreError, SeafileAPIError, freshness.NotFresh) as exc:
+                    result.outcome, result.why = "unknown", f"the layer was written, but whether its objects are there could not be checked: {exc}"
+                    return result
+                absent = sum(1 for d, n in {(d, n) for _, d, n in hashed} if present.get(d) != n)
+                if absent:
+                    result.why = (f"{absent} object(s) of this put are not on the server after its layer was written (the library was restored, or files were deleted, while this ran): "
+                                  "the files are NOT stored; keep your copies and run the put again")
+                    return result
                 if layer.listed > expires:                       # listed late: ignored by every reader; start again, and remove it once the retry lands
                     result.restarts.append("late")
                     late.append(layer)

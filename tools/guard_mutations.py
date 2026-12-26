@@ -724,6 +724,13 @@ M = [
     ("tests/_helpers.py", '"--cached", "--others", "--exclude-standard", ', "", "tests.test_repository_documents.TheDocumentsOfTheRepository.test_an_ignored_note_is_left_out_and_a_file_not_yet_added_is_in"),
     ("tests/_helpers.py", '    if "README.md" not in names:\n', '    if False:\n', "tests.test_repository_documents.TheDocumentsOfTheRepository.test_an_answer_that_lacks_the_readme_is_not_believed"),
     ('tools/run_tests_parallel.py', '(len(tests) > _SPLIT_TESTS if took is None else took > _SPLIT_SECONDS)', '(took is not None and took > _SPLIT_SECONDS)', 'tests.test_runner_discovery.PlanTests.test_with_no_record_a_large_class_runs_as_single_tests'),
+    ('git_remote_seafile/snapshot/remote_ops.py', '                    require_whole(remote)\n                    print("push complete', '                    print("push complete', 'test_snapshot_gaps'),
+    ('git_remote_seafile/snapshot/cli.py', '                    remote_ops.require_whole(remote)', '                    pass', 'test_snapshot_gaps'),
+    ('git_remote_seafile/remote2.py', '        repolog.require_nothing_gone(helper.client, helper.repo_id, helper.repo_path, head.state, "nothing is pushed")', '        pass', 'test_restore_between'),
+    ('git_remote_seafile/gc2.py', '        repolog.require_nothing_gone(client, repo_id, base, current.state, "nothing more is deleted")', '        pass  #', 'test_restore_between'),
+    ('git_remote_seafile/gc2.py', '        repolog.require_nothing_gone(client, repo_id, repo_path, head.state, "nothing was cleaned up")', '        pass', 'test_restore_between'),
+    ('git_remote_seafile/repolog.py', '        check_not_rolled_back(client, repo_id, repo_path, read_head(client, repo_id, repo_path), (won.seq, won.digest))', '        pass', 'test_restore_between'),
+    ('git_remote_seafile/blob/overlay_put.py', '                if absent:\n                    result.why', '                if False:\n                    result.why', 'test_overlay_put'),
 ]
 
 def main() -> None:

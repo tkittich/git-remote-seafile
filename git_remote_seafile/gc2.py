@@ -156,6 +156,7 @@ def _recheck(client: SeafileClient, repo_id: str, base: str, observed: repolog.H
         repolog.check_not_rolled_back(client, repo_id, base, current, (observed.seq, observed.digest))
         assert current is not None          # a log that is gone was refused above
         fence2.require_nothing_waiting(client, repo_id, base, current.state)
+        repolog.require_nothing_gone(client, repo_id, base, current.state, "nothing more is deleted")          # what is about to go may be the last copy
         for r in current.state.retired:
             if since.get(r.name, r.since) != r.since:
                 raise repolog.LogError(f"the wait of the retired list {r.name} was started again while this ran (another machine accepted a library restore, at entry {r.since}), "
@@ -742,6 +743,7 @@ def gc(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callable[[st
         for what in fence2.put_back(client, repo_id, repo_path):
             say(f"{what} was missing from this repository and has been written again")
         fence2.require_nothing_waiting(client, repo_id, repo_path, head.state)          # the whole run or none of it: each step asks again
+        repolog.require_nothing_gone(client, repo_id, repo_path, head.state, "nothing was cleaned up")
     forget(client, repo_id, repo_path, report, now=now, say=say, folders=folders)
     sweep(client, repo_id, repo_path, report, now=now, folders=folders)
     if full_run:

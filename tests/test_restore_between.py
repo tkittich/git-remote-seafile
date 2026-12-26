@@ -9,6 +9,7 @@ import contextlib
 import io
 import pathlib
 import sys
+import time
 import unittest
 from dataclasses import replace
 from typing import Any
@@ -56,6 +57,52 @@ class ARepairThatLooksWholeIsJudgedAgain(test_two_writers._Two):
         self.assertEqual({p.name for p in state.packs}, present)
         cloned = run_git(["clone", "-q", "-b", "other", test_two_writers.URL, str(self.work / "whole")], self.work, self.env, check=False)
         self.assertTrue(cloned.returncode == 0 or "refs/heads/other" in state.broken, f"recorded as sound and cannot be cloned: {cloned.stderr}")
+
+
+class NothingIsBuiltOnWhatIsMissing(test_two_writers._Two):
+    """Opus review 2026-12-26: a push that found its pack gone was refused once, and the next one said up to date, or ok, over a repository that cannot be cloned."""
+
+    def lose_a_pack(self) -> None:
+        victim = self.head().state.packs[-1].name
+        del self.files[f"{REPO}/objects/pack2/{victim}"]
+        self.stub.listing_cache.clear()
+
+    def test_no_push_answers_ok_or_up_to_date_over_it(self):
+        self.lose_a_pack()
+        for refspec in ("main", "main:refs/heads/copy", ":topic"):
+            with self.subTest(refspec=refspec):
+                pushed = run_git(["push", "origin", refspec], self.src, self.env, check=False)
+                self.assertNotEqual(0, pushed.returncode, pushed.stderr)
+                self.assertNotIn("up-to-date", pushed.stderr)
+                self.assertIn("git-remote-seafile repair", pushed.stderr)
+
+    def test_a_cleanup_deletes_nothing(self):
+        report = gc2.Report()
+        gc2.merge_small(self.client, self.rid, REPO, report, threshold=2, freeze_bytes=10 ** 9)
+        self.assertGreater(report.merged, 0)
+        self.lose_a_pack()
+        before = sorted(self.files)
+        with self.assertRaisesRegex(repolog.LogError, "repair"):
+            gc2.gc(self.client, self.rid, REPO, now=time.time() + 40 * DAY)
+        self.assertEqual(before, sorted(self.files))
+
+    def test_an_entry_written_above_a_gap_is_not_reported_as_done(self):
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, head="refs/heads/topic"))
+        before = dict(self.files)
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, head="refs/heads/main"))
+        real = repolog.append
+
+        def append(*a: Any, **k: Any) -> Any:
+            self.files.clear()
+            self.files.update(before)
+            self.stub.listing_cache.clear()
+            return real(*a, **k)
+
+        repolog.commit(self.client, self.rid, REPO, lambda s: s)
+        before = dict(self.files)
+        repolog.commit(self.client, self.rid, REPO, lambda s: s)
+        with patch.object(repolog, "append", append), self.assertRaisesRegex(repolog.OutcomeUnknown, "was written"):
+            repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, head="refs/heads/topic"))
 
 
 class AnEntryNamesOnlyListsThatAreThere(test_two_writers._Two):

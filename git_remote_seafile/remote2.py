@@ -249,6 +249,8 @@ def accept_rollback(helper: Any) -> str:
 def list_refs(helper: Any, head: repolog.Head, for_push: bool = False) -> None:
     """Check and record the observation before sending any part of the listing."""
     git_dir = _clone_dir()
+    if for_push and head.seq >= 0:          # git says "up to date", and a push leaves objects out, on the strength of this list: neither over a file that is gone
+        repolog.require_nothing_gone(helper.client, helper.repo_id, helper.repo_path, head.state, "nothing is pushed")
     if not for_push and (problem := repolog.ambiguous_tail(head)) and (git_dir is not None or os.environ.get("GIT_DIR")):
         # A concurrent writer can create a tag after even the last empty ref
         # scan. Git only identifies a clone *after* list, too late to allow it.

@@ -9,6 +9,7 @@ import sys
 import threading
 import unicodedata
 import unittest
+from unittest.mock import patch
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -129,6 +130,27 @@ class ThePutHappyPath(_WithAWriter):
         self.assertLess(up_object, up_layer)
         self.assertLess(up_layer, list_layer)
         self.assertLess(list_layer, delete_pending)
+
+
+class TheObjectsUnderTheLayer(_WithAWriter):
+    def test_a_put_whose_objects_went_before_its_layer_is_not_called_stored(self):
+        """Opus review 2026-12-26: a library put back between the upload and the layer left a layer naming nothing, and the put said stored."""
+        real = self.writer.write_record
+
+        def write_record(kind, obj):
+            if kind == "layer":
+                for name in [n for n in self.stub.files[self.rid] if "/blobs/" in n]:
+                    del self.stub.files[self.rid][name]
+                self.stub.listing_cache.clear()
+            return real(kind, obj)
+
+        with patch.object(self.writer, "write_record", write_record):
+            r = self.writer.put([self.spec])
+        self.assertFalse(r.stored)
+        self.assertIn("NOT stored", r.why)
+        again = self.writer.put([self.spec])
+        self.assertTrue(again.stored, again.why)
+        self.assertEqual(1, len([n for n in self.stub.files[self.rid] if "/blobs/" in n]))
 
 
 class TheLostAndCutWrites(_WithAWriter):

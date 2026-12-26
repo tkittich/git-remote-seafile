@@ -859,17 +859,40 @@ def _new_packs_not_there(client: SeafileClient, repo_id: str, repo_path: str, pa
     return None
 
 
-def _still_there_after(client: SeafileClient, repo_id: str, repo_path: str, seq: int, parent: "State | None", wanted: "State") -> None:
+def _still_there_after(client: SeafileClient, repo_id: str, repo_path: str, won: "Head", parent: "State | None", wanted: "State") -> None:
     """Ask once more, after the write, for what the new entry names for the first time.  The server takes no write on a condition, so a library put back between the check above and the write
-    leaves an entry naming what is gone; that is said, never passed over as done."""
+    leaves an entry naming what is gone, or an entry above a gap in the log; that is said, never passed over as done."""
+    seq = won.seq
     try:
+        check_not_rolled_back(client, repo_id, repo_path, read_head(client, repo_id, repo_path), (won.seq, won.digest))
         gone = _new_packs_not_there(client, repo_id, repo_path, parent, wanted) or _new_list_not_there(client, repo_id, repo_path, parent, wanted)
     except SeafileAPIError as exc:          # written and read back: a listing that fails now does not undo it
         sys.stderr.write(f"Warning: log entry {seq} was written; what it names could not be checked again ({exc})\n")
         return
+    except (LogDamaged, LogRolledBack) as exc:
+        raise OutcomeUnknown(f"log entry {seq} was written, but the log does not hold together now (the library was restored while this ran): {exc}") from None
     if gone:
         raise OutcomeUnknown(f"log entry {seq} was written, but {gone}, which it names, was gone right after (the library was restored while this ran): "
                              "run 'git-remote-seafile repair <url>' from a clone that has the history, then run the command again")
+
+
+def something_named_is_gone(client: SeafileClient, repo_id: str, repo_path: str, state: "State | None" = None) -> "str | None":
+    """A pack or list the newest entry (or *state*) names that the server does not list now.  For a caller about to say that work is safe, or to delete what stands behind it: a ref at the
+    right commit says what the log holds, not that its files are there (a library put back under a push leaves both true)."""
+    if state is None:
+        head = read_head(client, repo_id, repo_path)
+        if head is None:
+            return None
+        state = head.state
+    return _new_packs_not_there(client, repo_id, repo_path, None, state) or _new_list_not_there(client, repo_id, repo_path, None, state)
+
+
+def require_nothing_gone(client: SeafileClient, repo_id: str, repo_path: str, state: "State", then: str) -> None:
+    """Refuse to build on, or delete beside, a repository that lacks a file it names.  *then*: what was not done."""
+    gone = something_named_is_gone(client, repo_id, repo_path, state)
+    if gone:
+        raise LogError(f"{gone}, which the repository's log names, is not on the server (a library restore, or a deletion), so {then}. "
+                       "Run 'git-remote-seafile repair <url>' from a clone that has the history, then run the command again")
 
 
 def _new_list_not_there(client: SeafileClient, repo_id: str, repo_path: str, parent: "State | None", wanted: "State") -> "str | None":
@@ -941,7 +964,7 @@ def commit(
             raise LogError(f"{nested} would sit inside another branch or tag, or contain one, which git cannot hold; nothing was written")
         won = append(client, repo_id, repo_path, parent, wanted)
         if won is not None:
-            _still_there_after(client, repo_id, repo_path, won.seq, seen, wanted)
+            _still_there_after(client, repo_id, repo_path, won, seen, wanted)
             return won
     raise LogError(f"other writers took the next log entry {tries} times in a row: run the command again")
 

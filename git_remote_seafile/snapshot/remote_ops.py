@@ -230,6 +230,27 @@ def push_kept_branches(git_dir: Path, work_tree: Path, remote: str, branch: str)
     return ok
 
 
+class NotWhole(common.SnapshotError):
+    """The remote's log names files the server lacks.  Not a failed push: nothing is rolled back."""
+
+
+def require_whole(remote: str) -> None:
+    """Raise unless the files the repository's log names are on the server.  The remote's ref at this run's commit is not that: after a library was put back while the push ran, the
+    push is refused and the ref is there all the same (two-writer sweep 2026-12-26).  A remote that is no Seafile address has no such log."""
+    if not remote.startswith("seafile:"):
+        return
+    from git_remote_seafile import repolog
+
+    library, base, server_url = payload_upload.payload_location(remote)
+    repo = payload_upload.repo_of(base)
+    client = payload_upload._api(lambda: payload_upload._open_client(server_url), "opening the Seafile client")
+    rid = payload_upload._api(lambda: client.get_repo_id(library), f"finding library {library!r}")
+    gone = payload_upload._api(lambda: repolog.something_named_is_gone(client, rid, repo), "checking that the remote repository is whole")
+    if gone:
+        raise NotWhole(f"{remote} names this snapshot, but {gone}, which holds part of it, is not on the server (a library restore, or a deletion): it is NOT safely stored. "
+                                   f"In the vault, run: git-remote-seafile repair {remote} -- then run the snapshot again")
+
+
 def push_snapshot(
     git_dir: Path,
     work_tree: Path,
@@ -301,6 +322,7 @@ def push_snapshot(
                 if tip == current:
                     # The push landed and only its answer was lost: re-parenting would add a second
                     # commit with the same tree (review c305b0a, fable-S3-5).
+                    require_whole(remote)
                     print("push complete (the remote already has this snapshot)")
                     remember_pushed_tip(git_dir, work_tree, branch, current, remote)
                     return
@@ -322,6 +344,8 @@ def push_snapshot(
                     why = "moved"
                     continue
             break
+    except NotWhole:
+        raise
     except common.SnapshotError as retry_failure:
         # A failure while re-parenting (the fetch, commit-tree, or the branch
         # move) must not skip the rollback: the push failed, so the branch is
