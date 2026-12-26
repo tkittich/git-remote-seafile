@@ -471,8 +471,9 @@ def _mend(w: World) -> "tuple[Any, list[str]]":
     asked = re.search(r"the folders? (.+?) could not be read .*make (?:an empty folder|empty folders)", mended.stdout + mended.stderr)
     folders = asked.group(1).split(" and ") if asked else []
     if mended.returncode and folders and not any(f.endswith("/objects/pack2") for f in folders):
+        person = failure_sweep._client(w)[0]          # a new client each time: ``w.client`` remembers the folders it made before the library was put back, and made nothing
         for folder in folders:
-            w.client.mkdir_p(w.rid, folder)
+            person.mkdir_p(w.rid, folder)
         mended = w.cli("repair", URL, who=here)
     if not vault_dir.exists():
         return mended, []
