@@ -51,6 +51,7 @@ include tests/edge_cases_not_ported.txt
 # to tools/ has to be listed on purpose -- and so that a stray local file in
 # someone's working copy cannot reach a release just by sitting there.
 include tools/run_tests_parallel.py
+include tools/contract_diff.py
 include tools/verify_docs_guards.py
 include tools/seafile_doctor.py
 include tools/seafile_snapshot.py

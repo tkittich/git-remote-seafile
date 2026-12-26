@@ -177,7 +177,10 @@ class PutGuardTests(StoreCase):
             self.store.resolve(refs_short(SHA[:10]))
 
     def test_a_marker_that_is_not_a_marker_when_read_back_is_refused(self):
-        with patch.object(self.store.client, "get_file_bytes", return_value=b"{}"):
+        def other(repo_id, path, *args, **kwargs):          # of the size that is listed: another size is a garbled answer, not a marker
+            return b"{}".ljust(len(self.stub.files[repo_id][path]))
+
+        with patch.object(self.store.client, "get_file_bytes", side_effect=other):
             with self.assertRaises(store.StoreError) as caught:
                 self.store.put(self.source)
         self.assertIn("another format", str(caught.exception))

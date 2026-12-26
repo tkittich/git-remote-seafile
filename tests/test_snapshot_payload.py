@@ -3306,13 +3306,13 @@ class PayloadRetentionTests(_PayloadFixture):
         rc, out, err = self.snapshot()
         self.assertEqual(rc, 0, out + err)
         self.assertIn("nothing to push", out)
-        self.assertIn("is listed in the repository", out)
+        self.assertIn("had to upload again are listed in the repository", out)
         self.assertEqual(self.head().seq, seq + 1)
         rc, out, err, into = self.restore("repaired")
         self.assertEqual(rc, 0, out + err)
         self.assertEqual((into / "big1.bin").read_bytes(), self.big1)
         rc, out, err = self.snapshot()          # and the next run finds nothing to repair
-        self.assertNotIn("is listed in the repository", out)
+        self.assertNotIn("listed in the repository", out)
         self.assertEqual(self.head().seq, seq + 1)
 
     def test_a_damaged_object_no_longer_blocks_snapshots_through_the_stub(self):

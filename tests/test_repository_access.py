@@ -41,7 +41,7 @@ UNCHECKED_LISTINGS = {
     "gc2.py": (2, "nothing is swept"),
     "helper.py": (1, "words the message of a refusal"),
     "listing.py": (3, "the doors themselves: each asks the parent"),
-    "repair2.py": (2, "asks the parent, then raises"),
+    "repair2.py": (3, "asks the parent, then raises; before the rename of the pack folder, None goes on, and the listing after it decides"),
     "upgrade2.py": (1, "refuses"),
 }
 
@@ -79,7 +79,7 @@ class OnlyACheckedPushIsRecorded(unittest.TestCase):
 RAW_READS = {
     "blob/batch_put.py": (1, "nothing is taken as staged"), "blob/overlay_gc.py": (1, "an unread done body is unread, never empty"),
     "blob/overlay_hk.py": (2, "nothing is pruned"), "blob/overlay_put.py": (2, "the two listings are judged by the proof; a copy that does not read back is tried no further"),
-    "blob/pins.py": (2, "read back after a write, and pin files judged by their listing"), "blob/store.py": (2, "handed on as None; the marker is judged by its folder"),
+    "blob/pins.py": (2, "read back after a write, and pin files judged by their listing"), "blob/store.py": (1, "handed on as None"),
     "cli.py": (1, "a probe that does not read back fails"), "lists2.py": (1, "read back after a write"), "packs.py": (1, "a listed pack that does not download fails the fetch after one re-list; repair asks the folder before calling it gone"),
     "refs.py": (1, "a listed ref that reads empty is said unreadable"), "repolog.py": (3, "an entry that does not read at its listed size is judged by the log reader"),
     "servertest.py": (3, "asks what the server does with a missing file"), "snapshot/payload_guards.py": (1, "a marker that does not read back was not written"),

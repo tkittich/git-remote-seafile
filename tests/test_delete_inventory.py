@@ -18,6 +18,8 @@ KINDS = ("delete_entry", "delete_file_checked", "batch_delete_files", "rename_en
 #: (file, function, call) -> (how many, pattern, verdict, what it removes or overwrites)
 INVENTORY: "dict[tuple[str, str, str], tuple[int, str, str, str]]" = {
     ("backup.py", "copy", "copy_entries"): (1, "own", "safe", "a folder copied to a name nothing has, before upgrade changes anything; every file and size is compared afterwards and nothing is removed or overwritten"),
+    ("repair2.py", "_store_packs", "rename_dir"): (1, "own", "safe", "this run's folder of new packs onto the name of a pack folder that is gone; the listing after it decides whether it arrived"),
+    ("repair2.py", "_store_packs", "remove_leftover"): (1, "own", "safe", "the same folder under its random name, when it did not get its place; no entry names what is in it"),
     ("blob/batch_put.py", "move_folder", "move_entries"): (1, "content", "safe", "staged objects onto their names: a taken name makes a copy"),
     ("blob/batch_put.py", "upload", "remove_leftover"): (1, "own", "safe", "the own staging folder"),
     ("blob/batch_put.py", "upload", "upload_parts"): (1, "own", "safe", "into the own staging folder"),
