@@ -295,6 +295,27 @@ class ARecordThatIsWrittenIsSaid(_Cli):
             self.ok("delete", "a.txt", "--yes")
 
 
+class StagingThatCannotBeLookedAt(_Cli):
+    def test_it_is_said_with_what_was_removed_before(self):
+        self.ok("init", ADDRESS)
+        self.write("a.txt")
+        self.ok("put", "a.txt")
+        for one in ("1", "2"):
+            self.stub.files[self.rid][f"{self.store.root}/staging/{one * 64}/x"] = b"junk"
+        self.stub.listing_cache.clear()
+        real = SeafileClient.list_dir
+
+        def list_dir(client, repo, path, *args, **kwargs):
+            if path.endswith("/staging/" + "2" * 64):
+                raise SeafileAPIError("HTTP 500 (injected)")
+            return real(client, repo, path, *args, **kwargs)
+
+        with patch.object(SeafileClient, "list_dir", list_dir):
+            _code, out, err = self.sf("free")
+        self.assertIn("removed 1 staging folder", out + err)
+        self.assertIn("the staging folder could not be looked through (HTTP 500 (injected))", out + err)
+
+
 class WhatWasWrittenBeforeARefusal(_Cli):
     """A command that writes several records and is refused half way says which are written: the error alone reads as "nothing was done"."""
 

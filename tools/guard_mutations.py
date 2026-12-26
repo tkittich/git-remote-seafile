@@ -894,6 +894,7 @@ M = [
     ('git_remote_seafile/blob/cli_status.py', '    finally:          # said when a later one was refused too\n', '    except KeyError:\n', 'tests.test_overlay_cli_r27.WhatWasWrittenBeforeARefusal.test_a_repair'),
     ('git_remote_seafile/blob/cli_setup.py', 'overlay_migrate.write_plan(sess.writer, what):', 'list(overlay_migrate.write_plan(sess.writer, what)):', 'tests.test_overlay_migrate.AnUpgradeThatStopsHalfWay.test_the_folders_it_wrote_are_said'),
     ('git_remote_seafile/blob/cli_setup.py', '    finally:\n        if not ended:\n', '    except KeyError:\n        if not ended:\n', 'tests.test_overlay_migrate.AnUpgradeThatStopsHalfWay.test_a_store_that_is_locked_and_not_named_again_is_said'),
+    ('git_remote_seafile/blob/overlay_gc.py', '        out.notes.append(f"the staging folder could not be looked through', '        str(f"the staging folder could not be looked through', 'tests.test_overlay_cli_r27.StagingThatCannotBeLookedAt.test_it_is_said_with_what_was_removed_before'),
 ]
 
 def main() -> None:

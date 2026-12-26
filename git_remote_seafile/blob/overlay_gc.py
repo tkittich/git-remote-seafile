@@ -698,6 +698,7 @@ def _sweep_staging(hk: "Housekeeper", out: "Outcome", out_of_time: "Callable[[],
     ``tools/batch_model.py``).  Both folders are listed **through one root**, so a staging folder that shows has its pending file showing too (the pending file is written, and read back, before
     the folder is made).  A pending file deleted by this run leaves its folder to this same pass.  Best effort and bounded: the next run goes on."""
     store = hk.store
+    removed = held = 0
     try:
         root = hk.writer.fresh_root()
         if root.entry("staging") is None:
@@ -709,7 +710,6 @@ def _sweep_staging(hk: "Housekeeper", out: "Outcome", out_of_time: "Callable[[],
                 parsed = fmt.parse_path(f"pending/{name}")
                 if parsed is not None:
                     live.add(parsed[2])
-        removed = held = 0
         for e in staged.entries:
             if out_of_time():
                 break
@@ -723,10 +723,11 @@ def _sweep_staging(hk: "Housekeeper", out: "Outcome", out_of_time: "Callable[[],
                     out.notes.append(f"a staging folder was not removed: {exc}")
                     continue
                 removed, held = removed + 1, held + size
+    except (freshness.NotFresh, SeafileAPIError, StoreError) as exc:
+        out.notes.append(f"the staging folder could not be looked through ({exc}): what puts that did not finish left there is removed by a later `sfblob free`")
+    finally:
         if removed:
             out.notes.append(f"removed {removed} staging folder{'s' if removed != 1 else ''} left by puts that did not finish ({held:,} bytes)")
-    except (freshness.NotFresh, SeafileAPIError, StoreError):
-        return
 
 
 def _done_info(data: "bytes | None") -> "dict[str, Any] | None":
