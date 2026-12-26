@@ -165,7 +165,7 @@ class TheStatus(_Cli):
         self.stub.birth[(self.rid, odd)] = 1000
         code, _o, err = self.sf("status", "--repair", "--yes")
         self.assertIn("is not a name this version knows: left alone", err)
-        self.assertLess(err.index("upgrade git-remote-seafile"), err.index("delete it in the library's web interface"))          # the advice was to delete it, which may be a later version's record
+        self.assertRegex(err, r"(?s)upgrade git-remote-seafile.*delete it in the library's web interface")          # the advice was to delete it, which may be a later version's record
         self.assertIn(odd, self.stub.files[self.rid])
 
 
