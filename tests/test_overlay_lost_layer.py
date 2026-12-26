@@ -404,7 +404,7 @@ class LostLayer(_Cli):
         self.files()[key + " (SFConflict a@b 2026)"] = self.files()[key]
         self.stub.touch(self.rid, key)
         code, out, err = self.sf("status", "--repair", "--yes")
-        self.assertIn("Delete it", out + err)
+        self.assertIn("delete it in the library's web interface", out + err)
         self.assertNotIn("rename it back", out + err)
 
     def test_a_layer_left_alone_says_why_it_cannot_be_cleared(self):

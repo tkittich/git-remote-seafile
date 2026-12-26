@@ -284,7 +284,8 @@ def _losses(p: Printer, writer: OverlayWriter, st: Any, ours: "list[dict[str, An
         if x["path"] in copies:
             p.note(f"Note: {x['path']} looks like a copy of layer {copies[x['path']][:12]}: do not delete it, rename it back in the library's web interface")
         else:
-            p.note(f"Note: {x['path']} is not a name this version knows: left alone. Delete it in the library's web interface; nothing is freed while it is there")
+            p.note(f"Note: {x['path']} is not a name this version knows: left alone, and nothing is freed while it is there. A newer version may have made it: upgrade git-remote-seafile here and look again. "
+                   "Only if no newer version uses this store, delete it in the library's web interface")
     looked = {x["path"]: _still_unreadable(writer, x) for x in ours}          # read again first: a file that reads after all proves no loss, in a dry run too
     reads = {parsed[2] for parsed in (fmt.parse_path(x) for x, w in looked.items() if w not in ("", "it is gone")) if parsed is not None}
     proven, lost, damaged = _gone_for_good(st, [x for x in ours if looked[x["path"]] in ("", "it is gone")])
