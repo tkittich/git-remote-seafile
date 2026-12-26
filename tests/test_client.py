@@ -2796,7 +2796,7 @@ class TestAStateFileTheFolderListsIsNeverAbsent(unittest.TestCase):
 
         reviewed = {
             ("git_remote_seafile/cli.py", "_doctor"): "probe read-back; absence is the failure",
-            ("git_remote_seafile/servertest.py", "write_once_problem"): "the probe's own read-back: absence is the verdict, said by name",
+            ("git_remote_seafile/servertest.py", "_write_once_probe"): "the probe's own read-back: absence is the verdict, said by name",
             ("git_remote_seafile/packs.py", "fetch_pack_artifact"): "None is an error there",
             ("git_remote_seafile/lists2.py", "write_list"): "read-back: None is not equal to what was written, and that is an error",
             ("git_remote_seafile/repolog.py", "append"): "read-back of a log entry: None is 'outcome unknown', never 'written'",
@@ -2833,7 +2833,7 @@ class TestAStateFileTheFolderListsIsNeverAbsent(unittest.TestCase):
         self.assertEqual(sorted(set(reviewed) - set(found)), [], "no raw read is left there: drop the row, or its old reason covers the next read somebody adds")
         # A second raw read inside a function that is already listed is a new question, not the
         # reviewed one (review 9fe723f, fable-G2.1): the reasons above were written for these counts.
-        reviewed_calls = {("git_remote_seafile/servertest.py", "write_once_problem"): 3,
+        reviewed_calls = {("git_remote_seafile/servertest.py", "_write_once_probe"): 3,
                           ("git_remote_seafile/repolog.py", "append"): 2,   # a read-back asked again when it differs
                           ("git_remote_seafile/listing.py", "file_of"): 2}   # asked again when the folder lists the file: one answer that gave nothing decides nothing (W491)
         more = {key: n for key, n in found.items() if n != reviewed_calls.get(key, 1)}

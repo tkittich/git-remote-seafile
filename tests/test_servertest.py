@@ -40,6 +40,35 @@ class AgainstTheStub(unittest.TestCase):
                 servertest.write_once_problem(self.client, self.rid, "/repo")
 
 
+class TheLibraryIsPutBackWhileTheServerIsTested(unittest.TestCase):
+    """A good server: the probe's file goes with the library that is put back, and that is no verdict (restore review, 2026-12-27)."""
+
+    setUpClass = classmethod(AgainstTheStub.setUpClass.__func__)          # type: ignore[attr-defined]
+    tearDownClass = classmethod(AgainstTheStub.tearDownClass.__func__)          # type: ignore[attr-defined]
+    setUp = AgainstTheStub.setUp
+
+    def put_back_before(self, method: str, nth: int):
+        """The probe file is gone just before the *nth* call of *method*."""
+        real, calls = getattr(self.client, method), []
+
+        def one(*args, **kwargs):
+            calls.append(1)
+            if len(calls) == nth:
+                for path in [p for p in self.stub.files[self.rid] if ".git-seafile-probe-" in p]:
+                    del self.stub.files[self.rid][path]
+            return real(*args, **kwargs)
+        return patch.object(self.client, method, one)
+
+    def test_a_good_server_is_not_called_unfit(self):
+        self.client.mkdir_p(self.rid, "/repo")
+        for what, method, nth in (("not stored", "get_file_bytes", 2), ("overwritten", "upload_file", 2), ("gone at the last read", "get_file_bytes", 3)):
+            with self.subTest(what), self.put_back_before(method, nth):
+                self.assertIsNone(servertest.write_once_problem(self.client, self.rid, "/repo"))
+            self.assertEqual([k for k in self.stub.files.get(self.rid, {}) if ".git-seafile-probe-" in k], [])
+            with self.subTest(f"{what}: one probe alone does say it"), self.put_back_before(method, nth):
+                self.assertIsNotNone(servertest._write_once_probe(self.client, self.rid, "/repo"))
+
+
 class AServerThatOverwrites(unittest.TestCase):
     class _Overwriting:
         def __init__(self):
@@ -73,7 +102,7 @@ class AServerThatOverwrites(unittest.TestCase):
 
         def damages(rid, folder, name, data, replace=True, **kw):
             sent.append(1)
-            return real(rid, folder, name, b"damaged" if len(sent) == 2 else data, replace=replace, **kw)
+            return real(rid, folder, name, b"damaged" if len(sent) % 2 == 0 else data, replace=replace, **kw)
 
         server.upload_file = damages
         self.assertIn("overwrote a file that already existed", servertest.write_once_problem(server, "rid", "/repo"))
@@ -91,6 +120,30 @@ class AServerThatOverwrites(unittest.TestCase):
 
         server.get_file_bytes = cached
         self.assertIn("did not store a probe file as written", servertest.write_once_problem(server, "rid", "/repo"))
+
+    def test_the_verdict_needs_two_probes_with_names_of_their_own(self):
+        server = self._Overwriting()
+        names: "list[str]" = []
+        real = server.upload_file
+
+        def noted(rid, folder, name, data, replace=True, **kw):
+            names.append(name)
+            return real(rid, folder, name, data, replace=replace, **kw)
+
+        server.upload_file = noted
+        self.assertIn("overwrote a file that already existed", servertest.write_once_problem(server, "rid", "/repo"))
+        self.assertEqual((len(names), len(set(names))), (4, 2))
+        self.assertEqual(server.files, {})
+
+    def test_a_server_that_overwrites_most_of_the_time_is_refused(self):
+        """Bad, good, bad: one good probe among them does not clear it."""
+        with patch.object(servertest, "_write_once_probe", side_effect=["bad", None, "bad"]) as probe:
+            self.assertEqual(servertest.write_once_problem(None, "rid", "/repo"), "bad")          # type: ignore[arg-type]
+        self.assertEqual(probe.call_count, 3)
+
+    def test_a_link_that_drops_in_the_second_probe_is_an_error_and_not_a_verdict(self):
+        with patch.object(servertest, "_write_once_probe", side_effect=["bad", OSError("down")]), self.assertRaises(OSError):
+            servertest.write_once_problem(None, "rid", "/repo")          # type: ignore[arg-type]
 
     def test_upgrade_does_not_start_on_it(self):
         with patch.object(servertest, "write_once_problem", return_value="the server overwrote a file"):

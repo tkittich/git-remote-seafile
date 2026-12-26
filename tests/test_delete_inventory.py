@@ -79,7 +79,7 @@ INVENTORY: "dict[tuple[str, str, str], tuple[int, str, str, str]]" = {
     ("gc2.py", "_sweep_lost_entries", "_delete"): (1, "own", "safe", "``<entry> (n)`` in the log folder, the copy a lost race left (round 12, P1-10): the plain entry it copies is listed beside it, and no reader opens a numbered name"),
     ("gc2.py", "_sweep_temporaries", "_delete"): (1, "folder", "residual", "the staging folder of a copy that did not finish, whose start is below the floor: no entry can name a file in it, and the name is never used again"),
     ("gc2.py", "_sweep_large_files", "_delete"): (2, "own", "safe", "(1) an unnamed large-file upload whose start is below the floor; (2) an unnamed index list file below the floor"),
-    ("servertest.py", "write_once_problem", "remove_leftover"): (1, "own", "safe", "the probe's own uniquely named files (a name with a random part), listed first; nothing else is touched"),
+    ("servertest.py", "_write_once_probe", "remove_leftover"): (1, "own", "safe", "the probe's own uniquely named files (a name with a random part), listed first; nothing else is touched"),
     ("snapshot/placement.py", "probe_link", "remove_leftover"): (1, "own", "safe", "own probes"),
     ("snapshot/placement.py", "push", "overwrite"): (1, "own", "safe", "own probes"),
     ("snapshot/placement.py", "sweep_probe_debris", "remove_leftover"): (1, "own", "safe", "uniquely named probe debris older than a day"),

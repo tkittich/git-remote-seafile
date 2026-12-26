@@ -240,8 +240,6 @@ class Command(NamedTuple):
 #: words (a pattern) of a refusal that was found to lead nowhere, and is reported -> why it is wrong.  A long run counts these apart; the suite holds one point of each as an expected failure
 KNOWN = {
     "not in the 0.12 format, so its large files": "a log folder with nothing but a stray entry in it: `payload gc` says to run `upgrade`, which says there is nothing to upgrade, for ever; a snapshot works",
-    "the server overwrote a file that already existed": "false: the library was put back between the two uploads of the probe, and the first file went with it; typed again, the command works",
-    "the server did not store a probe file as written": "the probe went with the library that was put back; it does not say to run the command again, which works",
     "write probe did not round-trip cleanly": "the same for the probe of doctor itself",
     "object not found on the server Once the cause is fixed": "restore goes on with the snapshot it began, which the library no longer holds, and says the same for ever; a restore into a new folder works",
 }
@@ -673,9 +671,11 @@ class ANewRepositoryPutBack(_States):
     def setUpClass(cls):
         cls.make(_nothing)
 
-    @unittest.expectedFailure          # calls the server unfit for a repository, which is not so (KNOWN)
-    def test_a_first_push_whose_probe_is_gone_before_it_is_written_again(self):
-        self.known("first_push", f"/upload-link/?p={REPO}$", "start", "the server overwrote a file that already existed", nth=3)
+    def test_a_first_push_whose_probe_is_gone_before_it_is_read_or_written_again(self):
+        """The push goes on: one bad probe is not a verdict about the server."""
+        for at, nth in ((f"/upload-link/?p={REPO}$", 3), (f"/file/?p={REPO}/.git-seafile-probe-", 2)):
+            with self.subTest(at):
+                self.follow("first_push", at, "start", nth=nth)
 
 
 class AnOldRepositoryPutBack(_States):

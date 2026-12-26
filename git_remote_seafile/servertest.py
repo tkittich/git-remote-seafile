@@ -3,19 +3,35 @@
 The repository log rests on one rule of the server: a file uploaded with ``replace=false`` onto a name that exists must **not**
 change that name (Seafile keeps the first and stores the second as a numbered copy, or refuses it; measured on CE and Pro 13.0, PROTOCOL
 F3 and F6).  A server, a proxy or a setting that overwrites instead would let two writers each believe they won an entry.  ``upgrade``,
-``doctor`` and the first push to a new repository run this once; it uses two uniquely named probe files and removes them.
+``doctor`` and the first push to a new repository run this once; each probe has a name of its own and is removed.
 """
 
 from __future__ import annotations
 
 import uuid
+from typing import Callable
 
 from . import numbering
 from .client import SeafileAPIError, SeafileClient
 
 
+def _seen_twice(probe: "Callable[[], str | None]") -> "str | None":
+    """What two probes found wrong, or ``None`` when that many did not.
+
+    One bad answer does not show what the server does: a library put back to an earlier state between a probe's write and its read takes the file away, and a good server was then called unfit for
+    a repository.  *probe* uses a new name each time; of at most three, two decide."""
+    if probe() is None:
+        return None
+    return probe() or probe()
+
+
 def write_once_problem(client: SeafileClient, repo_id: str, folder: str) -> "str | None":
-    """Why the server cannot be trusted with write-once names in *folder*, or ``None``.
+    """Why the server cannot be trusted with write-once names in *folder*, or ``None``."""
+    return _seen_twice(lambda: _write_once_probe(client, repo_id, folder))
+
+
+def _write_once_probe(client: SeafileClient, repo_id: str, folder: str) -> "str | None":
+    """One probe of the rule.
 
     A failure to reach the server is raised, not reported as a verdict: only a read that shows the first bytes gone is a verdict."""
     folder = folder.rstrip("/") or "/"

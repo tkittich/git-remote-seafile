@@ -73,7 +73,7 @@ REVIEWED: dict[tuple[str, str], tuple[int, str]] = {
     ("snapshot/remote_ops.py", "_place"): (1, FALLBACK),
     ("snapshot/placement.py", "probe_link"): (3, ADVICE),
     ("snapshot/placement.py", "sweep_probe_debris"): (2, CLEANUP),
-    ("servertest.py", "write_once_problem"): (1, CLEANUP),
+    ("servertest.py", "_write_once_probe"): (1, CLEANUP),
     ("client_files.py", "rename_entry_result"): (2, "the rename is applied; only the name it landed under is unknown, which the caller handles"),
     ("blob/opening.py", "quota_warning"): (1, ADVICE),
     ("blob/cli_common.py", "_quota_full"): (1, ADVICE),
