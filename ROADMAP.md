@@ -217,6 +217,19 @@
 | **W474** | Round 17 fix (AB) | A folder git could not open was left out of a snapshot with exit 0 when its name held a quote or a line break. | — | Open | 0.12 hold |
 | **W475** | Round 17 fix (D) | One "not found" was still read as "not there" at other places: large-file store folders, pending records, the old lock file, `status` verify. `listing.file_of` and `Store._require_gone` ask the folder first, with a test over every raw read. LIMIT: a listed pending record that never downloads now stops reads of that store until it does. | — | Open | 0.12 hold |
 | **W476** | Round 17 fix (AB) | Said now: a large file restored without its time or executable bit, a vault lock file that cannot be read (held, never taken), files `status` could not read. | — | Open | 0.12 hold |
+| **W477** | Round 17 fix (D) | A large-file put skipped an upload on the word of an earlier listing: the object could be gone when the layer was written. Seen now only when in the very folder `blobs/` still names (`_require_objects`). | — | Open | 0.12 hold |
+| **W478** | Round 17 fix (D) | `sfblob` read one 404 for a store folder as an empty store. The reader and the writer now confirm it against the parent (`Store.require_gone`). | — | Open | 0.12 hold |
+| **W479** | Round 17 fix (D) | `sfblob upgrade` said "already there", and locked the store, over migrated names whose objects were gone. It names them, fails, and locks and forgets nothing. | — | Open | 0.12 hold |
+| **W480** | Round 17 fix (D) | A put said "stored" after a library restore had taken its own layer, with only a note; a put of no new objects checked nothing. A proved root must show the layer. | — | Open | 0.12 hold |
+| **W481** | Round 17 fix (D) | `sfblob undo` said "back" from names alone. Paths whose stored bytes are gone are now said so, exit 1 (`Store.lacking`, shared with upgrade). | — | Open | 0.12 hold |
+| **W482** | Round 17 fix (D) | `sfblob upgrade --forget-pins`: a library restore between the proof and the removal left neither pin nor name, exit 0. Asked again after the removal. | — | Open | 0.12 hold |
+| **W483** | Round 17 fix (D) | `sfblob free` counted an object another actor renamed back during the delete as freed. | — | Open | 0.12 hold |
+| **W484** | Round 17 fix (D) | `sfblob upgrade --forget-pins` removed a pin and only then looked for its bytes, blaming a change that never happened. Asked before the removal and again after; lost bytes and lost names say different things. | — | Open | 0.12 hold |
+| **W485** | Round 17 fix (D) | A put ended "unknown" after one neighbour's write: one listing of the last check was outside the retry, and later roots need not show the layer. | — | Open | 0.12 hold |
+| **W486** | Round 17 fix (D) | `sfblob upgrade --dry-run` promised a success the real run refuses over missing objects. | — | Open | 0.12 hold |
+| **W487** | Round 17 fix (D) | One migrated folder with a missing object stopped `upgrade` before the other folders and pins. | — | Open | 0.12 hold |
+| **W488** | Round 17 fix (D) | `Store.lacking` listed one folder at a time: a large `undo` waited on up to 256 listings in turn. | — | Open | 0.12 hold |
+| **W489** | Round 17 fix (D) | `sfblob upgrade`: the dry run was silent about a pin `--forget-pins` would keep and counted folders that cannot be written; an object lost between the two naming passes was not named. | — | Open | 0.12 hold |
 | **R13-02, R14-MISSING** | Upgrade | Both initial and later imports must account for all distinct tips. Recheck all _tree callers, including the root and retry path. | — | Open | 0.12 hold |
 | **R13-03, 12** | Git | Walk physical history, verify branch types in doctor, normal repair, retired and local recovery. Recheck fresh clones. | — | Open | 0.12 hold |
 | **R13-04–06** | Snapshot | Compare discovered literals in both staging routes, immutable selection, restore omissions, index, times and warnings. | — | Open | 0.12 hold |

@@ -102,6 +102,26 @@ def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     return 0 if all(d.hidden and d.proved and not d.tied for d in done) else 1
 
 
+def _say_undone(p: Printer, r: Any, returned: "set[str]") -> int:
+    """One result of ``undo``, said; 1 when it did not all come back."""
+    if r.hollow:
+        p.note(f"Warning: {r.target} is listed again, but the stored contents of {_n(len(r.hollow), 'file')} are gone (first: {r.hollow[0]}): restore them from the library's trash or history "
+               "(`sfblob status --verify` lists them)")
+        if r.back:
+            p.line(f"back: {r.target} ({_n(len(r.back), 'file')})")
+        return 1
+    elif r.late and r.target in returned:
+        p.note(f"Note: an older delete of {r.target} was past its undo window; what is stored now is back")
+    elif r.late or not r.back:
+        p.note(f"Skipped: {r.note or 'nothing came back for ' + r.target}")
+        return 1
+    else:
+        p.line(f"back: {r.target} ({_n(len(r.back), 'file')})")
+        if r.still:
+            p.note(f"Note: {_n(len(r.still), 'delete')} made under it earlier still stands (first: {r.still[0]}): `sfblob undo {r.still[0]}` brings that back")
+    return 0
+
+
 def cmd_undo(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     sess = open_session(m, args.store)
     name, entry, store = sess.name, sess.entry, sess.store
@@ -161,16 +181,8 @@ def cmd_undo(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     docs = []
     returned = {r.target for r in results if not r.late and r.back}      # a path that came back through one record is not failed by an older record past its deadline
     for r in results:
-        if r.late and r.target in returned:
-            p.note(f"Note: an older delete of {r.target} was past its undo window; what is stored now is back")
-        elif r.late or not r.back:
-            bad += 1
-            p.note(f"Skipped: {r.note or 'nothing came back for ' + r.target}")
-        else:
-            p.line(f"back: {r.target} ({_n(len(r.back), 'file')})")
-            if r.still:
-                p.note(f"Note: {_n(len(r.still), 'delete')} made under it earlier still stands (first: {r.still[0]}): `sfblob undo {r.still[0]}` brings that back")
-        docs.append({"target": r.target, "record": r.record_id, "back": r.back, "late": r.late})
+        bad += _say_undone(p, r, returned)
+        docs.append({"target": r.target, "record": r.record_id, "back": r.back, "hollow": r.hollow, "late": r.late})
     p.result({"store": name, "undone": docs})
     if bad and bad == len(results):
         return EXIT_REFUSED

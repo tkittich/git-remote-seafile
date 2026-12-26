@@ -72,6 +72,8 @@ class OneProvedRoot(_Base):
             r = w.put([spec])
         except StoreError:                                             # refused: nothing was decided from the replica
             return
+        if r.outcome == "unknown":                                     # the replica never showed the layer: not called stored
+            return
         self.assertTrue(r.stored, r.why)
         self.assertTrue(self.present(digest), "stored, and no copy of the object exists")
 

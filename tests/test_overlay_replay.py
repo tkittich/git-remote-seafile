@@ -130,6 +130,7 @@ class TheLayerReadBackRow(_Base):
                 self.setUp()
                 self.stub.faults[fault] = "/layers/"
                 w = self.writer(mutant)
+                w._require_stored = lambda *a: None          # the last look would catch the mutant too: switched off, so the row proves the read-back by itself
                 res = w.put([self.spec])
                 self.assertTrue(self.silent(res, w.read_store()), "the mutant must lose where the code does not: the replay would prove nothing")
 

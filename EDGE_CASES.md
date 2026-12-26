@@ -1054,6 +1054,19 @@ Review at `d694b34`. See the specs review `reviews/0.12/round13/report.md` and i
 | W474 | silent-failure scan and review (AB) · A folder git could not open was left out of a snapshot with exit 0 when its name held a quote or a line break. | Fixed. |
 | W475 | review of the W471 fix (D) · One "not found" was still read as "not there" at other places: large-file store folders, pending records, the old lock file, `status` verify. `listing.file_of` and `Store._require_gone` ask the folder first, with a test over every raw read. LIMIT: a listed pending record that never downloads now stops reads of that store until it does. | Fixed; limit. |
 | W476 | silent-failure scan (AB) · Said now: a large file restored without its time or executable bit, a vault lock file that cannot be read (held, never taken), files `status` could not read. | Fixed. |
+| W477 | Opus sfblob review (D) · A large-file put skipped an upload on the word of an earlier listing: the object could be gone when the layer was written. Seen now only when in the very folder `blobs/` still names (`_require_objects`). | Fixed. |
+| W478 | Opus sfblob review (D) · `sfblob` read one 404 for a store folder as an empty store. The reader and the writer now confirm it against the parent (`Store.require_gone`). | Fixed. |
+| W479 | Opus sfblob review (D) · `sfblob upgrade` said "already there", and locked the store, over migrated names whose objects were gone. It names them, fails, and locks and forgets nothing. | Fixed. |
+| W480 | Opus sfblob review (D) · A put said "stored" after a library restore had taken its own layer, with only a note; a put of no new objects checked nothing. A proved root must show the layer. | Fixed. |
+| W481 | Opus sfblob review (D) · `sfblob undo` said "back" from names alone. Paths whose stored bytes are gone are now said so, exit 1 (`Store.lacking`, shared with upgrade). | Fixed. |
+| W482 | Opus sfblob review (D) · `sfblob upgrade --forget-pins`: a library restore between the proof and the removal left neither pin nor name, exit 0. Asked again after the removal. | Fixed. |
+| W483 | Opus sfblob review (D) · `sfblob free` counted an object another actor renamed back during the delete as freed. | Fixed. |
+| W484 | Opus sfblob review 2 (D) · `sfblob upgrade --forget-pins` removed a pin and only then looked for its bytes, blaming a change that never happened. Asked before the removal and again after; lost bytes and lost names say different things. | Fixed. |
+| W485 | Opus sfblob review 2 (D) · A put ended "unknown" after one neighbour's write: one listing of the last check was outside the retry, and later roots need not show the layer. | Fixed. |
+| W486 | Opus sfblob review 2 (D) · `sfblob upgrade --dry-run` promised a success the real run refuses over missing objects. | Fixed. |
+| W487 | Opus sfblob review 2 (D) · One migrated folder with a missing object stopped `upgrade` before the other folders and pins. | Fixed. |
+| W488 | Opus sfblob review 2 (D) · `Store.lacking` listed one folder at a time: a large `undo` waited on up to 256 listings in turn. | Fixed. |
+| W489 | Opus sfblob review 3 (D) · `sfblob upgrade`: the dry run was silent about a pin `--forget-pins` would keep and counted folders that cannot be written; an object lost between the two naming passes was not named. | Fixed. |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 

@@ -19,6 +19,9 @@ from git_remote_seafile.blob import overlay_put as op  # noqa: E402
 class TheReadOrder(_WithAStore):
     def test_pending_is_listed_before_layers(self):
         self.writer.put([self.spec])
+        for folder in ("pending", "deletes", "settings"):          # all four are there: a folder the root does not list is not asked for
+            self.stub.files[self.rid][f"{self.store.root}/{folder}/order-probe"] = b"x"
+        self.stub.listing_cache.clear()
         self.stub.log.clear()
         self.writer.read_store()
         listed = [p.split("p=")[1].split("&")[0].rsplit("/", 1)[-1] for m, p in self.stub.log if m == "GET" and "/dir/?p=" in p]

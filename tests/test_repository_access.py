@@ -35,7 +35,6 @@ class OneWayInAndKnownLookers(unittest.TestCase):
 
 #: module -> (calls, what ``None`` means there).  ``list_dir_checked`` answers ``None`` for one "not found", which is "cannot tell" (class D): ``list_dir`` asks the parent first.
 UNCHECKED_LISTINGS = {
-    "blob/cli_setup.py": (2, "then asks the parent itself"),
     "blob/store.py": (1, "handed on as None"),
     "doctor2.py": (1, "raises"),
     "freshcopy.py": (2, "nothing is taken as arrived or removed"),
@@ -79,7 +78,7 @@ class OnlyACheckedPushIsRecorded(unittest.TestCase):
 #: module -> (calls, why a ``None`` or an empty answer there cannot be read as "not there").  Everyone else asks ``listing.file_of``.
 RAW_READS = {
     "blob/batch_put.py": (1, "nothing is taken as staged"), "blob/overlay_gc.py": (1, "an unread done body is unread, never empty"),
-    "blob/overlay_hk.py": (2, "nothing is pruned"), "blob/overlay_put.py": (3, "the two listings are judged by the proof; a copy that does not read back is tried no further"),
+    "blob/overlay_hk.py": (2, "nothing is pruned"), "blob/overlay_put.py": (2, "the two listings are judged by the proof; a copy that does not read back is tried no further"),
     "blob/pins.py": (2, "read back after a write, and pin files judged by their listing"), "blob/store.py": (2, "handed on as None; the marker is judged by its folder"),
     "cli.py": (1, "a probe that does not read back fails"), "lists2.py": (1, "read back after a write"), "packs.py": (1, "a listed pack that does not download fails the fetch after one re-list; repair asks the folder before calling it gone"),
     "refs.py": (1, "a listed ref that reads empty is said unreadable"), "repolog.py": (3, "an entry that does not read at its listed size is judged by the log reader"),

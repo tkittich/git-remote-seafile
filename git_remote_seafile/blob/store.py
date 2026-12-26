@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from ..listing import folder_is_there_in_parent, Listing
+from ..listing import entries_of, folder_is_there_in_parent, Listing
 from ..client import UPLOAD_RESTARTS, HashingReader, SeafileAPIError, TransferAborted, UploadCorruptedError, UploadSourceChangedError, _server_reads, status_of
 from . import cache as cache_mod
 from . import refs
@@ -303,10 +303,27 @@ class Store:
         except SeafileAPIError as exc:
             raise _failure(f"could not list {path or '/'} in the library: {exc}", exc) from None
         if listing is None:
-            self._require_gone(path)
+            self.require_gone(path)
         return listing
 
-    def _require_gone(self, path: str) -> None:
+    def lacking(self, wanted: "dict[str, int | None]") -> "set[str]":
+        """Of these objects (hash -> size, or None for any size) those whose bytes are **not** in the store, each folder listed now.  The one place for "are the bytes there" before something is
+        called there, back or gone.  A tombstone or a numbered copy is still the object (round 8, W167 row 2): every recoverable spelling begins with the full hash.  A folder is gone only
+        when a parent does not list it either; one that cannot be listed raises: that is not an answer."""
+        def look(folder: str) -> "list[tuple[str, Any]]":
+            return [(str(e.get("name", "")), e.get("size")) for e in entries_of(self.client, self.repo_id, folder)]
+
+        folders = sorted({self.blob_dir(digest) for digest in wanted})
+        listed = dict(zip(folders, _server_reads(folders, look), strict=True))
+        out: "set[str]" = set()
+        for digest, size in sorted(wanted.items()):
+            folder = self.blob_dir(digest)
+            copies = [n_size for name, n_size in listed[folder] if name.startswith(digest)]
+            if not copies or (size is not None and size not in copies):
+                out.add(digest)
+        return out
+
+    def require_gone(self, path: str) -> None:
         """A listing answered "not found": go on only when the parent does not list the folder either."""
         try:
             there = folder_is_there_in_parent(self.client, self.repo_id, path)
@@ -314,7 +331,7 @@ class Store:
             raise _failure(f"could not list {path or '/'} in the library: {exc}", exc) from None
         if there:
             from .freshness import NotFresh
-            raise NotFresh(f"{path} is listed by its folder and was not found; nothing is decided from that (run it again)")
+            raise NotFresh(f"the folder {path} was listed a moment ago and is gone; nothing is decided from it (run it again)")
 
     def _list_or_none(self, path: str, *, fresh: bool = False) -> "list[dict[str, Any]] | None":
         """As ``_list``, but ``None`` for a folder that does not exist (not an empty one)."""
@@ -323,7 +340,7 @@ class Store:
         except SeafileAPIError as exc:
             raise _failure(f"could not list {path or '/'} in the library: {exc}", exc) from None
         if entries is None:
-            self._require_gone(path)
+            self.require_gone(path)
             return None
         return [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
 

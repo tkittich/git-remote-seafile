@@ -3,6 +3,7 @@ overlay commands; additive, nothing uploaded again, nothing freed."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import pathlib
 import sys
@@ -281,6 +282,88 @@ class TheMigration(_Old):
 
 
 
+class AMigratedNameWhoseObjectIsGoneIsNotAlreadyThere(_Old):
+    def test_a_second_upgrade_says_so_and_fails(self):
+        """Opus review 2026-12-26: "already there", exit 0, over a missing object."""
+        self.old_put("a.txt", b"alpha")
+        self.ok("upgrade", "--no-backup")
+        for name in self.blob_names():
+            del self.stub.files[self.rid][name]
+            self.stub.touch(self.rid, name)
+        code, out, err = self.sf("upgrade", "--no-backup", "--forget-pins")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("no stored object", err)
+
+
+class BytesAreAskedForBeforeAnythingIsGivenUp(_Old):
+    """Opus review 2026-12-26, second pass: a pin went first and its bytes were asked for afterwards; one hollow layer stopped the rest; the dry run promised what the run refuses."""
+
+    def drop(self, data: bytes) -> None:
+        digest = hashlib.sha256(data).hexdigest()
+        for name in [n for n in self.blob_names() if n.endswith("/" + digest)]:
+            del self.stub.files[self.rid][name]
+            self.stub.touch(self.rid, name)
+
+    def test_a_pin_whose_named_object_has_no_bytes_is_kept(self):
+        x = self.old_put("x.txt", b"pinned bytes")
+        pins.write(self.store, "keep", [refs.full(f"sha256:{x}")])
+        self.write("mine.txt", b"pinned bytes")
+        self.ok("put", "mine.txt")
+        self.drop(b"pinned bytes")
+        code, out, err = self.sf("upgrade", "--dry-run", "--forget-pins")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("--forget-pins would keep keep", err)
+        code, out, err = self.sf("upgrade", "--no-backup", "--forget-pins")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("has a name and no stored bytes", out + err)
+        self.assertIn("keep", pins.read_all(self.store))
+
+    def test_one_migrated_file_without_bytes_does_not_stop_the_other_pins(self):
+        a, b, c = (self.old_put(f"{n}.txt", n.encode() * 9) for n in "abc")
+        pins.write(self.store, "keep", [refs.full(f"sha256:{a}")])
+        self.ok("upgrade", "--no-backup")
+        self.drop(b"a" * 9)
+        pins.write(self.store, "keep", [refs.full(f"sha256:{a}"), refs.full(f"sha256:{b}")])
+        pins.write(self.store, "zed", [refs.full(f"sha256:{c}")])
+        _code, out, err = self.sf("upgrade", "--dry-run")
+        self.assertIn("would migrate 1 folder", out, out + err)
+        code, out, err = self.sf("upgrade", "--no-backup")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("migrated/zed/", out)
+        self.assertIn("sfblob delete", err)
+
+    def test_the_dry_run_of_an_upgrade_that_would_fail_fails(self):
+        self.old_put("a.txt", b"alpha")
+        self.ok("upgrade", "--no-backup")
+        self.drop(b"alpha")
+        code, out, err = self.sf("upgrade", "--dry-run")
+        self.assertEqual(code, 1, out + err)
+        self.assertNotIn("and then stop", out)
+
+    def test_an_object_lost_between_the_two_naming_passes_is_named(self):
+        self.old_put("a.txt", b"alpha")
+        lock = store_mod.Store.lock
+
+        def lose_then_lock(store):
+            self.drop(b"alpha")
+            return lock(store)
+
+        with mock.patch.object(store_mod.Store, "lock", lose_then_lock):
+            code, out, err = self.sf("upgrade", "--no-backup")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("no stored object", err)
+
+    def test_a_migrated_object_that_was_cut_short_is_missing(self):
+        self.old_put("a.txt", b"alpha")
+        self.ok("upgrade", "--no-backup")
+        (name,) = [n for n in self.blob_names()]
+        self.stub.files[self.rid][name] = self.stub.files[self.rid][name][:2]
+        self.stub.touch(self.rid, name)
+        code, out, err = self.sf("upgrade", "--no-backup")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("no stored object", err)
+
+
 class TheRound27Findings(_Old):
     def record_for(self, name: str, ref: str, size: int = 5) -> pathlib.Path:
         path = self.work / f"{name.replace('/', '_')}-{ref[:6]}.record"
@@ -415,7 +498,7 @@ class TheWayFrom011(_Old):
 
     def test_an_object_held_as_a_numbered_copy_is_not_really_gone(self):
         """Round 8 (W167 row 2): a copy the server numbered is still the object; its pin must not be forgotten on the exact name alone."""
-        from git_remote_seafile.blob import cli_setup
+        from git_remote_seafile.blob import overlay_migrate
         ref = refs.full("sha256:" + "ab" * 32)
         class _Client:
             names: "list[str]" = []
@@ -425,15 +508,16 @@ class TheWayFrom011(_Old):
 
         class _Store:
             client, repo_id = _Client(), "r"
+            lacking = store_mod.Store.lacking
 
             @staticmethod
             def blob_dir(hex_):
                 return "/s/blobs/ab"
 
         _Client.names = [ref.hex + " (1)"]
-        self.assertFalse(cli_setup._really_gone(_Store(), ref))
+        self.assertFalse(overlay_migrate.really_gone(_Store(), ref))
         _Client.names = ["other"]
-        self.assertTrue(cli_setup._really_gone(_Store(), ref))
+        self.assertTrue(overlay_migrate.really_gone(_Store(), ref))
 
     def test_a_pin_with_an_object_no_name_holds_is_kept(self):
         x = self.old_put("x.txt", b"pinned bytes")

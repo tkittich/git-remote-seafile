@@ -623,12 +623,12 @@ class StoreMigration(_Old):
         self.assertIn("keep", pins.read_all(self.store))
 
     def test_late_numbered_object_keeps_its_pin(self):
-        from git_remote_seafile.blob import cli_setup
+        from git_remote_seafile.blob import overlay_migrate
         self.pin()
         digest = "a" * 64
         pins.write(self.store, "keep", [refs.full("sha256:" + digest)])
         self.ok("upgrade")
-        gone = cli_setup._really_gone
+        gone = overlay_migrate.really_gone
         arrived = []
 
         def restore(store, ref):
@@ -638,12 +638,47 @@ class StoreMigration(_Old):
                 arrived.append(digest)
             return verdict
 
-        with patch.object(cli_setup, "_really_gone", restore):
+        with patch.object(overlay_migrate, "really_gone", restore):
             rc, out, err = self.sf("upgrade", "--forget-pins")
         self.assertIn("appeared during upgrade", out + err)
         self.assertNotEqual(rc, 0)
         self.assertTrue(arrived)
         self.assertIn("keep", pins.read_all(self.store))
+
+    def test_names_taken_back_between_the_proof_and_the_removal(self):
+        """Opus review 2026-12-26: "forgot the pin: every file it kept has a name", exit 0, and no name was left."""
+        self.pin()
+        self.ok("upgrade")
+        remove = pins.remove
+
+        def restored_first(store, pin, **kwargs):
+            names = [n for n in self.stub.files[self.rid] if "/layers/" in n]
+            for name in names:
+                del self.stub.files[self.rid][name]
+            self.stub.touch(self.rid, *names)
+            return remove(store, pin, **kwargs)
+
+        with patch.object(pins, "remove", restored_first):
+            rc, out, err = self.sf("upgrade", "--forget-pins")
+        self.assertNotEqual(rc, 0, out + err)
+        self.assertNotIn("forgot the 0.11 pin", out)
+        self.assertIn("now has no name", err)
+
+    def test_bytes_lost_between_the_proof_and_the_removal(self):
+        x = self.pin()
+        self.ok("upgrade")
+        remove = pins.remove
+
+        def lost_first(store, pin, **kwargs):
+            for name in [n for n in self.stub.files[self.rid] if n.endswith("/" + x)]:
+                del self.stub.files[self.rid][name]
+                self.stub.touch(self.rid, name)
+            return remove(store, pin, **kwargs)
+
+        with patch.object(pins, "remove", lost_first):
+            rc, out, err = self.sf("upgrade", "--forget-pins")
+        self.assertNotEqual(rc, 0, out + err)
+        self.assertIn("now has no stored bytes", err)
 
     def test_name_lost_during_pin_read(self):
         x = self.pin()

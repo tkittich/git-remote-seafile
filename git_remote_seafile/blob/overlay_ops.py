@@ -58,6 +58,7 @@ class Undone:
     late: bool = False
     note: str = ""
     still: "list[str]" = field(default_factory=list)          # paths under a folder brought back that were deleted one by one before it, and stay hidden (W399)
+    hollow: "list[str]" = field(default_factory=list)         # listed again, but their stored bytes are gone: not "back"
 
 
 def _gate(writer: OverlayWriter, *, repairing: bool = False) -> ov.Store:
@@ -357,26 +358,49 @@ def undo(writer: OverlayWriter, targets: "list[tuple[Rec, list[str] | str]]", *,
             writer.notes.append(f"Note: {res.target} is back; the second copy of its undo could not be written ({exc})")
         seq += 1
         written.append((res, w, rec, wanted))
-    if written:
-        try:
-            fresh = proved_read(writer, witnesses=[w.id for _res, w, _rec, _wanted in written])    # what is back is judged by a proved read, not by one that can be as stale as the read the undo started from
-        except freshness.NotFresh:
-            for res, _w, _rec, _wanted in written:          # the undo is written; that it took effect is not claimed from a read that may be stale
-                res.back = []
-                res.note = f"the undo of {res.target} is written, but it could not be confirmed (the server's answers could not be proved current): run `sfblob ls` in a minute to see it"
-            return results
-        view = fresh.view_entries()
-        for res, _w, rec, wanted in written:
-            res.still = below(fresh, res.target)          # from the read that judged what is back: not a read of its own
-            if rec.obj["path"] is None:                       # a layer delete: what is back is what the view shows of that layer's files now (another delete may still hide them)
-                lid = rec.obj["layer"]
-                layer = next((x for x in fresh.valid_layers() if x.id.startswith(lid) or lid.startswith(x.id)), None)
-                res.back = sorted(pth for pth in (ov.entries_of(layer) if layer is not None else {}) if pth in view)
-            else:
-                res.back = sorted({x for want in wanted for x in view if x == want or x.startswith(want + "/")})
-            if not res.back:
-                res.note = f"the undo of {res.target} is written, but nothing of it shows in the view: another delete may still hide it (sfblob ls --deleted)"
+    _judge_back(writer, written)
     return results
+
+
+def _judge_back(writer: OverlayWriter, written: "list[tuple[Undone, Written, Rec, list[str]]]") -> None:
+    """What each undo brought back, said on its ``Undone``: from a proved read, and only paths whose stored bytes are there."""
+    if not written:
+        return
+    try:
+        fresh = proved_read(writer, witnesses=[w.id for _res, w, _rec, _wanted in written])    # what is back is judged by a proved read, not by one that can be as stale as the read the undo started from
+    except freshness.NotFresh:
+        for res, _w, _rec, _wanted in written:          # the undo is written; that it took effect is not claimed from a read that may be stale
+            res.back = []
+            res.note = f"the undo of {res.target} is written, but it could not be confirmed (the server's answers could not be proved current): run `sfblob ls` in a minute to see it"
+        return
+    view = fresh.view_entries()
+    judged: "list[Undone]" = []
+    for res, _w, rec, wanted in written:
+        res.still = below(fresh, res.target)          # from the read that judged what is back: not a read of its own
+        if rec.obj["path"] is None:                       # a layer delete: what is back is what the view shows of that layer's files now (another delete may still hide them)
+            lid = rec.obj["layer"]
+            layer = next((x for x in fresh.valid_layers() if x.id.startswith(lid) or lid.startswith(x.id)), None)
+            res.back = sorted(pth for pth in (ov.entries_of(layer) if layer is not None else {}) if pth in view)
+        else:
+            res.back = sorted({x for want in wanted for x in view if x == want or x.startswith(want + "/")})
+        if not res.back:
+            res.note = f"the undo of {res.target} is written, but nothing of it shows in the view: another delete may still hide it (sfblob ls --deleted)"
+        else:
+            judged.append(res)
+    _split_hollow(writer.store, view, judged)
+
+
+def _split_hollow(store: Any, view: "dict[str, tuple[str, int, int, bool]]", judged: "list[Undone]") -> None:
+    """A path in the view is a name, not bytes: what was deleted may have lost its object since, and "back" is what people trust (Opus review 2026-12-26)."""
+    try:
+        gone = store.lacking({view[p][0]: view[p][1] for res in judged for p in res.back})
+    except (StoreError, SeafileAPIError) as exc:
+        for res in judged:
+            res.back, res.note = [], f"the undo of {res.target} is written, but whether the stored contents are there could not be checked ({exc}): run `sfblob status --verify`"
+        return
+    for res in judged:
+        res.hollow = [p for p in res.back if view[p][0] in gone]
+        res.back = [p for p in res.back if view[p][0] not in gone]
 
 
 def _stored_under(st: ov.Store, rec: Rec, wanted: "list[str]") -> bool:

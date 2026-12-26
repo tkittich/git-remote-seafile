@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
+from ..client_base import ListedButUnreadableError
 from . import gcreport, pins, putlog, record, refs
 from .overlay_put import FileSpec, OverlayWriter
 from .store import Store
@@ -30,6 +31,7 @@ class Layer:
     files: "dict[str, tuple[str, int]]" = field(default_factory=dict)
     already: bool = False                                    # the view already holds exactly this under the folder
     meta: "dict[str, tuple[int, bool]]" = field(default_factory=dict)      # path -> (mtime_ns, executable), where the source says them (a payload manifest); else the time of the migration
+    hollow: bool = False                                               # a name of it lacks its stored bytes
 
 
 @dataclass
@@ -37,6 +39,7 @@ class Plan:
     layers: "list[Layer]" = field(default_factory=list)
     holes: "list[tuple[str, str]]" = field(default_factory=list)       # (pin, hash) of a pin that names an object the store does not hold
     empty_pins: "list[str]" = field(default_factory=list)
+    missing: "list[str]" = field(default_factory=list)                  # migrated names whose stored object is gone
     named: int = 0                                                      # files named from a record file or the put log
     notes: "list[str]" = field(default_factory=list)
 
@@ -92,6 +95,31 @@ def _short(h: str, taken: "set[str]") -> str:
         if name not in taken:
             return name
     return f"sha256-{h}"
+
+
+def really_gone(store: Store, ref: Any) -> bool:
+    """A second, direct look at one object: its folder listed again, and a folder that will not list counts only when its parent does not show it either."""
+    try:
+        return ref.hex in store.lacking({ref.hex: None})
+    except ListedButUnreadableError:
+        return False
+
+
+def _without_bytes(store: Store, layer: "Layer", objects: "dict[str, int]") -> "list[str]":
+    """The paths of *layer* whose stored object is gone, each confirmed by a second look."""
+    gone = store.lacking({h: s for h, s in layer.files.values() if objects.get(h) != s})          # a second look, at the size too
+    return [p for p, (h, _s) in sorted(layer.files.items()) if h in gone]
+
+
+def _judge_layers(store: Store, plan: "Plan", view: "dict[str, tuple[str, int, int, bool]]", objects: "dict[str, int]") -> None:
+    """Which layers are there already, and which names lack their bytes: a name is not the object, and what an earlier run named may be gone since (a library restore, a deletion), so
+    "already there" alone says nothing (Opus review 2026-12-26)."""
+    for layer in plan.layers:
+        have = {p: v[0] for p, v in view.items() if p.startswith(layer.folder + "/")}
+        layer.already = have == {p: h for p, (h, _s) in layer.files.items()}
+        gone = _without_bytes(store, layer, objects)
+        layer.hollow = bool(gone)
+        plan.missing += gone
 
 
 def _named_before(view: "dict[str, tuple[str, int, int, bool]]", folder: str, recorded: "set[str]") -> "dict[str, tuple[str, int, int, bool]]":
@@ -157,9 +185,7 @@ def make_plan(store: Store, st: Any, records: "list[Path]", *, every: "bool | No
             merged[0].files.update(files)
         else:
             plan.layers.append(Layer(f"{PREFIX}/{UNPINNED}", files))
-    for layer in plan.layers:
-        have = {p: v[0] for p, v in view.items() if p.startswith(layer.folder + "/")}
-        layer.already = have == {p: h for p, (h, _s) in layer.files.items()}
+    _judge_layers(store, plan, view, report.objects)
     return plan
 
 
@@ -168,7 +194,7 @@ def write_plan(writer: OverlayWriter, plan: Plan, *, now_ns: "int | None" = None
     when = now_ns if now_ns is not None else time.time_ns()
     out = []
     for layer in plan.layers:
-        if layer.already:
+        if layer.already or layer.hollow:          # a hollow one cannot be written (the put refuses it); it is in ``plan.missing``, and the others go on
             continue
         specs = [FileSpec(path, None, *layer.meta.get(path, (when, False)), digest=h, size=s) for path, (h, s) in sorted(layer.files.items())]
         out.append((layer, writer.put(specs, complete=(layer.folder,))))

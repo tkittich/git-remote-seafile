@@ -445,6 +445,23 @@ class TheGuards(_Auto):
 
 
 class TheInterleavings(_Auto):
+    def test_an_object_put_back_while_it_was_being_deleted_is_not_counted_as_freed(self):
+        """Opus review 2026-12-26: "freed 1 object" of one another actor had just renamed back."""
+        h, _first = self.first_run()
+        self.after_a_grace()
+        real = self.hk.client.batch_delete_files
+
+        def rescued_first(repo, parent, names, *a, **k):
+            for name in names:
+                path = f"{parent}/{name}"
+                if ".gc-" in name and path in self.stub.files[self.rid]:
+                    self.stub.files[self.rid][self.blob(h)] = self.stub.files[self.rid].pop(path)
+            return real(repo, parent, names, *a, **k)
+
+        self.hk.client.batch_delete_files = rescued_first               # type: ignore[method-assign]
+        report = self.hk.free()
+        self.assertEqual((report.deleted, report.freed_bytes), ([], 0), report.notes)
+
     def test_a_rescue_that_wins_the_race_makes_the_delete_a_404_and_loses_nothing(self):
         """Opus: ``DELETE X.gc-D`` against a rename back of the same name: whichever lands first wins, and a 404 is harmless (the delete is idempotent by name)."""
         h, first = self.first_run()

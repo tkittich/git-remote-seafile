@@ -8,6 +8,7 @@ import json
 import pathlib
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -80,6 +81,39 @@ class TheDeleteAndUndo(_Cli):
         self.assertIn("back: docs/a.txt (1 file)", out)
         self.ok("get", "docs/a.txt")
         self.assertEqual(f.read_bytes(), b"back to life")
+
+    def test_undo_of_a_file_whose_stored_contents_are_gone_does_not_say_it_is_back(self):
+        """Opus review 2026-12-26: "back", exit 0, of a name over nothing."""
+        self.put("docs/a.txt", b"vanishing")
+        self.ok("delete", "docs/a.txt")
+        for name in [n for n in self.stub.files[self.rid] if "/blobs/" in n]:
+            del self.stub.files[self.rid][name]
+            self.stub.touch(self.rid, name)
+        code, out, err = self.sf("undo", "docs/a.txt")
+        self.assertEqual(code, 1, out + err)
+        self.assertNotIn("back:", out)
+        self.assertIn("stored contents of 1 file are gone", err)
+
+    def test_undo_that_brings_back_part_of_a_folder_exits_1(self):
+        self.put("d/a.txt", b"stays")
+        self.put("d/b.txt", b"goes")
+        self.ok("delete", "d", "--yes")
+        digest = hashlib.sha256(b"goes").hexdigest()
+        for name in [n for n in self.stub.files[self.rid] if n.endswith("/" + digest)]:
+            del self.stub.files[self.rid][name]
+            self.stub.touch(self.rid, name)
+        code, out, err = self.sf("undo", "d")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("back: d (1 file)", out)
+
+    def test_undo_that_cannot_look_for_the_bytes_says_nothing_is_back(self):
+        self.put("docs/a.txt", b"unknown")
+        self.ok("delete", "docs/a.txt")
+        with patch.object(store.Store, "lacking", side_effect=store.StoreError("no answer")):
+            code, out, err = self.sf("undo", "docs/a.txt")
+        self.assertEqual(code, 1, out + err)
+        self.assertNotIn("back:", out)
+        self.assertIn("could not be checked", err)
 
     def test_a_bare_undo_takes_the_latest_delete_and_says_so(self):
         self.put("a.txt")

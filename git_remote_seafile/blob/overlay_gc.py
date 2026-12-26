@@ -398,8 +398,8 @@ def _delete_own(hk: "Housekeeper", report: "Report", out: Outcome, state: Settle
             except SeafileAPIError:
                 still = None                                            # cannot confirm: nothing is counted as deleted, every tombstone stays on the list
         for h, tomb, size, dup in items:
-            if still is None or tomb in still:
-                kept.add(h)                                             # still listed (or not confirmed): the next run finds it
+            if still is None or tomb in still or (not dup and h in still):
+                kept.add(h)                                             # still listed, not confirmed, or renamed back to its own name under us: nothing was freed of it
                 continue
             out.deleted.append(tomb)
             if dup:

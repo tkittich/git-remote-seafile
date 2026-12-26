@@ -3,6 +3,7 @@ rule, the proved presence, the claim from names, the late layer, the cleanup (DE
 
 from __future__ import annotations
 
+import hashlib
 import io
 import pathlib
 import sys
@@ -17,6 +18,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from _helpers import requires_non_ascii_names  # noqa: E402
 from test_blob_store import StoreCase  # noqa: E402
 
+from git_remote_seafile.blob import batch_put  # noqa: E402
 from git_remote_seafile.blob import format_v1 as fmt  # noqa: E402
 from git_remote_seafile.blob import freshness  # noqa: E402
 from git_remote_seafile.blob import overlay as ov  # noqa: E402
@@ -151,6 +153,171 @@ class TheObjectsUnderTheLayer(_WithAWriter):
         again = self.writer.put([self.spec])
         self.assertTrue(again.stored, again.why)
         self.assertEqual(1, len([n for n in self.stub.files[self.rid] if "/blobs/" in n]))
+
+    def test_an_object_that_was_already_there_and_went_during_the_upload_is_noticed(self):
+        """Opus review 2026-12-26: the last listing covered only the folders the upload touched, and its ``blobs/`` id stood for every folder."""
+        other = self.work / "other.txt"
+        other.write_bytes(b"older " * 100)
+        first = self.writer.put([op.FileSpec("docs/older.txt", other, other.stat().st_mtime_ns)])
+        self.assertTrue(first.stored, first.why)
+        older = [n for n in self.stub.files[self.rid] if "/blobs/" in n]
+        real = batch_put.upload
+
+        def upload(*args):
+            moved = real(*args)
+            for name in older:
+                del self.stub.files[self.rid][name]
+            self.stub.listing_cache.clear()
+            return moved
+
+        new = [self.second(f"n{i}.txt", b"new %d" % i) for i in range(batch_put.MIN_OBJECTS + 2)]          # enough to go as a batch
+        with patch.object(batch_put, "upload", upload):
+            r = self.writer.put([op.FileSpec("docs/older.txt", other, other.stat().st_mtime_ns), *new])
+        self.assertTrue(self.writer.batch_attempted, "setup: the files went as a batch")
+        self.assertFalse(r.stored, r.why)
+
+    def test_a_library_put_back_to_before_the_upload_is_noticed(self):
+        """A restore to before the upload, the object's folder staying: it was caught already, and must stay so."""
+        self.assertTrue(self.writer.put([self.second("older.txt", b"older")]).stored)          # ``blobs/`` is there before the put under test
+        real, before = self.writer.write_record, {}
+        ensure = self.writer._ensure_objects
+
+        def ensure_objects(*args, **kwargs):
+            if not before:
+                before.update(self.stub.files[self.rid])
+            return ensure(*args, **kwargs)
+
+        def write_record(kind, obj):
+            if kind == "layer":          # the objects' folder as it was, folder ids included, as a library restore leaves it
+                new = [n for n in self.stub.files[self.rid] if "/blobs/" in n and n not in before]
+                for name in new:
+                    del self.stub.files[self.rid][name]
+                self.stub.touch(self.rid, *new)
+            return real(kind, obj)
+
+        with patch.object(self.writer, "_ensure_objects", ensure_objects), patch.object(self.writer, "write_record", write_record):
+            r = self.writer.put([self.second("new.txt", b'new 205')])          # the same fan-out folder as ``older``, so the folder stays, with its old id
+        self.assertFalse(r.stored, r.why)
+
+
+class OneNotFoundIsNotAnEmptyStore(_WithAWriter):
+    def test_one_false_not_found_on_a_folder_listing_stops_the_read(self):
+        """Opus review 2026-12-26: "checked 0 objects", exit 0, over a store with a file in it."""
+        self.assertTrue(self.writer.put([self.spec]).stored)
+        real = self.writer.client.list_dir_listing
+        for folder in (self.store.root, f"{self.store.root}/layers"):
+            with self.subTest(folder):
+                said: "list[str]" = []
+
+                def once(repo, path, *a, folder=folder, said=said, **k):
+                    if path.rstrip("/") == folder and not said:
+                        said.append(path)
+                        return None
+                    return real(repo, path, *a, **k)
+
+                with patch.object(self.writer.client, "list_dir_listing", once), self.assertRaises(freshness.NotFresh):
+                    self.writer.read_store(dirs=False) if folder.endswith("layers") else self.writer._listing("")
+                self.assertTrue(said, "setup: nothing was answered not found")
+
+    def test_a_folder_that_goes_between_the_root_and_its_listing_stops_the_whole_read(self):
+        """The full read (``status --verify``) too: without the parent check it checked 0 objects and exited 0."""
+        self.assertTrue(self.writer.put([self.spec]).stored)
+        real = self.writer._folder_entries
+
+        def folder_entries(rel, *args, **kwargs):
+            if rel == "layers":
+                for name in [n for n in self.stub.files[self.rid] if "/layers/" in n]:
+                    del self.stub.files[self.rid][name]
+                    self.stub.touch(self.rid, name)
+            return real(rel, *args, **kwargs)
+
+        with patch.object(self.writer, "_folder_entries", folder_entries), self.assertRaises(freshness.NotFresh):
+            self.writer.read_store()
+
+
+class TheLastLookOfAPut(_WithAWriter):
+    def test_one_neighbour_write_during_it_does_not_make_the_put_unknown(self):
+        """Opus review 2026-12-26: the one listing outside the retry turned a neighbour's upload into exit 3."""
+        self.assertTrue(self.writer.put([self.second("older.txt", b"older")]).stored)
+        real_record, real_blobs, moved = self.writer.write_record, self.writer._blobs_folder, []
+
+        def write_record(kind, obj):
+            written = real_record(kind, obj)
+            if kind == "layer":
+                self.writer._seen_blobs = freshness.Listing("stale", self.writer._seen_blobs.entries)          # ``blobs/`` moved on since the presence proof
+                moved.append("due")
+            return written
+
+        def blobs_folder(root):
+            if moved == ["due"]:
+                moved.append("raised")
+                raise freshness.NotFresh("another writer")
+            return real_blobs(root)
+
+        with patch.object(self.writer, "write_record", write_record), patch.object(self.writer, "_blobs_folder", blobs_folder):
+            r = self.writer.put([self.spec])
+        self.assertEqual(moved, ["due", "raised"], "setup")
+        self.assertTrue(r.stored, r.why)
+
+    def test_a_lost_object_beside_an_uploaded_one_is_noticed(self):
+        """The folder's id is recorded again by the upload's own listing: the size seen there is what says the older object is gone."""
+        older = self.second("older.txt", b"older")
+        shard = op.sha256_file(older.source)[0][:2]
+        data = next(b"new %d" % i for i in range(100_000) if hashlib.sha256(b"new %d" % i).hexdigest()[:2] == shard)
+        self.assertTrue(self.writer.put([older]).stored)
+        kept = [n for n in self.stub.files[self.rid] if "/blobs/" in n]
+        real = batch_put.upload
+
+        def upload(*args):
+            moved = real(*args)          # the older object goes after the presence proof, before the listing that shows what was uploaded
+            for name in kept:
+                del self.stub.files[self.rid][name]
+                self.stub.touch(self.rid, name)
+            return moved
+
+        new = [self.second(f"n{i}.txt", b"new %d" % i) for i in range(batch_put.MIN_OBJECTS + 2)]
+        with patch.object(batch_put, "upload", upload):
+            r = self.writer.put([older, self.second("newer.txt", data), *new])
+        self.assertTrue(self.writer.batch_attempted, "setup: the files went as a batch")
+        self.assertFalse(r.stored, r.why)
+
+    def test_an_object_a_cleanup_set_aside_under_the_layer_is_there(self):
+        real = self.writer.write_record
+
+        def write_record(kind, obj):
+            written = real(kind, obj)
+            if kind == "layer":
+                for name in [n for n in self.stub.files[self.rid] if "/blobs/" in n]:
+                    self.stub.files[self.rid][name + ".gc-0000000000000000"] = self.stub.files[self.rid].pop(name)
+                    self.stub.touch(self.rid, name)
+            return written
+
+        with patch.object(self.writer, "write_record", write_record):
+            r = self.writer.put([self.spec])
+        self.assertTrue(r.stored, r.why)
+
+
+class APutWhoseLayerWasTakenBackIsNotStored(_WithAWriter):
+    def test_a_library_put_back_after_the_layer_was_written(self):
+        """Opus review 2026-12-26: "stored", with a note that something could not be checked, over a layer that was gone."""
+        for spec in (self.spec, self.second()):
+            before = dict(self.stub.files.get(self.rid, {}))
+            if spec is self.spec:
+                self.assertTrue(self.writer.put([spec]).stored)
+                continue
+            real = self.writer.delete_copies
+
+            def delete_copies(*args, before=before, real=real, **kwargs):
+                real(*args, **kwargs)
+                new = [n for n in self.stub.files[self.rid] if "/layers/" in n and n not in before]
+                for name in new:
+                    del self.stub.files[self.rid][name]
+                self.stub.touch(self.rid, *new)
+
+            with patch.object(self.writer, "delete_copies", delete_copies):
+                r = self.writer.put([spec])
+            self.assertFalse(r.stored, r.why)
+            self.assertEqual(r.outcome, "unknown", r.why)
 
 
 class TheLostAndCutWrites(_WithAWriter):

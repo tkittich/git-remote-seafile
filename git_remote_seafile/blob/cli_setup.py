@@ -162,32 +162,45 @@ def _pin_proof(sess: Session, view: overlay.Store, pin: str, files: dict[str, li
     return writer.descend(check, writer.witness(pending))
 
 
-def _remove_pin_files(sess: Session, view: overlay.Store, pin: str, files: dict[str, list[refs.Ref]]) -> set[str]:
+def _remove_pin_files(sess: Session, view: overlay.Store, pin: str, files: dict[str, list[refs.Ref]]) -> "tuple[set[str], overlay.Store]":
     from . import pins
     removed = pins.remove(sess.store, pin, only=set(files))
     # The root that authorized deletion predates the requests. A newer
     # witness distinguishes an empty listing from an old replica.
     pending = _pin_witness(sess.writer, view)
 
-    def listed(root: freshness.Listing) -> set[str]:
-        return freshness.remaining_pin_files(sess.store, root, pin)
+    def listed(root: freshness.Listing) -> "tuple[set[str], overlay.Store]":
+        return freshness.remaining_pin_files(sess.store, root, pin), sess.writer.read_proved(root)          # what holds the objects now, through the root that shows the removal
 
-    remaining = sess.writer.descend(listed, sess.writer.witness(pending))
+    remaining, after = sess.writer.descend(listed, sess.writer.witness(pending))
     if not removed or files.keys() & remaining:
         raise StoreError(f"could not confirm removal of the original files of pin {pin}")
-    return remaining
+    return remaining, after
 
 
-def _forget_pins(p: Printer, sess: Session) -> None:
-    """Remove each 0.11 pin whose every object has a name in a proved read: the pin then protects nothing the names do not, and while one is listed nothing in the store is ever freed."""
-    from . import gcreport, overlay_ops, pins
+def _require_still_held(store: Store, pin: str, kept: set[str], after: overlay.Store) -> None:
+    """The proof was made before the removal; a library put back or a delete between the two leaves neither pin nor name (Opus review 2026-12-26).  Asked again of what is there now."""
+    gone = store.lacking(dict.fromkeys(kept, None))
+    if gone:
+        raise StoreError(f"the pin {pin} was removed, and {_n(len(gone), 'object')} it held now has no stored bytes (the library changed while this ran): take the store's folder back from the "
+                         "library's history, then run `sfblob upgrade` again. Do not run `sfblob free` before that")
+    unnamed = kept - {v[0] for v in after.view_entries().values()}
+    if unnamed:
+        raise StoreError(f"the pin {pin} was removed, and {_n(len(unnamed), 'object')} it held now has no name (deleted or taken back while this ran); the bytes are there: "
+                         "run `sfblob upgrade --name-all` to name them again, before any `sfblob free`")
+
+
+def _forget_pins(p: Printer, sess: Session) -> int:
+    """Remove each 0.11 pin whose every object has a name in a proved read: the pin then protects nothing the names do not, and while one is listed nothing in the store is ever freed.  Returns how many pins were kept because a name they rely on lacks its bytes."""
+    from . import gcreport, overlay_migrate, overlay_ops, pins
     store = sess.store
     held = pins.read_all(store, strict=True)
     if not held:
-        return
+        return 0
     present = gcreport.scan(store).objects
     view = overlay_ops.require_known_format(overlay_ops.proved_read(sess.writer), for_freeing=True)
     named = {v[0] for v in view.view_entries().values()}
+    hollow = 0
     for pin in sorted(held):
         files = pins.files_of(store, pin)
         unnamed = [r for wanted in files.values() for r in wanted if r.hex in present and r.hex not in named]
@@ -195,8 +208,14 @@ def _forget_pins(p: Printer, sess: Session) -> None:
             p.note(f"Note: the pin {pin} is kept, because it holds {_n(len(unnamed), 'object')} with no name yet; run `sfblob upgrade` again")
             continue
         gone = {r.hex: r for wanted in files.values() for r in wanted if r.hex not in present and r.hex not in named}
-        if not all(_really_gone(store, r) for r in gone.values()):
+        if not all(overlay_migrate.really_gone(store, r) for r in gone.values()):
             p.note(f"Note: the pin {pin} is kept: the store's listing did not show all it names, and that could not be confirmed; run `sfblob upgrade` again")
+            continue
+        kept = {r.hex for wanted in files.values() for r in wanted} - set(gone)
+        if without := store.lacking(dict.fromkeys(kept, None)):          # a name is not the bytes: asked before the pin goes, not only after
+            p.note(f"Note: the pin {pin} is kept: {_n(len(without), 'object')} it holds has a name and no stored bytes (first: sha256:{min(without)[:12]}): restore it from the library's trash or history, "
+                   "or `sfblob delete` its names (`sfblob status --verify` lists them), then run `sfblob upgrade --forget-pins` again")
+            hollow += 1
             continue
         view = _pin_proof(sess, view, pin, files, set(gone))
         still_named = {v[0] for v in view.view_entries().values()}
@@ -206,7 +225,8 @@ def _forget_pins(p: Printer, sess: Session) -> None:
             p.note(f"Note: the pin {pin} is kept, because it holds {_n(len(lost), 'object')} with no name yet; run `sfblob upgrade` again")
             continue
         try:
-            remaining = _remove_pin_files(sess, view, pin, files)
+            remaining, after = _remove_pin_files(sess, view, pin, files)
+            _require_still_held(store, pin, kept, after)
         except (StoreError, SeafileAPIError) as exc:
             # A lost response or failed post-check does not undo a delete.
             # Keep the original cause so transport failures still exit 3.
@@ -217,17 +237,7 @@ def _forget_pins(p: Printer, sess: Session) -> None:
             continue
         p.line(f"forgot the 0.11 pin {pin}: every file it kept has a name" if not gone
                else f"forgot the 0.11 pin {pin}: {_n(len(gone), 'object')} it named are not in the store, and every other has a name")
-
-
-def _really_gone(store: Store, ref: Any) -> bool:
-    """A second, direct look at one object: its folder listed again, and a folder that will not list counts only when its parent does not show it either."""
-    folder = store.blob_dir(ref.hex)
-    listed = store.client.list_dir_checked(store.repo_id, folder, fresh=True)
-    if listed is not None:          # a tombstone or a numbered copy is still the object (round 8, W167 row 2)
-        # Every recoverable spelling begins with the full hash. Unknown suffixes also keep the pin.
-        return not any(str(entry.get("name", "")).startswith(ref.hex) for entry in listed)
-    above = store.client.list_dir_checked(store.repo_id, folder.rsplit("/", 1)[0], fresh=True)
-    return above is not None and not any(entry.get("name") == ref.hex[:2] for entry in above)
+    return hollow
 
 
 def _keep_a_way_back(p: Printer, args: argparse.Namespace, store: Any) -> None:
@@ -279,20 +289,20 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     plan = overlay_migrate.make_plan(store, st, [Path(x) for x in args.record], every=True if getattr(args, "name_all", False) else None)
     for note in plan.notes:
         p.note(f"Note: {note}")
+    _say_missing(p, plan.missing)
     todo = [x for x in plan.layers if not x.already]
     _keep_a_way_back(p, args, store)          # before 0.11 is stopped from writing, which cannot be taken back
     if args.dry_run:
-        for layer in plan.layers:
-            p.line(f"{layer.folder}/: {_n(len(layer.files), 'file')}" + (" (already there)" if layer.already else ""))
-        p.line(f"store {name}: would migrate {_n(len(todo), 'folder')}, {_n(sum(len(x.files) for x in todo), 'file')}"
-               + ("" if store.locked else " and then stop 0.11 machines from writing to it") + "; nothing is written")
-        p.result({"store": name, "dry_run": True, "folders": len(todo), "files": sum(len(x.files) for x in todo), "holes": len(plan.holes)})
-        return 0
+        return _say_plan(p, name, store, plan, _pins_without_bytes(store, st, plan) if args.forget_pins else [])
     written = 0
     failed: "list[str]" = []
 
     def write(what: "overlay_migrate.Plan") -> None:
         nonlocal written
+        failed.extend(sorted({path.rsplit("/", 1)[0] for path in what.missing} - set(failed)))          # nothing is locked or forgotten over a store that lacks a file it names
+        if new := [path for path in what.missing if path not in plan.missing]:          # lost since the first pass: named too, and part of the answer
+            plan.missing += new
+            _say_missing(p, new)
         for layer, result in overlay_migrate.write_plan(sess.writer, what):
             if result.outcome == "stored":
                 written += 1
@@ -306,8 +316,7 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         # Everything is named: keep 0.11 writers out, then name once more what a 0.11 machine added while this ran (one already past its marker check can still be writing).
         _stop_and_name_again(p, store, sess, args, write, failed)
         p.line("0.11 machines can still read this store and can no longer write to it (stop any that is writing now, and run `sfblob upgrade --name-all` once more if one was)")
-    if args.forget_pins and not failed:
-        _forget_pins(p, sess)
+    hollow_pins = _forget_pins(p, sess) if args.forget_pins and not failed else 0
     if plan.holes:
         by_pin: "dict[str, int]" = {}
         for pin, _h in plan.holes:
@@ -320,8 +329,36 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     if todo:
         p.line("0.11 kept no times: every migrated file has the time of this migration and is not executable; nothing was changed or freed")
     p.line("next: sfblob ls migrated")
-    p.result({"store": name, "folders": written, "already": len(plan.layers) - len(todo), "files": plan.files, "holes": len(plan.holes), "failed": failed})
-    return 1 if failed else 0
+    p.result({"store": name, "folders": written, "already": len(plan.layers) - len(todo), "files": plan.files, "holes": len(plan.holes), "failed": failed, "missing": plan.missing})
+    return 1 if failed or hollow_pins else 0
+
+
+def _say_missing(p: Printer, missing: "list[str]") -> None:
+    if missing:
+        p.note(f"Warning: {_n(len(missing), 'migrated file')} {'has' if len(missing) == 1 else 'have'} no stored object, e.g. {missing[0]}: restore it from the library's trash or history "
+               "(or, if it cannot be had back, `sfblob delete` that name), then run `sfblob upgrade` again (`sfblob status --verify` lists them)")
+
+
+def _pins_without_bytes(store: Store, st: overlay.Store, plan: Any) -> "list[str]":
+    """The pins ``--forget-pins`` would keep because an object they hold has a name, now or after the plan, and no bytes."""
+    from . import pins
+    named = {v[0] for v in st.view_entries().values()} | {h for layer in plan.layers for h, _size in layer.files.values()}
+    held = {pin: {r.hex for wanted in pins.files_of(store, pin).values() for r in wanted} & named for pin in pins.read_all(store, strict=True)}
+    gone = store.lacking(dict.fromkeys(set().union(*held.values()), None))
+    return sorted(pin for pin, hexes in held.items() if hexes & gone)
+
+
+def _say_plan(p: Printer, name: str, store: Store, plan: Any, hollow_pins: "list[str]") -> int:
+    """``upgrade --dry-run``: what a run would write."""
+    todo = [x for x in plan.layers if not x.already and not x.hollow]
+    if hollow_pins:
+        p.note(f"Warning: --forget-pins would keep {', '.join(hollow_pins)}: an object it holds has a name and no stored bytes (`sfblob status --verify` lists them)")
+    for layer in plan.layers:
+        p.line(f"{layer.folder}/: {_n(len(layer.files), 'file')}" + (" (already there)" if layer.already else ""))
+    p.line(f"store {name}: would migrate {_n(len(todo), 'folder')}, {_n(sum(len(x.files) for x in todo), 'file')}"
+           + ("" if store.locked or plan.missing else " and then stop 0.11 machines from writing to it") + "; nothing is written")
+    p.result({"store": name, "dry_run": True, "folders": len(todo), "files": sum(len(x.files) for x in todo), "holes": len(plan.holes), "missing": plan.missing})
+    return 1 if plan.missing or hollow_pins else 0
 
 
 def _stop_and_name_again(p: Printer, store: Store, sess: Any, args: argparse.Namespace, write: Any, failed: "list[str]") -> None:
