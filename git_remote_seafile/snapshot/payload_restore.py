@@ -117,6 +117,14 @@ class NotFetched(str):
     """Why a file was not fetched, when that was a failure and not an answer: it says nothing about whether the bytes are there."""
 
 
+#: The server was asked for every name the object could have and has none of them: an answer, unlike ``NotFetched``.
+_NOT_THERE = "object not found on the server"
+
+
+class ObjectsNotThere(common.SnapshotError):
+    """Large files are missing, and for each of them the server answered that it has no copy: nothing failed on the way."""
+
+
 def _download_verified(
     client: SeafileClient, rid: str, source_paths: "list[str]", dest: Path, item: dict[str, Any], scratch: Path
 ) -> str | None:
@@ -170,7 +178,7 @@ def _download_verified(
             if verified:
                 break
             if not found:
-                return failed or "object not found on the server"
+                return failed or _NOT_THERE
             if not resumed:
                 # Every copy was read whole from byte 0 and none is right: asking again reads the same bytes (round 11b, Opus B6: four rounds of every
                 # copy, 16 GiB of transfer for a 4 GiB object, with no wait between them).
@@ -463,6 +471,7 @@ def _restore_payload_files(
     unset: list[str] = []          # restored whole, but its time or executable bit could not be set
     unholdable: list[str] = []
     done = 0
+    not_there = 0          # of the problems, those that are an answer of the server and no failure
     lost: "set[str] | None" = None          # read from the repository only when a file fails: a restore that succeeds needs no word about it
     #: (device, file index) -> the manifest path that owns that file on disk: two entries that
     #: a folding volume maps to one file must not both count as restored (review dfd2269,
@@ -502,6 +511,7 @@ def _restore_payload_files(
         print(f"downloading [{index}/{len(files)}] {rel} ({remote_ops.human_bytes(item['size'])})", flush=True)
         tried = candidate_paths(client, rid, base, sha)
         why = _download_verified(client, rid, tried, dest, item, scratch)
+        answered = why == _NOT_THERE and not isinstance(why, NotFetched)          # by every name asked first: a failure there is not undone by an answer for the names that are new
         if why is not None:
             # The names were read once, at the start; a cleanup or a repair since then may have moved the object to a name this run does not
             # know (3.4: one re-read).  Read the head again and try the names that are new, if there are any.
@@ -511,6 +521,7 @@ def _restore_payload_files(
             if again:
                 why = _download_verified(client, rid, again, dest, item, scratch)
         if why is not None:
+            not_there += answered and why == _NOT_THERE and not isinstance(why, NotFetched)
             if lost is None:
                 lost = set(payload_upload._session(client, rid, base).lost)
                 if lost:
@@ -543,7 +554,7 @@ def _restore_payload_files(
     if problems:
         shown = "\n  ".join(problems[:20])
         more = f"\n  ... and {len(problems) - 20} more" if len(problems) > 20 else ""
-        raise common.SnapshotError(
+        raise (ObjectsNotThere if not_there == len(problems) else common.SnapshotError)(
             f"{len(problems)} of {len(files)} payload file(s) were not restored "
             f"({done} were, and verified):\n  {shown}{more}"
         )

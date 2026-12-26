@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import pathlib
 import subprocess
 import sys
@@ -14,7 +15,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from test_snapshot_payload import _git, _PayloadFixture, snap  # noqa: E402
 from test_snapshot_tool import _SnapshotFixture  # noqa: E402
 
-from git_remote_seafile import upgrade2  # noqa: E402
+from git_remote_seafile import repolog, upgrade2  # noqa: E402
 from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
 
 
@@ -143,6 +144,88 @@ class NothingAtTheAddress(_PayloadFixture):
         self.assertTrue((into / "kept.txt").is_file())
 
 
+class ARestoreWhoseSnapshotIsGone(_PayloadFixture):
+    """A restore lacks its large files because the library was put back to before the snapshot: running it again asked for the same snapshot for ever (restore review, 2026-12-27)."""
+
+    def setUp(self):
+        super().setUp()
+        self.assertEqual(self.snapshot()[0], 0)
+        self.first = self.remote_ref("refs/heads/snapshot")
+        (self.src / "small.txt").write_bytes(b"small, changed\n")
+        self.assertEqual(self.snapshot()[0], 0)
+        self.second = self.remote_ref("refs/heads/snapshot")
+        self.into = self.case / "back"
+        self.assertIn(self.CONTINUE, self.restore())
+
+    CONTINUE = "run the same command again to continue"
+    GONE = "no longer holds the snapshot"
+
+    def looked_for(self) -> str:
+        with unittest.mock.patch.dict(os.environ, self.env):
+            return snap.restore_run._snapshot_in_library(self.remote, self.into, self.second)
+
+    def restore(self, why: str = snap.payload_restore._NOT_THERE) -> str:
+        """What a restore says whose every large file ends with *why*."""
+        with unittest.mock.patch.object(snap.payload_restore, "_download_verified", return_value=why):
+            rc, out, err = self.run_tool("restore", "--remote", self.remote, "--into", self.into)
+        self.assertEqual(rc, 1, out + err)
+        self.assertEqual((self.into / "small.txt").read_bytes(), b"small, changed\n", "what was restored is kept")
+        return err
+
+    def test_it_says_so_and_a_new_folder_gets_the_snapshot_that_is_there(self):
+        self.set_ref("refs/heads/snapshot", self.first)
+        err = self.restore()
+        self.assertIn(f"{self.GONE} this folder is a restore of ({self.second[:12]})", err)
+        self.assertIn("restore into a new folder", err)
+        self.assertNotIn(self.CONTINUE, err)
+        fresh = self.case / "fresh"
+        rc, out, err = self.run_tool("restore", "--remote", self.remote, "--into", fresh)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual((fresh / "small.txt").read_bytes(), b"small\n")
+
+    def test_what_the_branches_and_tags_that_are_there_say(self):
+        with self.subTest("a branch this folder does not know was pushed since, and may well hold the snapshot"):
+            self.set_ref("refs/heads/snapshot", "1" * 40)
+            err = self.restore()
+            self.assertNotIn(self.GONE, err)
+            self.assertIn(self.CONTINUE, err)
+            self.assertIn("restore into a new folder", err, "and it still names the way on, for a file that is gone for good")
+        with self.subTest("another branch or tag still holds it"):
+            self.set_ref("refs/heads/snapshot", self.first)
+            self.set_ref("refs/tags/kept", self.second)
+            self.assertEqual(self.looked_for(), "there")
+        with self.subTest("no branch at all"):
+            self.drop_ref("refs/heads/snapshot")
+            self.drop_ref("refs/tags/kept")
+            err = self.restore()
+            self.assertIn(self.GONE, err)
+            self.assertIn(f"nothing is at {self.remote}", err)
+
+    def test_what_failed_or_cannot_be_read_decides_nothing(self):
+        self.set_ref("refs/heads/snapshot", self.first)
+        self.assertEqual(self.looked_for(), "gone")
+        for error in (SeafileAPIError("HTTP 502"), repolog.LogDamaged("log entry 1 is missing"), OSError("the link dropped")):
+            with self.subTest(str(error)), unittest.mock.patch.object(repolog, "read_head", side_effect=error):
+                self.assertEqual(self.looked_for(), "unknown")
+        for state, says in (("empty", "nothing"), ("old", "unknown")):          # a vault of an older version has no log either, and its snapshots are there
+            with self.subTest(f"no log, {state}"), unittest.mock.patch.object(repolog, "read_head", return_value=None), \
+                    unittest.mock.patch.object(upgrade2, "describe", return_value=(state, [])):
+                self.assertEqual(self.looked_for(), says)
+        not_there, failed = snap.payload_restore._NOT_THERE, snap.payload_restore.NotFetched
+        with self.subTest("a download that failed: the objects may still be there"):
+            err = self.restore(failed(not_there))
+            self.assertNotIn(self.GONE, err)
+            self.assertNotIn("new folder", err)
+            self.assertIn(self.CONTINUE, err)
+        with self.subTest("a name that could not be asked for, and new names that are not there"), \
+                unittest.mock.patch.object(snap.payload_restore, "_download_verified", side_effect=[failed("HTTP 403"), not_there] * 2), \
+                unittest.mock.patch.object(snap.payload_restore, "candidate_paths", side_effect=[["/a"], ["/a", "/b"]] * 2):
+            rc, out, err = self.run_tool("restore", "--remote", self.remote, "--into", self.into)
+            self.assertEqual(rc, 1, out + err)
+            self.assertNotIn(self.GONE, err)
+            self.assertIn(self.CONTINUE, err)
+
+
 class AFolderWithoutALog(_PayloadFixture):
     """``payload gc`` where the log holds no entry: it says what ``upgrade`` would say of the same folder (restore review, 2026-12-27)."""
 
@@ -179,6 +262,14 @@ class AFolderWithoutALog(_PayloadFixture):
         err = self.gc()
         self.assertNotIn("nothing is at", err)
         self.assertIn("log entr", err)
+
+    def test_a_repository_made_meanwhile_is_neither_nothing_nor_old(self):
+        self.put("/pvault/log/0/0000000002.stray-7523fb4e")
+        with unittest.mock.patch.object(upgrade2, "describe", return_value=("upgraded", [])):
+            err = self.gc()
+        self.assertIn("Run the command again", err)
+        self.assertNotIn("nothing is at", err)
+        self.assertNotIn("git-remote-seafile upgrade", err)
 
     def test_a_folder_that_cannot_be_listed_is_not_nothing(self):
         self.put("/pvault/log/0/0000000002.stray-7523fb4e")

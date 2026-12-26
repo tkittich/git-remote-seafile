@@ -494,6 +494,53 @@ def _take_back(into: Path, first_new: "Path | None") -> bool:
     return True
 
 
+def _snapshot_in_library(remote: str, into: Path, sha: str) -> str:
+    """Whether the library still holds the snapshot *sha* that *into* was cloned with: ``"there"``, ``"gone"``, ``"nothing"`` (no branch or tag at all) or ``"unknown"``.
+
+    ``"gone"`` needs the log to be read, and every branch and tag in it to be a commit this folder knows that does not contain *sha*.  A read that fails, a tip this folder has not got
+    (pushed since) and a repository of an older version are ``"unknown"``."""
+    from git_remote_seafile import repolog, upgrade2
+    from . import payload_upload
+
+    def look() -> "dict[str, str] | None":
+        client, rid, repo_path, _payload, _server = payload_upload.open_repository(remote)
+        head = repolog.read_head(client, rid, repo_path)
+        if head is not None:
+            return None if head.seq < 0 else head.state.refs
+        return {} if upgrade2.describe(client, rid, repo_path)[0] == "empty" else None          # no log: only upgrade can tell "nothing" from an older version's repository
+    try:
+        refs = payload_upload._api(look, "looking for the snapshot in the library")
+    except common.SnapshotError:
+        return "unknown"
+    if refs is None:
+        return "unknown"
+    known = True
+    for tip in sorted(set(refs.values())):
+        commit = payload_restore.in_restored(into, "rev-parse", "--verify", "--quiet", f"{tip}^{{commit}}")
+        if commit is None:
+            known = False
+            continue
+        contains = gitrun.git(into / ".git", into, ["merge-base", "--is-ancestor", sha, commit], cwd=into, check=False).returncode
+        if contains == 0:
+            return "there"
+        known = known and contains == 1          # 128: git could not tell
+    return "unknown" if not known else "gone" if refs else "nothing"
+
+
+def _how_to_go_on(remote: str, into: Path, exc: Exception) -> str:
+    """What to do about a restore that lacks large files.  Running it again asks for the same snapshot: when the library was put back to before it, that never ends (restore review, 2026-12-27)."""
+    again = "Once the cause is fixed, run the same command again to continue; what was restored is kept."
+    if not isinstance(exc, payload_restore.ObjectsNotThere):
+        return again
+    sha = payload_restore.pending_restore(into) or ""
+    found = _snapshot_in_library(remote, into, sha)
+    if found in ("gone", "nothing"):
+        return (f"The library no longer holds the snapshot this folder is a restore of ({sha[:12]}): it was put back to an earlier state, or the branch or tag was deleted or rewritten. "
+                "Running the same command again cannot get the rest, unless the library is put forward again; what was restored is kept. "
+                + ("To get the snapshot the library has now, restore into a new folder." if found == "gone" else f"Now {remote_ops.nothing_at(remote)}"))
+    return f"{again} If they are not found again, the library may have been put back to an earlier state, or a cleanup took them: restore into a new folder to get the snapshot the library has now."
+
+
 def restore(
     remote: str,
     into: Path,
@@ -519,7 +566,6 @@ def restore(
     runreport.RUN_FACTS.pop("left_out", None)          # of this restore, not of an earlier one in the same process
     if into.exists() and not into.is_dir():
         raise common.SnapshotError(f"restore destination is not a directory: {into}")
-    again = "Once the cause is fixed, run the same command again to continue; what was restored is kept."
     resumable = payload_sample is None and only is None          # a drill and a partial restore start over
     if resumable and into.is_dir() and payload_restore.pending_restore(into):
         try:
@@ -528,7 +574,7 @@ def restore(
         except payload_restore.RestoreRefused:
             raise
         except common.SnapshotError as exc:
-            raise common.SnapshotError(f"{exc}\n{again}") from exc
+            raise common.SnapshotError(f"{exc}\n{_how_to_go_on(remote, into, exc)}") from exc
     was_empty = not into.exists() or not any(into.iterdir())
     first_new = _first_missing(into)
     try:
@@ -536,7 +582,7 @@ def restore(
                         payload_sample, only)
     except common.SnapshotError as exc:
         if resumable and payload_restore.pending_restore(into):
-            raise common.SnapshotError(f"{exc}\n{again}") from exc
+            raise common.SnapshotError(f"{exc}\n{_how_to_go_on(remote, into, exc)}") from exc
         if was_empty and _take_back(into, first_new):
             raise common.SnapshotError(f"{exc}\nNothing was written to {into}.") from exc
         if was_empty and into.exists() and any(into.iterdir()):

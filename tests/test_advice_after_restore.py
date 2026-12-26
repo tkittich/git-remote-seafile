@@ -73,6 +73,12 @@ class Act(NamedTuple):
     to: str = ""
 
 
+class Instead(NamedTuple):
+    """A command that takes the place of the one that was refused, which is not typed again."""
+
+    typed: Typed
+
+
 class NoWayOut(Exception):
     pass
 
@@ -238,10 +244,7 @@ class Command(NamedTuple):
 
 
 #: words (a pattern) of a refusal that was found to lead nowhere, and is reported -> why it is wrong.  A long run counts these apart; the suite holds one point of each as an expected failure
-KNOWN = {
-    "write probe did not round-trip cleanly": "the same for the probe of doctor itself",
-    "object not found on the server Once the cause is fixed": "restore goes on with the snapshot it began, which the library no longer holds, and says the same for ever; a restore into a new folder works",
-}
+KNOWN: "dict[str, str]" = {}
 
 
 COMMANDS: "dict[str, Command]" = {
@@ -298,14 +301,14 @@ def failure_of(said: str) -> str:
     return " ".join(line.strip() for line in lines if not line.startswith(("hint:", "error: failed to push some refs", "To seafile:", "Note:", *(() if "see the warnings above" in said else ("Warning:",)))))
 
 
-def advice(said: str, typed: Typed, history: str) -> "list[list[Typed | Act]]":
+def advice(said: str, typed: Typed, history: str) -> "list[list[Typed | Act | Instead]]":
     """What the failure *said* asks for before the command is typed again: each way out it offers, the one that loses least first.  Empty: it offers none."""
     text = failure_of(said)
-    ways: "list[list[Typed | Act]]" = []
+    ways: "list[list[Typed | Act | Instead]]" = []
     folder = _FOLDER.search(said)          # by line: the folder ends where the line does
     at_history = _HISTORY.search(text)
     where = folder.group(1) if folder else history if at_history or "In the vault, run" in text else typed.where
-    commands: "list[Typed | Act]" = []
+    commands: "list[Typed | Act | Instead]" = []
     for program, line in _NAMED.findall(text):
         args = [URL if word == "<url>" else word for word in line.split()]
         program = program.replace("git seafile", "git-seafile")
@@ -334,6 +337,11 @@ def advice(said: str, typed: Typed, history: str) -> "list[list[Typed | Act]]":
         ways.append([Act("snapshot", "")])
     if "add the option listed below for each" in text:
         ways.append([typed._replace(args=(*typed.args, *(word for pair in re.findall(r"(--payload-accept-[a-z]+) (\S+)", text) for word in pair)))])
+    if "restore into a new folder" in text:
+        into = typed.args.index("--into") + 1
+        if "cannot get the rest" not in text:
+            ways.append([])
+        ways.append([Instead(typed._replace(args=(*typed.args[:into], typed.args[into] + "-new", *typed.args[into + 1:])))])
     if commands and not ways:
         ways.append(commands)
     if not ways and _AGAIN.search(text):
@@ -381,6 +389,8 @@ class Person:
             if len(self.heard) > LIMIT:
                 raise NoWayOut(f"refused {len(self.heard)} times, each time with other advice")
             for step in ways[before]:
+                if isinstance(step, Instead):
+                    return self.get_done(step.typed, fact)
                 if isinstance(step, Typed):
                     self.get_done(step, fact)
                 elif step.what == "snapshot":
@@ -700,9 +710,8 @@ class AVaultPutBack(_States):
     def test_a_payload_gc_that_left_a_stray_entry_and_no_more(self):
         self.follow("payload_gc", LOG, "empty", "so this change does not count", "nothing is at")
 
-    @unittest.expectedFailure          # the restore goes on with a snapshot the library no longer holds, and says "run the same command again" for ever (KNOWN)
     def test_a_restore_whose_snapshot_is_gone(self):
-        self.known("restore", f"?p={REPO}/payload2/", "older", "object not found on the server")
+        self.follow("restore", f"?p={REPO}/payload2/", "older", "restore into a new folder")
 
 
 class ANewVaultPutBack(_States):
