@@ -349,7 +349,7 @@ M = [
     ('git_remote_seafile/repolog.py', '        _refuse_a_folder_at(client, repo_id, folder, name, seq)\n', '', 'tests.test_entry_types.AFolderAtTheNextEntrysName.test_the_cause_is_said_and_the_advice_is_not_to_run_it_again', 'error_ok'),
     ('git_remote_seafile/remote2.py', '    if head is None:\n        if later:', '    if False:\n        if later:', 'tests.test_log_gone.TheLogFolderIsGone.test_an_upgraded_repository_without_its_log_is_not_a_new_one', 'error_ok'),
     ('git_remote_seafile/helper.py', '        if self.atomic and len(kept) != len(push_specs):', '        if False:', 'tests.test_push_non_commit.BranchesArePointedAtCommits.test_an_atomic_push_with_one_name_the_helper_refuses_writes_no_ref'),
-    ('git_remote_seafile/lists2.py', '        later = _later_format(data)', '        later = None', 'tests.test_entry_types.ALaterListInAnotherSpelling.test_it_is_newer_not_damaged', 'error_ok'),
+    ('git_remote_seafile/lists2.py', '        newer = _later_format(data)', '        newer = None', 'tests.test_entry_types.ALaterListInAnotherSpelling.test_it_is_newer_not_damaged', 'error_ok'),
     ('git_remote_seafile/url.py', '    shown = segment.rsplit("@", 1)[-1]', '    shown = segment', 'tests.test_url_mask.NoPasswordInAMessage.test_the_parse_errors_do_not_echo_it'),
     ('git_remote_seafile/client.py', '                if up_resp.status_code == 429 and throttled < 3:', '                if False:', 'tests.test_client.TestClientAPI.test_a_throttled_upload_post_is_waited_out_and_sent_again_even_with_one_attempt', 'error_ok'),
     ('git_remote_seafile/repolog.py', '        if refused is not None:', '        if False:', 'tests.test_entry_types.AnEntryTheServerRefused.test_a_refusal_is_said_as_a_refusal', 'error_ok'),
@@ -904,6 +904,18 @@ M = [
     ('git_remote_seafile/blob/cli_setup.py', 'was set is not known" if sent else str(exc)', 'was set is not known" if False else str(exc)', 'tests.test_overlay_cli_r27.ARecordThatLandedUnseen.test_a_setting'),
     ('git_remote_seafile/blob/store.py', '            refused = exc\n', '            raise\n', 'tests.test_overlay_migrate.AnUpgradeThatStopsHalfWay.test_a_lock_that_landed_unanswered_is_a_lock'),
     ('git_remote_seafile/blob/cli_setup.py', '        p.note("Note: whether the store is stopped', '        str("Note: whether the store is stopped', 'tests.test_overlay_migrate.AnUpgradeThatStopsHalfWay.test_a_lock_that_was_refused_says_so'),
+    ('git_remote_seafile/payload2.py', '    if isinstance(fmt, int) and fmt > MANIFEST_FORMAT:', '    if False:', 'tests.test_later_versions.ALaterManifest.test_a_later_format_or_a_later_tool_is_newer_whatever_else_it_holds'),
+    ('git_remote_seafile/payload2.py', '    if later.asks_for_newer(needed):', '    if False:', 'tests.test_later_versions.ALaterManifest.test_a_later_format_or_a_later_tool_is_newer_whatever_else_it_holds'),
+    ('git_remote_seafile/blob/overlay_session.py', '    store.ask_the_marker()          #', '    #', 'tests.test_later_versions.EveryCommandAsksTheMarker.test_the_whole_table_refuses_a_store_that_needs_a_later_version'),
+    ('git_remote_seafile/blob/format_v1.py', '    if other := later.compression(data):', '    if other := "":', 'tests.test_later_versions.AStoreCompressedAnotherWay.test_repair_leaves_it_and_a_put_refuses'),
+    ('git_remote_seafile/repolog.py', '    if other := later.compression(data):', '    if other := "":', 'tests.test_later_versions.ARepositoryCompressedAnotherWay.test_a_log_entry'),
+    ('git_remote_seafile/lists2.py', '    if other := later.compression(data):', '    if other := "":', 'tests.test_later_versions.ARepositoryCompressedAnotherWay.test_a_list_file_and_repair_does_not_say_all_is_well'),
+    ('git_remote_seafile/repair2.py', '        lists2.refuse_later(listed.name, data)          #', '        #', 'tests.test_later_versions.ARepositoryCompressedAnotherWay.test_a_list_file_and_repair_does_not_say_all_is_well'),
+    ('git_remote_seafile/blob/overlay_gc.py', '            if batch_put.is_a_puts_folder(e) and', '            if e.get("type") == "dir" and', 'tests.test_later_versions.AStoreCompressedAnotherWay.test_free_leaves_a_folder_in_staging_that_no_put_made'),
+    ('git_remote_seafile/blob/batch_put.py', '[0-9a-f]{64}(?: \\([1-9][0-9]*\\))?")', '[0-9a-f]{64}")', 'tests.test_later_versions.AStoreCompressedAnotherWay.test_free_leaves_a_folder_in_staging_that_no_put_made'),
+    ('git_remote_seafile/blob/cli_status.py', 'A newer version may have made it: upgrade git-remote-seafile here and look again. ', '', 'tests.test_overlay_cli_status.TheStatus.test_a_name_this_version_does_not_know_is_left_alone_by_repair'),
+    ('git_remote_seafile/snapshot/mtimes.py', '    if isinstance(found, int) and found > _MTIMES_FORMAT:', '    if False:', 'tests.test_later_versions.ALaterRecordOfFileTimes.test_a_restore_says_why_no_time_was_set'),
+    ('git_remote_seafile/repolog.py', '        if retired.kind not in RETIRED_KINDS:', '        if False:', 'tests.test_later_versions.ARepositoryCompressedAnotherWay.test_a_retired_list_of_a_later_kind_says_that_an_upgrade_may_help'),
 ]
 
 def main() -> None:
