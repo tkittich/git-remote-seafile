@@ -3,7 +3,11 @@
 
 from __future__ import annotations
 
+import bz2
+import gzip
+import hashlib
 import json
+import lzma
 import pathlib
 import sys
 import unittest
@@ -11,12 +15,14 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+import test_gc2  # noqa: E402
 import test_overlay_cli  # noqa: E402
 import test_payload2  # noqa: E402
 import test_upgrade2  # noqa: E402
 
+from e2e_harness import run_helper  # noqa: E402
 from git_remote_seafile import later, payload2, repolog, upgrade2  # noqa: E402
-from git_remote_seafile.blob import overlay_cli  # noqa: E402
+from git_remote_seafile.blob import format_v1 as fmt, overlay_cli  # noqa: E402
 from git_remote_seafile.snapshot import payload_upload  # noqa: E402
 
 SHA = "ab" * 32
@@ -133,6 +139,116 @@ class EveryCommandAsksTheMarker(test_overlay_cli._Cli):
                 with self.subTest(changed=changed, argv=argv):
                     code, said = self.asked(*argv)
                     self.assertEqual(code, 0, said)
+
+
+#: What each compression makes of a text; zstd by its first bytes, for the Pythons that cannot write it.
+COMPRESSED = {"zstd": b"\x28\xb5\x2f\xfd" + b"a frame" * 9, "xz": lzma.compress(b"text" * 9), "bzip2": bz2.compress(b"text" * 9)}
+
+
+class AnotherCompressionIsSeen(unittest.TestCase):
+    def test_each_is_named_and_nothing_this_version_writes_is(self):
+        for name, data in COMPRESSED.items():
+            self.assertEqual(later.compression(data), name)
+        for data in (b"", b"{}", b"BZh", b"BZhello, a text", b"\x28\xb5", gzip.compress(b"x", mtime=0), b"PACK", b"\x00" * 9, lzma.compress(b"x", format=lzma.FORMAT_ALONE)):
+            self.assertEqual(later.compression(data), "", data)
+
+
+class _ARepository(test_gc2.Gc2Case):
+    def add(self, **changed: object) -> None:
+        head = self.head()
+        body = json.loads(repolog.encode(head.seq + 1, head.digest, head.state, "n" * 32).split(b"\n")[0])
+        body.update(changed)
+        line = json.dumps(body, sort_keys=True, separators=(",", ":")).encode("ascii")
+        self.put(repolog.entry_path(test_gc2.REPO, head.seq + 1), line + b"\n" + hashlib.sha256(line).hexdigest().encode() + b"\n")
+
+    def put(self, path: str, data: bytes) -> None:
+        self.files[path] = data
+        self.stub.touch(self.rid, path)
+
+    def says_newer(self, *commands: str) -> None:
+        before = dict(self.files)
+        for command in commands:
+            done = run_helper([command, test_gc2.URL], self.src, self.env, check=False)
+            with self.subTest(command=command):
+                said = done.stdout + done.stderr
+                self.assertNotEqual(done.returncode, 0, said)
+                self.assertIn("upgrade git-remote-seafile", said)
+                for wrong in ("Traceback", "a backup", "is damaged", "git-remote-seafile repair", "nothing to repair"):
+                    self.assertNotIn(wrong, said)
+                self.assertEqual(dict(self.files), before)
+
+
+class ARepositoryCompressedAnotherWay(_ARepository):
+    """F3: a whole zstd entry was called void, with the advice to restore a backup, and a whole list damaged, with the advice to run ``repair``."""
+
+    def test_a_log_entry(self):
+        path = repolog.entry_path(test_gc2.REPO, self.head().seq + 1)
+        for data in COMPRESSED.values():
+            self.put(path, data)
+            with self.assertRaisesRegex(repolog.NewerFormat, "is compressed with"):
+                repolog.read_head(self.client, self.rid, test_gc2.REPO)
+        self.says_newer("doctor", "repair", "gc")
+
+    def test_a_list_file_and_repair_does_not_say_all_is_well(self):
+        """A list of a later ``format`` too: ``repair`` judged a list by its hash alone and ended in "nothing to repair", exit 0."""
+        for number, data in enumerate((*COMPRESSED.values(), b'{"format":3,"names":[]}')):
+            name = f"retired-1-{number:08x}"
+            self.put(f"{test_gc2.REPO}/lists2/{name}", data)
+            first = self.head().state.retired[0]
+            self.add(retired=[{"name": name, "sha256": hashlib.sha256(data).hexdigest(), "kind": first.kind, "since": first.since}])
+            self.says_newer("doctor", "repair")
+
+    def test_a_gzip_file_that_is_damaged_is_still_damage(self):
+        whole = self.files[repolog.entry_path(test_gc2.REPO, self.head().seq)]
+        self.put(repolog.entry_path(test_gc2.REPO, self.head().seq + 1), gzip.compress(whole, mtime=0)[:-9])
+        with self.assertRaises(repolog.LogError) as caught:
+            repolog.writer_head(self.client, self.rid, test_gc2.REPO)
+        self.assertNotIsInstance(caught.exception, repolog.NewerFormat)
+
+
+class AStoreCompressedAnotherWay(test_overlay_cli._Cli):
+    """F3: ``status --repair`` deleted a whole zstd layer, and ``put`` wrote on without it."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ok("init", test_overlay_cli.ADDRESS)
+        self.write("d/a.txt")
+        self.ok("put", "d")
+        self.files = self.stub.files[self.store.repo_id]
+
+    def path_of(self, kind: str) -> str:
+        """A name this version gives a file of *kind*; ``seq`` one above the layer that is there."""
+        return fmt.path_of(kind, {"seq": 2, "name": "wait"}, "ab" * 32)
+
+    def test_no_kind_of_record_is_taken_for_damage(self):
+        for kind in ("layer", "pending", "undo", "delete", "setting"):
+            path = self.path_of(kind)
+            for name, data in COMPRESSED.items():
+                with self.subTest(kind=kind, name=name), self.assertRaisesRegex(fmt.TooNew, name):
+                    fmt.decode(path, data)
+            with self.subTest(kind=kind), self.assertRaises(fmt.FormatError) as caught:
+                fmt.decode(path, gzip.compress(b"{}", mtime=0)[:-9])
+            self.assertNotIsInstance(caught.exception, fmt.TooNew)
+
+    def test_repair_leaves_it_and_a_put_refuses(self):
+        path = self.store.root + "/" + self.path_of("layer")
+        self.files[path] = COMPRESSED["zstd"]
+        self.stub.touch(self.store.repo_id, path)
+        self.write("d2/b.txt", b"other")
+        before = dict(self.files)
+        for argv in (("status", "--repair", "--yes"), ("put", "d2"), ("free",), ("ls",)):
+            code, out, err = self.sf(*argv)
+            with self.subTest(argv=argv):
+                self.assertRegex(out + err, "newer version|later format")
+                self.assertTrue(code or argv[0] == "status", out + err)
+                self.assertEqual(dict(self.files), before)
+
+    def test_a_layer_whose_gzip_is_cut_short_is_still_removed_by_repair(self):
+        path = self.store.root + "/" + self.path_of("layer")
+        self.files[path] = gzip.compress(b"{}" * 50, mtime=0)[:-9]
+        self.stub.touch(self.store.repo_id, path)
+        self.sf("status", "--repair", "--yes")
+        self.assertNotIn(path, self.files)
 
 
 if __name__ == "__main__":

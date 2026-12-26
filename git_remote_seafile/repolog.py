@@ -26,7 +26,7 @@ import time
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Iterable
 
-from . import __version__, numbering
+from . import __version__, later, numbering
 from .client import SeafileAPIError, SeafileClient, status_of
 from .git_util import HEX_SHA_RE
 from .listing import entries_of, file_sizes
@@ -299,9 +299,16 @@ def _check_extensions(seq: int, body: "dict[str, Any]", newer: bool) -> None:
             raise LogDamaged(f"log entry {seq} has an extension (x) that is not an object")
 
 
+def _is_gzip(data: bytes, seq: int) -> bool:
+    """``NewerFormat`` for an entry compressed another way: its checksum is inside, so called void it ended in the advice to restore a backup."""
+    if other := later.compression(data):
+        raise NewerFormat(f"log entry {seq} is compressed with {other}: upgrade git-remote-seafile to use this repository")
+    return data[:2] == b"\x1f\x8b"
+
+
 def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
     """``(id, parent id, state)`` of the bytes stored as entry *seq*.  A later version may store an entry gzip-compressed (a reader of this version inflates it, within ``MAX_ENTRY_BYTES``)."""
-    compressed = data[:2] == b"\x1f\x8b"
+    compressed = _is_gzip(data, seq)
     if compressed:
         try:
             data = inflate(data, MAX_ENTRY_BYTES)

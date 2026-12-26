@@ -12,7 +12,7 @@ import json
 import os
 from typing import Any
 
-from . import repolog
+from . import later, repolog
 from .client import SeafileAPIError, SeafileClient, UploadCorruptedError
 from .listing import judged
 from .git_util import HEX_SHA_RE
@@ -130,8 +130,18 @@ def read_body(client: SeafileClient, repo_id: str, repo_path: str, name: str, sh
     return _body_of(name, data)
 
 
+def refuse_later(name: str, data: bytes) -> None:
+    """``NewerFormat`` when *data* is a list of a later version; whatever else is wrong with it is not asked here."""
+    try:
+        _body_of(name, data)
+    except DamagedList:
+        pass
+
+
 def _body_of(name: str, data: bytes) -> "dict[str, Any]":
     """What a reader makes of the bytes of a list file; the writer asks it too, before it sends them."""
+    if other := later.compression(data):
+        raise repolog.NewerFormat(f"the list file {name} is compressed with {other}: upgrade git-remote-seafile to use this repository")
     try:
         if data[:2] == b"\x1f\x8b":                 # a later version may compress a list: the hash the log records is of the stored bytes, checked above; inside, the spelling is the one every list has
             try:
@@ -141,9 +151,9 @@ def _body_of(name: str, data: bytes) -> "dict[str, Any]":
         else:
             body = repolog.parse_canonical(data)
     except (ValueError, RecursionError):
-        later = _later_format(data)          # another format may be spelled any way: it is a newer list, never a damaged one (round 12, P1-8; as for an entry, round 8 R5-2a)
-        if later is not None:
-            raise repolog.NewerFormat(f"the list file {name} is in format {later}: upgrade git-remote-seafile to use this repository") from None
+        newer = _later_format(data)          # another format may be spelled any way: it is a newer list, never a damaged one (round 12, P1-8; as for an entry, round 8 R5-2a)
+        if newer is not None:
+            raise repolog.NewerFormat(f"the list file {name} is in format {newer}: upgrade git-remote-seafile to use this repository") from None
         raise DamagedList(f"the list file {name} is not valid JSON in the one spelling the writers use") from None
     found = body.get("format") if isinstance(body, dict) else None
     if isinstance(found, int) and not isinstance(found, bool) and found > 2:          # a later version's list: newer, not damaged, and ``repair`` must not set it aside (round 10, R10-6)

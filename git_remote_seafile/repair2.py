@@ -101,6 +101,7 @@ def _whole_list(client: SeafileClient, repo_id: str, base: str, listed: Any) -> 
     def whole(data: bytes) -> bool:
         if hashlib.sha256(data).hexdigest() != listed.sha256:
             raise _NotTheList
+        lists2.refuse_later(listed.name, data)          # its hash is right, so it was called whole and the run ended in "nothing to repair"
         return True
 
     return bool(judged(client, repo_id, f"{base.rstrip('/')}/{lists2.FOLDER}/{listed.name}", whole, _NotTheList, max_bytes=lists2.MAX_LIST_BYTES))

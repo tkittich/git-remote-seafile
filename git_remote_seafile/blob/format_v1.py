@@ -1,6 +1,6 @@
 """The overlay store's format v1: every file kind, serialised and parsed (BLOB_FORMAT_V1.md; the freeze, repaired after round 16).
 
-Stdlib only.  ``encode`` and ``decode`` for the five kinds a person's put, delete, undo and config write (``layer``, ``pending``, ``delete``, ``undo``,
+Stdlib only (and ``later``, which is).  ``encode`` and ``decode`` for the five kinds a person's put, delete, undo and config write (``layer``, ``pending``, ``delete``, ``undo``,
 ``setting``), the file names, and the rule for a ` (1)` copy.  Nothing here talks to a server.
 
 Serialisation: the record is a JSON object, **canonical** (keys sorted, separators ``,`` and ``:``, ``ensure_ascii`` so the bytes are ASCII, no ``NaN``, no
@@ -21,6 +21,8 @@ import json
 import re
 import unicodedata
 import zlib
+
+from .. import later
 
 V = 1
 GZ = ("layer", "pending", "undo")
@@ -365,6 +367,8 @@ def decode(path: str, data: bytes) -> "tuple[str, dict, str]":
     if parsed is None:
         raise FormatError(f"not a path of this format: {path!r}")
     kind, seq, rid, _ = parsed
+    if other := later.compression(data):          # first, as a later format: ``status --repair`` deletes what is merely invalid
+        raise TooNew(f"compressed with {other}")
     try:
         body = inflate(data) if kind in GZ else data
         if len(body) > MAX_DECOMPRESSED:
