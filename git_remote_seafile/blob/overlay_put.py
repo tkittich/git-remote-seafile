@@ -625,7 +625,7 @@ class OverlayWriter:
             return {}                                                       # nothing to ask: no listing of ``blobs/``
         if root.entry("blobs") is None:
             return {}
-        blobs = freshness._child(self.store, root, "blobs", "the blobs folder")
+        blobs = self._blobs_folder(root)
         self._proved_blobs_id = root.entry("blobs").get("id")          # type: ignore[union-attr]
         folders = {} if folders is None else folders
         out: dict[str, int] = {}
@@ -685,6 +685,10 @@ class OverlayWriter:
 
         return proof.while_progressing(attempt, lambda: len(folders), lambda exc: freshness.NotFresh(f"{gave_up} ({exc})"))
 
+    def _blobs_folder(self, root: "freshness.Listing") -> "freshness.Listing":
+        """``blobs/`` as *root* names it."""
+        return freshness._child(self.store, root, "blobs", "the blobs folder")
+
     def _require_objects(self, result: "PutResult", hashed: "list[tuple[FileSpec, str, int]]") -> None:
         """Take "stored" back unless every object of the layer is there.  A library put back between the upload and the layer leaves a layer that names nothing, and people delete local
         files on the strength of "stored" (Opus review 2026-12-26).  Asked through the root that showed the layer.  A folder that is the very one the objects were last proved in holds
@@ -699,7 +703,7 @@ class OverlayWriter:
                 return
             changed = dict(wanted)
             if proven is not None and root.entry("blobs") is not None:
-                blobs = freshness._child(self.store, root, "blobs", "the blobs folder")
+                blobs = self._blobs_folder(root)
                 changed = {d: n for d, n in wanted.items() if self._proved_ids.get(d[:2]) is None or (blobs.entry(d[:2]) or {}).get("id") != self._proved_ids[d[:2]]}
             present = self.presence_folder_by_folder(sorted(changed), root, self.fresh_root, gave_up="the store kept changing while it was looked at") if changed else {}
         except (StoreError, SeafileAPIError) as exc:
@@ -716,7 +720,7 @@ class OverlayWriter:
         """The files of ``blobs/<xx>`` as listed **through the root** (entries with their file ids), for the duplicate rule of slice 3c; a folder that is not there holds nothing.  Raises ``NotFresh``."""
         if root.entry("blobs") is None:
             return {}
-        blobs = freshness._child(self.store, root, "blobs", "the blobs folder")
+        blobs = self._blobs_folder(root)
         if blobs.entry(xx) is None:
             return {}
         return {str(e["name"]): e for e in freshness._child(self.store, blobs, xx, f"the fan-out folder {xx}").entries if e.get("type") != "dir"}
