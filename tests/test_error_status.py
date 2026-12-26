@@ -15,6 +15,7 @@ from unittest.mock import MagicMock, patch
 
 import requests
 
+from tests.cooldown import no_wait_left_over
 from git_remote_seafile import client as client_module
 from git_remote_seafile import cli, diagnose, doctor2, gc2, repolog, safety, servertest
 from git_remote_seafile.blob import store as store_mod
@@ -73,6 +74,7 @@ class _Stubbed(unittest.TestCase):
         cls.stub.stop()
 
     def setUp(self) -> None:
+        no_wait_left_over(self)
         self.stub.reset()
         self.client = SeafileClient(server_url=self.stub.base_url, token="t")
         self.rid = self.client.get_repo_id("testlib")

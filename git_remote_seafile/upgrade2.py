@@ -23,7 +23,7 @@ from typing import Any, Callable, Iterable
 from . import backup, fence2, freshcopy, lists2, payload2, repolog
 from .client import MAX_TEXT_FILE_BYTES, ListedButUnreadableError, SeafileAPIError, SeafileClient, read_listed_text
 from .diagnose import find_conflict_copies
-from .listing import entries_of, file_of, folder_is_there
+from .listing import entries_of, file_of, folder_is_there, judged
 from .scratch import fetch_and_verify_pack_pair, init_scratch, scratch_needed, scratch_shortfall
 from .git_util import HEX_SHA_RE, clean_git_env, lines as git_lines, remove_tree, run_git_checked
 from .packs import is_valid_pack_name
@@ -56,6 +56,24 @@ def _names(client: SeafileClient, repo_id: str, folder: str) -> "dict[str, str]"
     return {e["name"]: e.get("type", "file") for e in _listed(client, repo_id, folder) if isinstance(e, dict)}
 
 
+class _NotACommit(Exception):
+    """A ref file's text is no commit id; ``_ref_text`` catches it itself."""
+
+
+def _ref_text(client: SeafileClient, repo_id: str, path: str) -> "str | None":
+    """The text of a ref file.  One that holds no commit id is downloaded twice: ``_refs_of`` then says to fix or remove it, which one garbled answer must not (W495)."""
+    def commit(data: bytes) -> str:
+        text = data.decode("utf-8", "replace").strip()
+        if not HEX_SHA_RE.fullmatch(text):
+            raise _NotACommit(text)
+        return text
+
+    try:
+        return judged(client, repo_id, path, commit, _NotACommit, max_bytes=MAX_TEXT_FILE_BYTES)
+    except _NotACommit as exc:
+        return str(exc)
+
+
 def _tree(client: SeafileClient, repo_id: str, folder: str) -> "dict[str, str]":
     """``{path relative to folder: text}`` of every file under *folder*, the marker left out.  A file that is listed and cannot be read is an error."""
     found: dict[str, str] = {}
@@ -72,7 +90,7 @@ def _tree(client: SeafileClient, repo_id: str, folder: str) -> "dict[str, str]":
             if kind == "dir":
                 stack.append(path)
                 continue
-            text = read_listed_text(client, repo_id, f"{folder}/{path}")
+            text = _ref_text(client, repo_id, f"{folder}/{path}")
             if text is None:
                 raise UpgradeError(f"{folder}/{path} is listed and could not be read")
             found[path] = text.strip()
@@ -451,7 +469,8 @@ def _copy_packs_under_new_names(client: SeafileClient, repo_id: str, base: str, 
     return mapping, new_packs, new_idx
 
 
-_OLD_OBJECT = re.compile(r"^[0-9a-f]{64}(?:\.gc-[0-9a-f]{16})?$")
+#: a large file 0.10 stored, or one its retention set aside
+OLD_OBJECT = re.compile(r"^[0-9a-f]{64}(?:\.gc-[0-9a-f]{16})?$")
 
 
 def _old_objects(client: SeafileClient, repo_id: str, base: str) -> "dict[str, dict[str, int]]":
@@ -462,7 +481,7 @@ def _old_objects(client: SeafileClient, repo_id: str, base: str) -> "dict[str, d
         prefix = entry.get("name", "") if isinstance(entry, dict) else ""
         if re.fullmatch(r"[0-9a-f]{2}", prefix) and entry.get("type") == "dir":
             names = {e["name"]: _listed_size(e) for e in _listed(client, repo_id, f"{old_root}/{prefix}")
-                     if isinstance(e, dict) and e.get("type") != "dir" and _OLD_OBJECT.match(str(e.get("name", "")))}
+                     if isinstance(e, dict) and e.get("type") != "dir" and OLD_OBJECT.match(str(e.get("name", "")))}
             if names:
                 found[prefix] = names
     return found
@@ -664,6 +683,9 @@ def describe(client: SeafileClient, repo_id: str, base: str) -> "tuple[str, list
     pre2 = [n for n in root if n.startswith("refs.pre2-")]
     has_refs = "refs" in root and bool(_tree(client, repo_id, f"{base}/refs"))
     if not packs and not pre2 and not has_refs:
+        from . import doctor2
+        if store := doctor2.store_here(client, repo_id, base):
+            raise UpgradeError(f"not started: {store}")
         return "empty", ["There is nothing here yet, so there is nothing to upgrade: the first push makes the repository in format 2."]
     lines = [f"This repository is in the old format ({len(packs)} packfile(s)){' and holds large files, which are copied inside the library too' if 'payload' in root else ''}.",
              "After the upgrade, git-remote-seafile 0.12 and later work with it; every older version stops working with it and says so.",

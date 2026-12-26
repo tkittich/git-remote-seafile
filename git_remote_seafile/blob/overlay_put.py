@@ -64,6 +64,12 @@ class LostWrite(StoreError):
     written: "Written | None" = None                  # what was written, so a cleanup can delete it by exact name though it was never listed
 
 
+class UnseenWrite(freshness.NotFresh):
+    """A write was sent and its folder could not be listed: it may have landed.  Not a ``LostWrite``, which every caller takes for "it is not there" (a put then said "nothing was stored")."""
+
+    written: "Written | None" = None
+
+
 class _Ledger:
     """Every write this put made that it may have to remove, and the one fact that decides what stays.
 
@@ -251,6 +257,15 @@ class OverlayWriter:
     def _entries(self, folder: str) -> "list[dict[str, Any]]":
         listing = self._listing(folder)
         return [] if listing is None else list(listing.entries)
+
+    def _entries_after(self, folder: str, name: str) -> "list[dict[str, Any]]":
+        """The folder a file was just sent to.  One "not found" for it is asked again, and then it is a write that cannot be seen (``UnseenWrite``): the file may be there."""
+        for _look in range(2):
+            try:
+                return self._entries(folder)
+            except freshness.NotFresh as exc:
+                why = str(exc)
+        raise UnseenWrite(f"{folder}/{name} was written and its folder could not be listed: {why}")
 
     def _hidden_risk(self) -> bool:
         """Whether this account may not see the whole library (a Pro non-owner: F24); asked once per writer."""
@@ -443,7 +458,12 @@ class OverlayWriter:
             error = exc
         copies, listed, cut = [], [], []
         sf_id = ""
-        for e in self._entries(folder):
+        try:
+            entries = self._entries_after(folder, name)
+        except UnseenWrite as unseen:
+            unseen.written = Written(path, rid, 0, (path,), len(data))
+            raise
+        for e in entries:
             if e.get("type") == "dir":
                 continue
             parsed = fmt.parse_path(f"{folder}/{e['name']}")
@@ -479,7 +499,7 @@ class OverlayWriter:
             error = None
         copy = copy_pattern(name)                                          # the name or a copy the server numbered (``numbering``: a dotfile or a name with no dot too)
         copies, listed = [], []
-        for e in self._entries(folder):
+        for e in self._entries_after(folder, name):
             if e.get("type") != "dir" and copy.match(str(e.get("name", ""))) and e.get("size") == len(data):
                 copies.append(f"{folder}/{e['name']}")
                 listed.append(int(e.get("mtime") or 0))
@@ -523,7 +543,7 @@ class OverlayWriter:
                    "objects": sorted(set(objects))}
             try:
                 w = self.write_record("pending", obj)
-            except LostWrite as exc:
+            except (LostWrite, UnseenWrite) as exc:          # a pending file alone is written again though it may be there: two leases do no harm
                 if written is not None and exc.written is not None:
                     written.append(exc.written)           # it may be on the server unlisted: the cleanup deletes it by exact name
                 continue

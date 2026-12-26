@@ -41,6 +41,45 @@ class _Old(_Cli):
         return sorted(k for k in self.stub.files.get(self.rid, {}) if "/blobs/" in k and ".pre-0.12" not in k)
 
 
+class OnlyAnUnreadableSpelling(_Old):
+    """Scan of 2026-12-26: a numbered copy or an unfinished upload was counted as "the bytes are there", and ``get`` reads neither."""
+
+    def rename(self, sha: str, suffix: str) -> None:
+        files = self.stub.files[self.rid]
+        key = next(k for k in self.blob_names() if k.endswith("/" + sha))
+        files[key + suffix] = files.pop(key)
+        self.stub.listing_cache.clear()
+
+    def test_forget_pins_keeps_a_pin_whose_object_get_cannot_read(self):
+        a = self.old_put("a.txt", b"alpha alpha alpha")
+        pins.write(self.store, "trip", [refs.parse("sha256:" + a)])
+        self.ok("upgrade")
+        for suffix in (".part-0a1b2c3d", " (1)"):
+            with self.subTest(suffix):
+                self.rename(a, suffix)
+                code, _out, _err = self.sf("upgrade", "--forget-pins")
+                self.assertEqual(code, 1)
+                self.assertTrue([k for k in self.stub.files[self.rid] if "/pins/" in k and ".pre-0.12" not in k])
+                self.assertNotEqual(self.sf("get", "migrated/trip", "-o", str(self.work / "o"))[0], 0)
+                files = self.stub.files[self.rid]
+                key = next(k for k in self.blob_names() if k.endswith(suffix))
+                files[key[:-len(suffix)]] = files.pop(key)
+                self.stub.listing_cache.clear()
+
+    def test_one_unreadable_object_does_not_stop_the_other_folders_and_the_dry_run_says_it(self):
+        a = self.old_put("a.txt", b"alpha")
+        pins.write(self.store, "aa", [refs.parse("sha256:" + a)])
+        self.ok("upgrade")
+        self.unlock()
+        n, y = self.old_put("n.txt", b"new one"), self.old_put("y.txt", b"yankee")
+        pins.write(self.store, "aa", [refs.parse("sha256:" + n)])
+        pins.write(self.store, "zz", [refs.parse("sha256:" + y)])
+        self.rename(a, " (1)")
+        self.assertEqual(self.sf("upgrade", "--dry-run")[0], 1)
+        self.assertEqual(self.sf("upgrade")[0], 1)
+        self.assertIn("zz", self.ok("ls", "migrated"))
+
+
 class TheLock(_Old):
     """Round 34, Opus 1: after ``migrate`` every object 0.11 could refer to has a name, and 0.11 writes no more."""
 

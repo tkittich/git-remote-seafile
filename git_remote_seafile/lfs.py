@@ -184,10 +184,10 @@ class LFSTransferAgent:
     def _newer_repository(self) -> str:
         """Why nothing may be uploaded (a newer version writes this repository, or its log cannot be read), or ``""``; asked once a run."""
         if self._may_write is None:
-            from . import repolog
+            from . import doctor2, repolog
             try:
-                repolog.writer_head(self.client, self.repo_id, self.repo_path)
-                self._may_write = ""
+                head = repolog.writer_head(self.client, self.repo_id, self.repo_path)
+                self._may_write = (doctor2.store_here(self.client, self.repo_id, self.repo_path) if head is None else None) or ""          # git-lfs uploads before the push that would be refused
             except repolog.LogError as exc:
                 self._may_write = str(exc)
             except Exception as exc:          # noqa: BLE001 - the server or the network: this upload fails and says so, the next one asks again

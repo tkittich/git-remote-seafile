@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Callable
 from unittest.mock import MagicMock
 
+from tests.cooldown import no_wait_left_over
 from git_remote_seafile.client import SeafileAPIError, SeafileClient
 
 OBJECT = bytes(range(256)) * 4        # 1024 bytes
@@ -39,6 +40,7 @@ def _honest(data: bytes) -> "Callable[[str | None], MagicMock]":
 
 class _Fixture(unittest.TestCase):
     def setUp(self) -> None:
+        no_wait_left_over(self)
         self.client = SeafileClient(server_url="https://seafile.example.com", token="tok")
         self.ranges: "list[str | None]" = []
         self._tmp = tempfile.TemporaryDirectory()

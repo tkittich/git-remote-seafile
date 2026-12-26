@@ -404,6 +404,34 @@ class AnObsoleteLockFileThatDoesNotDownloadStopsNoPush(FenceCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("left as it is", done.stderr)
 
+    def garbled(self, times: int):
+        """The client, with its first *times* downloads of a lock answered by a proxy's sign-in page."""
+        real, left = self.client.get_file_bytes, [times]
+
+        def read(repo_id, path, *a, **k):
+            if ".git-lock" in path and left[0]:
+                left[0] -= 1
+                return b"<html>please sign in</html>"
+            return real(repo_id, path, *a, **k)
+
+        return patch.object(self.client, "get_file_bytes", read)
+
+    def test_a_garbled_answer_does_not_say_to_delete_a_lock(self):
+        """W492: one sign-in page in the place of a lock was "cannot be read as a lock ... delete that file"."""
+        self.push()
+        ticket = f"{REPO}/{fence2.TICKET_FOLDER}/other.json"
+        for path, judge in ((f"{REPO}/{fence2.LOCK_FILE}", fence2.old_locks), (ticket, fence2.old_locks), (f"{REPO}/{fence2.LOCK_FILE}", fence2.take_lock_file)):
+            with self.subTest(path=path, judge=judge.__name__):
+                self.files.pop(ticket, None)
+                if path == ticket:
+                    self.files[ticket] = b'{"holding": false, "timestamp": 1}'
+                self.stub.listing_cache.clear()
+                with self.garbled(1):
+                    said = judge(self.client, self.rid, REPO)
+                self.assertIn(said, (fence2.OldLocks(), False))
+                with self.garbled(2), self.assertRaisesRegex(ListedButUnreadableError, "run the command again"):
+                    judge(self.client, self.rid, REPO)          # the same page twice is not the file either: the folder lists another size
+
     def test_the_upgrade_wait_looks_again_after_one_read_that_cannot_tell(self):
         looks = [ListedButUnreadableError("x is listed but could not be read"), True]
         with patch.object(fence2, "old_locks", return_value=fence2.OldLocks()), patch.object(fence2, "take_lock_file", side_effect=looks) as take:

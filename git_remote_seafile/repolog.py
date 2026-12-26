@@ -48,12 +48,12 @@ VOID_ONLY_MAX = 3
 #: How often :func:`commit` starts again after another writer took the number.
 COMMIT_TRIES = 50
 
-_ENTRY_NAME = re.compile(r"[0-9]{10}")
+ENTRY_NAME = re.compile(r"[0-9]{10}")
 #: A file or folder name a writer made, as one path component: nothing that moves up, down or out of its folder.
 _COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._ ()-]{0,199}")
 #: The name of a list file as every writer makes it, ``<kind>-<start>-<8 hex>``: a server-numbered copy (``index-3-0123abcd (1)``) is never one
 _LIST_NAME = re.compile(r"[a-z]+-[0-9]+-[0-9a-f]{8}")
-_SHARD_NAME = re.compile(r"0|[1-9][0-9]*")
+SHARD_NAME = re.compile(r"0|[1-9][0-9]*")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 
 
@@ -459,7 +459,7 @@ class _Reader:
 
     def shard_numbers(self) -> list[int]:
         found = entries_of(self.client, self.repo_id, log_dir(self.repo_path))
-        return sorted(int(e["name"]) for e in found if e.get("type") == "dir" and _SHARD_NAME.fullmatch(e["name"]))
+        return sorted(int(e["name"]) for e in found if e.get("type") == "dir" and SHARD_NAME.fullmatch(e["name"]))
 
     def sizes(self, shard: int) -> dict[int, int]:
         """``{number: listed size}`` of the entries in one folder.  Numbered copies are losers' files."""
@@ -469,7 +469,7 @@ class _Reader:
             self._shards[shard] = {
                 int(e["name"]): e.get("size", -1)
                 for e in found
-                if e.get("type") != "dir" and _ENTRY_NAME.fullmatch(e["name"]) and int(e["name"]) // SHARD_SIZE == shard
+                if e.get("type") != "dir" and ENTRY_NAME.fullmatch(e["name"]) and int(e["name"]) // SHARD_SIZE == shard
             }
         return self._shards[shard]
 
@@ -892,7 +892,7 @@ def require_nothing_gone(client: SeafileClient, repo_id: str, repo_path: str, st
     """Refuse to build on, or delete beside, a repository that lacks a file it names.  *then*: what was not done."""
     gone = something_named_is_gone(client, repo_id, repo_path, state)
     if gone:
-        raise LogError(f"{gone}, which the repository's log names, is not on the server (a library restore, or a deletion), so {then}. "
+        raise LogError(f"{gone}, which the repository's log names, is not on the server at the size it was stored with (a library restore, a deletion, or a damaged file), so {then}. "
                        "Run 'git-remote-seafile repair <url>' from a clone that has the history, then run the command again")
 
 

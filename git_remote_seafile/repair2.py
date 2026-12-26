@@ -8,17 +8,18 @@ entry.  A failed download proves nothing: it is an error, not damage.
 from __future__ import annotations
 
 import hashlib
+import os
 import sys
 import tempfile
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from . import fence2, lists2, payload2, push2, remote2, repolog
-from .client import SeafileAPIError, SeafileClient
+from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient
 from . import git_util
 from .git_util import create_packfile, get_git_dir, remove_tree, run_git, run_git_checked
-from .listing import file_of
+from .listing import judged
 from . import upgrade2
 from .upgrade2 import UpgradeError, Walk, listed_size
 
@@ -32,6 +33,16 @@ def _present(client: SeafileClient, repo_id: str, base: str) -> "dict[str, int]"
 
 class CannotTell(UpgradeError):
     """The evidence is not enough to call a pack absent or damaged (a transfer failed, a listing disagrees with itself): repair changes nothing and says to run it again."""
+
+
+class FolderGone(UpgradeError):
+    """Folders of the repository are not there, and what is above them says so too."""
+
+    def __init__(self, *paths: str, more: str = "") -> None:
+        self.paths = paths
+        which, them, name = ("the folder", "it", "an empty folder of that name") if len(paths) == 1 else ("the folders", "them", "empty folders of those names")
+        super().__init__(f"{which} {' and '.join(paths)} could not be read (moved or deleted in the web interface, or the server is behind), so nothing was changed: "
+                         f"restore {them} from the library's trash if deleted (if gone for good, make {name}), then run repair again{more}")
 
 
 class _Moved(Exception):
@@ -48,7 +59,8 @@ def _judge_pack(client: SeafileClient, repo_id: str, base: str, pack: repolog.Pa
     """``"ok"``, ``"absent"`` or ``"damaged"`` for one pack the log names; raises :class:`CannotTell` unless the evidence is whole (design 3.8).
 
     *absent*: two fresh listings lack the name and a download answers "missing".  *damaged*: two complete downloads, at the listed size, whose bytes
-    are not what the log recorded.  A transfer that fails, or a listed name that cannot be downloaded, proves nothing about the pack."""
+    are not what the log recorded.  A transfer that fails, a listed name that cannot be downloaded, or a body of another size than the folder lists (a sign-in page) proves nothing
+    about the pack."""
     import hashlib
 
     from .packs import fetch_pack_artifact
@@ -56,17 +68,17 @@ def _judge_pack(client: SeafileClient, repo_id: str, base: str, pack: repolog.Pa
     path = f"{base}/{remote2.PACK_FOLDER}/{pack.name}"
     here = tmp / f"judge-{pack.name}"
     for _attempt in range(2):
-        listed = pack.name in _present(client, repo_id, base)
+        size = _present(client, repo_id, base).get(pack.name)
         try:
-            reason = fetch_pack_artifact(client, repo_id, path, here, expected_size=pack.size)
+            reason = fetch_pack_artifact(client, repo_id, path, here, expected_size=pack.size if size is None else size)          # whole is what the folder lists: a file of another size is that file
         except SeafileAPIError as exc:
             raise CannotTell(f"{pack.name} could not be fetched to be judged ({exc}); nothing was changed: run repair again") from exc
         if reason == "missing":
-            if listed:
+            if size is not None:
                 raise CannotTell(f"{pack.name} is listed but could not be downloaded; nothing was changed: run repair again")
             continue                                            # not listed and not downloadable: the second look decides
-        if reason is not None and reason != "truncated":
-            raise CannotTell(f"{pack.name} could not be downloaded whole ({reason}); nothing was changed: run repair again")
+        if reason is not None and not (reason == "empty" and size == 0):
+            raise CannotTell(f"{pack.name} could not be downloaded whole ({reason}); nothing was changed: run repair again. {lists2.EVERY_TIME}")
         if reason is None:
             digest = hashlib.sha256()
             with open(here, "rb") as fh:
@@ -81,6 +93,20 @@ def _judge_pack(client: SeafileClient, repo_id: str, base: str, pack: repolog.Pa
     return "absent" if pack.name not in _present(client, repo_id, base) else "damaged"
 
 
+class _NotTheList(Exception):
+    """Two downloads agree, at the listed size, on bytes that are not what the log recorded."""
+
+
+def _whole_list(client: SeafileClient, repo_id: str, base: str, listed: Any) -> bool:
+    """Whether the list file is there and is what the log recorded; ``False`` when its folder does not list it."""
+    def whole(data: bytes) -> bool:
+        if hashlib.sha256(data).hexdigest() != listed.sha256:
+            raise _NotTheList
+        return True
+
+    return bool(judged(client, repo_id, f"{base.rstrip('/')}/{lists2.FOLDER}/{listed.name}", whole, _NotTheList, max_bytes=lists2.MAX_LIST_BYTES))
+
+
 def _unreadable(client: SeafileClient, repo_id: str, base: str, lists: "Iterable[Any]") -> "list[Any]":          # anything with a ``name`` and a ``sha256``: a list file the head names, or a retired one
     """Those of the list files the head names that cannot be read and hash-checked.  A failed *read* of the server is an error, not damage."""
     bad: list[repolog.Listed] = []
@@ -88,15 +114,13 @@ def _unreadable(client: SeafileClient, repo_id: str, base: str, lists: "Iterable
     if lists:
         _listed_folder(client, repo_id, f"{base.rstrip('/')}/{lists2.FOLDER}")          # the folder gone is not every list in it damaged (W378)
     for listed in lists:
-        for _look in range(2):                                          # judged on two complete reads, like a pack
-            try:
-                data = file_of(client, repo_id, f"{base.rstrip('/')}/{lists2.FOLDER}/{listed.name}", max_bytes=lists2.MAX_LIST_BYTES)
-            except SeafileAPIError as exc:
-                raise CannotTell(f"{listed.name} could not be read ({exc}); nothing was changed: run repair again") from exc
-            if data is not None and hashlib.sha256(data).hexdigest() == listed.sha256:
-                break
-        else:
+        try:
+            if not any(_whole_list(client, repo_id, base, listed) for _look in range(2)):          # not listed, twice
+                bad.append(listed)
+        except _NotTheList:
             bad.append(listed)
+        except SeafileAPIError as exc:
+            raise CannotTell(f"{listed.name} could not be read ({exc}); nothing was changed: run repair again" + (f". {lists2.EVERY_TIME}" if isinstance(exc, ListedButUnreadableError) else "")) from exc
     return bad
 
 
@@ -115,9 +139,103 @@ def _listed_folder(client: SeafileClient, repo_id: str, path: str) -> "list[Any]
         if entries is None:
             raise CannotTell(f"{path} is listed but could not be read; nothing was changed: run repair again")
     if entries is None:
-        raise UpgradeError(f"the folder {path} could not be read (moved or deleted in the web interface, or the server is behind), so nothing was changed: "
-                           "restore it from the library's trash if it was deleted (if it is gone for good, make an empty folder of that name), then run repair again")
+        raise FolderGone(path)
     return entries
+
+
+def _missing_list_folders(client: SeafileClient, repo_id: str, base: str, state: repolog.State) -> "list[str]":
+    """The folder of the list files when it is gone, and with it the one of the large files when that is gone too: an index is rebuilt from the second."""
+    missing: list[str] = []
+    if state.retired or state.indexes or state.seen:
+        for folder in (lists2.FOLDER, *((payload2.FOLDER,) if state.indexes else ())):
+            try:
+                _listed_folder(client, repo_id, f"{base}/{folder}")
+            except FolderGone as exc:
+                missing += exc.paths
+            if not missing:          # the lists can be read: only a rebuild needs the large files, and it asks for them itself
+                break
+    return missing
+
+
+def _lacks(state: repolog.State) -> "list[str]":
+    """The refs whose whole history this folder's clone does not have, **those the log calls broken included**: the packs may hold what is left of them (review of W490)."""
+    try:
+        get_git_dir()
+    except git_util.GitError:          # not in a repository: it has none of them
+        return sorted(state.refs)
+    if run_git(["rev-parse", "--is-shallow-repository"])[0].decode().strip() == "true":
+        return sorted(state.refs)
+    if run_git(["rev-list", "--objects", "--stdin"], input_bytes="".join(f"{tip}\n" for tip in state.refs.values()).encode())[2] == 0:
+        return []
+    return sorted(name for name, tip in state.refs.items() if run_git(["rev-list", "--objects", tip])[2] != 0) or sorted(state.refs)
+
+
+def _once_named(client: SeafileClient, repo_id: str, base: str, state: repolog.State) -> "set[str]":
+    """The packs of this folder that the retired lists name.  A list that is damaged names nothing here; one that could not be asked for raises: that is no answer."""
+    names: "set[str]" = set()
+    for item in state.retired:
+        try:
+            names.update(n.rsplit("/", 1)[-1] for n in lists2.read_list(client, repo_id, base, item.name, item.sha256) if n.startswith(f"{remote2.PACK_FOLDER}/"))
+        except lists2.DamagedList:
+            continue
+        except ListedButUnreadableError as exc:
+            raise CannotTell(f"{exc}; nothing was changed. {lists2.EVERY_TIME}") from exc
+    return names
+
+
+def _pack_folder_gone(client: SeafileClient, repo_id: str, base: str, state: repolog.State) -> bool:
+    """Whether the pack folder went as a whole (a library put back to before the first push, a folder deleted by hand), and this clone can write again everything that was in use there.
+
+    A clone that cannot is refused: the folder may come back from the trash, and until then nothing is recorded as lost (W378).  A clone that can needs nothing from the trash, and to refuse it
+    was a dead end: a first push that a restore overtook advises this very command (W490).  With no branch or tag there is nothing to say what the packs held, so no clone will do."""
+    if not state.packs:
+        return False
+    try:
+        there = {name for name in _present(client, repo_id, base) if name.endswith(".pack")}
+        # Judged by what is there, not by what this run did: a repair stopped between making the folder and its log entry leaves packs no entry names, and the next clone took the named ones for
+        # lost.  A pack the log has retired says the folder is the old one.  An empty folder is the person's word that they are gone for good, so it is not this case.
+        if there and not there & {p.name for p in state.packs} and (not state.refs or (lacks := _lacks(state))) \
+                and not there & _once_named(client, repo_id, base, state):
+            which = f" (this one lacks {', '.join(lacks[:3])})" if state.refs else ""
+            raise CannotTell(f"none of the packfiles the log names is in {base}/{remote2.PACK_FOLDER}, and it holds others (a repair or a push that was stopped may have left them), so nothing was changed: "
+                             f"take the earlier files back from the library's trash or history, or run repair in a clone that has the whole history of every branch and tag{which}. "
+                             "If they are gone for good and no such clone is left, move what is in that folder to another one, then run repair again")
+    except FolderGone as exc:
+        lacks = _lacks(state)
+        if state.refs and not lacks:
+            return True
+        more = f". Or run repair in a clone that has the whole history of every branch and tag (this one lacks {', '.join(lacks[:3])})" if lacks else ""
+        raise FolderGone(*exc.paths, *_missing_list_folders(client, repo_id, base, state), more=more) from exc
+    return False
+
+
+def _store_packs(client: SeafileClient, repo_id: str, base: str, built: "list[Path]", start: int, folder_gone: bool) -> "list[repolog.Pack]":
+    """Upload the packs *built* here.  When the pack folder went as a whole it is made **last, with the packs in it**: they go into a folder of this run, and that one is renamed.  A folder made
+    first stayed when the run then failed (a corrupt object, no quota), and the next clone, which lacked the history, took an empty folder for every pack lost and recorded that (review of W490)."""
+    folder = f"{base}/{remote2.PACK_FOLDER}"
+    into = f"{folder}-repair-{os.urandom(8).hex()}" if folder_gone else folder
+    arrived = False
+    try:
+        if folder_gone:
+            client.mkdir_p(repo_id, into)
+        packs = [push2.upload_pack(client, repo_id, into, p, p.with_suffix(".idx"), p.name[len("pack-"):-len(".pack")], start) for p in built]
+        if not folder_gone:
+            return packs
+        if client.list_dir_checked(repo_id, folder, fresh=True) is not None:          # it came back meanwhile, and a rename onto it would land beside it
+            raise _Moved
+        why = "a folder of that name came back"
+        try:
+            client.rename_dir(repo_id, into, folder.rpartition("/")[2])
+        except SeafileAPIError as exc:          # refused, or the answer was lost: the listing says which
+            why = str(exc)
+        there = {e.get("name"): e.get("size") for e in client.list_dir(repo_id, folder, fresh=True) if isinstance(e, dict)}
+        if any(there.get(p.name) != p.size for p in packs):
+            raise CannotTell(f"the packfiles written again did not arrive in {folder} ({why}); nothing was changed: run repair again")
+        arrived = True
+        return packs
+    finally:
+        if folder_gone and not arrived:
+            client.remove_leftover(repo_id, into)          # this run's own, under a name nobody else has; nothing names what is in it
 
 
 def _fan_out_folders(client: SeafileClient, repo_id: str, base: str) -> "list[str]":
@@ -226,15 +344,52 @@ def _scratch_objects(walk: Walk) -> "set[str]":
     return set(done.stdout.split())
 
 
+def _walk_of_retired(client: SeafileClient, repo_id: str, folder: str, state: repolog.State, good: "dict[str, int]", old: "dict[str, int]", doubted: "dict[str, int]", tmp: Path,
+                     incomplete: "list[str]", say: "Callable[[str], None]") -> "Walk | None":
+    """The good packs and the *old* ones in one scratch repository, and, for a ref that is still not whole and that this clone lacks too, the *doubted* ones one by one: one that is really
+    damaged hides no other, and the room they take never keeps the old ones from being looked through."""
+    from .scratch import scratch_needed, scratch_shortfall
+
+    (tmp / "s").mkdir()
+    walk = Walk(client, repo_id, tmp / "s", state.object_format)
+    room = sum(good.values())
+
+    def fits(more: "dict[str, int]") -> bool:
+        short = scratch_shortfall(scratch_needed((0 if walk.hashes else room) + sum(more.values()), read_back=room))          # downloaded beside the first walk's copies
+        if short:
+            say(f"The retired packfiles are not looked through ({len(more)} of them): {short}. The clone is asked for what is missing.")
+        return not short
+
+    try:
+        if old and fits(old):
+            walk.add(folder, {**good, **old}, {})
+        left = [n for n in incomplete if walk.bare is None or walk.incomplete({n: state.refs[n]})]
+        if left and doubted and _lacks(replace(state, refs={n: state.refs[n] for n in left})) and fits(doubted):
+            walk.add(folder, good, {})
+        else:
+            doubted = {}
+    except (SeafileAPIError, UpgradeError) as exc:
+        say(f"A retired packfile could not be read ({exc}); the clone is asked for what is missing.")
+        return None
+    for name, size in sorted(doubted.items()):
+        try:
+            walk.add(folder, {name: size}, {})
+        except (SeafileAPIError, UpgradeError) as exc:
+            say(f"A packfile taken out of use earlier could not be read ({exc}); it is passed over.")
+    return walk if walk.bare is not None else None
+
+
 def _from_retired(client: SeafileClient, repo_id: str, base: str, state: repolog.State, good: "list[repolog.Pack]", tmp: Path, usable: Walk,
                   incomplete: "list[str]", invalid: set[str], head: repolog.Head, say: "Callable[[str], None]") -> "tuple[list[str], list[repolog.Pack]]":
     """Refs whose missing objects are in a packfile the log has retired but not yet forgotten: the objects they need are packed out of it under a new name (never the retired name, whose
-    delete may be on its way).  Returns ``(the refs repaired, the new packs)``.  Retired lists that cannot be read, and packs that are gone, are simply not a source."""
+    delete may be on its way).  Returns ``(the refs repaired, the new packs)``.  Retired lists that cannot be read, and packs that are gone, are simply not a source.
+    What ``repair`` took out of use as damaged or missing is looked through too: such a file may be back from the trash, or have been whole all the time (git checks every object it reads)."""
     folder = f"{base}/{remote2.PACK_FOLDER}"
     listed = _present(client, repo_id, base)
-    old: "dict[str, int]" = {}
+    old: "set[str]" = set()
+    doubted: "set[str]" = set()
     for item in state.retired:
-        if item.kind not in ("replaced", "removed"):
+        if item.kind not in ("replaced", "removed", "damaged"):
             continue
         try:
             names = lists2.read_list(client, repo_id, base, item.name, item.sha256)
@@ -247,21 +402,13 @@ def _from_retired(client: SeafileClient, repo_id: str, base: str, state: repolog
         for name in names:
             leaf = name.rsplit("/", 1)[-1]
             if name.startswith("objects/pack2/") and leaf.endswith(".pack") and leaf in listed:
-                old[leaf] = -1
-    if not old:
+                (doubted if item.kind == "damaged" else old).add(leaf)
+    if not old | doubted:
         return [], []
     sizes = {str(e.get("name")): listed_size(e) for e in client.list_dir(repo_id, folder, fresh=True) if isinstance(e, dict) and e.get("type") != "dir"}
-    from .scratch import scratch_needed, scratch_shortfall
-    short = scratch_shortfall(scratch_needed(sum(p.size for p in good) + sum(sizes.get(n, 0) for n in old), read_back=sum(p.size for p in good)))          # downloaded beside the first walk's copies
-    if short:
-        say(f"The retired packfiles are not looked through: {short}. The clone is asked for what is missing.")
-        return [], []
-    salvage = Walk(client, repo_id, tmp / "s", state.object_format)
-    (tmp / "s").mkdir()
-    try:
-        salvage.add(folder, {**{p.name: p.size for p in good}, **{n: sizes[n] for n in old if n in sizes}}, {})
-    except (SeafileAPIError, UpgradeError) as exc:
-        say(f"A retired packfile could not be read ({exc}); the clone is asked for what is missing.")
+    salvage = _walk_of_retired(client, repo_id, folder, state, {p.name: p.size for p in good}, {n: sizes[n] for n in old if n in sizes}, {n: sizes[n] for n in doubted - old if n in sizes},
+                               tmp, incomplete, say)
+    if salvage is None:
         return [], []
     assert salvage.bare is not None
     have = _scratch_objects(usable)
@@ -303,6 +450,15 @@ class Told(str):
         return self.outcome in (CLEAN, FIXED)
 
 
+@dataclass
+class _Run:
+    """What the looks of one run have in common."""
+
+    written: "list[str]" = field(default_factory=list)          # what a look that was overtaken had set aside already
+    fence: bool = False          # something that keeps older versions out was written back
+    folder_went: bool = False          # the pack folder was gone at one of them: nothing is recorded as lost by this run, though its own rename has made the folder since
+
+
 def _invalid_note(invalid: set[str]) -> str:
     return f"{NOT_REPAIRED} these branches do not name commits: {', '.join(sorted(invalid))}. Replace them with the intended commits or delete the invalid branches."
 
@@ -310,32 +466,49 @@ def _invalid_note(invalid: set[str]) -> str:
 def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool = False, max_pack_bytes: "int | None" = None,
            say: Callable[[str], None] = lambda text: None) -> Told:
     """Repair what can be repaired from this clone; return what to tell the person.  Raises :class:`UpgradeError` when it cannot judge."""
-    written: list[str] = []          # what a look that was overtaken had set aside already
+    run = _Run()
     for _look in range(repolog.SETTLE_TRIES):
         try:
-            return _look_and_repair(client, repo_id, repo_path, written, dry_run=dry_run, max_pack_bytes=max_pack_bytes, say=say)
+            return _look_and_repair(client, repo_id, repo_path, run, dry_run=dry_run, max_pack_bytes=max_pack_bytes, say=say)
         except _Moved:
             say("Another machine changed the repository while repair looked at it: it is looked at again.")
-    raise UpgradeError("".join(written) + f"Other machines changed the repository each of the {repolog.SETTLE_TRIES} times repair looked at it: run repair again when they are done")
+        except (UpgradeError, SeafileAPIError) as exc:
+            if run.written or run.fence:          # part of it is done: what is done is said, and "nothing was changed" would not be true
+                exc.args = ("".join(run.written) + str(exc).replace("nothing was changed", "nothing more was changed"),)
+            raise
+    raise UpgradeError("".join(run.written) + f"Other machines changed the repository each of the {repolog.SETTLE_TRIES} times repair looked at it: run repair again when they are done")
 
 
-def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, written: "list[str]", *, dry_run: bool, max_pack_bytes: "int | None", say: Callable[[str], None]) -> Told:
+def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, run: _Run, *, dry_run: bool, max_pack_bytes: "int | None", say: Callable[[str], None]) -> Told:
     base = repo_path.rstrip("/")
     head = repolog.writer_head(client, repo_id, base)
     if head is None or head.seq < 0:
         raise UpgradeError("this repository has no log: it is not in format 2 (run 'git-remote-seafile upgrade <url>' first)")
+    # Before anything is written: a missing folder stops the whole repair, not half of it (W378).
+    folder_gone = _pack_folder_gone(client, repo_id, base, head.state)
+    run.folder_went = run.folder_went or folder_gone
+    if missing := _missing_list_folders(client, repo_id, base, head.state):
+        raise FolderGone(*missing)
+    head, broken_retired = _wrong_lists(client, repo_id, base, head, lambda state: state.retired)          # every kind: a damaged list that is gone stopped gc for good as well (round 8, R5-8)
+    head, broken_indexes = _wrong_lists(client, repo_id, base, head, lambda state: state.indexes)
+    no_objects = ""
+    if broken_indexes:
+        try:          # a rebuild reads it: gone, it stops the run here and not after half of it was written
+            _listed_folder(client, repo_id, f"{base}/{payload2.FOLDER}")
+        except FolderGone as exc:
+            if not dry_run:
+                raise
+            no_objects = f"But {exc}. "          # a dry run says every damage it found, not only this one
     if not dry_run:
         for what in fence2.put_back(client, repo_id, repo_path):
+            run.fence = True
             say(f"{what} was missing from this repository and has been written again")
-    if head.state.packs:
-        _present(client, repo_id, base)          # before anything is written: a missing pack folder stops the whole repair, not half of it (W378)
-    index_note = "".join(written)
+    index_note = "".join(run.written)
 
     def wrote(text: str) -> str:
-        written.append(text)
+        run.written.append(text)
         return text
 
-    head, broken_retired = _wrong_lists(client, repo_id, base, head, lambda state: state.retired)          # every kind: a damaged list that is gone stopped gc for good as well (round 8, R5-8)
     if broken_retired:          # first: the rebuild below, and every gc, read the retired lists
         if dry_run:
             index_note += f"{len(broken_retired)} retired list(s) cannot be read ({broken_retired[0].name}); repair would set them aside so that gc can go on. "
@@ -343,10 +516,9 @@ def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, writte
             head = _set_aside_retired(client, repo_id, base, head, broken_retired)
             index_note += wrote(f"{len(broken_retired)} retired list(s) could not be read and were set aside (kept, never deleted): what they named stays where it is, "
                                 f"and gc goes on, at entry {head.seq}. ")
-    head, broken_indexes = _wrong_lists(client, repo_id, base, head, lambda state: state.indexes)
     if broken_indexes:
         if dry_run:
-            index_note += f"{len(broken_indexes)} large-file index file(s) cannot be read ({broken_indexes[0].name}); repair would list again every object the folders hold. "          # += : the retired lists above said theirs (round 10, R10-11)
+            index_note += f"{len(broken_indexes)} large-file index file(s) cannot be read ({broken_indexes[0].name}); repair would list again every object the folders hold. {no_objects}"          # += : the retired lists above said theirs (round 10, R10-11)
         else:
             head = _rebuild_indexes(client, repo_id, base, head, broken_indexes)
             adopted_names = {n for ns in payload2.read_listing(client, repo_id, base, head.state.indexes).names.values() for n in ns}
@@ -363,16 +535,18 @@ def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, writte
                            "'payload gc --payload-delete' cannot tell whether history was rewritten since that cleanup, so read its report before agreeing. ")
     state = head.state
     folder = f"{base}/{remote2.PACK_FOLDER}"
-    bad: list[str] = []
+    bad: "dict[str, str]" = {}          # pack -> "absent" or "damaged"
     from .scratch import scratch_needed, scratch_shortfall
     short = scratch_shortfall(scratch_needed(sum(p.size for p in state.packs)))
     if short and not dry_run:
         raise UpgradeError(f"not started: {short}")
     tmp = Path(tempfile.mkdtemp(prefix="git-seaf-repair-"))
     try:
-        for pack in state.packs:
-            if _judge_pack(client, repo_id, base, pack, tmp) != "ok":
-                bad.append(pack.name)              # absent, or whole twice and not what the log recorded: never judged from a listing or one failed transfer
+        if folder_gone:
+            bad = {p.name: "absent" for p in state.packs}
+        for pack in state.packs if not folder_gone else ():
+            if (what := _judge_pack(client, repo_id, base, pack, tmp)) != "ok":
+                bad[pack.name] = what              # absent, or whole twice and not what the log recorded: never judged from a listing or one failed transfer
         if bad and _no_longer_named(client, repo_id, base, set(bad)):          # a gc replaced it: before anything is said of it, in a dry run too
             raise _Moved
         good_refs = {n: s for n, s in state.refs.items()}
@@ -413,9 +587,9 @@ def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, writte
         if dry_run:
             if invalid:
                 index_note += _invalid_note(invalid) + " "
-            return Told(index_note + (f"{len(bad)} packfile(s) are missing or damaged ({', '.join(bad[:3])}); {len(incomplete)} ref(s) cannot be read to the end"
+            return Told(index_note + (f"{len(bad)} packfile(s) are missing or damaged ({', '.join(list(bad)[:3])}); {len(incomplete)} ref(s) cannot be read to the end"
                         f" ({', '.join(incomplete[:5])}). Run it again without --dry-run, in a clone that has the objects."), WOULD_FIX)
-        salvaged, salvaged_packs = _from_retired(client, repo_id, base, state, [p for p in state.packs if p.name not in bad], tmp, usable, incomplete, invalid, head, say)
+        salvaged, salvaged_packs = ([], []) if folder_gone else _from_retired(client, repo_id, base, state, [p for p in state.packs if p.name not in bad], tmp, usable, incomplete, invalid, head, say)
         incomplete = [n for n in incomplete if n not in salvaged]
         try:
             git_dir = get_git_dir()
@@ -440,14 +614,14 @@ def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, writte
                 invalid.add(name)
             else:
                 repaired.append(name)
+        if run.folder_went and still:
+            raise CannotTell(f"{folder} was gone, and this clone does not have all of {', '.join(still[:3])}; nothing was changed: restore the folder from the library's trash, or run repair in a clone that has it")
         new_packs: list[repolog.Pack] = list(salvaged_packs)
         if needed - have:
             staging = Path(tempfile.mkdtemp(prefix="grs-repair-", dir=str(git_dir)))
             try:
                 create_packfile(sorted(needed - have), staged_dir=staging, max_pack_bytes=max_pack_bytes)
-                for pack_path in sorted(staging.glob("pack-*.pack")):
-                    stem = pack_path.name[len("pack-"):-len(".pack")]
-                    new_packs.append(push2.upload_pack(client, repo_id, folder, pack_path, pack_path.with_suffix(".idx"), stem, head.top + 1))
+                new_packs += _store_packs(client, repo_id, base, sorted(staging.glob("pack-*.pack")), head.top + 1, folder_gone)
             finally:
                 remove_tree(staging)
         damaged = sorted(bad)
@@ -477,8 +651,10 @@ def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, writte
             raise UpgradeError(str(exc)) from exc
         parts = [index_note.strip()] if index_note else []
         parts += [f"Repaired {len(repaired)} ref(s): {len(new_packs)} packfile(s) written, log at entry {won.seq}."]
-        if damaged:
-            parts.append(f"{len(damaged)} damaged packfile(s) were taken out of use and are kept (never deleted).")
+        if absent := [n for n in damaged if bad[n] == "absent"]:
+            parts.append(f"{len(absent)} packfile(s) that are not there any more were taken out of use ({', '.join(absent[:3])}): if they were deleted, the library's trash may still hold them.")
+        if len(damaged) > len(absent):
+            parts.append(f"{len(damaged) - len(absent)} damaged packfile(s) were taken out of use and are kept (never deleted).")
         if still:
             parts.append(f"{NOT_REPAIRED} {', '.join(still)} (this clone does not have their objects either). Run repair in a clone that has them; deleting or replacing those branches still works.")
         if invalid:

@@ -434,19 +434,32 @@ def _one(job: "tuple[str, str, int]") -> "tuple[str, str, int, list[str], float]
     return name, mode, share, sweep(name, modes=(mode,), every=SHARES, first=share), time.monotonic() - started
 
 
+def share(text: str) -> "tuple[int, int]":
+    """``2/12`` as ``(first job, step)``."""
+    number, _, of = text.partition("/")
+    if not (number.isdigit() and of.isdigit() and 1 <= int(number) <= int(of)):
+        raise argparse.ArgumentTypeError(f"{text!r} is not N/OF, such as 2/12")
+    return int(number) - 1, int(of)
+
+
 def main(argv: "list[str]") -> int:
     """``failure_sweep.py [-j N] [scenario ...]``: each share of a scenario and mode is a process of its own."""
     parser = argparse.ArgumentParser(description=main.__doc__)
     parser.add_argument("-j", type=int, default=24, help="processes at once")
+    parser.add_argument("--modes", default=",".join(MODES), help="ways of failing, with commas (default: all)")
+    parser.add_argument("--share", type=share, default=(0, 1), metavar="N/OF", help="only every OF-th job, from the N-th (one runner of several)")
     parser.add_argument("scenarios", nargs="*", choices=[[], *SCENARIOS], metavar="scenario")
     args = parser.parse_args(argv)
-    jobs = [(name, mode, share) for name in args.scenarios or SCENARIOS for mode in MODES for share in range(1, SHARES + 1)]
+    modes = args.modes.split(",")
+    if not set(modes) <= set(MODES):
+        parser.error(f"--modes takes {', '.join(MODES)}")
+    jobs = [(name, mode, part) for name in args.scenarios or SCENARIOS for mode in modes for part in range(1, SHARES + 1)][args.share[0]::args.share[1]]
     total = 0
     with concurrent.futures.ProcessPoolExecutor(max_workers=args.j) as pool:
         for done in concurrent.futures.as_completed([pool.submit(_one, job) for job in jobs]):
-            name, mode, share, found, seconds = done.result()          # a job that raised stops the run, loudly
+            name, mode, part, found, seconds = done.result()          # a job that raised stops the run, loudly
             total += len(found)
-            print("\n".join([f"{name} [{mode} {share}/{SHARES}]: {len(found)} violation(s), {seconds:.0f}s", *found]), flush=True)
+            print("\n".join([f"{name} [{mode} {part}/{SHARES}]: {len(found)} violation(s), {seconds:.0f}s", *found]), flush=True)
     print(f"{total} violation(s)")
     return 1 if total else 0
 

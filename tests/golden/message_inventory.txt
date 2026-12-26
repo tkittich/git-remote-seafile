@@ -1,6 +1,6 @@
 blob/batch_put.py:upload | Note | writer.notes.append | {} of {} small files
+blob/cli_change.py:_say_still | Note | p.note | {} made under it earlier
 blob/cli_change.py:_say_undone | Note | p.note | an older delete of {}
-blob/cli_change.py:_say_undone | Note | p.note | {} made under it earlier
 blob/cli_change.py:_say_undone | Warning | p.note | {} is listed again, but
 blob/cli_change.py:cmd_undo | Note | p.note | undoing the latest delete ({}){}
 blob/cli_common.py:Printer.refusal | Error | self.err.write | {}
@@ -108,7 +108,7 @@ cli.py:_gc_format_2 | Note | stdout | {}; this run deletes no
 cli.py:_gc_format_2 | Warning | stdout | {}
 cli.py:_in_format_2 | Error(bare) | stderr | Could not look at {}: | x2
 cli.py:_in_format_2 | Error(bare) | stderr | there is nothing at {}
-cli.py:_in_format_2 | Error(bare) | stderr | {}
+cli.py:_in_format_2 | Error(bare) | stderr | {} | x2
 cli.py:_in_format_2 | Error(bare) | stderr | {} did nothing: {}
 cli.py:_main | Error | stderr | no such option '{}' for
 cli.py:_main | Error | stderr | the {} command takes no

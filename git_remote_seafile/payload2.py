@@ -357,11 +357,14 @@ class Session:
         if self.listing.names.get(sha) or sha in self.lost:          # a listed name made good again, or bytes recorded as lost found again: either needs an entry even with no push
             self.replaced.add(sha)
 
-    def list_replacements(self) -> bool:
+    def list_replacements(self, *, all_uploads: bool = False) -> bool:
         """Write one entry that lists this run's index when it holds a replacement of a listed name and no push has listed it yet.
 
+        *all_uploads*: also when it holds an upload the log says nothing of.  For a run whose snapshot the remote already has: no push comes, so whatever it had to upload is a large file that
+        snapshot names and no index does (a rebuilt index lists only what was still there), and nothing else would ever list it (W493).
+
         Returns whether an entry was written.  Nothing else is changed by it: no ref moves, no name leaves an index."""
-        if not self.replaced:
+        if not (self.fresh if all_uploads else self.replaced):
             return False
         listed = self.make_indexes()
         if not listed:

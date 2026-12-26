@@ -6,13 +6,14 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import format1  # noqa: E402
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
 
-from git_remote_seafile import fence2, repolog, upgrade2  # noqa: E402
+from git_remote_seafile import doctor2, fence2, lists2, repolog, upgrade2  # noqa: E402
 from git_remote_seafile.client import SeafileClient  # noqa: E402
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -94,6 +95,24 @@ class Doctor2Tests(unittest.TestCase):
         done = self.doctor(check=False)
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("cannot be read and hash-checked", done.stdout)
+
+    def test_a_list_that_does_not_download_is_not_called_damaged(self):
+        """W491: every failure to read a list was "damaged: run repair"."""
+        item = repolog.read_head(self.client, self.rid, REPO).state.retired[0]
+        self.stub.faults["raw_404_on"] = item.name
+        done = self.doctor(check=False)
+        self.assertNotEqual(done.returncode, 0, "not checked is not healthy")
+        self.assertIn("could not be checked", done.stdout)
+        self.assertIn("it is not known whether they are damaged", done.stdout)
+        self.assertNotIn("stops snapshots: run 'git-remote-seafile repair", done.stdout)
+        self.assertIn("move that file to another folder in the web interface (do not delete it), then run 'git-remote-seafile repair", done.stdout, "a file that never arrives needs a way out")
+        self.assertNotIn("all readable", done.stdout)
+
+    def test_a_list_of_a_later_version_does_not_say_to_run_doctor_again(self):
+        with patch.object(lists2, "read_list", side_effect=repolog.NewerFormat("upgrade git-remote-seafile to use this repository")):
+            said = " ".join(text for _level, text in doctor2.check(self.client, self.rid, REPO) or ())
+        self.assertIn("upgrade git-remote-seafile", said)
+        self.assertNotIn("again", said)
 
     def test_a_missing_marker_is_not_a_conflict_copy_report(self):
         self.assertIn(f"{REPO}/refs/heads/{fence2.MARKER_NAME}", self.files)

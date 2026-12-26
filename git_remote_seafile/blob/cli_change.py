@@ -102,6 +102,11 @@ def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     return 0 if all(d.hidden and d.proved and not d.tied for d in done) else 1
 
 
+def _say_still(p: Printer, r: Any) -> None:
+    if r.still:
+        p.note(f"Note: {_n(len(r.still), 'delete')} made under it earlier still stands (first: {r.still[0]}): `sfblob undo {r.still[0]}` brings that back")
+
+
 def _say_undone(p: Printer, r: Any, returned: "set[str]") -> int:
     """One result of ``undo``, said; 1 when it did not all come back."""
     if r.hollow:
@@ -109,6 +114,7 @@ def _say_undone(p: Printer, r: Any, returned: "set[str]") -> int:
                "(`sfblob status --verify` lists them)")
         if r.back:
             p.line(f"back: {r.target} ({_n(len(r.back), 'file')})")
+        _say_still(p, r)
         return 1
     elif r.late and r.target in returned:
         p.note(f"Note: an older delete of {r.target} was past its undo window; what is stored now is back")
@@ -117,8 +123,7 @@ def _say_undone(p: Printer, r: Any, returned: "set[str]") -> int:
         return 1
     else:
         p.line(f"back: {r.target} ({_n(len(r.back), 'file')})")
-        if r.still:
-            p.note(f"Note: {_n(len(r.still), 'delete')} made under it earlier still stands (first: {r.still[0]}): `sfblob undo {r.still[0]}` brings that back")
+        _say_still(p, r)
     return 0
 
 

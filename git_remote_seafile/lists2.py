@@ -14,7 +14,7 @@ from typing import Any
 
 from . import repolog
 from .client import SeafileAPIError, SeafileClient, UploadCorruptedError
-from .listing import file_of
+from .listing import judged
 from .git_util import HEX_SHA_RE
 from .refs import is_valid_ref_name
 
@@ -48,6 +48,11 @@ def write_list(client: SeafileClient, repo_id: str, repo_path: str, kind: str, s
         if stored == data:
             return name, digest
     raise SeafileAPIError(f"the list file {name} could not be read back as written")
+
+
+#: the way out of a file the server lists and never gives whole: moved, not deleted, because nothing proves that it is damaged
+EVERY_TIME = ("If it says this every time, try from another computer or network first. If it is the same everywhere, move that file to another folder in the web interface (do not delete it), then run "
+              "'git-remote-seafile repair <url>' in a clone that has the whole history: a clone that lacks some would record it as lost")
 
 
 class DamagedList(SeafileAPIError):
@@ -112,9 +117,16 @@ def _later_format(data: bytes) -> "int | None":
 def read_body(client: SeafileClient, repo_id: str, repo_path: str, name: str, sha256: str) -> "dict[str, Any]":
     """The whole content of a list file, checked against the hash the log records for it."""
     path = f"{repo_path.rstrip('/')}/{FOLDER}/{name}"
-    data = file_of(client, repo_id, path, max_bytes=MAX_LIST_BYTES)          # one "not found" for a listed file is "cannot tell", not damage
-    if data is None or hashlib.sha256(data).hexdigest() != sha256:
-        raise DamagedList(f"the list file {name} is missing or is not the one the log records")
+    not_it = DamagedList(f"the list file {name} is missing or is not the one the log records")
+
+    def whole(data: bytes) -> bytes:
+        if hashlib.sha256(data).hexdigest() != sha256:
+            raise not_it
+        return data
+
+    data = judged(client, repo_id, path, whole, DamagedList, max_bytes=MAX_LIST_BYTES)          # one "not found" or one garbled answer for a listed file is "cannot tell", not damage
+    if data is None:
+        raise not_it
     return _body_of(name, data)
 
 

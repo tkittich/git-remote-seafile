@@ -4,6 +4,7 @@ import contextlib
 import tempfile
 from typing import Iterator
 
+import errno
 import os
 import signal
 import re
@@ -311,8 +312,8 @@ def _run(
 
     With ``status`` the child runs under a *no-progress* watchdog instead of a
     wall-clock one, driven from this thread by retrying
-    ``communicate(timeout=STATUS_INTERVAL)`` -- which keeps stdin, stdout and
-    stderr intact across the timeouts, so no helper threads are needed.  Each
+    ``communicate(timeout=STATUS_INTERVAL)`` -- which keeps stdout and stderr
+    intact across the timeouts, but not stdin: that is :func:`_feed`'s.  Each
     time the interval passes without the child exiting:
 
     * one line goes to stderr ("still staging the tree ... 4m12s (9.0 GiB written
@@ -354,6 +355,42 @@ def _run(
     return _spawn(cmd, **how, **kwargs)
 
 
+class _Feeder(threading.Thread):
+    """The thread that writes a child's input, and what stopped it."""
+
+    failed: "BaseException | None" = None
+
+    def finish(self) -> None:
+        """Wait for it once the child has ended; raise when part of the input could not be given: the child took what came for all of it, and its exit status says nothing."""
+        self.join(timeout=10)
+        if self.failed is not None:
+            raise common.SnapshotError(f"the input of a git command could not be written to the end ({type(self.failed).__name__}: {self.failed})") from self.failed
+
+
+def _feed(proc: "subprocess.Popen[Any]", data: Any) -> "_Feeder | None":
+    """Write *data* to the child's stdin from a thread, and close it; ``None`` when there is nothing to write.
+
+    ``communicate`` must not be given it where the wait is retried: on Linux and macOS what the first call had not written when its time ran out was never written, and stdin never closed,
+    so a child that reads as it works (``hash-object --stdin-paths`` over a restore's files) waited for ever (W497).  The pipe is taken from *proc*: ``communicate`` would close it."""
+    pipe, proc.stdin = proc.stdin, None
+    if data is None or pipe is None:
+        if pipe is not None:
+            pipe.close()
+        return None
+
+    def write() -> None:
+        try:
+            with pipe:
+                pipe.write(data)
+        except (OSError, ValueError, MemoryError) as exc:
+            if getattr(exc, "errno", None) not in (errno.EPIPE, errno.EINVAL):          # those two: the child ended, or was killed, without reading it all, and its exit status says so
+                thread.failed = exc
+
+    thread = _Feeder(target=write, name="grs-feed-stdin", daemon=True)          # a daemon: nothing it does is worth keeping the process for
+    thread.start()
+    return thread
+
+
 def _spawn(
     cmd: list[str],
     *,
@@ -391,19 +428,17 @@ def _spawn(
         kwargs["stdin"] = subprocess.PIPE
     kwargs.pop("timeout", None)
     proc = subprocess.Popen(cmd, **kwargs)
+    feeder = _feed(proc, stdin_data)
 
     baseline = _dir_size(measure_dir) if measure_dir is not None else 0
     start = last_progress = time.monotonic()
     last_seen = 0
-    first = True
     while True:
         try:
-            out, err = proc.communicate(
-                input=stdin_data if first else None, timeout=STATUS_INTERVAL
-            )
+            out, err = proc.communicate(timeout=STATUS_INTERVAL)
             break
         except subprocess.TimeoutExpired:
-            first = False
+            pass
         now = time.monotonic()
         growth = max(0, _dir_size(measure_dir) - baseline) if measure_dir is not None else 0
         if growth > last_seen:
@@ -421,6 +456,8 @@ def _spawn(
                 f"git {' '.join(cmd[1:])} made no measurable progress for "
                 f"{limit:g}s and was killed (stalled?)"
             ) from None
+    if feeder is not None:
+        feeder.finish()
     return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
 
@@ -495,21 +532,9 @@ def _run_live(
     side_threads = []
     if proc.stdout is not None:
         side_threads.append(threading.Thread(target=_take_stdout, name="grs-live-stdout"))
-    if stdin_data is not None and proc.stdin is not None:
-        def _feed() -> None:
-            try:
-                proc.stdin.write(stdin_data)     # type: ignore[union-attr]
-            except (OSError, ValueError):
-                pass
-            finally:
-                try:
-                    proc.stdin.close()           # type: ignore[union-attr]
-                except (OSError, ValueError):
-                    pass
-
-        side_threads.append(threading.Thread(target=_feed, name="grs-live-stdin"))
     for thread in side_threads:
         thread.start()
+    feeder = _feed(proc, stdin_data)
     try:
         baseline = _dir_size(measure_dir) if measure_dir is not None else 0
         start = last_progress = time.monotonic()
@@ -540,6 +565,8 @@ def _run_live(
         reader.join(timeout=10)
         for thread in side_threads:
             thread.join(timeout=10)
+        if feeder is not None and not killed:
+            feeder.finish()
         out = taken[0] if taken else (None if proc.stdout is None else "")
         if killed:
             reason = (
@@ -551,7 +578,7 @@ def _run_live(
     finally:
         if reader.is_alive():
             reader.join(timeout=5)
-        for pipe in (proc.stdout, proc.stderr, proc.stdin):
+        for pipe in (proc.stdout, proc.stderr):
             if pipe is not None:
                 try:
                     pipe.close()

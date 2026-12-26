@@ -664,13 +664,13 @@ def list_repaired_copies(*, strict: bool = False, address: str = "") -> None:
     """A run that uploaded a whole copy of a large file whose listed name was damaged or gone, and has no push to list it, lists it in an
     entry of its own; otherwise a restore would still try only the damaged name and every later run would upload another copy (W13).
 
-    *strict* lets a failure stop the run (the run has nothing else to report); without it (after a push, possibly in a ``finally``) the
+    *strict* is for a run whose snapshot the remote already has: every upload of it is listed, not only a replacement, and it lets a failure stop the run (the run has nothing else to report); without it (after a push, possibly in a ``finally``) the
     failure is a warning, which ``--exit-warnings`` turns into an exit code."""
     from git_remote_seafile import payload2
     for run in list(payload2._SESSIONS.values()):
         try:
-            if run.list_replacements():
-                print("the repaired copy of a damaged large file is listed in the repository", flush=True)
+            if run.list_replacements(all_uploads=strict):
+                print("the large files this run had to upload again are listed in the repository", flush=True)
         except Exception as exc:
             if strict:
                 raise common.SnapshotError(f"a repaired copy of a large file could not be listed ({type(exc).__name__}: {exc}); run again") from None

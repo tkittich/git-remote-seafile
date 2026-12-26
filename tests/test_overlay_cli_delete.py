@@ -15,7 +15,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
 from git_remote_seafile.client import SeafileClient  # noqa: E402
-from git_remote_seafile.blob import cache as cache_mod, overlay_cli, store  # noqa: E402
+from git_remote_seafile.blob import cache as cache_mod, freshness, overlay_cli, store  # noqa: E402
 from git_remote_seafile.blob import overlay_ops  # noqa: E402
 from git_remote_seafile.blob import overlay_put as op  # noqa: E402
 
@@ -194,6 +194,70 @@ class TheDeleteAndUndo(_Cli):
         self.assertIn("is not in the store", err)
         code, _o, err = self.sf("delete", ".")
         self.assertIn("top of a place", err)
+
+    def test_undo_says_back_only_of_what_get_can_read(self):
+        """Scan of 2026-12-26: a numbered copy and an unfinished upload begin with the hash too, and ``get`` reads neither."""
+        files = self.stub.files[self.rid]
+        self.put("docs/a.txt", b"one one")
+        self.put("docs/b.txt", b"two two")
+        key = next(k for k in files if "/blobs/" in k and files[k] == b"one one")
+        for suffix in (" (1)", ".part-0a1b2c3d"):
+            with self.subTest(suffix):
+                self.ok("delete", "docs")
+                files[key + suffix] = files.pop(key)
+                self.stub.listing_cache.clear()
+                code, out, err = self.sf("undo", "docs")
+                self.assertEqual(code, 1)
+                self.assertIn("back: docs (1 file)", out)
+                self.assertIn("docs/a.txt", err)
+                files[key] = files.pop(key + suffix)
+                self.stub.listing_cache.clear()
+
+    def test_a_layer_whose_folder_cannot_be_listed_is_not_called_not_stored(self):
+        """Third review: it was taken for a write that did not land, written again, and then "nothing was stored" was said of files that were there."""
+        real = op.OverlayWriter._entries
+
+        def entries(writer, folder):
+            if folder.startswith("layers") and any("/layers/" in k for k in self.stub.files[self.rid]):
+                raise freshness.NotFresh("the folder was listed a moment ago and is gone")
+            return real(writer, folder)
+
+        self.write("docs/n.txt", b"new contents")
+        with patch.object(op.OverlayWriter, "_entries", entries):
+            code, out, err = self.sf("put", "docs/n.txt")
+        self.assertNotEqual(code, 0)
+        self.assertNotIn("nothing was stored", out + err)
+        self.assertEqual(len([k for k in self.stub.files[self.rid] if "/layers/" in k]), 1, "written once")
+        self.assertIn("n.txt", self.ok("ls", "docs"))
+
+    def test_undo_says_back_of_a_tombstone_because_get_brings_it_back(self):
+        files = self.stub.files[self.rid]
+        self.put("docs/a.txt", b"one one")
+        key = next(k for k in files if "/blobs/" in k and files[k] == b"one one")
+        self.ok("delete", "docs/a.txt")
+        files[key + ".gc-0123456789abcdef00"] = files.pop(key)
+        self.stub.listing_cache.clear()
+        self.assertIn("back: docs/a.txt", self.ok("undo", "docs/a.txt"))
+        self.ok("get", "docs/a.txt", "-o", str(self.work / "again.txt"))
+
+    def test_one_not_found_for_the_folder_just_written_to_does_not_fail_the_put(self):
+        """It was "run it again" (W478), with the pending file left behind; twice in a row the file is written again, and what may be there is cleaned up."""
+        real = op.OverlayWriter._entries
+        for misses in (1, 2):
+            with self.subTest(misses):
+                left = [misses]
+
+                def entries(writer, folder, left=left):
+                    if folder == "pending" and left[0]:
+                        left[0] -= 1
+                        raise freshness.NotFresh("the folder was listed a moment ago and is gone")
+                    return real(writer, folder)
+
+                self.write("docs/n.txt", b"new contents %d" % misses)
+                with patch.object(op.OverlayWriter, "_entries", entries):
+                    self.ok("put", "docs/n.txt")
+                self.assertEqual(left, [0])
+                self.assertEqual([k for k in self.stub.files[self.rid] if "/pending/" in k], [])
 
     def test_ls_deleted_lists_the_records_with_their_undo_dates(self):
         self.put("a.txt")

@@ -272,8 +272,8 @@ class TestLFSTransferAgent(unittest.TestCase):
     def test_lfs_upload_success(self):
         mock_client = MagicMock()
         # Before the upload the object is absent; afterwards the listing shows it whole.
-        mock_client.list_dir.side_effect = [
-            [], [{"type": "file", "name": "1234567890abcdef", "size": len(b"SAMPLE-LFS-CONTENT")}],
+        mock_client.list_dir.side_effect = [          # the repository's folder (is it an sfblob store?), then the object's, twice
+            [], [], [{"type": "file", "name": "1234567890abcdef", "size": len(b"SAMPLE-LFS-CONTENT")}],
         ]
         agent = LFSTransferAgent(mock_client, "repo1", "/git-test")
         try:
@@ -650,7 +650,7 @@ class TestLFSTransferAgent(unittest.TestCase):
         for listed in ([], [{"type": "file", "name": "oid123", "size": 3}]):
             with self.subTest(listed=listed):
                 mock_client = MagicMock()
-                mock_client.list_dir.side_effect = [[], listed]
+                mock_client.list_dir.side_effect = [[], [], listed]
                 agent = LFSTransferAgent(mock_client, "repo1", "/git-test")
                 temp_path = tempfile.mktemp()
                 Path(temp_path).write_bytes(b"DATA")

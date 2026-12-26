@@ -15,6 +15,7 @@ from urllib.parse import quote
 
 import requests
 
+from tests.cooldown import no_wait_left_over
 from git_remote_seafile.client import (
     ListedButUnreadableError,
     SeafileAPIError,
@@ -323,6 +324,7 @@ class TestClientAPI(unittest.TestCase):
     """Test Seafile REST API methods with mocked requests."""
 
     def setUp(self):
+        no_wait_left_over(self)
         self.client = SeafileClient(server_url="https://seafile.example.com", token="test-tok")
 
     def _answers(self, status: int, text: str = ""):
@@ -2795,38 +2797,23 @@ class TestAStateFileTheFolderListsIsNeverAbsent(unittest.TestCase):
         reviewed = {
             ("git_remote_seafile/cli.py", "_doctor"): "probe read-back; absence is the failure",
             ("git_remote_seafile/servertest.py", "write_once_problem"): "the probe's own read-back: absence is the verdict, said by name",
-            ("git_remote_seafile/cli.py", "_cmd_set_head"): "the old value is only printed; the read-back fails on None",
-            ("git_remote_seafile/helper.py", "_list_old_layout"): "HEAD unreadable omits @ref only",
-            ("git_remote_seafile/helper.py", "_decide_update"): "absence asks _listed_as_file",
-            ("git_remote_seafile/helper.py", "_push_dry_run"): "a dry run writes nothing",
-            ("git_remote_seafile/helper.py", "_delete_remote_ref"): "absence deletes nothing",
-            ("git_remote_seafile/helper.py", "_still_there"): "a ref it just deleted",
-            ("git_remote_seafile/helper.py", "_ref_after_failed_write"): "after a failed write: only equal to the pushed commit counts as written; None or any other value keeps the error",
-            ("git_remote_seafile/helper.py", "_warn_if_head_dangles"): "a warning only",
-            ("git_remote_seafile/helper.py", "_publish_ref"): "CAS reads: a None is 'ref absent', written with replace=0 unless forced; read-back: None is a warning for a new ref, an error for an update",
-            ("git_remote_seafile/lock.py", "_scan_tickets"): "re-lists a listed ticket itself",
-            ("git_remote_seafile/lock.py", "_read_queue"): "a listed ticket read as None or empty refuses the unlock",
-            ("git_remote_seafile/lock.py", "_refresh_lease"): "a ticket the folder lists is UNKNOWN, one it does not is LOST",
             ("git_remote_seafile/packs.py", "fetch_pack_artifact"): "None is an error there",
-            ("git_remote_seafile/repair2.py", "_unreadable"): "None is a missing index, counted bad only after a second complete read; a failed read is CannotTell and changes nothing",
-            ("git_remote_seafile/lists2.py", "read_body"): "None is an error: a retired list that cannot be read stops the run that wanted it",
             ("git_remote_seafile/lists2.py", "write_list"): "read-back: None is not equal to what was written, and that is an error",
             ("git_remote_seafile/repolog.py", "append"): "read-back of a log entry: None is 'outcome unknown', never 'written'",
-            ("git_remote_seafile/repolog.py", "entry"): "an entry its listing shows that cannot be read is an error, never an older state",
-            ("git_remote_seafile/upgrade2.py", "_wait_for_old_clients"): "a listed ticket read as None is not parsed and stops the upgrade",
-            ("git_remote_seafile/fence2.py", "take_lock_file"): "a lock file its listing shows: None or garbage is 'cannot be read' and nothing is written; after a write, anything but our bytes means wait",
-            ("git_remote_seafile/fence2.py", "old_locks"): "a listed lock file or ticket read as None is said to be unreadable and the upgrade does not start",
             ("git_remote_seafile/repolog.py", "_download"): "a log entry its listing shows: None is an error, never an older state",
             ("git_remote_seafile/refs.py", "iter_refs"): "paired with its listing",
             ("git_remote_seafile/refs.py", "_fetch_ref"): "paired with its listing",
-            ("git_remote_seafile/snapshot/payload_guards.py", "_read_json_marker"): "verified.json, a note",
             ("git_remote_seafile/snapshot/payload_guards.py", "_write_json_marker"): "read-back warning",
             ("git_remote_seafile/listing.py", "file_of"): "the shared read: absent only when the folder does not list the file",
+            ("git_remote_seafile/blob/pins.py", "write"): "read-back: anything but the bytes written is an error",
+            ("git_remote_seafile/blob/pins.py", "_read_pin_files"): "None, another size and an empty body are each an error: nothing is decided from the pin",
+            ("git_remote_seafile/blob/overlay_put.py", "read_back"): "None is not the record: LostWrite when no copy reads back",
+            ("git_remote_seafile/blob/overlay_hk.py", "_prune"): "a run file is deleted only when it was read and says it left nothing; None keeps it",
+            ("git_remote_seafile/blob/overlay_hk.py", "_left_nothing"): "the same: None is 'may hold something'",
+            ("git_remote_seafile/blob/overlay_gc.py", "_body"): "None makes the run look in every folder, or sweep once more: more work, never less",
         }
         root = Path(__file__).resolve().parent.parent
-        files = [p for p in (root / "git_remote_seafile").glob("*.py")
-                 if p.name != "client.py"]
-        files += list((root / "git_remote_seafile" / "snapshot").glob("*.py"))
+        files = [p for p in (root / "git_remote_seafile").rglob("*.py") if p.name != "client.py"]          # every folder: ``blob`` was left out until 2026-12-26, and W495 was in it
         found: dict[tuple[str, str], int] = {}
         for path in files:
             tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -2841,11 +2828,12 @@ class TestAStateFileTheFolderListsIsNeverAbsent(unittest.TestCase):
         self.assertEqual(sorted(set(found) - set(reviewed)), [],
                          "a raw read nobody has classified: use read_listed_text, or add it "
                          "here with the reason absence is safe")
+        self.assertEqual(sorted(set(reviewed) - set(found)), [], "no raw read is left there: drop the row, or its old reason covers the next read somebody adds")
         # A second raw read inside a function that is already listed is a new question, not the
         # reviewed one (review 9fe723f, fable-G2.1): the reasons above were written for these counts.
-        reviewed_calls = {("git_remote_seafile/servertest.py", "write_once_problem"): 3, ("git_remote_seafile/helper.py", "_publish_ref"): 3,   # the CAS read, again after the head, the read-back
-                          ("git_remote_seafile/cli.py", "_cmd_set_head"): 2,   # the old value, the read-back
-                          ("git_remote_seafile/fence2.py", "take_lock_file"): 2, ("git_remote_seafile/fence2.py", "old_locks"): 2, ("git_remote_seafile/repolog.py", "append"): 2}   # the lock and its read-back; a read-back asked again when it differs
+        reviewed_calls = {("git_remote_seafile/servertest.py", "write_once_problem"): 3,
+                          ("git_remote_seafile/repolog.py", "append"): 2,   # a read-back asked again when it differs
+                          ("git_remote_seafile/listing.py", "file_of"): 2}   # asked again when the folder lists the file: one answer that gave nothing decides nothing (W491)
         more = {key: n for key, n in found.items() if n != reviewed_calls.get(key, 1)}
         self.assertEqual(more, {}, "a listed function gained (or lost) a raw read: classify it "
                                    "and update reviewed_calls")

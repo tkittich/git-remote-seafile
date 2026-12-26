@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 from typing import Any, Callable
 
+from . import repolog
 from .client import SeafileAPIError, SeafileClient
 from .listing import entries_of
 
@@ -82,6 +83,12 @@ def copies(client: Any, repo_id: str, folder: str) -> "list[tuple[str, bool]]":
 _MADE_BY_USE = (".git-lock.d", ".git-lock.json", "log")
 
 
+def _has_an_entry(client: SeafileClient, repo_id: str, log: str) -> bool:
+    """Whether *log* is a repository's log: an entry (ten digits) in one of its numbered folders."""
+    return any(repolog.ENTRY_NAME.fullmatch(e["name"]) for shard in _listing(client, repo_id, log) if shard.get("type") == "dir" and repolog.SHARD_NAME.fullmatch(shard["name"])
+               for e in _listing(client, repo_id, f"{log}/{shard['name']}"))
+
+
 def used(client: SeafileClient, repo_id: str, copied: str, folder: "str | None" = None) -> bool:
     """Whether *folder* (the copy itself, or a repository inside the copy of a whole library) was written to since the copy was made.  A listing that fails raises.
 
@@ -90,8 +97,9 @@ def used(client: SeafileClient, repo_id: str, copied: str, folder: "str | None" 
     top = _listing(client, repo_id, copied)
     made = next((e.get("mtime") for e in top if e["name"] == DONE_FILE), None)
     where = copied if folder is None else folder
-    if where == copied and any(e["name"] in _MADE_BY_USE for e in top):
-        return True
+    for name in (e["name"] for e in top if where == copied and e["name"] in _MADE_BY_USE):
+        if name != "log" or _has_an_entry(client, repo_id, f"{copied}/log"):          # a ``log`` folder of the person's own is copied with the rest
+            return True
     if not isinstance(made, (int, float)):
         return False
     stack = [where]

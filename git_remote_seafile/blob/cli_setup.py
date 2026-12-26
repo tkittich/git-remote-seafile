@@ -180,7 +180,7 @@ def _remove_pin_files(sess: Session, view: overlay.Store, pin: str, files: dict[
 
 def _require_still_held(store: Store, pin: str, kept: set[str], after: overlay.Store) -> None:
     """The proof was made before the removal; a library put back or a delete between the two leaves neither pin nor name (Opus review 2026-12-26).  Asked again of what is there now."""
-    gone = store.lacking(dict.fromkeys(kept, None))
+    gone = store.lacking({**dict.fromkeys(kept, None), **{v[0]: v[1] for v in after.view_entries().values() if v[0] in kept}})
     if gone:
         raise StoreError(f"the pin {pin} was removed, and {_n(len(gone), 'object')} it held now has no stored bytes (the library changed while this ran): take the store's folder back from the "
                          "library's history, then run `sfblob upgrade` again. Do not run `sfblob free` before that")
@@ -212,7 +212,7 @@ def _forget_pins(p: Printer, sess: Session) -> int:
             p.note(f"Note: the pin {pin} is kept: the store's listing did not show all it names, and that could not be confirmed; run `sfblob upgrade` again")
             continue
         kept = {r.hex for wanted in files.values() for r in wanted} - set(gone)
-        if without := store.lacking(dict.fromkeys(kept, None)):          # a name is not the bytes: asked before the pin goes, not only after
+        if without := store.lacking({**dict.fromkeys(kept, None), **{v[0]: v[1] for v in view.view_entries().values() if v[0] in kept}}):          # a name is not the bytes: asked before the pin goes, not only after
             p.note(f"Note: the pin {pin} is kept: {_n(len(without), 'object')} it holds has a name and no stored bytes (first: sha256:{min(without)[:12]}): restore it from the library's trash or history, "
                    "or `sfblob delete` its names (`sfblob status --verify` lists them), then run `sfblob upgrade --forget-pins` again")
             hollow += 1
@@ -342,9 +342,9 @@ def _say_missing(p: Printer, missing: "list[str]") -> None:
 def _pins_without_bytes(store: Store, st: overlay.Store, plan: Any) -> "list[str]":
     """The pins ``--forget-pins`` would keep because an object they hold has a name, now or after the plan, and no bytes."""
     from . import pins
-    named = {v[0] for v in st.view_entries().values()} | {h for layer in plan.layers for h, _size in layer.files.values()}
-    held = {pin: {r.hex for wanted in pins.files_of(store, pin).values() for r in wanted} & named for pin in pins.read_all(store, strict=True)}
-    gone = store.lacking(dict.fromkeys(set().union(*held.values()), None))
+    named = {v[0]: v[1] for v in st.view_entries().values()} | {h: size for layer in plan.layers for h, size in layer.files.values()}
+    held = {pin: {r.hex for wanted in pins.files_of(store, pin).values() for r in wanted} & set(named) for pin in pins.read_all(store, strict=True)}
+    gone = store.lacking({h: named[h] for h in set().union(*held.values())})
     return sorted(pin for pin, hexes in held.items() if hexes & gone)
 
 

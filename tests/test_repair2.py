@@ -16,7 +16,7 @@ import format1  # noqa: E402
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
 
 from git_remote_seafile import lists2, repair2, repolog, upgrade2  # noqa: E402
-from git_remote_seafile.client import SeafileClient  # noqa: E402
+from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 REPO = "/rep"
@@ -213,6 +213,251 @@ class Repair2Tests(unittest.TestCase):
                 with plain, checked, self.assertRaisesRegex(upgrade2.UpgradeError, "could not be read"):
                     repair2.repair(self.client, self.rid, REPO)
                 self.assertEqual(self.files, before, "nothing was written")
+
+    def lose_the_folder(self, folder: str) -> None:
+        for name in [n for n in self.files if n.startswith(f"{REPO}/{folder}/")]:
+            del self.files[name]
+        self.stub.listing_cache.clear()
+
+    def test_a_pack_folder_that_is_gone_is_written_again_from_a_clone_that_has_everything(self):
+        """W490: a first push that a library restore overtook says to run repair, and repair refused for the missing folder."""
+        self.stub.explicit_dirs = True          # as on a real server, a folder made empty is there
+        self.addCleanup(setattr, self.stub, "explicit_dirs", False)
+        self.lose_the_folder("objects/pack2")
+        self.stub.dirs[self.rid] = {d for d in self.stub.dirs.get(self.rid, set()) if "objects/pack2" not in d}
+        before = dict(self.files), set(self.stub.dirs[self.rid])
+        told = self.repair("--dry-run", check=False)
+        self.assertEqual((self.files, self.stub.dirs[self.rid]), before, "a dry run writes nothing, no folder either")
+        self.assertIn("Run it again without --dry-run", told.stdout)
+        self.assertEqual(self.repair().returncode, 0)
+        dst = self.work / f"clone-{self.tag}"
+        run_git(["clone", URL, str(dst)], self.work, self.env)
+        self.assertEqual(run_git(["rev-parse", "HEAD"], dst, self.env).stdout, run_git(["rev-parse", "main"], self.src, self.env).stdout)
+        run_git(["fsck", "--full"], dst, self.env)
+
+    def test_a_pack_folder_that_is_gone_is_not_recorded_as_lost_by_a_clone_that_lacks_something(self):
+        """W378 stays: the folder may come back from the trash, so nothing is written and no branch is called broken."""
+        self.lose_the_folder("objects/pack2")
+        shallow = self.work / f"shallow-{self.tag}"
+        run_git(["clone", "-q", "--depth", "1", self.src.as_uri(), str(shallow)], self.work, self.env)
+        lacking = init_repo(self.work / f"lacking-{self.tag}", self.env)
+        outside = self.work / f"outside-{self.tag}"
+        outside.mkdir()
+        before = dict(self.files)
+        for where in (shallow, lacking, outside):
+            for extra in ((), ("--dry-run",)):
+                with self.subTest(where=where.name, extra=extra):
+                    told = self.repair(*extra, cwd=where, check=False)
+                    self.assertNotEqual(told.returncode, 0)
+                    self.assertIn("this one lacks refs/heads/main", told.stdout + told.stderr)
+                    self.assertEqual(self.files, before, "nothing was written")
+
+    def test_a_refusal_for_a_missing_folder_has_written_nothing(self):
+        """The fence was put back first, and then the refusal said that nothing was changed (W490)."""
+        self.lose_the_folder("lists2")
+        del self.files[f"{REPO}/.git-lock.json"]
+        before = dict(self.files)
+        told = self.repair(check=False)
+        self.assertNotEqual(told.returncode, 0)
+        self.assertIn("nothing was changed", told.stdout + told.stderr)
+        self.assertEqual(self.files, before)
+
+    def test_a_missing_list_folder_and_large_file_folder_are_named_together(self):
+        """One at a time, the person restored a folder and was then sent back for the next one."""
+        self.damaged_index_over((f"{'ab' * 32}-1-deadbeef", b"aaaa"))
+        for folder in ("lists2", "payload2"):
+            self.lose_the_folder(folder)
+            self.stub.dirs[self.rid] = {d for d in self.stub.dirs.get(self.rid, set()) if folder not in d}
+        with self.assertRaisesRegex(repair2.FolderGone, "/lists2 and .*/payload2"):
+            repair2.repair(self.client, self.rid, REPO)
+
+    def take_the_pack_folder(self) -> "dict[str, bytes]":
+        """The pack folder deleted by hand, as on a real server (a folder made empty is there); returns what was in it."""
+        self.stub.explicit_dirs = True
+        self.addCleanup(setattr, self.stub, "explicit_dirs", False)
+        saved = {n: b for n, b in self.files.items() if n.startswith(f"{REPO}/objects/pack2/")}
+        self.lose_the_folder("objects/pack2")
+        self.stub.dirs[self.rid] = {d for d in self.stub.dirs.get(self.rid, set()) if "objects/pack2" not in d}
+        return saved
+
+    def nothing_was_recorded_as_lost(self, saved: "dict[str, bytes]", packs: "tuple[repolog.Pack, ...]") -> None:
+        """Another clone, which lacks the history, is still refused; and once the folder is back the repository is whole."""
+        self.assertIsNone(self.client.list_dir_checked(self.rid, f"{REPO}/objects/pack2", fresh=True), "an empty folder there would be taken for every pack lost")
+        self.assertEqual([d for d in self.stub.dirs.get(self.rid, set()) if "pack2-repair" in d], [], "this run's own folder is taken away")
+        told = self.repair(cwd=init_repo(self.work / f"lacking-{self.tag}", self.env), check=False)
+        self.assertIn("this one lacks refs/heads/main", told.stdout + told.stderr)
+        self.assertEqual((self.head().state.packs, self.head().state.broken), (packs, ()))
+        self.files.update(saved)
+        self.stub.listing_cache.clear()
+        dst = self.work / f"clone-{self.tag}"
+        run_git(["clone", "-q", URL, str(dst)], self.work, self.env)
+        run_git(["fsck", "--full"], dst, self.env)
+
+    def test_a_repair_that_dies_before_it_has_the_packs_leaves_no_empty_folder(self):
+        """Review of W490: the folder was made first, a corrupt object stopped the run, and the next clone recorded every branch as lost."""
+        packs = self.head().state.packs
+        saved = self.take_the_pack_folder()
+        blob = run_git(["rev-parse", "main:b.txt"], self.src, self.env).stdout.strip()
+        loose = self.src / ".git" / "objects" / blob[:2] / blob[2:]
+        os.chmod(loose, 0o666)
+        loose.write_bytes(b"junk")
+        self.assertNotEqual(self.repair(check=False).returncode, 0)
+        self.nothing_was_recorded_as_lost(saved, packs)
+
+    def in_the_clone(self):
+        """``repair`` run in this process, in the clone that has everything."""
+        with patch.dict(os.environ, {"GIT_DIR": str(self.src / ".git")}):
+            return repair2.repair(self.client, self.rid, REPO)
+
+    def test_an_upload_that_fails_leaves_no_folder_either(self):
+        packs = self.head().state.packs
+        saved = self.take_the_pack_folder()
+        real = SeafileClient.upload_file
+
+        def upload(client, repo_id, folder, name, *a, **k):
+            if name.endswith(".pack"):
+                raise SeafileAPIError("Out of quota")
+            return real(client, repo_id, folder, name, *a, **k)
+
+        with patch.object(SeafileClient, "upload_file", upload), self.assertRaisesRegex(SeafileAPIError, "Out of quota"):
+            self.in_the_clone()
+        self.nothing_was_recorded_as_lost(saved, packs)
+
+    def test_a_folder_that_comes_back_while_repair_uploads_is_taken_as_it_is(self):
+        packs = self.head().state.packs
+        saved = self.take_the_pack_folder()
+        real = repair2.push2.upload_pack
+
+        def upload(*a, **k):
+            self.files.update(saved)          # taken back from the trash just now
+            self.stub.listing_cache.clear()
+            return real(*a, **k)
+
+        with patch.object(repair2.push2, "upload_pack", upload):
+            self.assertIn("nothing to repair", self.in_the_clone())
+        self.assertEqual(self.head().state.packs, packs)
+
+    def test_a_lost_answer_to_the_rename_is_settled_by_the_listing(self):
+        self.take_the_pack_folder()
+        real = SeafileClient.rename_dir
+
+        def lost(client, *a, **k):
+            real(client, *a, **k)
+            raise SeafileAPIError("timed out")
+
+        with patch.object(SeafileClient, "rename_dir", lost):
+            self.assertTrue(self.in_the_clone().succeeded)
+        with patch.object(SeafileClient, "rename_dir", side_effect=SeafileAPIError("refused")):
+            self.take_the_pack_folder()
+            with self.assertRaisesRegex(repair2.CannotTell, "did not arrive"):
+                self.in_the_clone()
+        self.assertEqual(self.head().state.broken, ())
+
+    def test_a_clone_without_the_history_of_a_broken_branch_does_not_stand_in_for_the_folder(self):
+        """Review of W490: a branch recorded as broken was not asked for, so with every branch broken any folder would do, and the good pack was taken out of use."""
+        self.lose_the_newest_pack()
+        lacking = init_repo(self.work / f"lacking-{self.tag}", self.env)
+        self.repair(cwd=lacking, check=False)
+        state = self.head().state
+        self.assertTrue(state.broken and state.packs, "one pack is lost for good and one is left")
+        self.take_the_pack_folder()
+        self.assertIn("could not be read", self.repair(cwd=lacking, check=False).stderr)
+        self.assertEqual(self.head().state, state)
+
+    def test_a_repair_stopped_after_the_rename_does_not_let_another_clone_record_the_loss(self):
+        """Second review of W490: the folder was there again, with packs no entry names, and a clone that lacks the history took every named pack for lost."""
+        packs = self.head().state.packs
+        saved = self.take_the_pack_folder()
+        with patch.object(lists2, "write_lists", side_effect=SeafileAPIError("connection lost")), self.assertRaisesRegex(SeafileAPIError, "connection lost"):
+            self.in_the_clone()
+        told = self.repair(cwd=init_repo(self.work / f"lacking-{self.tag}", self.env), check=False)
+        self.assertIn("none of the packfiles the log names", told.stdout + told.stderr)
+        self.assertEqual((self.head().state.packs, self.head().state.broken), (packs, ()))
+        self.assertTrue(self.in_the_clone().succeeded, "a clone that has everything goes on from there")
+        self.assertEqual(self.head().state.broken, ())
+        self.files.update(saved)
+
+    def test_a_pack_that_comes_back_after_it_was_recorded_as_lost_is_used_again(self):
+        """Second review: a clone that lacks the history recorded the branch as broken, and bringing the file back from the trash changed nothing."""
+        name = self.head().state.packs[-1].name
+        saved = {k: self.files.pop(k) for k in list(self.files) if k.startswith(f"{REPO}/objects/pack2/{name[:-5]}")}
+        self.stub.listing_cache.clear()
+        lacking = init_repo(self.work / f"lacking-{self.tag}", self.env)
+        self.repair(cwd=lacking, check=False)
+        self.assertTrue(self.head().state.broken)
+        self.files.update(saved)
+        self.stub.listing_cache.clear()
+        self.repair(cwd=lacking)
+        self.assertEqual(self.head().state.broken, ())
+        dst = self.work / f"clone-{self.tag}"
+        run_git(["clone", "-q", URL, str(dst)], self.work, self.env)
+        run_git(["fsck", "--full"], dst, self.env)
+
+    def test_a_damaged_pack_that_was_kept_hides_no_other(self):
+        """Third review: the packs set aside earlier were added in one go with the sound ones, so a damaged one, or the room it takes, kept those from being used."""
+        name = self.head().state.packs[-1].name
+        saved = {k: self.files.pop(k) for k in list(self.files) if k.startswith(f"{REPO}/objects/pack2/{name[:-5]}")}
+        self.stub.listing_cache.clear()
+        lacking = init_repo(self.work / f"lacking-{self.tag}", self.env)
+        self.repair(cwd=lacking, check=False)
+        self.files.update(saved)
+        bad = "pack-" + "0" * 40 + "-1-deadbeef.pack"          # sorts first
+        self.files[f"{REPO}/objects/pack2/{bad}"] = b"not a pack at all"
+        self.stub.listing_cache.clear()
+        from dataclasses import replace
+        listed = lists2.write_list(self.client, self.rid, REPO, "damaged", self.head().top + 1, [f"objects/pack2/{bad}"])
+        repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, retired=state.retired + (repolog.Retired(listed[0], listed[1], "damaged", 99),)), started_from=None)
+        self.assertIn("passed over", self.repair(cwd=lacking).stdout)
+        self.assertEqual(self.head().state.broken, ())
+
+    def test_every_missing_folder_is_named_at_once_to_a_clone_that_lacks_something(self):
+        self.lose_the_folder("lists2")
+        self.take_the_pack_folder()
+        told = self.repair(cwd=init_repo(self.work / f"lacking-{self.tag}", self.env), check=False)
+        self.assertIn(f"{REPO}/objects/pack2 and {REPO}/lists2", told.stdout + told.stderr)
+
+    def test_a_missing_large_file_folder_is_said_before_anything_is_written(self):
+        """It was asked for only by the rebuild, after the fence and the retired lists had been written, and the refusal said that nothing was changed."""
+        self.damaged_index_over((f"{'ab' * 32}-1-deadbeef", b"aaaa"))
+        self.lose_the_folder("payload2")
+        self.stub.dirs[self.rid] = {d for d in self.stub.dirs.get(self.rid, set()) if "payload2" not in d}
+        self.files.pop(f"{REPO}/.git-lock.json")
+        before = dict(self.files)
+        with self.assertRaisesRegex(upgrade2.UpgradeError, "payload2 could not be read"):
+            repair2.repair(self.client, self.rid, REPO)
+        self.assertEqual(self.files, before)
+        self.assertIn("payload2 could not be read", repair2.repair(self.client, self.rid, REPO, dry_run=True), "a dry run says it beside the rest")
+
+    def test_the_same_wrong_page_twice_is_not_a_damaged_pack_or_list(self):
+        """W495: the command that records the damage asked only whether two downloads were both wrong, and never at what size the file is listed."""
+        page = b"<html>please sign in</html>"
+        pack, listed = self.head().state.packs[0].name, self.head().state.retired[0].name
+        real_file, real_bytes = SeafileClient.download_file_to, SeafileClient.get_file_bytes
+
+        def to_disk(client, repo_id, path, dest, *a, **k):
+            if not path.endswith(pack):
+                return real_file(client, repo_id, path, dest, *a, **k)
+            pathlib.Path(dest).write_bytes(page)
+            return True
+
+        def to_memory(client, repo_id, path, *a, **k):
+            return page if path.endswith(listed) else real_bytes(client, repo_id, path, *a, **k)
+
+        before = dict(self.files)
+        for what, fake in (("download_file_to", to_disk), ("get_file_bytes", to_memory)):
+            with self.subTest(what), patch.object(SeafileClient, what, fake), self.assertRaisesRegex(repair2.CannotTell, "run (repair|the command) again"):
+                self.in_the_clone()
+            self.assertEqual(self.files, before)
+
+    def test_a_pack_cut_short_on_the_server_is_damaged(self):
+        """The other side of it: the folder lists the short size too, so the file is what it is, and repair has a way on."""
+        for size in (40, 0):
+            with self.subTest(size=size):
+                pack = self.head().state.packs[-1].name
+                self.files[f"{REPO}/objects/pack2/{pack}"] = self.files[f"{REPO}/objects/pack2/{pack}"][:size]
+                self.stub.listing_cache.clear()
+                told = self.in_the_clone()
+                self.assertIn("1 damaged packfile(s) were taken out of use and are kept", told)
 
     def test_copies_a_killed_rebuild_left_are_not_copied_again(self):
         """W379."""

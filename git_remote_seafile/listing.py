@@ -8,14 +8,17 @@ parent named: a cache answered it from before a change (measured, section 10, M6
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from .client_base import ListedButUnreadableError
 
 if TYPE_CHECKING:
     from .client import SeafileClient
     from .client_dirs import _DirectoryMixin
+
+T = TypeVar("T")
 
 
 @dataclass(frozen=True)
@@ -65,7 +68,7 @@ def folder_is_there_in_parent(client: "_DirectoryMixin", repo_id: str, path: str
 
 def file_of(client: "SeafileClient", repo_id: str, path: str, *, max_bytes: "int | None") -> "bytes | None":
     """The bytes of the file at *path*; ``None`` **only** when its folder does not list it; :class:`ListedButUnreadableError` when it is listed and its bytes did not arrive
-    (one "not found", a proxy's empty answer).  A file listed with no bytes is ``b""``: that one is damaged, and asking again changes nothing."""
+    **twice** (a "not found", a proxy's empty answer).  A file listed with no bytes is ``b""``: that one is damaged, and asking again changes nothing."""
     data = client.get_file_bytes(repo_id, path, max_bytes=max_bytes)
     if data:
         return data
@@ -73,6 +76,37 @@ def file_of(client: "SeafileClient", repo_id: str, path: str, *, max_bytes: "int
     entry = next((e for e in entries_of(client, repo_id, parent or "/") if e.get("name") == name and e.get("type") != "dir"), None)
     if entry is None:
         return None
-    if data is not None and entry.get("size") == 0:
+    empty = entry.get("size") == 0
+    if data is None or not empty:
+        data = client.get_file_bytes(repo_id, path, max_bytes=max_bytes)          # its folder lists it: one answer that gave nothing is asked for once more, as ``entries_of`` does for a folder
+    if data or (data is not None and empty):
         return data
     raise ListedButUnreadableError(f"{path} is listed but could not be read: run the command again")
+
+
+def judged(client: "SeafileClient", repo_id: str, path: str, judge: "Callable[[bytes], T]", bad: "type[Exception] | tuple[type[Exception], ...]", *, max_bytes: "int | None") -> "T | None":
+    """What *judge* makes of the file at *path*; ``None`` only when its folder does not list it.  For a file whose bytes lead to advice (delete it, run repair) or are passed over when bad.
+
+    *judge* raises one of *bad* for bytes that are not what the file should hold.  That is let through only when a second download agrees, at the size the folder lists.  One garbled answer (a
+    proxy's sign-in page, a cut body) says nothing about the file: it is :class:`ListedButUnreadableError` when the second does not settle it (W492, W495)."""
+    data = file_of(client, repo_id, path, max_bytes=max_bytes)
+    if data is None:
+        return None
+    try:
+        return judge(data)
+    except bad:
+        again = file_of(client, repo_id, path, max_bytes=max_bytes)
+        if again is None:
+            return None
+        if again != data:
+            try:
+                return judge(again)
+            except bad as exc:
+                raise ListedButUnreadableError(f"two downloads of {path} differ and neither is whole: run the command again") from exc
+        folder, _, name = path.rpartition("/")
+        size = next((e.get("size") for e in entries_of(client, repo_id, folder or "/") if e.get("name") == name), None)
+        if size is None:
+            raise ListedButUnreadableError(f"{path} was deleted or moved while it was read: run the command again") from None
+        if size != len(data):
+            raise ListedButUnreadableError(f"{path} is listed at {size} bytes and the download gave {len(data)}: run the command again") from None
+        raise

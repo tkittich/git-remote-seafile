@@ -188,16 +188,24 @@ class Scale(unittest.TestCase):
         """Round 21 (Gemini): the check 'no folder under a file of the same layer' compared every folder with every file (12 s for 100,000 files in 1,000 folders)."""
         import hashlib
         import time
-        names = sorted(f"d{d}" for d in range(300))
-        tree = {"": {"mtime_ns": 1, "entries": [[n, "d"] for n in names]}}
-        for d in range(300):
-            tree[f"d{d}"] = {"mtime_ns": 1, "entries": [[f"f{i:04d}", "f", 10 + i, 1700000000000000000 + i, 0, hashlib.sha256(f"{d}-{i}".encode()).hexdigest()]
-                                                       for i in range(100)]}
-        obj = {"v": 1, "kind": "layer", "seq": 1, "parents": [], "expires": 1800000000, "machine": "b", "complete": [], "links": {"skipped": [], "followed": []}, "tree": tree}
-        t = time.time()
-        path, data, _rid = bf.encode("layer", obj)
-        bf.decode(path, data)
-        self.assertLess(time.time() - t, 1.0, "30,000 files in 300 folders: 2.1 s with the quadratic check, 0.2 s linear")
+
+        def cost(folders: int) -> float:
+            """The least processor time of three runs: a limit in seconds failed on a CI machine that was measuring coverage (1.14 s for 1.0), so what is judged is how the time grows."""
+            tree = {"": {"mtime_ns": 1, "entries": [[n, "d"] for n in sorted(f"d{d}" for d in range(folders))]}}
+            for d in range(folders):
+                tree[f"d{d}"] = {"mtime_ns": 1, "entries": [[f"f{i:04d}", "f", 10 + i, 1700000000000000000 + i, 0, hashlib.sha256(f"{d}-{i}".encode()).hexdigest()]
+                                                           for i in range(100)]}
+            obj = {"v": 1, "kind": "layer", "seq": 1, "parents": [], "expires": 1800000000, "machine": "b", "complete": [], "links": {"skipped": [], "followed": []}, "tree": tree}
+            took = []
+            for _ in range(3):
+                t = time.process_time()
+                path, data, _rid = bf.encode("layer", obj)
+                bf.decode(path, data)
+                took.append(time.process_time() - t)
+            return min(took)
+
+        small, large = cost(100), cost(400)
+        self.assertLess(large / max(small, 0.02), 9.0, f"4 times the folders took {small:.2f} s, then {large:.2f} s: about 4 times is linear, about 13 the quadratic check")
 
 
 if __name__ == "__main__":

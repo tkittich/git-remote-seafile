@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from .upgrade2 import UpgradeError, listed_size
+from .upgrade2 import OLD_OBJECT, UpgradeError, listed_size
 from . import fence2, lists2, remote2, repolog
-from .client import SeafileAPIError, SeafileClient
+from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient
 from .listing import entries_of
 from .report import shown
 
@@ -41,8 +41,8 @@ def _log_size(client: SeafileClient, repo_id: str, base: str) -> "tuple[int, int
     return files, total
 
 
-def _late_large_files(client: SeafileClient, repo_id: str, base: str, retired: "set[str]") -> "tuple[int, int]":
-    """``(files, bytes)`` in the old large-file folder that no retired list names: a snapshot run of an older version stored them after the upgrade had copied the others.
+def _late_large_files(client: SeafileClient, repo_id: str, base: str, retired: "set[str]", indexed: "set[str]") -> "tuple[int, int]":
+    """``(files, bytes)`` in the old large-file folder that no retired list names and whose contents no index holds: a snapshot run of an older version stored them after the upgrade had copied the others.
 
     Only counted.  They look unused and may not be: the machine that sent them can hold the snapshot that needs them, not pushed yet, and nothing in the library says so."""
     if not any(e.get("name") == "payload" for e in entries_of(client, repo_id, base)) or not any(e.get("name") == "objects" for e in entries_of(client, repo_id, f"{base}/payload")):
@@ -52,9 +52,22 @@ def _late_large_files(client: SeafileClient, repo_id: str, base: str, retired: "
         if prefix.get("type") != "dir":
             continue
         for entry in entries_of(client, repo_id, f"{base}/payload/objects/{prefix['name']}"):
+            if not OLD_OBJECT.match(entry["name"]) or entry["name"][:64] in indexed:          # what a killed upload left (``.part-``), or a copy the upgrade took over (its list may be set aside since)
+                continue
             if entry.get("type") != "dir" and f"payload/objects/{prefix['name']}/{entry['name']}" not in retired:
                 files, total = files + 1, total + listed_size(entry)
     return files, total
+
+
+def _late_findings(client: SeafileClient, repo_id: str, base: str, retired: "set[str]", indexed: "set[str]") -> "list[Finding]":
+    try:
+        files, total = _late_large_files(client, repo_id, base, retired, indexed)
+    except (SeafileAPIError, UpgradeError) as exc:
+        return [Finding("warn", f"the old large-file folder could not be looked at ({exc})")]
+    if not files:
+        return []
+    return [Finding("warn", f"{files} large file(s) ({total:,} bytes) in payload/objects were stored by an older version after the upgrade had copied the others; the log does not list them and "
+                    "nothing deletes them. They may belong to a snapshot that machine has not pushed: update it to 0.12 and run a snapshot there before you delete them")]
 
 
 def store_here(client: SeafileClient, repo_id: str, repo_path: str) -> "str | None":
@@ -64,6 +77,19 @@ def store_here(client: SeafileClient, repo_id: str, repo_path: str) -> "str | No
     if any(e.get("name") == MARKER for e in client.list_dir(repo_id, repo_path or "/", fresh=True) if isinstance(e, dict)):
         return f"{repo_path or '/'} is an sfblob store (it holds {MARKER}), so it takes no git repository: push to another folder"
     return None
+
+
+def _list_findings(unreadable: "dict[str, str]", untold: "dict[str, str]", state: repolog.State) -> "list[Finding]":
+    """What is said of the list files the log names: damaged ones are repaired, and of one that could not be checked nothing is known."""
+    out: "list[Finding]" = []
+    if unreadable:
+        out.append(Finding("FAIL", f"{len(unreadable)} list file(s) cannot be read and hash-checked: {', '.join(list(unreadable.values())[:3])}; gc forgets and sweeps nothing until they are, "
+                            "and a damaged large-file index stops snapshots: run 'git-remote-seafile repair <url>'"))
+    if untold:
+        out.append(Finding("FAIL", f"{len(untold)} list file(s) could not be checked, so it is not known whether they are damaged: {next(iter(untold.values()))}"))
+    if state.retired and not unreadable and not untold:
+        out.append(Finding("ok", f"{len(state.retired)} retired list(s), all readable"))
+    return out
 
 
 def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[Finding] | None":
@@ -80,22 +106,30 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[Finding]
     out: list[Finding] = []
     if problem := repolog.ambiguous_tail(head):
         return [Finding("FAIL", problem)]
-    unreadable: "dict[str, str]" = {}
+    unreadable: "dict[str, str]" = {}          # a list file judged damaged or gone, and one that nothing could be told about: only the first is repaired
+    untold: "dict[str, str]" = {}
     retired: "set[str]" = set()          # what the retired lists of the entry judged here name
+    indexed: "set[str]" = set()          # the hashes its large-file indexes hold
 
     def wrong_files(state: repolog.State) -> "set[str]":
         sizes = {e["name"]: listed_size(e) for e in client.list_dir(repo_id, f"{base}/{remote2.PACK_FOLDER}", fresh=True) if isinstance(e, dict) and e.get("type") != "dir"}
         unreadable.clear()
+        untold.clear()
         retired.clear()
+        indexed.clear()
         listed: list[repolog.Listed | repolog.Retired] = [*state.retired, *state.indexes, *([state.seen] if state.seen else [])]
         for item in listed:
             try:
                 names = lists2.read_list(client, repo_id, base, item.name, item.sha256)
                 if isinstance(item, repolog.Retired):
                     retired.update(names)
-            except Exception as exc:
+                elif isinstance(item, repolog.Listed) and item in state.indexes:
+                    indexed.update(name[:64] for name in names)
+            except lists2.DamagedList as exc:
                 unreadable[item.name] = f"{item.name} ({type(exc).__name__})"
-        return {p.name for p in state.packs if sizes.get(p.name) != p.size} | set(unreadable)
+            except Exception as exc:          # noqa: BLE001 - a request that failed, or a later version's list: said as what it is, never as damage
+                untold[item.name] = str(exc) if isinstance(exc, repolog.NewerFormat) else f"{exc}. Run 'git-remote-seafile doctor <url>' again." + (f" {lists2.EVERY_TIME}" if isinstance(exc, ListedButUnreadableError) else "")
+        return {p.name for p in state.packs if sizes.get(p.name) != p.size} | set(unreadable) | set(untold)
 
     try:
         head, wrong = repolog.settled(client, repo_id, base, head, wrong_files)          # all of it is about one entry, and nothing another machine took out of use meanwhile is called damaged
@@ -122,23 +156,13 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[Finding]
         out.append(Finding("FAIL", f"{len(bad)} packfile(s) the log names are missing or the wrong size, for example {bad[0]}: run 'git-remote-seafile repair <url>'"))
     else:
         out.append(Finding("ok", "every packfile the log names is there at its size (sizes only; a clone checks the contents)"))
-    if unreadable:
-        out.append(Finding("FAIL", f"{len(unreadable)} list file(s) cannot be read and hash-checked: {', '.join(list(unreadable.values())[:3])}; gc forgets and sweeps nothing until they are, "
-                            "and a damaged large-file index stops snapshots: run 'git-remote-seafile repair <url>'"))
-    elif state.retired:
-        out.append(Finding("ok", f"{len(state.retired)} retired list(s), all readable"))
+    out += _list_findings(unreadable, untold, state)
     if state.broken:
         out.append(Finding("warn", f"{len(state.broken)} ref(s) are recorded as broken (missing objects or invalid branch targets): {', '.join(state.broken[:5])}", BROKEN_REFS))
     if state.lost:
         out.append(Finding("warn", f"{len(state.lost)} large file(s) are recorded as lost"))
-    if not unreadable:          # an unreadable list says nothing about what it named
-        try:
-            files, total = _late_large_files(client, repo_id, base, retired)
-            if files:
-                out.append(Finding("warn", f"{files} large file(s) ({total:,} bytes) in payload/objects were stored by an older version after the upgrade had copied the others; the log does not list them and "
-                                    "nothing deletes them. They may belong to a snapshot that machine has not pushed: update it to 0.12 and run a snapshot there before you delete them"))
-        except (SeafileAPIError, UpgradeError) as exc:
-            out.append(Finding("warn", f"the old large-file folder could not be looked at ({exc})"))
+    if not unreadable and not untold:          # an unreadable list says nothing about what it named
+        out += _late_findings(client, repo_id, base, retired, indexed)
     strays = fence2.strays(client, repo_id, base, state.taken_in)
     if strays:
         out.append(Finding("FAIL", f"an older version wrote into this repository ({', '.join(strays[:3])}): run 'git-remote-seafile upgrade <url>' to take it in", STRAYS))

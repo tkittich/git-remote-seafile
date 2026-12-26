@@ -21,6 +21,7 @@ import concurrent.futures
 import copy
 import hashlib
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -193,6 +194,16 @@ def vault(w: World) -> None:
         (w.work / who / "tree" / f"{who}.txt").write_text("new", encoding="utf-8")
 
 
+def new_vault(w: World) -> None:
+    """Nothing is there yet, and a first snapshot with a large file is about to run."""
+    w.when(0)
+    (w.work / "m").mkdir()
+    tree = w.work / "a" / "tree"
+    tree.mkdir(parents=True)
+    (tree / "big.bin").write_bytes(_big("1"))
+    (tree / "note.txt").write_text("1", encoding="utf-8")
+
+
 def no_index(w: World) -> None:
     """As ``vault``, and the newest large-file index is damaged."""
     vault(w)
@@ -306,7 +317,7 @@ PAIRS: "dict[str, tuple[Callable[[World], None], Command, Command]]" = {
     "index/snapshot": (no_index, REPAIR_M, SNAP_A), "snapshot/index": (no_index, SNAP_A, REPAIR_M), "index/gc": (no_index, REPAIR_M, GC), "gc/index": (no_index, GC, REPAIR_M), "index/index": (no_index, REPAIR_M, REPAIR_M),
     "repair_whole/payload_gc": (vault, REPAIR_M, PGC), "payload_gc/repair_whole": (vault, PGC, REPAIR_M),
     **{f"{name}/put_back": (setup, command, PUT_BACK) for name, setup, command in (
-        ("push", aged, A), ("force", aged, FORCE_A), ("delete", aged, DELETE), ("first", new, A), ("set_head", aged, SET_HEAD), ("gc", aged, GC), ("gc_full", aged, FULL),
+        ("push", aged, A), ("force", aged, FORCE_A), ("delete", aged, DELETE), ("first", new, A), ("first_snapshot", new_vault, SNAP_A), ("set_head", aged, SET_HEAD), ("gc", aged, GC), ("gc_full", aged, FULL),
         ("repair_whole", aged, REPAIR), ("repair", damaged, REPAIR), ("repair_empty", damaged, REPAIR_EMPTY), ("snapshot", vault, SNAP_A), ("payload_gc", vault, PGC), ("index", no_index, REPAIR_M))},
 }
 
@@ -349,7 +360,7 @@ def judge(w: World, damage: bool = False) -> "list[str]":
         look = failure_sweep._refs(w)
         if "NOT WHOLE" in look or not look.strip() and state.refs or "cannot clone" in look:
             bad.append(f"a mirror clone: {look[:200]}")
-    if state.indexes and not damage:
+    if state.indexes and not damage and not any(text.startswith(item.name) for item in state.indexes for text in bad):          # an index that is gone is said above
         bad += _large_files(w, state, bare)
     return bad
 
@@ -393,6 +404,8 @@ def _said_ok(w: World, commands: "list[tuple[Command, int]]") -> "list[str]":
             tip = run_git(["-C", str(w.work / command.snaps / "vault.git"), "rev-parse", "HEAD"], w.base, w.env).stdout.strip()
             if not any(holds(value, tip) for value in refs.values()):
                 bad.append(f"LOST: the snapshot of {command.snaps} said ok and no ref holds it")
+            elif (restored := _restore(w)).returncode:          # also after damage: the snapshot had the files, and said they are stored
+                bad.append(f"LOST: the snapshot of {command.snaps} said ok and cannot be restored: {(restored.stdout + restored.stderr)[-300:]}")
     return bad
 
 
@@ -443,10 +456,28 @@ def _restore_verdict(w: World, restored: "dict[str, Any]", code: int, damage: bo
     before = set(judge(w, damage))
     put(after)
     bad = [text for text in judge(w, damage) if text not in before]
-    if bad and code and (w.work / "a" / ".git").exists():
-        mended = REPAIR.run(w)
-        bad = [f"{text} (and repair from a clone, exit {mended.returncode}, does not mend it)" for text in judge(w, True) if text not in before]
+    if bad and code:
+        mended, still = _mend(w)
+        bad = [f"{text} (and repair from a clone, exit {mended.returncode}, does not mend it)" for text in [*judge(w, True), *still] if text not in before]
     return bad
+
+
+def _mend(w: World) -> "tuple[Any, list[str]]":
+    """Do what the commands say, in the folder that has the history: ``repair``, the folders of the lists and the large files it asks to be made if they are gone for good (never the pack folder: this clone has everything, so ``repair`` must manage, W490), ``repair``; and in a vault the snapshot again, which must
+    then be restorable.  ``(the last repair, what is still wrong with the large files)``."""
+    vault_dir = w.work / "a" / "vault.git"
+    here = "a/vault.git" if vault_dir.exists() else "a"
+    mended = w.cli("repair", URL, who=here)
+    asked = re.search(r"the folders? (.+?) could not be read .*make (?:an empty folder|empty folders)", mended.stdout + mended.stderr)
+    folders = asked.group(1).split(" and ") if asked else []
+    if mended.returncode and folders and not any(f.endswith("/objects/pack2") for f in folders):
+        for folder in folders:
+            w.client.mkdir_p(w.rid, folder)
+        mended = w.cli("repair", URL, who=here)
+    if not vault_dir.exists():
+        return mended, []
+    again = SNAP_A.run(w)
+    return mended, [f"the snapshot after it fails: {(again.stdout + again.stderr)[-300:]}"] if again.returncode else _said_ok(w, [(SNAP_A, 0)])
 
 
 def _next_push_works(w: World) -> "list[str]":
@@ -522,12 +553,13 @@ def run_pair(name: str, shard: int = 0, shards: int = 1, *, only: "Callable[[str
 def main(argv: "list[str] | None" = None) -> int:
     parser = argparse.ArgumentParser(description="A whole command between each two requests of another.")
     parser.add_argument("-j", type=int, default=12, help="processes at once")
+    parser.add_argument("--share", type=failure_sweep.share, default=(0, 1), metavar="N/OF", help="only every OF-th job, from the N-th (one runner of several)")
     parser.add_argument("pairs", nargs="*", help="parts of the names of the pairs to run (all of them without one)")
     args = parser.parse_args(argv)
     names = [n for n in PAIRS if not args.pairs or any(part in n for part in args.pairs)]
     total = 0
     with concurrent.futures.ProcessPoolExecutor(args.j) as pool:
-        jobs = {pool.submit(run_pair, name, shard, SHARDS): (name, shard) for name in names for shard in range(SHARDS)}
+        jobs = {pool.submit(run_pair, name, shard, SHARDS): (name, shard) for name, shard in [(n, s) for n in names for s in range(SHARDS)][args.share[0]::args.share[1]]}
         for job in concurrent.futures.as_completed(jobs):
             name, shard = jobs[job]
             try:

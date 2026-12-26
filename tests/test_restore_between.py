@@ -6,6 +6,7 @@ written only if it still holds."""
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import pathlib
@@ -126,20 +127,25 @@ class NothingIsBuiltOnWhatIsMissing(test_two_writers._Two):
         return patch.object(self.client, "_ask_now", ask), said
 
     def test_one_false_not_found_on_a_list_file_does_not_call_it_damaged(self):
-        self.files[f"{REPO}/lists2/retired-0-00000000"] = b"x"
+        body = repolog.canonical_json({"format": 2, "names": []}).encode()
+        self.files[f"{REPO}/lists2/retired-0-00000000"] = body
         self.stub.listing_cache.clear()
         patched, said = self.once_not_found("/file/")
-        with patched, self.assertRaises(ListedButUnreadableError):
-            lists2.read_body(self.client, self.rid, REPO, "retired-0-00000000", "0" * 64)
+        with patched:
+            self.assertEqual(lists2.read_body(self.client, self.rid, REPO, "retired-0-00000000", hashlib.sha256(body).hexdigest())["names"], [])
         self.assertTrue(said)
+        with patch.object(self.client, "get_file_bytes", return_value=None), self.assertRaises(ListedButUnreadableError):
+            lists2.read_body(self.client, self.rid, REPO, "retired-0-00000000", "0" * 64)
 
     def test_one_false_not_found_on_an_old_lock_does_not_say_delete_it(self):
-        self.files[f"{REPO}/.git-lock.d/abc.json"] = json.dumps({"holding": False}).encode()
+        self.files[f"{REPO}/.git-lock.d/abc.json"] = json.dumps({"holding": False, "timestamp": 1}).encode()
         self.stub.listing_cache.clear()
         patched, said = self.once_not_found("/file/")
-        with patched, self.assertRaises(ListedButUnreadableError):
-            fence2.old_locks(self.client, self.rid, REPO)
+        with patched:
+            self.assertEqual(fence2.old_locks(self.client, self.rid, REPO), fence2.OldLocks())
         self.assertTrue(said)
+        with patch.object(self.client, "get_file_bytes", return_value=None), self.assertRaises(ListedButUnreadableError):
+            fence2.old_locks(self.client, self.rid, REPO)
 
     def test_one_false_not_found_on_a_folder_repair_reads_does_not_say_restore_it(self):
         patched, said = self.once_not_found("objects/pack2")

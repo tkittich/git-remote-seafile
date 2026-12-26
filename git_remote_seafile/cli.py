@@ -810,7 +810,7 @@ def _cmd_doctor(rest: list[str]) -> int:
 
 
 def _repair_format_2(helper: RemoteHelper, dry_run: bool, report: CommandReport) -> int:
-    from . import repair2
+    from . import git_util, repair2
     from .upgrade2 import UpgradeError
 
     from .config import RemoteConfig, remote_name_for_url
@@ -822,7 +822,7 @@ def _repair_format_2(helper: RemoteHelper, dry_run: bool, report: CommandReport)
             return report.finish()
         config = RemoteConfig.load(remote_name_for_url(helper.raw_url))
         told = repair2.repair(helper.client, helper.repo_id, helper.repo_path, dry_run=dry_run, max_pack_bytes=config.max_pack_bytes, say=report.say)
-    except (UpgradeError, SeafileAPIError, repolog.LogError) as ex:          # a repository a newer version wrote, a floor that rose, a library put back: said, never a traceback (round 10, R10-7)
+    except (UpgradeError, SeafileAPIError, repolog.LogError, git_util.GitError) as ex:          # a repository a newer version wrote, a floor that rose, a library put back, a corrupt object in this clone: said, never a traceback
         report.error(str(ex), prefix=False)
         return report.finish()
     report.say(told)
@@ -922,7 +922,10 @@ def _in_format_2(url: str, what: str, report: CommandReport) -> "RemoteHelper | 
         return None
     if head is None:
         try:
-            from . import upgrade2
+            from . import doctor2, upgrade2
+            if problem := doctor2.store_here(helper.client, helper.repo_id, helper.repo_path):
+                report.error(problem, prefix=False)
+                return None
             state, lines = upgrade2.describe(helper.client, helper.repo_id, helper.repo_path)
         except Exception as ex:
             report.error(f"Could not look at {mask_url(url)}: {ex}", prefix=False)

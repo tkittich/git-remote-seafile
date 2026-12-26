@@ -1399,6 +1399,7 @@ def make_helper_env(bin_dir: Path, stub_url: str, repo_root: Path) -> dict:
     # TestDefaultSettlementWindow.
     env["SEAFILE_TEST_LOCK_SETTLE"] = "0"
     env["GIT_TERMINAL_PROMPT"] = "0"
+    env["GCM_INTERACTIVE"] = "never"          # a credential helper of this machine opens no window: nobody would answer it
     env["PYTHONIOENCODING"] = "utf-8"
     return env
 

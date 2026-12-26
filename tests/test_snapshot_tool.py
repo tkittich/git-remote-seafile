@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import errno
 import io
 import json
 import os
@@ -6420,6 +6421,60 @@ class StatusLineTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0)
         self.assertIn("still verifying restored files ...", err.getvalue())
 
+    def test_input_a_slow_reader_has_not_taken_in_the_first_interval_still_arrives(self):
+        """W497: on Linux and macOS the rest was never written, and the child waited for it for ever (a CI run was killed after 30 minutes)."""
+        payload = b"x" * 2_000_000
+        code = "import sys, time\ntime.sleep(0.8)\nprint(len(sys.stdin.buffer.read()))\n"
+        real = subprocess.Popen.communicate
+
+        def communicate(proc, input=None, timeout=None):          # the hang itself does not show on Windows, so the rule is what is checked everywhere
+            self.assertIsNone(input, "input handed to a wait that is retried")
+            return real(proc, timeout=timeout)
+
+        for live in (False, True):
+            with self.subTest(live_stderr=live), unittest.mock.patch.object(snap.gitrun, "STATUS_INTERVAL", 0.15), \
+                    unittest.mock.patch.object(subprocess.Popen, "communicate", communicate), contextlib.redirect_stderr(io.StringIO()):
+                # a stall limit, so that a hang is a failure here and not half an hour of CI
+                proc = snap._run([sys.executable, "-c", code], status="feeding a slow child", stall_limit=20, input=payload, stdout=subprocess.PIPE, stderr=subprocess.PIPE, live_stderr=live)
+                self.assertEqual((proc.returncode, proc.stdout.strip()), (0, str(len(payload)).encode()))
+
+    def test_a_child_that_ends_without_reading_its_input_is_not_an_error_of_ours(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            proc = snap._run([sys.executable, "-c", "raise SystemExit(3)"], status="feeding a child that leaves", input=b"x" * 2_000_000, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertEqual(proc.returncode, 3)
+        self.assertNotIn("Traceback", err.getvalue(), "the thread that writes met the closed pipe")
+
+    def test_input_that_could_not_be_written_to_the_end_is_an_error(self):
+        """Review of W497: the child saw a normal end of input, worked on part of it and ended with 0."""
+        real = subprocess.Popen
+
+        class Short:
+            """A pipe that takes some of the input and then fails for a reason that is not the child's."""
+
+            def __init__(self, pipe):
+                self.pipe = pipe
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.pipe.close()
+
+            def write(self, data):
+                self.pipe.write(data[:1000])
+                raise OSError(errno.ENOMEM, "no memory")
+
+        def popen(*args, **kwargs):
+            proc = real(*args, **kwargs)
+            proc.stdin = Short(proc.stdin)
+            return proc
+
+        for live in (False, True):
+            with self.subTest(live_stderr=live), unittest.mock.patch.object(snap.gitrun.subprocess, "Popen", popen), contextlib.redirect_stderr(io.StringIO()), \
+                    self.assertRaisesRegex(snap.SnapshotError, "could not be written to the end"):
+                snap._run([sys.executable, "-c", "import sys; sys.stdin.buffer.read()"], status="feeding", input=b"x" * 5000, stdout=subprocess.PIPE, stderr=subprocess.PIPE, live_stderr=live)
+
     def test_stdin_and_output_survive_the_poll_timeouts(self):
         # The watchdog polls with communicate(timeout=...) from the calling
         # thread.  Input handed over once must still reach the child, and the
@@ -6438,7 +6493,7 @@ class StatusLineTests(unittest.TestCase):
             proc = snap._run(
                 [sys.executable, "-c", code],
                 status="feeding a child",
-                stall_limit=None,  # pipes are under test here, not the watchdog
+                stall_limit=60,  # far above what it takes: a hang fails here, not after the runner's 30 minutes
                 input=payload,
                 text=True,
                 stdout=subprocess.PIPE,

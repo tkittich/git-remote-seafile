@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+from tests.cooldown import no_wait_left_over
 from e2e_harness import SeafileStub  # noqa: E402
 
 from git_remote_seafile import client as client_mod  # noqa: E402
@@ -38,6 +39,7 @@ class CorruptChunkTests(unittest.TestCase):
         cls.stub.stop()
 
     def setUp(self) -> None:
+        no_wait_left_over(self)
         self.stub.reset()
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)

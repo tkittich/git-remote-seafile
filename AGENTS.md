@@ -18,6 +18,9 @@ this file is the part that is easy to get wrong.
    `python tools/check_specs.py` in the specs tree checks what was forgotten before.
 5. **A fix is not "built"** until all four are true: it names its cause and its siblings; a test **fails without it** and the fix has a row in
    `tools/guard_mutations.py` (remove the guard, the test goes red); the reviewer's repro, if there was one, was run on the tip; the full run passed.
+   **Review the fix as new code.** `python tools/contract_diff.py` prints who takes each new error or `None`: read every handler it marks as broader, and test the *command* above it, not only the
+   function you changed (a test of the function alone locked in W471's half fix). Then sweep the commands it reaches: `python tests/failure_sweep.py -j 12 [--modes gone,lie] <scenario ...>` and
+   `python tests/two_writer_sweep.py -j 12 <part of a pair>`, on a clone of the tree, before the commit.
    Before you commit a fix, answer four questions in the commit message or the find's row: **What else writes or deletes this** (every writer takes the rule, class S)?
    **What if it stops half way, or after the lock** (class X, N)? **What if the answer is "don't know"** (class D)? **Is this one writer of a kind, with siblings** (class O: fix the shared writer)?
 6. **Before a commit:** `python tools/gates.py --changed`. A run over ten minutes goes in the background (`run_in_background`), never under a
@@ -84,7 +87,7 @@ code and unmapped files run everything, documents alone run no suite). Commits s
 local until the full suite has passed on them; a failure there gets a fix-up commit,
 not a rewrite of history that is already somebody's review copy.
 
-**`python tools/gates.py --linux`** (about half an hour; a Windows host with WSL) runs the whole suite on Linux, on the committed tip, in a clone it removes. **Run it before every push to a `ci/` branch**: it found a real bug and two golden tables that only Windows had written, which CI then found a round later (1.5 hours each). Tests that skip for a missing tool are named in its summary (a skip reason of the form `no <tool> on this machine`). A golden table is written on one platform and read on all: `test_golden_platform_neutral` keeps host marks out of it, `test_config_defaults` makes every git setting the code names say what *unset* means, and `--linux` is what shows the rest.
+**`python tools/gates.py --linux`** (about half an hour; a Windows host with WSL) runs the whole suite on Linux, on the committed tip, in a clone it removes. Use it to reproduce a Linux failure, or for a change that is mostly about platform behaviour; before a push to a `ci/` branch the Windows suite is enough and CI does the Linux run (the maintainer, 2026-12-26). It found a real bug and two golden tables that only Windows had written, which CI then found a round later (1.5 hours each). Tests that skip for a missing tool are named in its summary (a skip reason of the form `no <tool> on this machine`). A golden table is written on one platform and read on all: `test_golden_platform_neutral` keeps host marks out of it, `test_config_defaults` makes every git setting the code names say what *unset* means, and `--linux` is what shows the rest.
 
 **`python tools/gates.py --quick`** (about a minute) is the check for overlay work between commits: every lint and docs step, then only the overlay modules and the models (`QUICK_SUITE` in `tools/gates.py`). It does not replace the full suite before a push. A green run lists the *deep* tests it did not run (`PENDING_MODEL_DEEP=1`): run those before a release.
 
@@ -162,7 +165,7 @@ Four rules from rounds 8 to 10, where **several finds were a mistake of the fix 
 1. **A fix is for the family.** When a bug is in one of several sibling sites (three matchers, two `put_ticket` paths, two copy loops), the fix starts by listing the siblings in the commit message and ends with one shared helper or one test per sibling. W194 fixed `upgrade` and left `_take_in`; R5-4d fixed `find_virtualenvs` and left `ambiguous_directories` thirteen lines above.
 2. **A mutation check names what it deletes.** "The test fails without the fix" means: remove the *new logic* (not an adjacent line) and watch the new test go red. Do it with a one-line mutation of the new code, and say which in the commit.
 3. **A message or decision that depends on several facts takes the facts, not a counter, and is tested over every combination.** `_lockout_note(own, refs_moved, backup)` replaced a three-valued `stage`, and `test_lockout_note.EveryCombinationOfWhatIsTrue` runs all eight.
-4. **Run it where the reviewer will.** `python tools/gates.py --linux` before a push to CI and before commissioning a review; a golden table is written on one platform and read on all.
+4. **Run it where the reviewer will.** CI runs Linux, macOS and the C locale on a `ci/` branch; read it before commissioning a review. A golden table is written on one platform and read on all.
 
 Two causes that have recurred in deletion code: **silence or absence read as evidence** (a failed or missing read taken as "nothing there"), and **"sent" trusted as "landed"** (a request
 whose answer was lost may commit later). A proof orders itself after what was *observed*, never after what was sent.
@@ -294,6 +297,9 @@ real data**, even to test. Read-only commands (`payload verify`, report-only
   It removes each listed guard in turn, runs its test, and exits 1 for a survivor. Round 6 found that
   two reviewers could delete 8 of 12 and 5 of 24 guards with the suite staying green. Run it before a
   release candidate (a few minutes; POSIX-only rows say SKIPPED on Windows, so run those in Debian too).
+- **Sweep before a release candidate, and after a batch that touched shared code.** Push the commit to a `ci/sweep-<topic>` branch: `.github/workflows/sweeps.yml` fails every request of every
+  command, and runs a second command or a library restore between each two requests, over 24 runners (hours on one machine). On 2026-12-26 the sweeps, and a probe beside them, found W490 to W493
+  in a tree whose 4,458 tests were green. A new command, state or damage gets a scenario or a pair there, and the judge must read the result back (a restore, a clone), never trust "ok".
 - **Soak the file store before a release candidate.** `python tools/soak.py [days]` (the old `tools/soak_blob.py` drove commands 0.12
   removed) runs two machines and two accounts on one store through the real command paths against the stub, moving its clock a day
   at a time, and asserts after every step that no object a valid layer names is lost, nothing frees inside a wait, and every

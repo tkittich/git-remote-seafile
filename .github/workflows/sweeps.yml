@@ -1,0 +1,40 @@
+name: Sweeps
+
+# Every request of every command failed in turn (tests/failure_sweep.py), and a whole second command or a library
+# restore between each two requests (tests/two_writer_sweep.py).  Hours on one machine, so shared out here.
+# Not part of ci.yml: push a commit to a ci/sweep-<topic> branch, or start it by hand.
+#
+#   gh workflow run sweeps.yml --ref <branch>
+on:
+  push:
+    branches: ["ci/sweep-**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sweeps-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        sweep: [failure_sweep, two_writer_sweep]
+        share: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.14"
+    - name: Install
+      run: |
+        python -m pip install --upgrade pip
+        python -m pip install -e .
+    - name: Sweep
+      run: python tests/${{ matrix.sweep }}.py -j 4 --share ${{ matrix.share }}/12

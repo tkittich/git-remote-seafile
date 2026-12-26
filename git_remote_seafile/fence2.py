@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import numbering
 from .client import ListedButUnreadableError, SeafileClient
-from .listing import entries_of, file_of
+from .listing import entries_of, file_of, judged
 
 if TYPE_CHECKING:
     from . import repolog
@@ -81,6 +81,29 @@ def _ends(lock: "dict[str, Any]") -> float:
 
 
 @dataclass(frozen=True)
+class _Lock:
+    data: bytes
+    holding: bool
+    ends: float
+
+
+def _as_lock(data: bytes) -> _Lock:
+    said = json.loads(data)
+    return _Lock(data, bool(said.get("holding")), _ends(said))
+
+
+def _read_lock(client: SeafileClient, repo_id: str, path: str) -> "_Lock | None":
+    """What the lock (a ticket or the lock file) at *path* says; ``None`` when it was given back.  The one reader of an old version's lock.
+
+    :class:`UnreadableLock`, after which a person is told to delete the file, only when two downloads agree on it at the size the folder lists.  One garbled answer (a proxy's sign-in page) is
+    :class:`ListedButUnreadableError`: it says nothing about the file, and the lock it hides may be held."""
+    try:
+        return judged(client, repo_id, path, _as_lock, (ValueError, KeyError, TypeError, AttributeError), max_bytes=65536)
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise UnreadableLock(f"{path} cannot be read as a lock ({type(exc).__name__})") from exc
+
+
+@dataclass(frozen=True)
 class OldLocks:
     """What older versions' locks say now: ``wait`` seconds until the last one runs out (0 when none is held), or the ``problem`` that makes it impossible to tell."""
 
@@ -102,58 +125,45 @@ def old_locks(client: SeafileClient, repo_id: str, repo_path: str, now: "float |
         if name == f"{TICKET_NONCE}.json" or numbering.is_numbered_copy(f"{TICKET_NONCE}.json", name):
             continue          # the fence's own ticket, or a copy two first pushers left of it
         try:
-            text = file_of(client, repo_id, f"{folder}/{name}", max_bytes=65536)
-            if text is None:          # given back since the folder was listed
-                continue
-            ticket = json.loads(text)
-            holding = bool(ticket.get("holding"))
-            ends = _ends(ticket)
-        except (ValueError, KeyError, TypeError, AttributeError) as exc:
-            return OldLocks(problem=f"the lock ticket {folder}/{name} cannot be read ({type(exc).__name__}), so it cannot be told whether an older version is pushing now; if it is stale "
+            ticket = _read_lock(client, repo_id, f"{folder}/{name}")
+        except UnreadableLock as exc:
+            return OldLocks(problem=f"the lock ticket {exc}, so it cannot be told whether an older version is pushing now; if it is stale "
                                     "(an older push that died), delete that ticket file in the library's web interface, then upgrade again")
-        if holding and not client.server_time_measured:          # this machine's clock must not decide that an older push is over
+        if ticket is None:          # given back since the folder was listed
+            continue
+        if ticket.holding and not client.server_time_measured:          # this machine's clock must not decide that an older push is over
             return OldLocks(problem=f"the server sends no Date header, so it cannot be told whether the lock ticket {folder}/{name} is still held; if no older version is running, "
                                     "delete that ticket file in the library's web interface, then upgrade again")
-        if holding and ends > now:
-            wait = max(wait, ends - now)
+        if ticket.holding and ticket.ends > now:
+            wait = max(wait, ticket.ends - now)
     # the lock file is judged every time, a held ticket or not: what it refuses must be refused before our ticket, never after the wait (round 9, Opus F3)
     path = f"{base}/{LOCK_FILE}"
     if LOCK_FILE not in _names(client, repo_id, base or "/"):
         return OldLocks(wait=wait)
-    data = file_of(client, repo_id, path, max_bytes=65536)
-    if data is None:          # given back since the folder was listed
-        return OldLocks(wait=wait)
-    if data == LOCK_BODY:
-        return OldLocks(wait=wait)
     try:
-        ends = _ends(json.loads(data or b""))
-    except (ValueError, KeyError, TypeError, AttributeError) as exc:
-        return OldLocks(problem=f"{path} cannot be read as a lock ({type(exc).__name__}), so it cannot be told whether an older version is pushing now; if none is, delete that file in the library's "
+        lock = _read_lock(client, repo_id, path)
+    except UnreadableLock as exc:
+        return OldLocks(problem=f"{exc}, so it cannot be told whether an older version is pushing now; if none is, delete that file in the library's "
                                 "web interface, then upgrade again")
+    if lock is None or lock.data == LOCK_BODY:          # given back since the folder was listed, or the fence's own
+        return OldLocks(wait=wait)
     if not client.server_time_measured:
         return OldLocks(problem=f"the server sends no Date header, so it cannot be told whether {path} is still held; if no older version is running, delete that file in the library's web interface, then upgrade again")
-    return OldLocks(wait=max(wait, ends - now))
+    return OldLocks(wait=max(wait, lock.ends - now))
 
 
 def take_lock_file(client: SeafileClient, repo_id: str, repo_path: str) -> "bool | None":
     """Make the old single lock file the fence's: ``True`` if it was written now, ``False`` if it already was, ``None`` while an old version holds it (nothing is written then).
     A lock nobody holds any more is overwritten; what is written is read back before it is believed.  What the file says is judged by :func:`old_locks`, which is asked first."""
     base = repo_path.rstrip("/")
-    listed = {e["name"]: e.get("size") for e in entries_of(client, repo_id, base)}
     path = f"{base}/{LOCK_FILE}"
-    there = LOCK_FILE in listed
-    data = file_of(client, repo_id, path, max_bytes=65536) if there else None
-    there = data is not None
-    if there:
-        if data == LOCK_BODY:
+    lock = _read_lock(client, repo_id, path) if LOCK_FILE in _names(client, repo_id, base) else None
+    if lock is not None:
+        if lock.data == LOCK_BODY:
             return False
-        try:
-            ends = _ends(json.loads(data or b""))
-        except (ValueError, KeyError, TypeError, AttributeError) as exc:
-            raise UnreadableLock(f"{path} cannot be read as a lock ({type(exc).__name__})") from exc
-        if not client.server_time_measured or client.get_server_time() < ends:          # this machine's clock must not decide that an old push is over
+        if not client.server_time_measured or client.get_server_time() < lock.ends:          # this machine's clock must not decide that an old push is over
             return None
-    client.upload_file(repo_id, base or "/", LOCK_FILE, LOCK_BODY, replace=there)
+    client.upload_file(repo_id, base or "/", LOCK_FILE, LOCK_BODY, replace=lock is not None)
     return True if file_of(client, repo_id, path, max_bytes=65536) == LOCK_BODY else None
 
 
@@ -216,14 +226,23 @@ def strays(client: SeafileClient, repo_id: str, repo_path: str, taken_in: "tuple
     return found
 
 
+def _holds_a_file(client: SeafileClient, repo_id: str, folder: str, name: str) -> bool:
+    """Whether *name* in *folder* is a file, or a folder with one in it.  An empty folder is no branch: what is left when a branch file is deleted in the web interface stopped every ``gc`` and
+    ``push``, and the ``upgrade`` they advised found nothing to take in."""
+    if not any(e.get("type") == "dir" for e in entries_of(client, repo_id, folder) if e["name"] == name):
+        return True
+    path = f"{folder}/{name}"
+    return any(_holds_a_file(client, repo_id, path, inner) for inner in sorted(_names(client, repo_id, path)))
+
+
 def _strays(client: SeafileClient, repo_id: str, repo_path: str, taken_in: "tuple[str, ...]") -> list[str]:
     base = repo_path.rstrip("/")
     found: list[str] = []
     for name in sorted(_names(client, repo_id, f"{base}/refs")):
-        if name != "heads" and not (numbering.is_numbered_copy("heads", name) and not _names(client, repo_id, f"{base}/refs/{name}")):          # an empty numbered copy is what two first pushers leave: nothing an older client wrote
+        if name != "heads" and _holds_a_file(client, repo_id, f"{base}/refs", name):          # an empty numbered copy is what two first pushers leave
             found.append(f"refs/{name}")
     for name in sorted(_names(client, repo_id, f"{base}/refs/heads")):
-        if not is_marker(name):          # two first pushers at once leave a copy (F6 of the 0.12 review)
+        if not is_marker(name) and _holds_a_file(client, repo_id, f"{base}/refs/heads", name):          # two first pushers at once leave a copy (F6 of the 0.12 review)
             found.append(f"refs/heads/{name}")
     for name in sorted(_names(client, repo_id, base)):
         if name.startswith("refs.pre2-") and name not in taken_in:

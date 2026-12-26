@@ -27,7 +27,7 @@ _SAME_READ = "read the same way before the ticket (the dry run makes it too); af
 TABLE: "dict[tuple[str, str], tuple[str, str]]" = {
     # the judgement of the older versions' locks: one function (``fence2.old_locks``) before the ticket, in the dry run and in the wait
     ("_wait_for_old_clients", "UpgradeError(locks.problem)"): (f"before:{_BEFORE}.ACorruptOldTicket.test_the_dry_run_and_the_real_run_refuse_before_the_ticket+{_BEFORE}.ACorruptOldTicket.test_a_held_ticket_on_a_server_with_no_date_header_is_refused_before_the_ticket", "delete the file the message names in the web interface"),
-    ("take_lock_file", "cannot be read as a lock ("): (f"before:{_BEFORE}.ACorruptOldTicket.test_a_lock_file_whose_lease_is_not_a_number_is_refused_before_the_ticket", "delete the lock file in the web interface"),
+    ("_read_lock", "cannot be read as a lock ("): (f"before:{_BEFORE}.ACorruptOldTicket.test_a_lock_file_whose_lease_is_not_a_number_is_refused_before_the_ticket", "delete the lock file in the web interface"),
     ("_wait_for_old_clients", ", so it cannot be told whether an older "): ("concurrent", "the lock file was rewritten between the judgement and the write: delete it in the web interface"),
     ("_wait_for_old_clients", "UpgradeError(str(unread))"): ("concurrent", "a lock that was read before the ticket stopped downloading during the wait: run again"),
     ("_wait_for_old_clients", "an older version has held the repository"): ("concurrent", "an older client keeps its lock for longer than a lease: stop it, run again"),
@@ -36,6 +36,7 @@ TABLE: "dict[tuple[str, str], tuple[str, str]]" = {
     # `_survey` is everything read and refused before the ticket; it is reached from the same statement as the steps after it, so its raises are named here as what they are
     ("_survey", "not started:"): (f"before:{_BEFORE}.ACorruptOldTicket.test_the_dry_run_and_the_real_run_refuse_before_the_ticket", "each says what to free or fix; nothing was changed"),
     ("_survey", "not started: the repository has packfile"): (f"before:{_BEFORE}.PacksAndNoRefs.test_it_is_refused_before_anything_is_written_by_the_dry_run_and_the_real_run", "run `doctor`; nothing was changed"),
+    ("_ref_text", "_NotACommit(text)"): ("concurrent", "caught in the same function: `_refs_of` says it, below"),
     ("_tree", "/"): ("concurrent", _SAME_READ),
     ("_packs", "/"): ("concurrent", _SAME_READ),
     ("_refs_of", "does not hold a branch or tag the helper"): ("concurrent", _SAME_READ + "; fix the ref, run again"),

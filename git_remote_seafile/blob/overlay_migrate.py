@@ -100,14 +100,14 @@ def _short(h: str, taken: "set[str]") -> str:
 def really_gone(store: Store, ref: Any) -> bool:
     """A second, direct look at one object: its folder listed again, and a folder that will not list counts only when its parent does not show it either."""
     try:
-        return ref.hex in store.lacking({ref.hex: None})
+        return ref.hex in store.lacking({ref.hex: None}, "any")
     except ListedButUnreadableError:
         return False
 
 
 def _without_bytes(store: Store, layer: "Layer", objects: "dict[str, int]") -> "list[str]":
     """The paths of *layer* whose stored object is gone, each confirmed by a second look."""
-    gone = store.lacking({h: s for h, s in layer.files.values() if objects.get(h) != s})          # a second look, at the size too
+    gone = store.lacking({h: s for h, s in layer.files.values() if objects.get(h) != s}, "plain")          # a second look, at the size too, and at the one name the put accepts
     return [p for p, (h, _s) in sorted(layer.files.items()) if h in gone]
 
 

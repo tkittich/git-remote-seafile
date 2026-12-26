@@ -136,7 +136,7 @@
   "args": "gc <url>",
   "order": "o1e1",
   "rc": 1,
-  "stderr": "Error: gc failed: pack-<hex>.pack, which the repository's log names, is not on the server (a library restore, or a deletion), so nothing was cleaned up. Run 'git-remote-seafile repair seafile://testlib/rep' from a clone that has the history, then run the command again\n",
+  "stderr": "Error: gc failed: pack-<hex>.pack, which the repository's log names, is not on the server at the size it was stored with (a library restore, a deletion, or a damaged file), so nothing was cleaned up. Run 'git-remote-seafile repair seafile://testlib/rep' from a clone that has the history, then run the command again\n",
   "stdout": "Warning: the library keeps its full history, so every pack that gc removes stays on the server's disk; run doctor with --set-history 30 (or Library settings -> History Setting in the web UI)\n"
  },
  "test_gc_with_a_retired_list_gone": {
@@ -312,14 +312,14 @@
   "order": "o1",
   "rc": 1,
   "stderr": "",
-  "stdout": "Repaired 0 ref(s): 0 packfile(s) written, log at entry 1. 1 damaged packfile(s) were taken out of use and are kept (never deleted). Not repaired: refs/heads/main (this clone does not have their objects either). Run repair in a clone that has them; deleting or replacing those branches still works.\n"
+  "stdout": "Repaired 0 ref(s): 0 packfile(s) written, log at entry 1. 1 packfile(s) that are not there any more were taken out of use (pack-<hex>.pack): if they were deleted, the library's trash may still hold them. Not repaired: refs/heads/main (this clone does not have their objects either). Run repair in a clone that has them; deleting or replacing those branches still works.\n"
  },
  "test_repair_with_a_pack_gone_from_a_clone_that_has_it": {
   "args": "repair <url>",
   "order": "e1o1",
   "rc": 0,
   "stderr": "Note: uploading packfile pack-<hex> (<size>)...\n",
-  "stdout": "Repaired 1 ref(s): 1 packfile(s) written, log at entry 1. 1 damaged packfile(s) were taken out of use and are kept (never deleted).\n"
+  "stdout": "Repaired 1 ref(s): 1 packfile(s) written, log at entry 1. 1 packfile(s) that are not there any more were taken out of use (pack-<hex>.pack): if they were deleted, the library's trash may still hold them.\n"
  },
  "test_repair_with_a_pack_gone_from_a_clone_that_lacks_it": {
   "args": "repair <url>",
@@ -388,7 +388,7 @@
   "args": "upgrade seafile://testlib --all --yes",
   "order": "o6e1o1",
   "rc": 1,
-  "stderr": "Error: seafile://testlib/rep was not converted: not started: the lock ticket /rep/.git-lock.d/oldclient.json cannot be read (JSONDecodeError), so it cannot be told whether an older version is pushing now; if it is stale (an older push that died), delete that ticket file in the library's web interface, then upgrade again\n",
+  "stderr": "Error: seafile://testlib/rep was not converted: not started: the lock ticket /rep/.git-lock.d/oldclient.json cannot be read as a lock (JSONDecodeError), so it cannot be told whether an older version is pushing now; if it is stale (an older push that died), delete that ticket file in the library's web interface, then upgrade again\n",
   "stdout": "Looking for repositories and file stores...\n  seafile://testlib/rep: old format, <n> bytes to copy\nThe upgrades copy <n> bytes inside the library in all.\n[1/1] seafile://testlib/rep\nTesting the server...\nReading every packfile and checking every branch...\n0 of 1 converted. Not converted: seafile://testlib/rep. Run the same command again when that is put right.\n"
  },
  "test_upgrade_all_without_yes_and_no_terminal": {

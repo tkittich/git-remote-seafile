@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from ..listing import entries_of, folder_is_there_in_parent, Listing
+from ..listing import entries_of, folder_is_there_in_parent, judged, Listing
 from ..client import UPLOAD_RESTARTS, HashingReader, SeafileAPIError, TransferAborted, UploadCorruptedError, UploadSourceChangedError, _server_reads, status_of
 from . import cache as cache_mod
 from . import refs
@@ -306,19 +306,32 @@ class Store:
             self.require_gone(path)
         return listing
 
-    def lacking(self, wanted: "dict[str, int | None]") -> "set[str]":
+    def lacking(self, wanted: "dict[str, int | None]", spelling: str = "read") -> "set[str]":
         """Of these objects (hash -> size, or None for any size) those whose bytes are **not** in the store, each folder listed now.  The one place for "are the bytes there" before something is
-        called there, back or gone.  A tombstone or a numbered copy is still the object (round 8, W167 row 2): every recoverable spelling begins with the full hash.  A folder is gone only
-        when a parent does not list it either; one that cannot be listed raises: that is not an answer."""
+        called there, back or gone.  A folder is gone only when a parent does not list it either; one that cannot be listed raises: that is not an answer.
+
+        *spelling* is which names count.  ``"read"``: what ``get`` can read, the object's own name or, without it, a tombstone it renames back.  ``"plain"``: its own name only, all a put accepts.
+        ``"any"``: whatever begins with the hash, a numbered copy or an unfinished upload too; only for "it may still be there, so keep what names it", never for "it is there"."""
+        from .recover import TOMBSTONE
+
+        def counts(name: str, digest: str, names: "set[str]") -> bool:
+            if spelling == "any":
+                return name.startswith(digest)
+            if name == digest or spelling == "plain":
+                return name == digest
+            mark = TOMBSTONE.match(name)
+            return mark is not None and mark.group(1) == digest and digest not in names
+
         def look(folder: str) -> "list[tuple[str, Any]]":
-            return [(str(e.get("name", "")), e.get("size")) for e in entries_of(self.client, self.repo_id, folder)]
+            return [(str(e.get("name", "")), e.get("size")) for e in entries_of(self.client, self.repo_id, folder) if spelling == "any" or e.get("type") != "dir"]
 
         folders = sorted({self.blob_dir(digest) for digest in wanted})
         listed = dict(zip(folders, _server_reads(folders, look), strict=True))
         out: "set[str]" = set()
         for digest, size in sorted(wanted.items()):
             folder = self.blob_dir(digest)
-            copies = [n_size for name, n_size in listed[folder] if name.startswith(digest)]
+            names = {name for name, _size in listed[folder]}
+            copies = [n_size for name, n_size in listed[folder] if counts(name, digest, names)]
             if not copies or (size is not None and size not in copies):
                 out.add(digest)
         return out
@@ -470,13 +483,7 @@ class Store:
         # one byte long is a CR, which is JSON whitespace and reads fine; anything that does not parse fails here.
         self._read_marker()
 
-    def _read_marker(self) -> None:
-        try:
-            raw = self.client.get_file_bytes(self.repo_id, f"{self.root}/{MARKER}", max_bytes=MARKER_MAX_BYTES)
-        except SeafileAPIError as exc:          # not read: nothing is known about what is in it, so no advice to remove it
-            raise _failure(f"{self.root}/{MARKER} could not be read: {exc}; run it again", exc) from None
-        if raw is None:
-            raise StoreError(f"{self.root}/{MARKER} is listed and could not be downloaded; run it again")
+    def _marker_of(self, raw: bytes) -> "dict[str, Any]":
         try:
             data = json.loads(raw.decode("utf-8")) if raw else {}
         except (ValueError, AttributeError, UnicodeDecodeError):
@@ -484,6 +491,15 @@ class Store:
                              f"value, remove {self.root}/{MARKER} and run `put` again to make it a store afresh)") from None
         if not isinstance(data, dict) or data.get("format") != FORMAT:
             raise StoreError(f"{self.root}/{MARKER} is a marker of another format; this version reads format {FORMAT}")
+        return data
+
+    def _read_marker(self) -> None:
+        try:          # judged on two equal downloads: one garbled answer must not end in the advice to remove the marker (W495)
+            data = judged(self.client, self.repo_id, f"{self.root}/{MARKER}", self._marker_of, StoreError, max_bytes=MARKER_MAX_BYTES)
+        except SeafileAPIError as exc:          # not read: nothing is known about what is in it, so no advice to remove it
+            raise _failure(f"{self.root}/{MARKER} could not be read: {exc}; run it again", exc) from None
+        if data is None:
+            raise StoreError(f"{self.root}/{MARKER} was listed and is gone; run it again")
         # Feature lists (as ext4's): a later version that must stop older ones can say so without a new format number,
         # which would stop them *reading* as well.  Absent means empty; an unknown ``compat`` name is ignored.
         self.marker = data

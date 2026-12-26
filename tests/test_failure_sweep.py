@@ -103,6 +103,11 @@ class TheSweep(unittest.TestCase):
             found = failure_sweep.sweep("undo", modes=("stuck",))
         self.assertTrue(any("MISLEADING" in line and "restore the branches" in line for line in found), found)
 
+    def test_the_shares_of_several_runners_are_every_job_once(self):
+        jobs = list(range(481))
+        got = [job for n in range(1, 13) for job in jobs[slice(failure_sweep.share(f"{n}/12")[0], None, failure_sweep.share(f"{n}/12")[1])]]
+        self.assertEqual(sorted(got), jobs)
+
     def test_what_counts_as_such_advice(self):
         for said, wanted in (("Error: x. To undo, delete /a/b", "delete /a/b"), ("Error: x: do not restore, move or delete anything, and run doctor", ""),
                              ("Error: the server did not move refs/ aside as asked (the server refused to rename the folder /a); run the upgrade again", ""),

@@ -4,7 +4,7 @@ on:
   push:
     # ci/<topic>: commits go there first, and main moves only to a commit CI showed
     # green on that branch (AGENTS.md "Gates").
-    branches: [ main, "ci/**" ]
+    branches: [ main, "ci/**", "!ci/sweep-**" ]          # those run sweeps.yml
   pull_request:
     branches: [ main ]
 
