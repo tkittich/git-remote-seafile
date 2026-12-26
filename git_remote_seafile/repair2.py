@@ -18,16 +18,16 @@ from . import fence2, lists2, numbering, payload2, push2, remote2, repolog
 from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient
 from . import git_util
 from .git_util import create_packfile, get_git_dir, remove_tree, run_git, run_git_checked
-from .listing import judged
+from .listing import file_sizes, judged, listed_size
 from . import upgrade2
-from .upgrade2 import UpgradeError, Walk, listed_size
+from .upgrade2 import UpgradeError, Walk
 
 
 #: how the result names refs that are still broken: the command then exits 1, as it does for a repair that did not happen
 NOT_REPAIRED = "Not repaired:"
 
 def _present(client: SeafileClient, repo_id: str, base: str) -> "dict[str, int]":
-    return {e["name"]: listed_size(e) for e in _listed_folder(client, repo_id, f"{base}/{remote2.PACK_FOLDER}") if isinstance(e, dict) and e.get("type") != "dir"}
+    return file_sizes(_listed_folder(client, repo_id, f"{base}/{remote2.PACK_FOLDER}"))
 
 
 class CannotTell(UpgradeError):
@@ -229,8 +229,9 @@ def _store_packs(client: SeafileClient, repo_id: str, base: str, built: "list[Pa
             why = str(exc)
 
         def holds(path: str, nothing_else: bool) -> bool:
-            there = {e.get("name"): e.get("size") for e in client.list_dir(repo_id, path, fresh=True)}
-            return all(there.get(p.name) == p.size for p in packs) and (not nothing_else or set(there) == {n for p in packs for n in (p.name, p.name[:-5] + ".idx")})
+            entries = client.list_dir(repo_id, path, fresh=True)
+            sizes = file_sizes(entries, {p.name for p in packs})
+            return all(sizes.get(p.name) == p.size for p in packs) and (not nothing_else or {e.get("name") for e in entries} == {n for p in packs for n in (p.name, p.name[:-5] + ".idx")})
 
         if holds(folder, False):
             return packs
@@ -298,7 +299,9 @@ def _rebuild_indexes(client: SeafileClient, repo_id: str, base: str, head: repol
         if not gone <= {i.name for i in parent.indexes}:
             raise _Moved
         keep = tuple(i for i in parent.indexes if i.name not in gone)
-        return replace(parent, indexes=keep + tuple(new_indexes), retired=parent.retired + (repolog.Retired(damaged[0], damaged[1], "damaged", seq),))
+        found = {n[:64] for n in adopted}          # listed again: no longer lost
+        return replace(parent, indexes=keep + tuple(new_indexes), lost=tuple(h for h in parent.lost if h not in found),
+                       retired=parent.retired + (repolog.Retired(damaged[0], damaged[1], "damaged", seq),))
 
     try:
         return repolog.commit(client, repo_id, base, change, started_from=repolog.start_of(head))
@@ -409,7 +412,7 @@ def _from_retired(client: SeafileClient, repo_id: str, base: str, state: repolog
                 (doubted if item.kind == "damaged" else old).add(leaf)
     if not old | doubted:
         return [], []
-    sizes = {str(e.get("name")): listed_size(e) for e in client.list_dir(repo_id, folder, fresh=True) if isinstance(e, dict) and e.get("type") != "dir"}
+    sizes = file_sizes(client.list_dir(repo_id, folder, fresh=True))
     salvage = _walk_of_retired(client, repo_id, folder, state, {p.name: p.size for p in good}, {n: sizes[n] for n in old if n in sizes}, {n: sizes[n] for n in doubted - old if n in sizes},
                                tmp, incomplete, say)
     if salvage is None:

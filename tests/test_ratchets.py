@@ -47,6 +47,43 @@ class TreesAreRemovedInOnePlace(unittest.TestCase):
         self.assertEqual(sorted(set(found)), ["git_util.py", "snapshot/restore_run.py"])
 
 
+class SizesAreReadInOnePlace(unittest.TestCase):
+    """Seven copies of ``{name: size}`` disagreed: one took a missing size for a file that is gone, one counted folders (2026-12-26).  Every other read of ``"size"`` in the package is in a function
+    listed here, each about one entry it has in hand.  ``blob/`` keeps its own listings, and in ``snapshot/`` a size is mostly a manifest's."""
+
+    READERS = {
+        "backup.py": {"tree"}, "helper.py": {"cmd_fetch", "download_missing"}, "lfs.py": {"_classify", "handle_upload", "handle_download"},
+        "client.py": {"_landed_after_lost_answer", "_says_what_it_stored", "_wrong_stored_size", "_upload_chunked", "_chunk_verdict"},
+        "listing.py": {"listed_size", "file_of", "judged"}, "refs.py": {"iter_refs"}, "repolog.py": {"_decode", "sizes"},
+    }
+
+    @staticmethod
+    def readers(source: str) -> "set[str]":
+        found = set()
+
+        def walk(node: ast.AST, function: str) -> None:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                function = node.name
+            key = node.args[0] if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get" and node.args else \
+                node.slice if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load) else None
+            if isinstance(key, ast.Constant) and key.value == "size":
+                found.add(function)
+            for child in ast.iter_child_nodes(node):
+                walk(child, function)
+
+        walk(ast.parse(source), "")
+        return found
+
+    def test_no_other_function_reads_a_size_itself(self):
+        package = pathlib.Path(__file__).resolve().parent.parent / "git_remote_seafile"
+        found = {path.name: names for path in sorted(package.glob("*.py")) if (names := self.readers(path.read_text(encoding="utf-8")))}
+        self.assertEqual(found, self.READERS, "use listing.file_sizes or listing.listed_size; a function that is gone or renamed leaves the list")
+
+    def test_every_way_to_write_it_is_seen(self):
+        for form in ('{e["name"]: e.get("size") for e in x}', 'int(e["size"])', 'e.get("size", 0)', 'dict((e["name"], e["size"]) for e in x)', '{e["name"]:\n e.get("size") or 0\n for e in x}'):
+            self.assertEqual(self.readers(f"def f(x, e):\n return ({form})"), {"f"}, form)
+
+
 class EveryExcludePatternIsTried(unittest.TestCase):
     """``any(exclude_matches(path, p) for p in excludes)`` stops at the first hit, so a pattern that did nothing cannot be told from one never tried.
     ``stage.is_left_out`` tries all and records which did something (W134)."""

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from .upgrade2 import OLD_OBJECT, UpgradeError, listed_size
+from .upgrade2 import OLD_OBJECT, UpgradeError
 from . import fence2, lists2, numbering, payload2, remote2, repolog
 from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient
-from .listing import entries_of
+from .listing import entries_of, file_sizes, listed_size
 from .report import shown
 
 
@@ -134,7 +134,7 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[Finding]
     indexed: "set[str]" = set()          # the hashes its large-file indexes hold
 
     def wrong_files(state: repolog.State) -> "set[str]":
-        sizes = {e["name"]: listed_size(e) for e in client.list_dir(repo_id, f"{base}/{remote2.PACK_FOLDER}", fresh=True) if isinstance(e, dict) and e.get("type") != "dir"}
+        sizes = file_sizes(client.list_dir(repo_id, f"{base}/{remote2.PACK_FOLDER}", fresh=True))
         unreadable.clear()
         untold.clear()
         retired.clear()

@@ -13,6 +13,7 @@ import sys
 from typing import Callable
 
 from .client import SeafileAPIError, SeafileClient
+from .listing import file_sizes
 
 BATCH = 50
 
@@ -23,7 +24,7 @@ def copy_to_fresh_names(client: SeafileClient, repo_id: str, *, stage: str, sour
 
     *stage* is a folder only this run uses; it is made here and left for :func:`remove_stage` (a caller that copies from several folders shares one).
     A failed copy, rename or move is said and counted, not raised: the listing afterwards is the proof, and every caller stops when anything was skipped.  Only a staging folder
-    that cannot be listed after a failed rename raises.  The first copy that cannot be renamed ends the renaming; it and those after it are the skipped ones."""
+    that cannot be listed after a failed rename raises, or a copy listed without a size.  The first copy that cannot be renamed ends the renaming; it and those after it are the skipped ones."""
     client.mkdir_p(repo_id, stage)
     client.mkdir_p(repo_id, target)
     listed = sorted(names)
@@ -43,7 +44,7 @@ def copy_to_fresh_names(client: SeafileClient, repo_id: str, *, stage: str, sour
         except SeafileAPIError as exc:
             renamed, why = False, str(exc)
         if not renamed:          # the answer may be lost and not the rename (a dropped connection, a 502 from a proxy): the folder says which.  One that cannot be listed stops the run
-            there = {e.get("name"): e.get("size") for e in client.list_dir(repo_id, stage, fresh=True) if isinstance(e, dict)}
+            there = file_sizes(client.list_dir(repo_id, stage, fresh=True), (old, new))
             renamed = old not in there and there.get(new) == names[old]
         if not renamed:          # no caller goes on without every copy, and each further rename could take a whole timeout
             sys.stderr.write(f"Note: {why}\n")
@@ -57,7 +58,7 @@ def copy_to_fresh_names(client: SeafileClient, repo_id: str, *, stage: str, sour
         except SeafileAPIError as exc:          # the listing below says what arrived, whatever was answered
             sys.stderr.write(f"Note: {exc}\n")
     entries = client.list_dir_checked(repo_id, target, fresh=True) or []          # a folder that cannot be listed proves nothing arrived
-    arrived = {e.get("name"): e.get("size") for e in entries if isinstance(e, dict)}
+    arrived = file_sizes(entries, landed)
     done: "dict[str, str]" = {}
     for new, (old, size) in landed.items():
         if arrived.get(new) == size:

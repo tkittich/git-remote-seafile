@@ -8,7 +8,7 @@ parent named: a cache answered it from before a change (measured, section 10, M6
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Container, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -50,6 +50,22 @@ def entries_of(client: "_DirectoryMixin", repo_id: str, folder: str, *, fresh: b
     if listed is None:          # the library's own root is always there
         raise ListedButUnreadableError(f"{path} is listed and could not be read: run the command again")
     return [e for e in listed if isinstance(e, dict)]
+
+
+def listed_size(entry: "dict[str, Any]") -> int:
+    """The size a listing gives for a file.  A listing that gives none says nothing about the file: it is an error, never a size of 0 and never "the file is gone"."""
+    size = entry.get("size")
+    if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+        raise ListedButUnreadableError(f"the server listed {entry.get('name')!r} without a size, so it cannot be told whether it is whole: run the command again; "
+                                       "if it keeps happening the server or a proxy in front of it is dropping fields")
+    return size
+
+
+def file_sizes(entries: "Iterable[dict[str, Any]]", wanted: "Container[str] | None" = None) -> "dict[str, int]":
+    """``{name: size}`` of the files in a listing, folders left out: the one place that reads it, so that a missing size means the same everywhere (:func:`listed_size`).
+    With *wanted* only those names are looked at: an odd file nobody asked about stops nothing."""
+    files = [(str(e.get("name")), e) for e in entries if e.get("type") != "dir"]
+    return {name: listed_size(e) for name, e in files if wanted is None or name in wanted}
 
 
 def folder_is_there(client: "_DirectoryMixin", repo_id: str, path: str) -> bool:

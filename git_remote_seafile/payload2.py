@@ -21,6 +21,7 @@ from typing import Any, Iterable
 
 from . import freshcopy, lists2, repolog
 from .client import SeafileAPIError, SeafileClient
+from .listing import file_sizes
 
 FOLDER = "payload2"
 #: What a snapshot run hands to the push it makes: ``git push -o seafile-payload-index=<index file name>:<its SHA-256>`` (the objects and the index are uploaded and read back
@@ -341,18 +342,16 @@ class Session:
         for prefix in sorted({sha[:2] for sha in wanted}):
             folder = f"{self.repo_path}/{FOLDER}/{prefix}"
             try:
-                entries = self.client.list_dir(self.repo_id, folder, fresh=True)
+                sizes = file_sizes(self.client.list_dir(self.repo_id, folder, fresh=True), {n for sha in wanted if sha[:2] == prefix for n in self.names_for(sha)})
             except SeafileAPIError as exc:
                 raise SeafileAPIError(f"listing {folder}: {exc}", http_status=exc.http_status) from exc
-            sizes = {str(e.get("name")): e.get("size") for e in entries if e.get("type") != "dir"}
             for sha in wanted:
                 if sha[:2] != prefix:
                     continue
                 for name in self.names_for(sha):
                     size = sizes.get(name)
-                    if isinstance(size, int) and not isinstance(size, bool):
-                        if sha not in out or size == wanted[sha]:
-                            out[sha] = size
+                    if size is not None and (sha not in out or size == wanted[sha]):
+                        out[sha] = size
         return out
 
     def note_uploaded(self, sha: str, name: str) -> None:

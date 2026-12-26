@@ -852,6 +852,8 @@ M = [
     ('git_remote_seafile/blob/overlay_gc.py', '            if not same:\n                if int(own', '            if False:\n                if int(own', 'tests.test_overlay_leftovers.SetAsideCopiesThatDiffer.test_no_state_makes_free_lose_or_miss_a_whole_copy'),
     ('git_remote_seafile/freshcopy.py', '            skipped = len(listed) - at\n            break\n', '            skipped += 1\n            continue\n', 'tests.test_freshcopy.TheCountIsTheListing.test_a_rename_whose_connection_dropped_is_judged_by_the_listing'),
     ('git_remote_seafile/blob/cli_read.py', '            damaged = isinstance(exc, ReadBackMismatch)\n', '            damaged = False\n', 'tests.test_overlay_leftovers.SetAsideCopiesThatDiffer.test_no_state_makes_get_lose_or_miss_a_whole_copy'),
+    ('git_remote_seafile/upgrade2.py', 'for i in state.indexes if i not in head.state.indexes) if lost else ()', 'for i in state.indexes if False) if lost else ()', 'tests.test_upgrade2.TakeInGuards.test_a_large_file_another_machine_uploads_meanwhile_is_not_recorded_as_lost'),
+    ('git_remote_seafile/repair2.py', 'lost=tuple(h for h in parent.lost if h not in found)', 'lost=parent.lost', 'tests.test_repair2.Repair2Tests.test_a_large_file_the_rebuilt_index_lists_is_no_longer_recorded_as_lost'),
 ]
 
 def main() -> None:

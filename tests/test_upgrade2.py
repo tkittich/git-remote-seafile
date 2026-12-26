@@ -620,6 +620,32 @@ class TakeInGuards(UpgradeCase):
             self.take_in()
         self.assertNotIn("refs/heads/late", self.head().state.refs)
 
+    def test_a_large_file_another_machine_uploads_meanwhile_is_not_recorded_as_lost(self):
+        """W516: the take-in had looked for it before, and wrote what it had found then."""
+        import hashlib
+        from dataclasses import replace
+        from git_remote_seafile import payload2
+        sha = hashlib.sha256(b"zzzz").hexdigest()
+        self._vault_with([], [b"zzzz"])
+        self.upgrade()
+        self.files[f"{REPO}/refs/heads/late"] = self.sha("main").encode() + b"\n"
+        real = lists2.write_lists
+
+        def uploaded_meanwhile(*args, **kwargs):
+            written = real(*args, **kwargs)
+            name = f"{sha}-{self.head().top + 1}-deadbeef"
+            self.client.mkdir_p(self.rid, f"{REPO}/payload2/{sha[:2]}")
+            self.client.upload_file(self.rid, f"{REPO}/payload2/{sha[:2]}", name, b"zzzz", replace=False)
+            index = payload2.write_index(self.client, self.rid, REPO, self.head().top + 1, [name])
+            repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, indexes=state.indexes + (index,), lost=()), started_from=None)
+            return written
+
+        with patch.object(upgrade2.lists2, "write_lists", uploaded_meanwhile):
+            text = self.take_in()
+        self.assertIn("Taken in: ", text)
+        self.assertEqual(self.head().state.lost, ())
+        self.assertNotIn("recorded as lost", text)
+
     def test_every_pack_a_take_in_copies_lands_beside_an_index_of_the_same_stem(self):
         """Round 11 mutation M4 survived: a pack and its index copied under different fresh stems left a pack git cannot use."""
         self.old_push()

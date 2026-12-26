@@ -610,10 +610,30 @@ class AListingWithoutASizeIsAnError(unittest.TestCase):
 
     def test_no_size_is_refused_and_a_size_is_read(self):
         from git_remote_seafile import upgrade2
-        self.assertEqual(upgrade2.listed_size({"name": "a", "size": 0}), 0)
+        self.assertEqual(upgrade2._listed_size({"name": "a", "size": 0}), 0)
         for entry in ({"name": "a"}, {"name": "a", "size": None}, {"name": "a", "size": "5"}, {"name": "a", "size": True}, {"name": "a", "size": -1}):
             with self.assertRaises(upgrade2.UpgradeError):
-                upgrade2.listed_size(entry)
+                upgrade2._listed_size(entry)
+
+    def test_the_sizes_of_a_listing_are_its_files_and_none_without_one(self):
+        from git_remote_seafile import listing
+        from git_remote_seafile.client import ListedButUnreadableError
+        self.assertEqual(listing.file_sizes([{"name": "a", "size": 5, "type": "file"}, {"name": "d", "type": "dir"}, {"name": "e", "size": 0}]), {"a": 5, "e": 0})
+        with self.assertRaisesRegex(ListedButUnreadableError, "without a size"):
+            listing.file_sizes([{"name": "a", "size": 5}, {"name": "b"}])
+        self.assertEqual(listing.file_sizes([{"name": "a", "size": 5}, {"name": "b"}], {"a"}), {"a": 5}, "an odd file nobody asked about stops nothing")
+
+    def test_a_pack_listed_without_a_size_is_not_said_to_be_gone(self):
+        from git_remote_seafile import repolog
+        from git_remote_seafile.client import ListedButUnreadableError
+        pack = repolog.Pack("pack-x.pack", 5, "0" * 64)
+
+        class Listing:
+            def list_dir(self, *args, **kwargs):
+                return [{"name": pack.name, "type": "file"}]
+
+        with self.assertRaises(ListedButUnreadableError):
+            repolog._new_packs_not_there(Listing(), "r", "/x", None, repolog.State(packs=(pack,)))
 
 
 class ARepairedCopyIsListedOnTheLogTheRunBeganFrom(_Log):

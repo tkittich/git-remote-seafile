@@ -29,7 +29,7 @@ from typing import Any, Callable, Iterable
 from . import __version__, numbering
 from .client import SeafileAPIError, SeafileClient, status_of
 from .git_util import HEX_SHA_RE
-from .listing import entries_of
+from .listing import entries_of, file_sizes
 from .packs import is_valid_pack_name
 from .refs import is_valid_ref_name
 from .report import shown
@@ -879,7 +879,7 @@ def _new_packs_not_there(client: SeafileClient, repo_id: str, repo_path: str, pa
     if not new:
         return None
     listed = client.list_dir(repo_id, f"{repo_path.rstrip('/')}/objects/pack2", fresh=True)          # a failed listing raises: it is not "gone", and nor is one "not found" for a folder its parent lists
-    present = {e["name"]: e.get("size") for e in listed if isinstance(e, dict)}
+    present = file_sizes(listed, {p.name for p in new})
     for pack in new:
         if present.get(pack.name) != pack.size:
             return pack.name

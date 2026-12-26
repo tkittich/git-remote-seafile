@@ -26,6 +26,7 @@ from .git_util import (
     HEX_SHA_RE, GitError, create_packfile, filter_existing_objects, get_git_dir, get_objects_to_push, is_ancestor, remove_tree, rev_parse,
     run_git,
 )
+from .listing import file_sizes
 from .refs import is_valid_ref_name
 from .units import format_bytes
 
@@ -254,7 +255,7 @@ def upload_pack(client: SeafileClient, repo_id: str, folder: str, pack_path: Pat
             # Index first: every reader keys on the pack's name, so a push that stops between the two leaves an inert index.
             client.upload_file(helper.repo_id, folder, f"{name}.idx", idx_path, replace=False)
             client.upload_file(helper.repo_id, folder, f"{name}.pack", pack_path, replace=False)
-            sizes = {e["name"]: e.get("size") for e in client.list_dir(helper.repo_id, folder, fresh=True) if isinstance(e, dict)}
+            sizes = file_sizes(client.list_dir(helper.repo_id, folder, fresh=True), (f"{name}.pack", f"{name}.idx"))
         except UploadCorruptedError as exc:
             last = exc                 # stored with other bytes: the name stays an orphan nobody reads
             continue
@@ -437,7 +438,7 @@ class _Entry:
         if helper is None:
             return True
         folder = helper._full_path(remote2.PACK_FOLDER)
-        present = {e["name"]: e.get("size") for e in helper.client.list_dir(helper.repo_id, folder, fresh=True) if isinstance(e, dict)}          # a failed listing is an error, not "present"
+        present = file_sizes(helper.client.list_dir(helper.repo_id, folder, fresh=True), {n for p in self.packs for n in (p.name, f"{p.name[:-5]}.idx")})          # a failed listing is an error, not "present"
         return all(present.get(p.name) == p.size and f"{p.name[:-5]}.idx" in present for p in self.packs)
 
     def __call__(self, parent: "repolog.State | None") -> repolog.State:

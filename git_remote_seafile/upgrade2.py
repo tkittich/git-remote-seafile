@@ -22,7 +22,7 @@ from typing import Any, Callable, Iterable
 from . import backup, fence2, freshcopy, lists2, payload2, repolog
 from .client import MAX_TEXT_FILE_BYTES, ListedButUnreadableError, SeafileAPIError, SeafileClient, read_listed_text
 from .diagnose import find_conflict_copies
-from .listing import entries_of, file_of, folder_is_there, judged
+from .listing import entries_of, file_of, file_sizes, folder_is_there, judged, listed_size
 from .scratch import fetch_and_verify_pack_pair, init_scratch, scratch_needed, scratch_shortfall
 from .git_util import HEX_SHA_RE, clean_git_env, lines as git_lines, remove_tree, run_git_checked
 from .packs import is_valid_pack_name
@@ -589,19 +589,18 @@ def _take_in_payload(client: SeafileClient, repo_id: str, base: str, walk: "_Wal
 
 
 def _listed_size(entry: "dict[str, Any]") -> int:
-    """The size a listing gives for a file.  A listing that gives none says nothing about the file: it is an error, never a size of 0."""
-    size = entry.get("size")
-    if not isinstance(size, int) or isinstance(size, bool) or size < 0:
-        raise UpgradeError(f"the server listed {entry.get('name')!r} without a size, so it cannot be told whether it is whole: run the command again; if it keeps happening the server or a proxy in front of it is dropping fields")
-    return size
-
-
-#: the public name: another module reads a listed size the same way (a listing without one is an error, not 0)
-listed_size = _listed_size
+    """``listing.listed_size``, its refusal said as this module's."""
+    try:
+        return listed_size(entry)
+    except ListedButUnreadableError as exc:
+        raise UpgradeError(str(exc)) from exc
 
 
 def _names_with_sizes(client: SeafileClient, repo_id: str, folder: str) -> "dict[str, int]":
-    return {e["name"]: _listed_size(e) for e in _listed(client, repo_id, folder) if isinstance(e, dict) and e.get("type") != "dir"}
+    try:
+        return file_sizes(_listed(client, repo_id, folder))
+    except ListedButUnreadableError as exc:
+        raise UpgradeError(str(exc)) from exc
 
 
 def _object_format(refs: "dict[str, str]", packs: "dict[str, int]") -> str:
@@ -1091,6 +1090,7 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
         old_files = sorted([f"objects/pack/{n}" for n in (*new_packs, *new_idx)] + [f"{f}/" for f in folders] + old_payload)          # what was taken in is retired like what `upgrade` takes in: `gc` removes it after a month
         retired_lists = lists2.write_lists(client, repo_id, base, "removed", head.top + 1, old_files)
         placed: dict[str, str] = {}
+        missing: list[str] = []
 
         def change(state: "repolog.State | None", seq: int) -> repolog.State:
             assert state is not None
@@ -1117,6 +1117,8 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
                 chosen[final] = sha
                 if (original, sha) in broken_pairs:
                     broken_names.add(final)
+            since = tuple(i for i in state.indexes if i not in head.state.indexes) if lost else ()
+            missing[:] = sorted(set(lost) - payload2.read_listing(client, repo_id, base, since).hashes())          # uploaded by another machine since this run looked: listed, so not lost (W516)
             refs.update(chosen)
             placed.clear()
             placed.update(chosen)
@@ -1125,7 +1127,7 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
                 state, refs=refs, packs=state.packs + tuple(p for p in packs if p.name not in known_names),
                 indexes=state.indexes + tuple(i for i in indexes if i not in state.indexes),
                 retired=state.retired + lists2.retired(retired_lists, "removed", seq),
-                lost=tuple(sorted((set(state.lost) - {n[:64] for n in adopted_names}) | set(lost))),          # bytes found now are no longer lost
+                lost=tuple(sorted((set(state.lost) - {n[:64] for n in adopted_names}) | set(missing))),          # bytes found now are no longer lost
                 broken=tuple(sorted(set(state.broken) | broken_names)),
                 taken_in=tuple(sorted(set(state.taken_in) | set(folders))))
 
@@ -1143,8 +1145,8 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
         text = f"Taken in: {len(placed)} value(s) an older version wrote, kept as {', '.join(sorted(placed)) or 'nothing new'}."
         if broken_now:
             text += f" Warning: {len(broken_now)} of them are missing objects and recorded as broken."
-        if lost:
-            text += f" Warning: {len(lost)} large file(s) they need were not found and are recorded as lost."
+        if missing:
+            text += f" Warning: {len(missing)} large file(s) they need were not found and are recorded as lost."
         return text + f" The log is at entry {won.seq}."
     finally:
         remove_tree(tmp)

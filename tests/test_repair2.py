@@ -105,7 +105,7 @@ class Repair2Tests(unittest.TestCase):
             return found if found is None or "/payload2/" not in path else [{k2: v for k2, v in e.items() if k2 != "size" or e.get("type") == "dir"} if isinstance(e, dict) else e for e in found]
 
         before = dict(self.files)
-        with patch.object(self.client, "list_dir_checked", without_sizes), self.assertRaises(upgrade2.UpgradeError):
+        with patch.object(self.client, "list_dir_checked", without_sizes), self.assertRaisesRegex(SeafileAPIError, "without a size"):
             repair2.repair(self.client, self.rid, REPO)
         self.assertEqual(self.files, before, "nothing was written")
 
@@ -163,6 +163,14 @@ class Repair2Tests(unittest.TestCase):
                 with plain, checked, self.assertRaisesRegex(upgrade2.UpgradeError, "could not be read"):
                     repair2.repair(self.client, self.rid, REPO)
                 self.assertEqual(self.files, before, "nothing was written")
+
+    def test_a_large_file_the_rebuilt_index_lists_is_no_longer_recorded_as_lost(self):
+        """W516"""
+        from dataclasses import replace
+        self.damaged_index_over((f"{'ab' * 32}-1-deadbeef", b"aaaa"))
+        repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, lost=("ab" * 32, "cd" * 32)), started_from=None)
+        repair2.repair(self.client, self.rid, REPO)
+        self.assertEqual(self.head().state.lost, ("cd" * 32,))
 
     def test_a_rebuilt_index_tells_gc_to_sweep_nothing_older_than_itself(self):
         """W363: a folder moved away altogether looks like one that was never there, so what the rebuild did not see is kept."""
