@@ -24,7 +24,7 @@ import test_payload2  # noqa: E402
 import test_upgrade2  # noqa: E402
 
 from e2e_harness import run_helper  # noqa: E402
-from git_remote_seafile import later, payload2, repolog, upgrade2  # noqa: E402
+from git_remote_seafile import gc2, later, lists2, payload2, repolog, upgrade2  # noqa: E402
 from git_remote_seafile.blob import format_v1 as fmt, overlay_cli  # noqa: E402
 from git_remote_seafile.snapshot import mtimes, payload_upload  # noqa: E402
 
@@ -284,6 +284,65 @@ class AStoreCompressedAnotherWay(test_overlay_cli._Cli):
         self.assertIn("2 staging folders (10 bytes)", self.ok("status"))
         self.assertIn("removed 2 staging folders", self.sf("free")[2])
         self.assertEqual({k.split("/staging/")[1].split("/")[0] for k in self.files if "/staging/" in k}, set(theirs))
+
+
+class TheRulesForALaterWriter(_ARepository):
+    """DESIGN.md 4.4, one test for each rule.  A change here changes what a version that is out can be asked to do, so it needs a reason."""
+
+    def test_rule_1_a_plain_entry_that_raises_the_version_covers_any_encoding_after_it(self):
+        """``read`` is what does it: after an entry that raises ``write`` only, the strange one is damage at the end of the log."""
+        seq = self.head().seq + 1
+        self.add(read=2, write=2)
+        self.put(repolog.entry_path(test_gc2.REPO, seq + 1), b"\x00\x01 an encoding of 2030")
+        for ask in (repolog.read_head, repolog.writer_head):
+            with self.subTest(ask.__name__), self.assertRaises(repolog.NewerFormat):
+                ask(self.client, self.rid, test_gc2.REPO)
+
+    def test_rule_2_a_new_key_is_ignored(self):
+        data = b'{"format":2,"later":["what the names mean now"],"names":["objects/pack2/a"]}'
+        name = "retired-1-00000001"
+        self.put(f"{test_gc2.REPO}/lists2/{name}", data)
+        self.assertEqual(lists2.read_list(self.client, self.rid, test_gc2.REPO, name, hashlib.sha256(data).hexdigest()), ["objects/pack2/a"])
+        self.assertEqual(payload2.manifest_hashes(manifest(later=["what the files mean now"]), "x"), {SHA})
+
+    def test_rule_4_a_new_folder_of_a_repository_is_left_alone(self):
+        theirs = [f"{test_gc2.REPO}/{rest}" for rest in ("index3/0/a", "objects/pack3/a", "grs-tmp/v2/a")]
+        for path in theirs:
+            self.put(path, b"later")
+        after = self.client.get_server_time() + 400 * test_gc2.DAY
+        for clean in (gc2.forget, gc2.sweep):
+            clean(self.client, self.rid, test_gc2.REPO, gc2.Report(), now=after)
+        self.assertEqual([p for p in theirs if p not in self.files], [])
+
+
+class TheRulesForALaterStore(test_overlay_cli._Cli):
+    def test_rule_3_the_marker_covers_any_encoding_and_a_record_raises_v_or_needs(self):
+        """That every command asks the marker is ``EveryCommandAsksTheMarker``."""
+        self.ok("init", test_overlay_cli.ADDRESS)
+        files = self.stub.files[self.store.repo_id]
+        key = f"{self.store.root}/.seafile-store"
+        strange = f"{self.store.root}/{fmt.path_of('layer', {'seq': 1}, 'ab' * 32)}"
+        files[key] = json.dumps({**json.loads(files[key]), "incompat": ["z"]}).encode()
+        files[strange] = b"\x00\x01 an encoding of 2030"
+        for path in (key, strange):
+            self.stub.touch(self.store.repo_id, path)
+        self.store._marker_checked = False
+        self.assertNotEqual(self.sf("status", "--repair", "--yes")[0], 0)
+        self.assertIn(strange, files)
+        record = {"v": 1, "kind": "setting", "nonce": "0" * 32, "seq": 1, "name": "wait", "value": 9 * 86400, "machine": "m"}
+        for changed in ({"v": 2}, {"needs": ["z"]}):
+            data = fmt.canon({**record, **changed})
+            with self.subTest(changed), self.assertRaises(fmt.TooNew):
+                fmt.decode(f"settings/{hashlib.sha256(data).hexdigest()}", data)
+
+    def test_rule_4_a_new_folder_of_a_store_is_left_alone(self):
+        self.ok("init", test_overlay_cli.ADDRESS)
+        path = f"{self.store.root}/index2/0/a"
+        self.stub.files[self.store.repo_id][path] = b"later"
+        self.stub.touch(self.store.repo_id, path)
+        self.sf("free")
+        self.sf("status", "--repair", "--yes")
+        self.assertIn(path, self.stub.files[self.store.repo_id])
 
 
 if __name__ == "__main__":

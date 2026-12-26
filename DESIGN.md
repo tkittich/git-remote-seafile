@@ -257,6 +257,13 @@ Writers of the local record lock a separate stable file across the read, compari
 
 **Upgrade.** `upgrade <url>` reads every pack and checks every branch (including packs 0.10's `gc --prune` set aside, when something is missing), copies the folder inside the library as `<name>.pre-0.12` (`--no-backup` skips it), takes the old repository's refs and packs into entry 0 (the commit point), moves the old ref folder aside as `refs.pre2-<id>`, writes the fence, and puts the old files on a `removed` list (30 days). Room for every copy is checked before anything is locked. A stopped run is finished by running it again. It runs forward only; the way back is the copy. A git folder that a sync put in the library is refused. `--all` finds every repository under a library or folder (`upgrade_all.py`) and converts them one at a time. A repository in the old format is never written by this version: a push is refused with the upgrade hint.
 
+**Rules for a later writer.** What 0.12 does with a file of a later version cannot be changed any more, so a later version keeps to these (`tests/test_later_versions.py` tries each one):
+
+1. A new encoding, a higher limit or a new list format comes after a **plain** log entry that raises `read`, and `write` with it. `write` alone is enough only for what no reader opens (a retired list), never for the encoding of the log itself. 0.12 knows gzip, and names zstd, xz and bzip2 as later; any other bytes are damage to it, with the advice to restore a backup.
+2. A new key in a list file, a manifest or a record is ignored by 0.12. So it never changes what the other keys mean unless the version number beside it is raised too (`format`, `min_git_remote_seafile`, `v`).
+3. In an sfblob store the marker's `incompat` (or `ro_compat`, for writing only) is set **before** the first record with a new encoding or a higher limit. A new meaning takes `v` 2 or a name in `needs`, never `v` 1: `status --repair` deletes a `v` 1 record that is not valid.
+4. Nothing new is put into `staging/` or `gc/runs/` of a store, or into `grs-tmp/` under a name that starts with a number: 0.12 cleans those. A new folder at the top of a store or a repository is left alone.
+
 ### 4.5 Cleaning Up
 
 A push uploads one pack and deletes nothing. `gc` (`gc2.py`) does four things, each as *entry first, delete after* (§3.3):
