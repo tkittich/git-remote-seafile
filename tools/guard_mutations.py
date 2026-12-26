@@ -922,6 +922,10 @@ M = [
     ('git_remote_seafile/repolog.py', '    if state is None:\n        raise LogRolledBack("the repository\'s log was', '    if False:\n        raise LogRolledBack("the repository\'s log was', 'tests.test_stopped_first_push.ALogThatVanishesUnderAWriter.test_the_change_says_so'),
     ('git_remote_seafile/cli.py', '    except SeafileAPIError as ex:          # listed and then gone', '    except ZeroDivisionError as ex:          # listed and then gone', 'tests.test_advice_after_restore.ARepositoryPutBack.test_a_doctor_whose_entry_is_listed_and_then_gone'),
     ('git_remote_seafile/snapshot/gitrun.py', '("maintenance.autoDetach", "false"), ("gc.autoDetach", "false"),', '', 'tests.test_snapshot_capture.SilentlyLeftOutTests.test_git_tidies_nothing_behind_the_back_of_a_run'),
+    ('git_remote_seafile/upgrade2.py', '        needed = _needed_by_taken_in(walk,', '        _copy_packs_under_new_names(client, repo_id, base, new_packs, new_idx, start=head.top + 1)\n        needed = _needed_by_taken_in(walk,', 'tests.test_later_versions.AnOlderClientPushedALaterManifest.test_a_newer_version_takes_it_in_and_pushing_goes_on'),
+    ('git_remote_seafile/upgrade2.py', '    if senseless:\n', '    if False:\n', 'tests.test_later_versions.AnOlderClientPushedALaterManifest.test_without_one_the_advice_to_leave_it_out_is_followed_and_pushing_goes_on'),
+    ('git_remote_seafile/blob/store.py', '            self._refuse_a_store_without_its_marker(names)\n            if known:', '            if known:', 'tests.test_later_versions.EveryCommandAsksTheMarker.test_a_damaged_or_deleted_marker_is_restored_as_the_advice_says_and_the_store_works'),
+    ('git_remote_seafile/blob/store.py', '        self._refuse_a_store_without_its_marker(names)\n        if known:', '        if known:', 'tests.test_later_versions.EveryCommandAsksTheMarker.test_a_damaged_or_deleted_marker_is_restored_as_the_advice_says_and_the_store_works'),
 ]
 
 def main() -> None:
