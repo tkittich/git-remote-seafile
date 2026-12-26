@@ -32,6 +32,7 @@ from .refs import (
     REF_NAMESPACES,
     is_conflict_copy,
     is_unsafe_destination_component,
+    EmptyRefsFolder,
     iter_refs,
     is_valid_ref_name,
 )
@@ -387,10 +388,17 @@ class RemoteHelper:
             # ref this listing would only warn about and omit is, to it, a
             # branch whose objects look unreferenced.
             strict = os.environ.get("SEAFILE_STRICT_REFS") == "1"
-            for ref_name, sha in iter_refs(
-                self.client, self.repo_id, self.repo_path, namespace,
-                strict=strict, strict_listing=True, unreadable=self._unreadable_refs,
-            ):
+            try:
+                found = list(iter_refs(
+                    self.client, self.repo_id, self.repo_path, namespace,
+                    strict=strict, strict_listing=True, unreadable=self._unreadable_refs,
+                ))
+            except EmptyRefsFolder as empty:
+                # A first push makes refs/heads a moment before the marker is in it, and may be stopped there (W544).  Without a packfile of the old format there is no ref to miss.
+                if empty.path != self._full_path("refs/heads") or not self._stopped_first_push():
+                    raise
+                continue
+            for ref_name, sha in found:
                 if not is_valid_ref_name(ref_name):
                     if fence2.is_marker(ref_name):
                         continue          # the marker that keeps older versions out of a repository in format 2: no ref, and nothing to warn about
@@ -570,13 +578,13 @@ class RemoteHelper:
                 )
             if os.environ.get("SEAFILE_MAY_BE_THE_FIRST_PUSH") != "1":
                 raise SeafileAPIError(
-                    f"{self.library_name}:{self.repo_path} holds packfiles and no log, so there is nothing to read yet: a first push or snapshot was stopped before it was finished. "
-                    "Run that push or snapshot again: it goes through. If this repository has been in use, its log/ folder was deleted or moved in the web interface: restore it from the "
+                    f"{self.library_name}:{self.repo_path} holds packfiles and no log, so there is nothing to read yet: a first push or snapshot is still running on another machine, or was stopped before it was finished. "
+                    "If none is running, run that push or snapshot again: it goes through. If this repository has been in use, its log/ folder was deleted or moved in the web interface: restore it from the "
                     "library's trash first, and push nothing before that."
                 )
 
         if not listed_any and for_push and self._repository_has_objects() and self._stopped_first_push():
-            sys.stderr.write(f"Note: {self.library_name}:{self.repo_path} holds packfiles and no log: a first push was stopped here, and this one makes the repository. If the repository has "
+            sys.stderr.write(f"Warning: {self.library_name}:{self.repo_path} holds packfiles and no log: a first push was stopped here, or is still running on another machine, and this one makes the repository. If the repository has "
                              "been in use, stop: its log/ folder was deleted or moved in the web interface, so restore it from the library's trash first.\n")
             sys.stderr.flush()
 

@@ -206,9 +206,9 @@ helper.py:RemoteHelper._discover_refs | Warning | stderr | ignoring invalid SHA 
 helper.py:RemoteHelper._discover_refs | Warning | stderr | ignoring malformed ref name '{}'
 helper.py:RemoteHelper._gc_advice | Notice | stderr | Remote repository has {} small
 helper.py:RemoteHelper._gc_advice | Notice | stderr | seafile.autogc was removed in 0.12:
-helper.py:RemoteHelper._list_old_layout | Note | stderr | {}:{} holds packfiles and no
 helper.py:RemoteHelper._list_old_layout | Warning | stderr | ignoring malformed HEAD target {}
 helper.py:RemoteHelper._list_old_layout | Warning | stderr | listing the remote refs failed
+helper.py:RemoteHelper._list_old_layout | Warning | stderr | {}:{} holds packfiles and no
 helper.py:RemoteHelper._note_defaulted_path | Note | stderr | {} names no path, so
 helper.py:RemoteHelper._report_safety_block | Error | stderr | [git-remote-seafile PRE-FLIGHT SAFETY BLOCK]
 helper.py:RemoteHelper._report_safety_warnings | Notice | stderr | [git-remote-seafile NOTICE] {}
@@ -385,6 +385,7 @@ snapshot/placement.py:placement_lines | Hint | lines.append | --payload-auto-rat
 snapshot/profile.py:auto_incremental_repack | Note | stderr | incremental repack failed ({}); the
 snapshot/profile.py:maintain_vault | Note | stdout | {} leftover temporary file(s) from
 snapshot/profile.py:sweep_temp_packs | Warning | stdout | could not remove leftover temporary
+snapshot/profile.py:tidy | Note | stderr | git could not tidy the
 snapshot/remote_ops.py:push_kept_branches | Warning | stderr | on the set-aside branch {}:
 snapshot/remote_ops.py:push_kept_branches | Warning | stderr | the set-aside branch {} was
 snapshot/remote_ops.py:push_snapshot | Error | stderr | the push retry failed ({});

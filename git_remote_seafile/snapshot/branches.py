@@ -113,9 +113,10 @@ def fetch_remote_tip(
     proc = gitrun.git(
         git_dir,
         work_tree,
-        ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", remote, f"refs/heads/{branch}"],
+        ["-c", "maintenance.auto=false", "-c", "gc.auto=0", "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", remote, f"refs/heads/{branch}"],
         cwd=work_tree,
         check=False,
+        # Without the tidying that follows a fetch: it can work for long with no growth to see, and the watchdog killed the run for it, every time (W545).  ``profile.tidy`` does it at the end.
         # The no-progress watchdog and heartbeat, not the plain wall clock: a vault that takes over ten
         # minutes to download could never be joined (review c305b0a fable-S1-5).
         status="fetching the vault's history",

@@ -142,6 +142,14 @@ def is_unsafe_destination_component(component: str) -> str | None:
     return None
 
 
+class EmptyRefsFolder(SeafileAPIError):
+    """The folder *path* is there and twice listed nothing."""
+
+    def __init__(self, message: str, path: str) -> None:
+        super().__init__(message)
+        self.path = path
+
+
 def _listing(
     client: SeafileClient, repo_id: str, path: str, *, known_dir: bool, strict: bool
 ) -> list:
@@ -185,7 +193,7 @@ def _listing(
         "and run again; if it holds refs, the server is listing it short"
     )
     if strict:
-        raise SeafileAPIError(message)
+        raise EmptyRefsFolder(message, path)
     sys.stderr.write(f"Warning: {message}\n")
     sys.stderr.flush()
     return []

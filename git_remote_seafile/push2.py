@@ -557,7 +557,7 @@ def _already_there(helper: Any, judged: "repolog.Head | None", dsts: "list[str]"
         repolog.check_not_rolled_back(helper.client, helper.repo_id, helper.repo_path, now, (judged.seq, judged.digest))
         head = now          # remembered only once it is known to follow the judged one
     except SeafileAPIError as exc:          # it was read there: a look that fails now does not undo it (as after a write)
-        sys.stderr.write(f"Warning: what is pushed was there already; it could not be checked again ({exc})\n")
+        sys.stderr.write(f"Warning: what is pushed was there already; it could not be checked again ({str(exc).removesuffix(repolog.AGAIN)})\n")
     except repolog.LogError as exc:
         for dst in dsts:
             proto_error(dst, exc)

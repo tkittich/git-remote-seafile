@@ -80,6 +80,17 @@ def auto_incremental_repack(git_dir: Path, work_tree: Path) -> None:
               f"the snapshot itself succeeded", file=sys.stderr)
 
 
+def tidy(git_dir: Path, work_tree: Path) -> None:
+    """What git does by itself after a fetch, at the end of a run and for as long as it takes; never fail the snapshot, which is stored."""
+    for args in (["maintenance", "run", "--auto", "--quiet"], ["gc", "--auto", "--quiet"]):          # git before 2.29 has no ``maintenance``
+        done = gitrun.git(git_dir, None, args, cwd=work_tree, check=False, status="tidying the vault", measure_dir=git_dir / "objects", stall_limit=None)
+        if done.returncode == 0:
+            return
+        if "is not a git command" not in done.stderr:
+            break
+    print(f"Note: git could not tidy the vault ({' '.join((done.stderr or '').split())[:300] or f'exit code {done.returncode}'}); the snapshot itself succeeded", file=sys.stderr)
+
+
 # -- Large-payload profile --------------------------------------------------------
 #
 # Two git costs scale with *raw* bytes and buy nothing on data that does not

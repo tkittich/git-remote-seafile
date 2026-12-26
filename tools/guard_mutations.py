@@ -936,6 +936,11 @@ M = [
     ('git_remote_seafile/snapshot/payload_restore.py', '            not_there += answered and why == _NOT_THERE and not isinstance(why, NotFetched)', '            not_there += why == _NOT_THERE', 'tests.test_snapshot_wrong_address.ARestoreWhoseSnapshotIsGone.test_what_failed_or_cannot_be_read_decides_nothing'),
     ('git_remote_seafile/servertest.py', '    return _seen_twice(lambda: _store_probe(client, repo_id, folder))', '    return _store_probe(client, repo_id, folder)', 'tests.test_servertest.AServerThatOverwrites.test_what_doctor_writes_must_read_back'),
     ('git_remote_seafile/repair2.py', '        if there == "empty":\n', '        if False:\n', 'tests.test_stopped_first_push.WhatRepairSaysWithoutALog.test_a_library_put_back_to_before_the_repository'),
+    ('git_remote_seafile/helper.py', '                if empty.path != self._full_path("refs/heads") or not self._stopped_first_push():\n', '                if True:\n', 'tests.test_stopped_first_push.AFirstPushThatStoppedBeforeItsMarker.test_the_next_push_makes_the_repository_and_a_clone_reads_it'),
+    ('git_remote_seafile/helper.py', '                if empty.path != self._full_path("refs/heads") or not self._stopped_first_push():\n', '                if empty.path != self._full_path("refs/heads"):\n', 'tests.test_stopped_first_push.AFirstPushThatStoppedBeforeItsMarker.test_beside_packfiles_of_the_old_format_it_still_stops'),
+    ('git_remote_seafile/snapshot/gitrun.py', '    env.update(extra_env or {})\n', '    env.update(extra_env or {"SEAFILE_MAY_BE_THE_FIRST_PUSH": "1"})\n', 'tests.test_stopped_first_push.WhatTheSnapshotToolAsksGit.test_only_the_question_whether_the_branch_is_there_may_take_packs_without_a_log_for_nothing'),
+    ('git_remote_seafile/snapshot/branches.py', '["-c", "maintenance.auto=false", "-c", "gc.auto=0", "fetch"', '["fetch"', 'tests.test_stopped_first_push.WhatTheSnapshotToolAsksGit.test_only_the_question_whether_the_branch_is_there_may_take_packs_without_a_log_for_nothing'),
+    ('git_remote_seafile/snapshot/profile.py', 'measure_dir=git_dir / "objects", stall_limit=None)', 'measure_dir=git_dir / "objects", stall_limit=1800.0)', 'tests.test_stopped_first_push.WhatTheSnapshotToolAsksGit.test_the_vault_is_tidied_without_a_limit_and_a_failure_is_a_note'),
 ]
 
 def main() -> None:

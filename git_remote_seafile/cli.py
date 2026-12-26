@@ -439,7 +439,7 @@ def _doctor(url: str | None, report: CommandReport, *, create_library: bool = Fa
     except repolog.LogError as ex:
         newest = None
         report.note(f"the repository's log cannot be read yet ({ex})")
-    except SeafileAPIError as ex:          # listed and then gone, or a connection that dropped: a traceback until W538
+    except SeafileAPIError as ex:          # listed and then gone, or a connection that dropped: a traceback until W535
         return fail(f"cannot read the repository: {ex}")
     if newest is not None and (tail_problem := repolog.ambiguous_tail(newest)):
         return fail(tail_problem)

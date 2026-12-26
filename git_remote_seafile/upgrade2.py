@@ -160,7 +160,7 @@ class _Walk:
                 raise _Damaged(f"the packfile {folder.strip('/')}/{name} is damaged and cannot be read ({exc}). Restore that file from the library's history, "
                                "or move it out of the folder in the web interface, then run the command again") from exc
             if problem is not None:
-                raise UpgradeError(f"{name}: {problem}")
+                raise NotFetched(name, problem)
             digest = hashlib.sha256()
             with open(self.local / name, "rb") as fh:
                 for chunk in iter(lambda: fh.read(1 << 20), b""):
@@ -682,6 +682,15 @@ def describe(client: SeafileClient, repo_id: str, base: str) -> "tuple[str, list
              "After the upgrade, git-remote-seafile 0.12 and later work with it; every older version stops working with it and says so.",
              "Update every machine that uses it first. The old files stay for a month, then a gc removes them."]
     return "old", lines
+
+
+class NotFetched(UpgradeError):
+    """A packfile that is listed did not come; ``reason`` is what happened, for a caller that has advice of its own."""
+
+    def __init__(self, name: str, problem: str) -> None:
+        self.reason = f"{name}: {problem}"
+        super().__init__(f"{self.reason}. Run the command again. If it says this every time, try from another computer or network; if it is the same everywhere, restore that file "
+                         "from the library's history")
 
 
 class _NoNote(UpgradeError):

@@ -5,10 +5,14 @@ Until then ``doctor`` said to run ``doctor``, and every later snapshot was refus
 
 from __future__ import annotations
 
+import contextlib
+import io
 import pathlib
 import re
+import subprocess
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -16,9 +20,10 @@ import failure_sweep  # noqa: E402
 import two_writer_sweep as sweep  # noqa: E402
 from e2e_harness import run_git  # noqa: E402
 from git_remote_seafile import remote2, repair2, repolog, upgrade2  # noqa: E402
+from git_remote_seafile.snapshot import branches, gitrun, profile  # noqa: E402
 
 PACKAGE = pathlib.Path(__file__).resolve().parent.parent / "git_remote_seafile"
-SAID = "a first push or snapshot was stopped before it was finished"
+SAID = "a first push or snapshot is still running on another machine, or was stopped before it was finished"
 
 
 class AStoppedFirstSnapshot(unittest.TestCase):
@@ -44,7 +49,7 @@ class AStoppedFirstSnapshot(unittest.TestCase):
         done = self.snapshot()
         said = done.stdout + done.stderr
         self.assertEqual(done.returncode, 0, said)
-        self.assertIn("a first push was stopped here, and this one makes the repository", " ".join(said.split()))
+        self.assertIn("Warning: testlib:/sweep holds packfiles and no log: a first push was stopped here, or is still running on another machine, and this one makes the repository", " ".join(said.split()))
         self.assertEqual(sweep.judge(self.w, False), [])
 
     def test_a_vault_that_has_seen_an_entry_is_not_let_through(self):
@@ -80,6 +85,71 @@ class APlainFirstPush(unittest.TestCase):
         done = run_git(["push", "origin", "main"], src, w.env, check=False)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("its log/ folder was deleted or moved", done.stderr)
+
+
+class AFirstPushThatStoppedBeforeItsMarker(unittest.TestCase):
+    """W544: a first push makes ``refs/heads`` a moment before the marker is in it.  Killed there, it left an empty folder at which every push, snapshot, clone and ``doctor`` stopped."""
+
+    def setUp(self):
+        self.w = failure_sweep.World()
+        self.addCleanup(self.w.close)
+        self.client, self.rid = failure_sweep._client(self.w)
+
+    def only_an_empty_folder(self):
+        files, dirs = self.w.stub.files.setdefault(self.rid, {}), self.w.stub.dirs.setdefault(self.rid, set())
+        for name in [n for n in files if n.startswith("/sweep/")]:
+            del files[name]
+        for name in [n for n in dirs if n.startswith("/sweep")]:
+            dirs.discard(name)
+        dirs.update(("/sweep", "/sweep/refs", "/sweep/refs/heads"))
+        self.w.stub.listing_cache.clear()
+
+    def test_the_next_push_makes_the_repository_and_a_clone_reads_it(self):
+        self.only_an_empty_folder()
+        self.assertEqual([e["name"] for e in self.client.list_dir(self.rid, "/sweep/refs")], ["heads"])
+        self.assertEqual(self.client.list_dir(self.rid, "/sweep/refs/heads"), [])
+        early = run_git(["clone", "-q", failure_sweep.URL, str(self.w.work / "early")], self.w.work, self.w.env, check=False)
+        self.assertEqual(early.returncode, 0, early.stderr)
+        self.assertIn("nothing has been pushed to this address yet", early.stderr)
+        failure_sweep._repo_with_one_push(self.w)          # asserts that the push went through
+        run_git(["clone", "-q", failure_sweep.URL, str(self.w.work / "fresh")], self.w.work, self.w.env)
+
+    def test_beside_packfiles_of_the_old_format_it_still_stops(self):
+        """There the branches may be there and not listed."""
+        self.only_an_empty_folder()
+        self.w.stub.files[self.rid][f"/sweep/objects/pack/pack-{'a' * 40}.pack"] = b"PACK"
+        cloned = run_git(["clone", "-q", failure_sweep.URL, str(self.w.work / "fresh")], self.w.work, self.w.env, check=False)
+        self.assertNotEqual(cloned.returncode, 0)
+        self.assertIn("twice answered empty", cloned.stderr)
+
+
+class WhatTheSnapshotToolAsksGit(unittest.TestCase):
+    """The fetch of a vault's history, seen from the processes it starts."""
+
+    def test_only_the_question_whether_the_branch_is_there_may_take_packs_without_a_log_for_nothing(self):
+        asked = []
+
+        def run(cmd, **kwargs):
+            asked.append((cmd, kwargs["env"].get("SEAFILE_MAY_BE_THE_FIRST_PUSH")))
+            return subprocess.CompletedProcess(cmd, 0 if "ls-remote" in cmd else 128, "", "")
+
+        with mock.patch.object(gitrun, "_run", run):
+            self.assertIsNone(branches.fetch_remote_tip(pathlib.Path("v"), pathlib.Path("."), "seafile://x", "main"))
+        self.assertEqual([("ls-remote" in cmd, flag) for cmd, flag in asked], [(False, None), (True, "1")])
+        self.assertIn("maintenance.auto=false", asked[0][0])          # W545: the watchdog killed a run whose fetch was only tidying
+
+    def test_the_vault_is_tidied_without_a_limit_and_a_failure_is_a_note(self):
+        asked = []
+
+        def run(cmd, **kwargs):
+            asked.append((cmd[2:], kwargs["stall_limit"]))
+            return subprocess.CompletedProcess(cmd, 1, "", "git: 'maintenance' is not a git command. See 'git --help'." if "maintenance" in cmd else "the disk is full")
+
+        said = io.StringIO()
+        with mock.patch.object(gitrun, "_run", run), contextlib.redirect_stderr(said):
+            profile.tidy(pathlib.Path("v"), pathlib.Path("."))
+        self.assertEqual(asked, [(["maintenance", "run", "--auto", "--quiet"], None), (["gc", "--auto", "--quiet"], None)])
+        self.assertIn("Note: git could not tidy the vault (the disk is full)", said.getvalue())
 
 
 class WhatRepairSaysWithoutALog(unittest.TestCase):

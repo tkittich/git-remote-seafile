@@ -671,6 +671,8 @@ def names_in(state: State) -> "set[str]":
 
 
 SETTLE_TRIES = 4
+#: the advice of a read that failed; cut off where the failure is quoted in something that succeeded
+AGAIN = ": run the command again"
 
 
 def settled(client: SeafileClient, repo_id: str, repo_path: str, head: Head, judge: "Callable[[State], set[str]]") -> "tuple[Head, set[str]]":
@@ -1031,7 +1033,7 @@ def _still_there_after(client: SeafileClient, repo_id: str, repo_path: str, won:
         check_not_rolled_back(client, repo_id, repo_path, read_head(client, repo_id, repo_path), (won.seq, won.digest))
         gone = _new_packs_not_there(client, repo_id, repo_path, parent, wanted) or _new_list_not_there(client, repo_id, repo_path, parent, wanted)
     except SeafileAPIError as exc:          # written and read back: a listing that fails now does not undo it
-        sys.stderr.write(f"Warning: log entry {seq} was written; what it names could not be checked again ({exc})\n")
+        sys.stderr.write(f"Warning: log entry {seq} was written; what it names could not be checked again ({str(exc).removesuffix(AGAIN)})\n")
         return
     except (LogDamaged, LogRolledBack) as exc:
         aside, unsure = None, ""

@@ -553,7 +553,7 @@ def merge_small(client: SeafileClient, repo_id: str, repo_path: str, report: Rep
         try:
             walk.add(folder, {p.name: p.size for p in movable}, {})
         except (UpgradeError, RuntimeError) as exc:
-            report.note(f"the small packs could not all be read ({exc}); not merged: run 'git-remote-seafile repair <url>'")
+            report.note(f"the small packs could not all be read ({getattr(exc, 'reason', exc)}); not merged: run 'git-remote-seafile repair <url>'")
             return
         if any(walk.hashes[p.name] != p.sha256 for p in movable):
             report.note("a small pack does not hash to its record; not merged: run 'git-remote-seafile repair <url>'")

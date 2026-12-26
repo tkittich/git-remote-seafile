@@ -542,6 +542,8 @@ def run_command(args: argparse.Namespace) -> int:
         # an interrupt during it must not lose the settings this run earned.
         if manifest is not None and remote and not args.dry_run:
             payload_cli.maybe_report_payload_gc(git_dir, vault, remote)
+        if remote and not args.dry_run and not args.no_push:
+            profile.tidy(git_dir, source)
         for note in payload_cli.END_OF_RUN_NOTES:
             if not args.json:           # under --json stdout is already the error stream
                 print(note, flush=True)

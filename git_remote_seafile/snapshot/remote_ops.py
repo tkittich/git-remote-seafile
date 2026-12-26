@@ -374,7 +374,7 @@ def push_snapshot(
         ) from rollback_failure
     # Said from what was seen (round 11, Opus O4: the old text blamed "it moved during the retry" for every refusal, an old format or a permission included).
     if why == "refused":
-        follows = "The remote did not take it (its reason is printed above) and was not changed; fix that, then run again."
+        follows = "The remote did not take it (its reason is printed above), and no branch there was changed; fix that, then run again."
     elif why == "moved":
         follows = "The remote moved while this run was pushing (it was re-parented once and refused again), so it may be ahead of that point: run again to build on its tip."
     elif why == "diverged":

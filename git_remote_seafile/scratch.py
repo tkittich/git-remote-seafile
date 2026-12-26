@@ -120,12 +120,9 @@ def fetch_and_verify_pack_pair(
     except SeafileAPIError as exc:
         return str(exc)
     if reason == "truncated":
-        return (
-            f"{pack_file.stat().st_size} bytes were downloaded and {expected_size} are listed: "
-            "run the command again"
-        )
+        return f"{pack_file.stat().st_size} bytes were downloaded and {expected_size} are listed"
     if reason is not None:
-        return "it was listed and could not be downloaded (a library put back to an earlier state at this moment does that too): run the command again"
+        return "it was listed and could not be downloaded (a library put back to an earlier state at this moment does that too)"
 
     # A missing or truncated index is regenerable locally; only an unrepairable
     # packfile itself is worth failing over.
