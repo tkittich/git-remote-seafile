@@ -714,7 +714,7 @@ M = [
     ('git_remote_seafile/upgrade2.py', '            payload2.require_still_there(client, repo_id, base, adopted_names, state.floor)', '            pass', 'tests.test_restore_between.ALargeFileAnUpgradeCopiedIsStillThere.test_the_entry_of_a_take_in'),
     ('git_remote_seafile/gc2.py', '(r.name, r.since) not in named or', 'False or', 'tests.test_restore_between.ACleanupDropsOnlyWhatItStillKnowsToBeGone.test_lists_started_again_meanwhile_are_not_forgotten'),
     ('git_remote_seafile/gc2.py', 'or any(present(n) for n in lists[r.name] if n not in settled[r.name])', 'or False', 'tests.test_restore_between.ACleanupDropsOnlyWhatItStillKnowsToBeGone.test_a_library_put_back_keeps_its_retired_lists'),
-    ('git_remote_seafile/repolog.py', '            _still_there_after(client, repo_id, repo_path, won.seq, seen, wanted)\n', '', 'tests.test_restore_between.ARestoreAsTheEntryIsSentIsSaid.test_a_new_pack'),
+    ('git_remote_seafile/repolog.py', '            _still_there_after(client, repo_id, repo_path, won, seen, wanted)\n', '', 'tests.test_restore_between.ARestoreAsTheEntryIsSentIsSaid.test_a_new_pack'),
     # leftovers of 2026-12-25: an advice of the package is printed with the repository's address
     ("git_remote_seafile/snapshot/cli.py", 'print(f"Error: {with_url(str(exc), address)}", file=sys.stderr)', 'print(f"Error: {exc}", file=sys.stderr)', "tests.test_snapshot_payload.PayloadRetentionTests.test_a_remedy_names_the_address_wherever_the_snapshot_tool_says_it"),
     ("git_remote_seafile/snapshot/payload_cli.py", "{with_url(str(exc), remote)}", "{exc}", "tests.test_snapshot_payload.PayloadRetentionTests.test_the_weekly_report_that_is_skipped_names_the_address"),
@@ -730,7 +730,7 @@ M = [
     ('git_remote_seafile/gc2.py', '        repolog.require_nothing_gone(client, repo_id, base, current.state, "nothing more is deleted")', '        pass  #', 'test_restore_between'),
     ('git_remote_seafile/gc2.py', '        repolog.require_nothing_gone(client, repo_id, repo_path, head.state, "nothing was cleaned up")', '        pass', 'test_restore_between'),
     ('git_remote_seafile/repolog.py', '        check_not_rolled_back(client, repo_id, repo_path, read_head(client, repo_id, repo_path), (won.seq, won.digest))', '        pass', 'test_restore_between'),
-    ('git_remote_seafile/blob/overlay_put.py', '                if absent:\n                    result.why', '                if False:\n                    result.why', 'test_overlay_put'),
+    ('git_remote_seafile/blob/overlay_put.py', '        if absent:\n            result.outcome', '        if False:\n            result.outcome', 'test_overlay_put'),
 ]
 
 def main() -> None:

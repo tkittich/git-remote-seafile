@@ -327,7 +327,7 @@ class TheFreshProcessGate(_Base):
         w.cache.close()
         self.assertTrue(r.stored, r.why)
         http = [x for x in self.stub.log if x[0] != "UPLOAD"]
-        self.assertLessEqual(len(http), 40, f"{len(http)} requests in a fresh process (41 before D119)")
+        self.assertLessEqual(len(http), 42, f"{len(http)} requests in a fresh process (41 before D119; 2 of them ask that the uploaded object is there after the layer)")
 
 
 if __name__ == "__main__":

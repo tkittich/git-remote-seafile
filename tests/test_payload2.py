@@ -182,7 +182,7 @@ class OneRuleTests(PushCase):
         self.snapshot(sha_of("a"), message="again")
         proc = self.push_with(None)
         self.assertNotEqual(proc.returncode, 0)
-        self.assertIn("is missing or is not the one the log records", proc.stderr)
+        self.assertIn("is not on the server", proc.stderr)
 
     def test_a_manifest_that_cannot_be_understood_is_an_error_not_no_files(self):
         self.put_manifest("{not json", "bad")

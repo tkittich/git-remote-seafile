@@ -224,6 +224,9 @@ class OverlayWriter:
         self._said_no_layers = False
         self.new_objects: "dict[str, int]" = {}               # digest -> size of what this put found absent and stored
         self.status: "Callable[[str], None]" = lambda _text: None      # what the put is doing now, for a progress line
+        self._proved_blobs_id: "str | None" = None          # the ids of ``blobs/`` and each fan-out folder as last listed for a presence proof (``_require_objects``)
+        self._proved_ids: "dict[str, str | None]" = {}
+        self._after_root: "freshness.Listing | None" = None          # the root that showed the layer this put wrote
         self.uploaded = False                                  # this put uploaded at least one object
         self.batch_attempted: "list[str]" = []                 # the digests the last batched upload tried (round 12, F4)
         self._missing: "dict[str, dict[str, Any]]" = {}        # the entries of the names the newest ``stale_reads`` found that the read did not see
@@ -623,6 +626,7 @@ class OverlayWriter:
         if root.entry("blobs") is None:
             return {}
         blobs = freshness._child(self.store, root, "blobs", "the blobs folder")
+        self._proved_blobs_id = root.entry("blobs").get("id")          # type: ignore[union-attr]
         folders = {} if folders is None else folders
         out: dict[str, int] = {}
         todo: "list[str]" = []
@@ -653,6 +657,7 @@ class OverlayWriter:
                     sizes[e["name"]] = e["size"]
             folders[xx] = sizes
             out.update(sizes)
+            self._proved_ids[xx] = (blobs.entry(xx) or {}).get("id")
         if moved is not None:
             raise moved
         return out
@@ -680,9 +685,32 @@ class OverlayWriter:
 
         return proof.while_progressing(attempt, lambda: len(folders), lambda exc: freshness.NotFresh(f"{gave_up} ({exc})"))
 
-    def _presence_beside(self, objects: "list[str]", pending: "Written") -> "dict[str, int]":
-        """The listed size of each of *objects* that is there, through roots that show *pending*."""
-        return self.presence_folder_by_folder(sorted(set(objects)), self.witness(pending), lambda: self.witness(pending), gave_up="the store kept changing while it was looked at")
+    def _require_objects(self, result: "PutResult", hashed: "list[tuple[FileSpec, str, int]]") -> None:
+        """Take "stored" back unless every object of the layer is there.  A library put back between the upload and the layer leaves a layer that names nothing, and people delete local
+        files on the strength of "stored" (Opus review 2026-12-26).  Asked through the root that showed the layer.  A folder that is the very one the objects were last proved in holds
+        what it held, so only folders that changed since are listed again.  An object a cleanup has set aside (``<sha>.gc-...``) is there: the cleanup puts it back on seeing the layer."""
+        wanted = {d: n for _, d, n in hashed}
+        if not wanted:
+            return
+        try:
+            root = self._after_root or self.fresh_root()
+            proven = self._proved_blobs_id
+            if proven is not None and (root.entry("blobs") or {}).get("id") == proven:
+                return
+            changed = dict(wanted)
+            if proven is not None and root.entry("blobs") is not None:
+                blobs = freshness._child(self.store, root, "blobs", "the blobs folder")
+                changed = {d: n for d, n in wanted.items() if self._proved_ids.get(d[:2]) is None or (blobs.entry(d[:2]) or {}).get("id") != self._proved_ids[d[:2]]}
+            present = self.presence_folder_by_folder(sorted(changed), root, self.fresh_root, gave_up="the store kept changing while it was looked at") if changed else {}
+        except (StoreError, SeafileAPIError) as exc:
+            result.outcome, result.why = "unknown", f"the layer was written, but whether its objects are there could not be checked: {exc}"
+            return
+        set_aside = {(name.partition(".gc-")[0], size) for name, size in present.items() if ".gc-" in name}
+        absent = sum(1 for d, n in changed.items() if present.get(d) != n and (d, n) not in set_aside)
+        if absent:
+            result.outcome = "not stored"
+            result.why = (f"{absent} object(s) of this put are not on the server after its layer was written (the library was restored, or files were deleted, while this ran): "
+                          "the files are NOT stored; keep your copies and run the put again")
 
     def proved_entries(self, root: "freshness.Listing", xx: str) -> "dict[str, dict[str, Any]]":
         """The files of ``blobs/<xx>`` as listed **through the root** (entries with their file ids), for the duplicate rule of slice 3c; a folder that is not there holds nothing.  Raises ``NotFresh``."""
@@ -827,6 +855,9 @@ class OverlayWriter:
         result = PutResult(objects=objects)
         self.uploaded = False
         self.new_objects = {}
+        self._proved_blobs_id = None
+        self._proved_ids = {}
+        self._after_root = None
         ledger = _Ledger()
         written, late = ledger.pending, ledger.late             # every pending file this put wrote; the late layers to remove
         previous: "Written | None" = None
@@ -898,18 +929,6 @@ class OverlayWriter:
                     result.restarts.append("lost")
                     previous = pending
                     continue
-                # The layer is written; "stored" also says its objects are there.  A library put back between the upload and the layer leaves a layer that names nothing, and people delete
-                # local files on the strength of "stored" (Opus review 2026-12-26).  The pending file is still there, so it is the witness.
-                try:
-                    present = self._presence_beside([d for _, d, _ in hashed], pending)
-                except (StoreError, SeafileAPIError, freshness.NotFresh) as exc:
-                    result.outcome, result.why = "unknown", f"the layer was written, but whether its objects are there could not be checked: {exc}"
-                    return result
-                absent = sum(1 for d, n in {(d, n) for _, d, n in hashed} if present.get(d) != n)
-                if absent:
-                    result.why = (f"{absent} object(s) of this put are not on the server after its layer was written (the library was restored, or files were deleted, while this ran): "
-                                  "the files are NOT stored; keep your copies and run the put again")
-                    return result
                 if layer.listed > expires:                       # listed late: ignored by every reader; start again, and remove it once the retry lands
                     result.restarts.append("late")
                     late.append(layer)
@@ -920,6 +939,7 @@ class OverlayWriter:
                     self.cache.note_layers({layer.id})
                 result.outcome, result.layer, result.seq = "stored", layer, seq
                 paths = [s.path for s, _, _ in hashed]
+                self._after_root = None
                 try:                                             # the put is stored: a failing look for a delete made during it is a note, never a failed put
                     after = self._read_after(st, layer)              # proved through a root that shows the layer just written
                     result.hidden_by = [d.id for d in after.deletes if d.obj["path"] is not None and (seq, layer.id) < d.key
@@ -931,6 +951,7 @@ class OverlayWriter:
                                             f"`sfblob get PATH --at {layer.id[:12]}` fetches what this put stored; put again if yours should be what shows")
                 except (StoreError, SeafileAPIError):
                     result.notes.append("could not check whether a delete made during the put hides it: run `sfblob status`")
+                self._require_objects(result, hashed)
                 return result
             words = {"stale": "another writer's records appeared while it was starting", "lost": "a write did not land", "late": "the layer was listed too late (the upload outlasted its 24 hours)"}
             causes = ", ".join(dict.fromkeys(words.get(r, r) for r in result.restarts))
@@ -1020,7 +1041,7 @@ class OverlayWriter:
         shard, name = layer.path.split("/")[1:3]
 
         def look() -> ov.Store:
-            root = self.fresh_root()
+            root = self._after_root = self.fresh_root()
             layers = freshness._child(self.store, root, "layers", "the layers folder")
             inner = freshness._child(self.store, layers, shard, f"layers/{shard}")
             if name not in inner.names() and not any(c.rpartition("/")[2] in inner.names() for c in layer.copies):

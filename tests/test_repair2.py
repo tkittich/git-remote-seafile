@@ -114,7 +114,9 @@ class Repair2Tests(unittest.TestCase):
         """RUNBOOK section 3 said to push the branch again: git answers "Everything up-to-date" and sends nothing (walk-through of 2026-12-25, finding 4)."""
         self.lose_the_newest_pack()
         before = self.head()
-        self.assertEqual(run_git(["push", "origin", "main"], self.src, self.env).returncode, 0)
+        told = run_git(["push", "origin", "main"], self.src, self.env, check=False)          # since 2026-12-26 it refuses, and says repair, instead of "up to date"
+        self.assertNotEqual(told.returncode, 0)
+        self.assertIn("git-remote-seafile repair", told.stderr)
         self.assertEqual(self.head(), before, "a push sent nothing")
         lacking = init_repo(self.work / f"lacking-{self.tag}", self.env)
         told = self.repair(cwd=lacking, check=False)

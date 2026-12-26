@@ -877,14 +877,15 @@ def _still_there_after(client: SeafileClient, repo_id: str, repo_path: str, won:
 
 
 def something_named_is_gone(client: SeafileClient, repo_id: str, repo_path: str, state: "State | None" = None) -> "str | None":
-    """A pack or list the newest entry (or *state*) names that the server does not list now.  For a caller about to say that work is safe, or to delete what stands behind it: a ref at the
-    right commit says what the log holds, not that its files are there (a library put back under a push leaves both true)."""
+    """A pack or large-file index the newest entry (or *state*) names that the server does not list now.  For a caller about to say that work is safe, or to delete what stands behind it:
+    a ref at the right commit says what the log holds, not that its files are there (a library put back under a push leaves both true).  Retired lists and the last cleanup's record hold
+    no data of any ref: ``gc`` and ``repair`` judge those themselves."""
     if state is None:
         head = read_head(client, repo_id, repo_path)
         if head is None:
             return None
         state = head.state
-    return _new_packs_not_there(client, repo_id, repo_path, None, state) or _new_list_not_there(client, repo_id, repo_path, None, state)
+    return _new_packs_not_there(client, repo_id, repo_path, None, state) or _new_list_not_there(client, repo_id, repo_path, None, replace(state, retired=(), seen=None))
 
 
 def require_nothing_gone(client: SeafileClient, repo_id: str, repo_path: str, state: "State", then: str) -> None:

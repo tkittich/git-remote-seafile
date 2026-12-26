@@ -207,7 +207,7 @@ class TheReadIsRevalidatedByFolderId(_Base):
         self.assertTrue(r.stored, r.why)
         dirs = [p for m, p in self.stub.log if m == "GET" and "/dir/" in p]
         self.assertLessEqual(len(self.stub.log), 56, f"{len(self.stub.log)} requests at 10 layers (61 before D95)")
-        self.assertLessEqual(len(dirs), 21, f"{len(dirs)} listings at 10 layers (26 before D95)")
+        self.assertLessEqual(len(dirs), 22, f"{len(dirs)} listings at 10 layers (26 before D95; one asks that the uploaded object is there after the layer)")
 
 
 class TheLedgerExitRule(_Base):
