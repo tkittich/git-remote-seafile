@@ -73,7 +73,7 @@ class RandomLogTests(unittest.TestCase):
                     return state
 
                 try:
-                    won = repolog.commit(client, rid, REPO, change)
+                    won = repolog.commit(client, rid, REPO, change, started_from=None)
                     result = ("won", won.seq)
                 except repolog.OutcomeUnknown:
                     result = ("unknown", None)

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import pathlib
 import sys
+from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -12,6 +14,7 @@ from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
 from git_remote_seafile.blob import overlay_cli, overlay_session  # noqa: E402
 from git_remote_seafile.blob import cli_common, cli_put  # noqa: E402
+from git_remote_seafile.blob import overlay as ov, overlay_hk as hk_mod  # noqa: E402
 
 
 class TheInit(_Cli):
@@ -63,6 +66,64 @@ class TheStatusAndRepair(_Cli):
         self.ok("put", "a.txt")
         out = self.ok("status", "--accept-revert", "--dry-run", "--yes")
         self.assertTrue("would forget" in out or "nothing to forget" in out, out)
+
+
+class NothingStuckIsCalledDone(_Cli):
+    """The silent-failure scan of 2026-12-14, the rows still open on 2026-12-26."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ok("init", ADDRESS)
+
+    def test_free_that_doubts_its_own_keep_set_does_not_exit_0(self):
+        self.write("a.txt")
+        self.ok("put", "a.txt")
+        with patch.object(ov.Store, "candidates_in_use", lambda _self, *a: ["ab" * 32]):
+            code, out, err = self.sf("free")
+        self.assertEqual(code, 1, out + err)
+        self.assertNotIn("nothing is due", out.splitlines()[-1])
+
+    def test_free_that_left_an_object_set_aside_does_not_exit_0(self):
+        real = hk_mod.Housekeeper.free
+
+        def free(hk):
+            report = real(hk)
+            report.unrescued = ["cd" * 32]
+            return report
+
+        with patch.object(hk_mod.Housekeeper, "free", free):
+            code, out, err = self.sf("free")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("could not be brought back", out.splitlines()[-1])
+
+    def test_free_does_not_fail_over_an_object_that_is_back_by_the_end(self):
+        self.write("a.txt", b"alpha")
+        self.ok("put", "a.txt")
+        real, h = hk_mod.Housekeeper.free, hashlib.sha256(b"alpha").hexdigest()
+
+        def free(hk):
+            report = real(hk)
+            report.unrescued = [h]          # stuck in this run; the object is under its name when ``free`` ends
+            return report
+
+        with patch.object(hk_mod.Housekeeper, "free", free):
+            code, out, err = self.sf("free")
+        self.assertEqual(code, 0, out + err)
+
+    def test_a_deep_verify_reads_an_object_whose_hash_another_files_name_holds(self):
+        y = hashlib.sha256(b"y" * 100).hexdigest()
+        other = f"0-{y[:12]}.bin"          # listed before y.bin in no particular order: its problem line holds y's prefix
+        self.write("y.bin", b"y" * 100)
+        self.write(other, b"x" * 50)
+        self.ok("put", "y.bin", other)
+        files = self.stub.files[self.rid]
+        x = hashlib.sha256(b"x" * 50).hexdigest()
+        files[f"{self.store.root}/blobs/{x[:2]}/{x}"] = b"x" * 49          # a size problem for the file whose name holds the prefix
+        files[f"{self.store.root}/blobs/{y[:2]}/{y}"] = b"z" * 100          # y: the right size, the wrong bytes
+        self.stub.listing_cache.clear()
+        code, out, err = self.sf("status", "--verify", "--deep")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("does not read back right", out + err)
 
 
 class TheReplacedVersion(_Cli):

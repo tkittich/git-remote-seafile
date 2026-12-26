@@ -58,11 +58,7 @@ def parent_has_mtimes(git_dir: Path, work_tree: Path, parent: str | None) -> boo
     """Whether snapshot ``parent`` carries a times record."""
     if not parent:
         return False
-    proc = gitrun.git(
-        git_dir, work_tree, ["cat-file", "-e", f"{parent}:{mtimes_path()}"],
-        cwd=work_tree, check=False,
-    )
-    return proc.returncode == 0
+    return gitrun.holds(git_dir, parent, mtimes_path())
 
 
 def resolve_record_mtimes(
@@ -119,6 +115,7 @@ def _recorded_mtimes(git_dir: Path, work_tree: Path, rev: str | None) -> dict[st
         git_dir, work_tree, ["show", f"{rev}:{mtimes_path()}"], cwd=work_tree, check=False
     )
     if proc.returncode != 0:
+        gitrun.require_absent(git_dir, rev, mtimes_path())
         return {}
     try:
         data = json.loads(proc.stdout)
@@ -145,6 +142,7 @@ def has_usable_mtimes(git_dir: Path, work_tree: Path, rev: str | None) -> bool:
         return False
     proc = gitrun.git(git_dir, work_tree, ["show", f"{rev}:{mtimes_path()}"], cwd=work_tree, check=False)
     if proc.returncode != 0:
+        gitrun.require_absent(git_dir, rev, mtimes_path())
         return False
     try:
         data = json.loads(proc.stdout)
@@ -166,6 +164,7 @@ def _recorded_sizes(git_dir: Path, work_tree: Path, rev: str | None) -> dict[str
         git_dir, work_tree, ["show", f"{rev}:{mtimes_path()}"], cwd=work_tree, check=False
     )
     if proc.returncode != 0:
+        gitrun.require_absent(git_dir, rev, mtimes_path())
         return {}
     try:
         data = json.loads(proc.stdout)

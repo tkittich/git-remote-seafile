@@ -118,7 +118,7 @@ class AMistypedPathIsNotNothingToUpgrade(unittest.TestCase):
 
         class NotThere:
             def list_dir_checked(self, repo_id, path="/", fresh=False):
-                return None
+                return [] if path == "/" else None          # a library's root is always there
 
         for call in (lambda: upgrade2.require_folder(NotThere(), "r", "/no/such"), lambda: upgrade_all.find(NotThere(), "r", "/no/such")):
             with self.assertRaises(upgrade2.UpgradeError) as caught:

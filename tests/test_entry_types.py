@@ -55,12 +55,12 @@ class AFolderAtTheNextEntrysName(unittest.TestCase):
         rid = client.get_repo_id("testlib")
         files = self.stub.files.setdefault(rid, {})
         for i in range(3):
-            repolog.commit(client, rid, "/f", lambda s, i=i: repolog.State(refs={"refs/heads/main": f"{i + 1:040x}"}) if s is None else repolog.replace_state(s, refs={"refs/heads/main": f"{i + 1:040x}"}))
+            repolog.commit(client, rid, "/f", lambda s, i=i: repolog.State(refs={"refs/heads/main": f"{i + 1:040x}"}) if s is None else repolog.replace_state(s, refs={"refs/heads/main": f"{i + 1:040x}"}), started_from=None)
         self.stub.dirs.setdefault(rid, set()).add("/f/log/0/0000000003")
         files["/f/log/0/0000000003/x"] = b"a person's file"
         for _attempt in range(2):
             with self.assertRaises(repolog.LogDamaged) as caught:
-                repolog.commit(client, rid, "/f", lambda s: repolog.replace_state(s, refs={"refs/heads/main": "e" * 40}))
+                repolog.commit(client, rid, "/f", lambda s: repolog.replace_state(s, refs={"refs/heads/main": "e" * 40}), started_from=None)
             self.assertIn("is a folder", str(caught.exception))
 
 
@@ -104,7 +104,7 @@ class AnEntryTheServerRefused(unittest.TestCase):
         refusal = SeafileAPIError("Failed to upload: HTTP 403 read-only")
         refusal.http_status = 403
         with patch.object(client, "upload_file", side_effect=refusal), self.assertRaises(SeafileAPIError) as caught:
-            repolog.commit(client, rid, "/r", lambda s: repolog.State(refs={}, head="refs/heads/main", object_format="sha1", packs=(), indexes=()))
+            repolog.commit(client, rid, "/r", lambda s: repolog.State(refs={}, head="refs/heads/main", object_format="sha1", packs=(), indexes=()), started_from=None)
         self.assertNotIsInstance(caught.exception, repolog.OutcomeUnknown)
         self.assertIn("nothing was written", str(caught.exception))
 
@@ -115,7 +115,7 @@ class AnEntryTheServerRefused(unittest.TestCase):
         client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
         rid = client.get_repo_id("testlib")
         with patch.object(client, "upload_file", side_effect=SeafileAPIError("connection reset")), self.assertRaises(repolog.OutcomeUnknown):
-            repolog.commit(client, rid, "/r", lambda s: repolog.State(refs={}, head="refs/heads/main", object_format="sha1", packs=(), indexes=()))
+            repolog.commit(client, rid, "/r", lambda s: repolog.State(refs={}, head="refs/heads/main", object_format="sha1", packs=(), indexes=()), started_from=None)
 
 
 if __name__ == "__main__":

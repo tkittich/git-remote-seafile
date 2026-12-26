@@ -466,7 +466,7 @@ class RefusalAndRaceTests(PushCase):
             def change(state):
                 refs = {k: v for k, v in state.refs.items() if k != "refs/heads/keep-x"}
                 return repolog.State(refs=refs, head=state.head, object_format=state.object_format, packs=state.packs)
-            repolog.commit(self.client, self.rid, REPO, change)
+            repolog.commit(self.client, self.rid, REPO, change, started_from=None)
 
         self.during_pack_upload(delete_the_branch_the_pack_relied_on)
         done = self.push("origin", "main", check=False)

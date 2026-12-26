@@ -15,9 +15,10 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from . import fence2, lists2, payload2, push2, remote2, repolog
-from .client import SeafileAPIError, SeafileClient, is_listed_file
+from .client import SeafileAPIError, SeafileClient
 from . import git_util
 from .git_util import create_packfile, get_git_dir, remove_tree, run_git, run_git_checked
+from .listing import file_of
 from . import upgrade2
 from .upgrade2 import UpgradeError, Walk, listed_size
 
@@ -89,11 +90,9 @@ def _unreadable(client: SeafileClient, repo_id: str, base: str, lists: "Iterable
     for listed in lists:
         for _look in range(2):                                          # judged on two complete reads, like a pack
             try:
-                data = client.get_file_bytes(repo_id, f"{base.rstrip('/')}/{lists2.FOLDER}/{listed.name}", max_bytes=lists2.MAX_LIST_BYTES)
+                data = file_of(client, repo_id, f"{base.rstrip('/')}/{lists2.FOLDER}/{listed.name}", max_bytes=lists2.MAX_LIST_BYTES)
             except SeafileAPIError as exc:
                 raise CannotTell(f"{listed.name} could not be read ({exc}); nothing was changed: run repair again") from exc
-            if data is None and is_listed_file(client, repo_id, f"{base.rstrip('/')}/{lists2.FOLDER}/{listed.name}"):          # as for a pack: listed and not downloadable proves nothing
-                raise CannotTell(f"{listed.name} is listed but could not be downloaded; nothing was changed: run repair again")
             if data is not None and hashlib.sha256(data).hexdigest() == listed.sha256:
                 break
         else:
@@ -110,6 +109,11 @@ def _wrong_lists(client: SeafileClient, repo_id: str, base: str, head: repolog.H
 def _listed_folder(client: SeafileClient, repo_id: str, path: str) -> "list[Any]":
     """What a folder that is there holds.  "It is not there" is not "it is empty": an index built from that would leave its files to ``gc`` (W363), and a missing pack folder is not every pack lost (W378)."""
     entries = client.list_dir_checked(repo_id, path, fresh=True)
+    parent, _, name = path.rstrip("/").rpartition("/")
+    if entries is None and any(e.get("name") == name for e in client.list_dir(repo_id, parent or "/", fresh=True)):
+        entries = client.list_dir_checked(repo_id, path, fresh=True)          # its parent lists it: one "not found" is not a folder that is gone
+        if entries is None:
+            raise CannotTell(f"{path} is listed but could not be read; nothing was changed: run repair again")
     if entries is None:
         raise UpgradeError(f"the folder {path} could not be read (moved or deleted in the web interface, or the server is behind), so nothing was changed: "
                            "restore it from the library's trash if it was deleted (if it is gone for good, make an empty folder of that name), then run repair again")

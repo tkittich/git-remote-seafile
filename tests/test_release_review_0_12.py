@@ -76,7 +76,7 @@ class Base(unittest.TestCase):
 class BrokenRefTests(Base):
     def test_gc_full_moves_a_broken_refs_surviving_objects_into_removed_and_forget_deletes_them(self):
         # The head records side as broken (as upgrade/repair would), although all its objects are present.
-        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, broken=("refs/heads/side",)))
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, broken=("refs/heads/side",)), started_from=None)
         said: "list[str]" = []
         report = gc2.gc(self.client, self.rid, REPO, full_run=True, say=said.append)
         self.assertEqual(report.moved, 0, "a broken ref keeps whatever of it exists (3.6.7)")
@@ -86,7 +86,7 @@ class BrokenRefTests(Base):
         self.assertTrue(self.fetch_side_ok(), "side must still be cloneable")
 
     def test_a_push_that_replaces_a_broken_ref_leaves_it_recorded_broken(self):
-        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, broken=("refs/heads/side",)))
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, broken=("refs/heads/side",)), started_from=None)
         run_git(["checkout", "-q", "side"], self.src, self.env)
         commit_file(self.src, "fix.txt", "fixed\n", "fix", self.env)
         run_git(["push", "origin", "side"], self.src, self.env)
@@ -105,7 +105,7 @@ class FullGcVersusZeroPackPush(Base):
         def racing(client, rid, repo, change, **kw):
             if not calls and "full" in change.__qualname__:
                 calls.append(1)
-                repolog.commit(client, rid, repo, lambda s: replace(s, refs={**s.refs, "refs/heads/rescued": self.side_tip}))
+                repolog.commit(client, rid, repo, lambda s: replace(s, refs={**s.refs, "refs/heads/rescued": self.side_tip}), started_from=None)
             return real(client, rid, repo, change, **kw)
 
         run_git(["push", "origin", ":side"], self.src, self.env)          # side's objects are now unreachable: gc --full means to move them aside
@@ -131,7 +131,7 @@ class NoPackPushRace(Base):
         try:
             entry = push2._Entry([upd], [], exclude, None)
             with self.assertRaises(push2._Rebuild):
-                repolog.commit(self.client, self.rid, REPO, entry)
+                repolog.commit(self.client, self.rid, REPO, entry, started_from=None)
         finally:
             os.chdir(cwd)
 
@@ -225,7 +225,7 @@ class UpgradeStrayFileTests(unittest.TestCase):
 class RestoreUnderPushTests(Base):
     def test_rollback_refuses_even_when_no_pack_is_missing(self):
         old = self.head()
-        repolog.commit(self.client, self.rid, REPO, lambda s: s)
+        repolog.commit(self.client, self.rid, REPO, lambda s: s, started_from=None)
         started = self.head()
         del self.files[repolog.entry_path(REPO, started.seq)]
         with self.assertRaises(repolog.LogRolledBack):
@@ -233,7 +233,7 @@ class RestoreUnderPushTests(Base):
         self.assertEqual(self.head().digest, old.digest)
 
     def test_a_push_in_flight_across_a_library_restore_names_a_pack_the_restore_removed(self):
-        repolog.commit(self.client, self.rid, REPO, lambda s: s)          # e.g. a gc witness entry: changes no ref
+        repolog.commit(self.client, self.rid, REPO, lambda s: s, started_from=None)          # e.g. a gc witness entry: changes no ref
         head = self.head()
         exclude = {v for v in head.state.refs.values() if v}
         run_git(["checkout", "-q", "-b", "feature", "main"], self.src, self.env)
@@ -293,7 +293,7 @@ class RestoreUnderPushTests(Base):
 
 class RepairClearsBrokenTests(Base):
     def test_repair_clears_a_broken_record_of_a_complete_ref(self):
-        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, broken=("refs/heads/side",)))
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, broken=("refs/heads/side",)), started_from=None)
         cwd = os.getcwd()
         os.chdir(self.src)
         try:
@@ -306,20 +306,20 @@ class RepairClearsBrokenTests(Base):
 class FloorGateTests(Base):
     def test_no_entry_may_name_a_new_file_that_started_below_the_floor(self):
         """Second reviewer C6: one gate in `commit` for every writer (packs, indexes, retired lists)."""
-        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, floor=5))
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, floor=5), started_from=None)
         stale = repolog.Retired("removed-1-deadbeef", "0" * 64, "removed", 9)
         with self.assertRaises(repolog.FloorPassed):
-            repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, retired=s.retired + (stale,)))
+            repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, retired=s.retired + (stale,)), started_from=None)
         fresh = repolog.Retired("removed-5-deadbeef", "0" * 64, "removed", 9)
         self.client.upload_file(self.rid, f"{REPO}/lists2", fresh.name, b"x", replace=False)
-        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, retired=s.retired + (fresh,)))
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, retired=s.retired + (fresh,)), started_from=None)
 
 
 class SweepAfterTheFloorRoseTests(Base):
     def test_a_list_that_cannot_be_read_after_the_floor_rose_sweeps_nothing(self):
         """Second reviewer C2: `_listed_names(...) or {}` used to turn a failed read into 'nothing is retired'."""
         for _ in range(3):
-            repolog.commit(self.client, self.rid, REPO, lambda s: s)
+            repolog.commit(self.client, self.rid, REPO, lambda s: s, started_from=None)
         now = self.newest_time() + 100 * DAY
         orphan = "pack-" + "ab" * 20 + "-0-deadbeef.pack"
         self.client.upload_file(self.rid, f"{REPO}/objects/pack2", orphan, b"orphan", replace=False)
@@ -344,7 +344,7 @@ class SurvivingMutationTests(Base):
 
     def test_a_gap_in_the_newest_shard_is_damage(self):          # M3
         for _ in range(3):
-            repolog.commit(self.client, self.rid, REPO, lambda s: s)
+            repolog.commit(self.client, self.rid, REPO, lambda s: s, started_from=None)
         top = self.head().top
         del self.files[repolog.entry_path(REPO, top - 1)]
         with self.assertRaises(repolog.LogDamaged):
@@ -362,7 +362,7 @@ class SurvivingMutationTests(Base):
 
     def test_a_pack_that_started_at_the_floor_is_kept_and_one_below_it_is_swept(self):          # M15
         for _ in range(5):
-            repolog.commit(self.client, self.rid, REPO, lambda s: s)
+            repolog.commit(self.client, self.rid, REPO, lambda s: s, started_from=None)
         now = self.newest_time() + 5 * DAY
         for n in range(0, 3):
             self.stub.mtimes[(self.rid, repolog.entry_path(REPO, n))] = now - 100 * DAY
@@ -387,7 +387,7 @@ class SurvivingMutationTests(Base):
         def racing(client, rid, repo, change, **kw):
             if not calls and "merge" in change.__qualname__:
                 calls.append(1)
-                real(client, rid, repo, lambda s: replace(s, packs=s.packs[1:]))          # another gc already replaced one of them
+                real(client, rid, repo, lambda s: replace(s, packs=s.packs[1:]), started_from=None)          # another gc already replaced one of them
             return real(client, rid, repo, change, **kw)
 
         from unittest.mock import patch
@@ -605,6 +605,9 @@ class ListFilesAreReadWithALimit(unittest.TestCase):
             def get_file_bytes(self, repo, path, max_bytes=None):
                 seen.append(max_bytes)
                 return None
+
+            def list_dir_checked(self, repo, path="/", fresh=False):
+                return []
 
         from git_remote_seafile.client import SeafileAPIError
         with self.assertRaises(SeafileAPIError):

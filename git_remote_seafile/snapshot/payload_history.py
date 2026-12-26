@@ -22,7 +22,7 @@ def _scratch_history_repo(td: str, vault: "Path | None" = None) -> Path:
     """
     repo = Path(td) / "history.git"
     # The vault's own object format, where there is one: it is what is fetched into this repository (W371).
-    fmt = None if vault is None else gitrun.git(vault / ".git", None, ["config", "--get", "extensions.objectformat"], cwd=vault, check=False).stdout.strip() or "sha1"
+    fmt = None if vault is None else gitrun.config_said(vault / ".git", None, ["--get", "extensions.objectformat"], cwd=vault).strip() or "sha1"
     made = gitrun._run(
         ["git", "init", "-q", "--bare", str(repo)],
         text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,

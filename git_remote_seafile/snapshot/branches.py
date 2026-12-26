@@ -6,6 +6,20 @@ from . import common
 from . import gitrun
 
 
+class BrokenBranch(common.SnapshotError):
+    """The vault's branch is there and git reads no commit from it."""
+
+
+def ref_is_there(git_dir: Path, branch: str) -> bool:
+    """Whether ``refs/heads/<branch>`` exists (loose or packed), whatever git makes of it."""
+    if (git_dir / "refs" / "heads" / branch).is_file():
+        return True
+    try:
+        return any(line.rstrip().endswith(f" refs/heads/{branch}") for line in (git_dir / "packed-refs").read_text(encoding="utf-8").split("\n"))
+    except OSError:
+        return False
+
+
 def current_tip(git_dir: Path, work_tree: Path, branch: str) -> str | None:
     """The commit ``refs/heads/<branch>`` names, or ``None``; kept until a git call
     that may move a ref (``_TIP_READS``)."""
@@ -19,7 +33,14 @@ def current_tip(git_dir: Path, work_tree: Path, branch: str) -> str | None:
         cwd=work_tree,
         check=False,
     )
+    if proc.returncode not in (0, 1):          # 1: no such ref
+        raise common.SnapshotError(f"the vault's branch {branch} could not be read: {(proc.stderr or '').strip()}")
     tip = proc.stdout.strip() or None
+    if tip is None and ref_is_there(git_dir, branch):          # there and naming nothing: damage, not "no commits yet"
+        loose = git_dir / "refs" / "heads" / branch
+        how = f"Move {loose} aside" if loose.is_file() else f"Remove the line for refs/heads/{branch} from {git_dir / 'packed-refs'}"
+        raise BrokenBranch(f"the vault's branch {branch} is damaged: it names no commit this repository holds. Nothing was changed. {how} and run again: a vault with a remote continues from "
+                           "the remote's history; without one the branch starts again, and the older snapshots are no longer on it (`git fsck --lost-found` in the vault finds them)")
     gitrun._TIP_READS[key] = tip
     return tip
 
@@ -128,7 +149,10 @@ def fetch_remote_tip(
         cwd=work_tree,
         check=False,
     )
-    return out.stdout.strip() or None
+    tip = out.stdout.strip()
+    if out.returncode != 0 or not tip:          # the fetch succeeded: not reading what it fetched is not "the remote has no such branch"
+        raise common.SnapshotError(f"fetched '{branch}' from {remote} and could not read what arrived: {(out.stderr or '').strip()}")
+    return tip
 
 
 UNRELATED_HELP = (
@@ -196,7 +220,7 @@ def reconcile_with_remote(
 
     # Both sides have snapshots of their own: this machine's get a branch of their own, and nothing is dropped.
     kept = f"{branch}-kept-{local[:12]}"
-    counted = gitrun.git(git_dir, work_tree, ["rev-list", "--count", f"{tip}..{local}"], cwd=work_tree, check=False)
+    counted = gitrun.git(git_dir, work_tree, ["rev-list", "--count", f"{tip}..{local}"], cwd=work_tree)
     how_many = counted.stdout.strip() or "some"
     print(f"Notice: this machine and the remote both have new snapshots. The {how_many} that only this machine has "
           f"{'are kept' if move else 'would be kept'} in the vault as branch '{kept}', and this run continues from "
@@ -238,14 +262,13 @@ def warn_if_foreign_chain(
     """
     from . import payload_upload
     meta = gitrun.git(
-        git_dir, work_tree, ["show", "-s", "--format=%cI%x00%s", base], cwd=work_tree, check=False
+        git_dir, work_tree, ["show", "-s", "--format=%cI%x00%s", base], cwd=work_tree
     ).stdout
     when, _sep, subject = meta.partition("\x00")
 
     def paths(rev: str) -> set[str]:
         listing = gitrun.git(
             git_dir, work_tree, ["ls-tree", "-r", "--name-only", "-z", rev], cwd=work_tree,
-            check=False,
         ).stdout
         return {
             p for p in listing.split("\0")

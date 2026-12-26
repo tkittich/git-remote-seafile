@@ -259,7 +259,7 @@ class TheRealPaths(test_upgrade2.UpgradeCase):
 
     def test_a_failure_in_a_repository_another_machine_has_finished_undoes_nothing(self):
         def finished_elsewhere(client, rid, base, packs, idx, folder="objects/pack"):
-            upgrade2.repolog.commit(client, rid, base, lambda state: upgrade2.repolog.State(refs={}))
+            upgrade2.repolog.commit(client, rid, base, lambda state: upgrade2.repolog.State(refs={}), started_from=None)
             raise SeafileAPIError("HTTP 503 busy")
         with patch.object(upgrade2, "_copy_packs", finished_elsewhere), self.assertRaises(upgrade2.UpgradeError) as seen:
             self.run_upgrade()

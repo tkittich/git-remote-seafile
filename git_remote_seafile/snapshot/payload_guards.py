@@ -9,6 +9,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from ..client import MAX_TEXT_FILE_BYTES
+from ..listing import file_of
 from . import common
 from . import gitrun
 
@@ -50,9 +52,7 @@ def tool_of_commit(git_dir: Path, work_tree: Path, rev: str | None) -> str | Non
     """The tool version recorded in a snapshot commit, or ``None`` (older tool)."""
     if not rev:
         return None
-    proc = gitrun.git(git_dir, work_tree, ["show", "-s", "--format=%B", rev], cwd=work_tree, check=False)
-    if proc.returncode != 0:
-        return None
+    proc = gitrun.git(git_dir, work_tree, ["show", "-s", "--format=%B", rev], cwd=work_tree)          # a commit that cannot be read is not "written by an older tool"
     for line in reversed(proc.stdout.splitlines()):
         key, sep, value = line.partition(":")
         if sep and key.strip() == TOOL_TRAILER:
@@ -188,8 +188,8 @@ def restore_space_problem(
 def _read_json_marker(client: Any, rid: str, base: str, name: str) -> "dict[str, Any] | None":
     """The marker; ``{}`` when there is none, ``None`` when it could not be read."""
     try:
-        text = client.get_file_text(rid, f"{base}/{name}")
-        data = json.loads(text) if text else {}
+        raw = file_of(client, rid, f"{base}/{name}", max_bytes=MAX_TEXT_FILE_BYTES)
+        data = json.loads(raw) if raw else {}
     except Exception:          # noqa: BLE001 - said by the caller: read as none it printed "never verified" (W396)
         return None
     return data if isinstance(data, dict) else None
@@ -243,15 +243,12 @@ def verification_note(client: Any, rid: str, base: str) -> str:
 def lost_note(client: Any, rid: str, base: str) -> str:
     """One line when the repository records large files as lost (3.4), else ``""``: the person must not learn it only from a failed restore."""
     from git_remote_seafile import payload2
-    lost = payload2.session(client, rid, payload2_repo(base)).lost
+    from . import payload_upload
+    lost = payload2.session(client, rid, payload_upload.repo_of(base)).lost
     if not lost:
         return ""
     return (f"Warning: the repository records {len(lost)} large file(s) as lost (no copy was left when a snapshot that names them was pushed; "
             f"first: {lost[0][:12]}...): the snapshots that need them cannot be restored in full. A new upload of the same bytes clears it")
-
-
-def payload2_repo(base: str) -> str:
-    return base[: -len("/payload")] if base.endswith("/payload") else base
 
 
 def change_time_ns(path: Path, st: os.stat_result) -> int:
@@ -343,8 +340,10 @@ def require_complete_history(repo: Path, *, walk: bool) -> None:
     if (repo / "shallow").exists():
         problems.append("it is a shallow repository")
     config = gitrun.git(repo, None, ["config", "--get-regexp", r"^(extensions\.partialclone|remote\..*\.promisor)$"],
-                 cwd=repo, check=False).stdout
-    if config.strip():
+                 cwd=repo, check=False)
+    if config.returncode not in (0, 1):          # 1: no such setting.  Anything else cannot be read as "not a partial clone": retention rests on it
+        problems.append("its configuration could not be read")
+    elif config.stdout.strip():
         problems.append("it is a partial clone")
     if walk and not problems:
         listing = gitrun.git(repo, None, ["rev-list", "--all", "--objects", "--missing=print"],

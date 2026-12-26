@@ -700,8 +700,9 @@ def _restore(
     omitted = set(unholdable) | unselected
     applied, skipped = mtimes.apply_recorded_mtimes(into, rev=verified_rev, skip=omitted)
     if applied or skipped:
-        print(f"restored the modification time of {applied} file(s)"
-              + (f" ({skipped} could not be set)" if skipped else ""))
+        print(f"restored the modification time of {applied} file(s)")
+        if skipped:
+            print(f"Warning: the modification time of {skipped} restored file(s) could not be set", file=sys.stderr, flush=True)
 
     # A restore that differs from the snapshot is not a restore, and the
     # autocrlf class of bug is invisible to `git status` -- so check the bytes.

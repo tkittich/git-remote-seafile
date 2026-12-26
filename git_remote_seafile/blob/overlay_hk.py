@@ -64,6 +64,7 @@ class Report:
     blocked: bool = False                    # the history guard refused to free: no space date is printed
     blocked_why: str = ""                    # the reason it said so, for the message of a run that frees nothing
     notes: "list[str]" = field(default_factory=list)
+    unrescued: "list[str]" = field(default_factory=list)        # named by a reading, still set aside after this run
     wrote: "list[str]" = field(default_factory=list)        # every file this run wrote (the gate: only gc/runs/; the renames of slice 2 are not files)
     sizes: "dict[str, int]" = field(default_factory=dict)   # the listed size of every due object
     runs_entries: "list[dict[str, Any]]" = field(default_factory=list)   # the proved ``gc/runs`` listing the decision was made through (slice 3a deletes from it: D75)
@@ -305,6 +306,7 @@ class Housekeeper:
         report.dropped = bool(out.dropped)
         report.pending_deleted = out.pending_deleted
         report.refused_deletes += out.refused_deletes
+        report.unrescued = out.stuck
         report.duplicates_deleted = out.duplicates
         report.orphans_adopted = out.orphans
         self.swept = out.swept

@@ -9,7 +9,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import DEFAULT, MagicMock, patch
 
 try:
     # top-level import under `unittest discover tests` and the parallel runner
@@ -38,6 +38,20 @@ def setUpModule():
     tracking = patch("git_remote_seafile.helper.remote_tracking_refs", return_value=[])
     tracking.start()
     unittest.addModuleCleanup(tracking.stop)
+
+
+def mock_client():
+    """A MagicMock client whose ``HEAD``, which the helper reads as bytes, is what the test says through ``get_file_text``; every other download is ``get_file_bytes`` as the test set it."""
+    client = MagicMock()
+
+    def get_file_bytes(repo_id, path, max_bytes=None):
+        if not path.endswith("/HEAD"):
+            return DEFAULT
+        text = client.get_file_text(repo_id, path)
+        return None if text is None else text.encode()
+
+    client.get_file_bytes.side_effect = get_file_bytes
+    return client
 
 
 class CheckoutStallWarningTests(unittest.TestCase):
@@ -182,7 +196,7 @@ class TestRemoteHelper(unittest.TestCase):
 
     def test_cmd_list_detects_sha256_format(self):
         h = make_helper()
-        h.client = MagicMock()
+        h.client = mock_client()
         h.repo_id = "repo1"
         h.repo_path = "/git-repo"
         h._refs_cache = {}
@@ -209,7 +223,7 @@ class TestRemoteHelper(unittest.TestCase):
         they were removed rather than left to read as a live safety net.
         """
         h = make_helper()
-        h.client = MagicMock()
+        h.client = mock_client()
         h.repo_id = "repo1"
         h.repo_path = "/git-repo"
 
@@ -219,7 +233,7 @@ class TestRemoteHelper(unittest.TestCase):
 
     def test_cmd_list_refs(self):
         h = make_helper()
-        h.client = MagicMock()
+        h.client = mock_client()
         h.repo_id = "repo1"
         h.repo_path = "/git-repo"
         h._refs_cache = {}
@@ -264,7 +278,7 @@ class TestRemoteHelper(unittest.TestCase):
         default branch, exactly what an unparseable HEAD means.
         """
         h = make_helper()
-        h.client = MagicMock()
+        h.client = mock_client()
         h.repo_id = "repo1"
         h.repo_path = "/git-repo"
         h.library_name = "lib"
@@ -293,7 +307,7 @@ class TestRemoteHelper(unittest.TestCase):
 
     def test_cmd_list_skips_invalid_sha(self):
         h = make_helper()
-        h.client = MagicMock()
+        h.client = mock_client()
         h.repo_id = "repo1"
         h.repo_path = "/git-repo"
         h.library_name = "lib"
@@ -325,7 +339,7 @@ class TestRemoteHelper(unittest.TestCase):
         """A caller that deletes from what it fetches must not be shown half a repository:
         the ref file holding HTML, or a torn write, is a branch whose objects look unused."""
         h = make_helper()
-        h.client = MagicMock()
+        h.client = mock_client()
         h.repo_id = "repo1"
         h.repo_path = "/git-repo"
         h.library_name = "lib"
@@ -348,7 +362,7 @@ class TestRemoteHelper(unittest.TestCase):
 
     def test_cmd_list_for_push_allows_empty_refs_with_packs(self):
         h = make_helper()
-        h.client = MagicMock()
+        h.client = mock_client()
         h.repo_id = "repo1"
         h.repo_path = "/git-repo"
         h.library_name = "lib"
@@ -407,7 +421,7 @@ class TestRemoteHelper(unittest.TestCase):
         the same push with "shallow update not allowed").
         """
         h = make_helper()
-        h.client = MagicMock()
+        h.client = mock_client()
         h.repo_id = "repo1"
         h.repo_path = "/git-repo"
         h._refs_cache = {}
@@ -435,7 +449,7 @@ class TestRemoteHelper(unittest.TestCase):
 
     def _with_lease(self, remote_sha, expected, local_sha="local_new"):
         h = make_helper()
-        h.client = MagicMock()
+        h.client = mock_client()
         h.repo_id = "repo1"
         h.repo_path = "/git-repo"
         h._refs_cache = {}
@@ -482,7 +496,7 @@ class TestRemoteHelper(unittest.TestCase):
         """Git ignores the reply to ``option cas``, so the push has to refuse."""
         for dry_run in (False, True):
             h = make_helper()
-            h.client = MagicMock()
+            h.client = mock_client()
             h.dry_run = dry_run
             out = io.StringIO()
             with patch("sys.stdin", io.StringIO('option cas "refs/heads/x\\q:"\n')), \
@@ -529,7 +543,7 @@ class TestRemoteHelper(unittest.TestCase):
     def _push_one(self, listing, **kw):
         """Push main with one 8-byte pack; *listing* answers the pack directory."""
         h = make_helper()
-        h.client = MagicMock()
+        h.client = mock_client()
         h.repo_id = "repo1"
         h.repo_path = "/git-repo"
         h._refs_cache = {}
@@ -564,7 +578,7 @@ class TestRemoteHelper(unittest.TestCase):
     @patch("git_remote_seafile.helper.get_git_dir")
     def test_cmd_fetch(self, mock_get_git_dir, mock_install_pack):
         h = make_helper()
-        h.client = MagicMock()
+        h.client = mock_client()
         h.repo_id = "repo1"
         h.repo_path = "/git-repo"
 
@@ -589,7 +603,7 @@ class TestRemoteHelper(unittest.TestCase):
 
     def test_cmd_list_empty_repository(self):
         h = make_helper()
-        h.client = MagicMock()
+        h.client = mock_client()
         h.repo_id = "repo1"
         h.repo_path = "/empty-repo"
         h._refs_cache = {}
@@ -608,7 +622,7 @@ class TestRemoteHelper(unittest.TestCase):
 
     def _empty_remote_helper(self, head=None):
         h = make_helper()
-        h.client = MagicMock()
+        h.client = mock_client()
         h.repo_id = "repo1"
         h.repo_path = "/moved-repo"
         h._refs_cache = {}
@@ -655,7 +669,7 @@ class TestRemoteHelper(unittest.TestCase):
     def _format_race_helper(self, remote_refs):
         """A helper whose remote holds *remote_refs* (``{name: sha}``) under refs/heads."""
         h = make_helper()
-        h.client = MagicMock()
+        h.client = mock_client()
         h.repo_id = "repo1"
         h.repo_path = "/git-repo"
         h._refs_cache = {}
@@ -675,7 +689,7 @@ class TestRemoteHelper(unittest.TestCase):
 
     def test_a_head_read_failure_is_raised_before_any_ref_line_is_written(self):
         h = make_helper()
-        h.client = MagicMock()
+        h.client = mock_client()
         h.repo_id = "repo1"
         h.repo_path = "/git-repo"
         h.client.get_file_text.side_effect = SeafileAPIError("HEAD read: HTTP 503")
@@ -688,7 +702,7 @@ class TestRemoteHelper(unittest.TestCase):
 
     def test_listing_retries_once_when_a_refs_directory_vanishes_and_then_succeeds(self):
         h = make_helper()
-        h.client = MagicMock()
+        h.client = mock_client()
         h.client.get_file_text.return_value = None
         h.repo_id = "repo1"
         h.repo_path = "/git-repo"
@@ -712,7 +726,7 @@ class TestRemoteHelper(unittest.TestCase):
         # A library that does not exist is the same on the second listing; the
         # retry used to print "retrying once" and fail identically.
         h = make_helper()
-        h.client = MagicMock()
+        h.client = mock_client()
         h.repo_id = "repo1"
         h.repo_path = "/git-repo"
         calls = {"n": 0}
@@ -732,7 +746,7 @@ class TestRemoteHelper(unittest.TestCase):
 
     def test_listing_fails_rather_than_advertise_part_of_the_repository(self):
         h = make_helper()
-        h.client = MagicMock()
+        h.client = mock_client()
         h.repo_id = "repo1"
         h.repo_path = "/git-repo"
         out = io.StringIO()
@@ -812,7 +826,7 @@ class TestPushDestinationValidation(unittest.TestCase):
 
     def _helper(self, refs_cache=None):
         h = make_helper()
-        h.client = MagicMock()
+        h.client = mock_client()
         h.repo_id = "repo1"
         h.repo_path = "/git-repo"
         h._refs_cache = dict(refs_cache or {})
@@ -889,7 +903,7 @@ class TestFetchSafety(unittest.TestCase):
     @staticmethod
     def _helper(library_name="Documents", repo_path="/code/myproject", repo_id="r1"):
         h = make_helper()
-        h.client = MagicMock()
+        h.client = mock_client()
         h.client.get_repo_id.return_value = repo_id
         h.repo_id = repo_id
         h.repo_path = repo_path
@@ -1053,7 +1067,7 @@ class TestFetchFailureIsLoud(unittest.TestCase):
             local_git = Path(td) / ".git"
             (local_git / "objects" / "pack").mkdir(parents=True)
 
-            client = MagicMock()
+            client = mock_client()
             client.list_dir.side_effect = SeafileAPIError("HTTP 500 server error")
             h = self._helper(client)
 
@@ -1078,7 +1092,7 @@ class TestFetchFailureIsLoud(unittest.TestCase):
             local_git = Path(td) / ".git"
             (local_git / "objects" / "pack").mkdir(parents=True)
 
-            client = MagicMock()
+            client = mock_client()
             client.list_dir.return_value = [
                 {"name": "pack-ffffffffffffffffffffffffffffffffffffffff.pack"},
             ]
@@ -1111,7 +1125,7 @@ class TestFetchFailureIsLoud(unittest.TestCase):
             local_git = Path(td) / ".git"
             (local_git / "objects" / "pack").mkdir(parents=True)
 
-            client = MagicMock()
+            client = mock_client()
             client.list_dir.side_effect = [
                 [{"name": "pack-old.pack"}],  # listed, then removed by the gc
                 [{"name": "pack-new.pack"}],  # the merged replacement
@@ -1155,7 +1169,7 @@ class TestFetchFailureIsLoud(unittest.TestCase):
             local_git = Path(td) / ".git"
             (local_git / "objects" / "pack").mkdir(parents=True)
 
-            client = MagicMock()
+            client = mock_client()
             client.list_dir.side_effect = [
                 [{"name": "pack-old.pack"}],
                 [{"name": "pack-new.pack"}],
@@ -1191,7 +1205,7 @@ class TestFetchFailureIsLoud(unittest.TestCase):
             local_git = Path(td) / ".git"
             (local_git / "objects" / "pack").mkdir(parents=True)
 
-            client = MagicMock()
+            client = mock_client()
             client.list_dir.return_value = [{"name": "pack-1.pack"}]
             client.get_file_bytes.return_value = b"PACKBYTES"
             h = self._helper(client)
@@ -1210,7 +1224,7 @@ class TestFetchFailureIsLoud(unittest.TestCase):
             local_git = Path(td) / ".git"
             (local_git / "objects" / "pack").mkdir(parents=True)
 
-            client = MagicMock()
+            client = mock_client()
             client.list_dir.return_value = [
                 {"name": "../evil.pack"},
                 {"name": "malformed.pack"},
@@ -1226,7 +1240,7 @@ class TestFetchFailureIsLoud(unittest.TestCase):
             client.get_file_bytes.assert_not_called()
 
     def test_malformed_ref_name_ignored_in_cmd_list(self):
-        client = MagicMock()
+        client = mock_client()
         client.list_dir.side_effect = lambda repo_id, path: [
             {"name": "main", "type": "file"},
             {"name": "bad..ref", "type": "file"},
@@ -1251,7 +1265,7 @@ class TestFetchFailureIsLoud(unittest.TestCase):
             local_git = Path(td) / ".git"
             (local_git / "objects" / "pack").mkdir(parents=True)
 
-            client = MagicMock()
+            client = mock_client()
             client.list_dir.return_value = [{"name": "pack-1.pack", "size": 1024}]
             client.get_file_bytes.return_value = b"SHORT_BYTES"
             del client.download_file_to  # ensure fallback to get_file_bytes
@@ -1269,7 +1283,7 @@ class TestFetchFailureIsLoud(unittest.TestCase):
             local_git = Path(td) / ".git"
             (local_git / "objects" / "pack").mkdir(parents=True)
 
-            client = MagicMock()
+            client = mock_client()
             client.list_dir.return_value = [{"name": "pack-1.pack", "size": 10}]
             def fake_download_file_to(repo_id, path, dest, progress_callback=None, max_bytes=None):
                 Path(dest).write_bytes(b"0123456789")
@@ -1307,7 +1321,7 @@ class TestInstalledPackState(unittest.TestCase):
 
     @staticmethod
     def _client(pack_name="pack-1.pack", size=9):
-        client = MagicMock()
+        client = mock_client()
         client.list_dir.return_value = [{"name": pack_name, "size": size}]
         client.get_file_bytes.return_value = b"PACKBYTES"
         return client
@@ -1473,7 +1487,7 @@ class TestSmartPackFetchFiltering(unittest.TestCase):
         return h
 
     def test_fetch_skips_pack_download_when_all_objects_exist_locally(self):
-        client = MagicMock()
+        client = mock_client()
         h = self._helper(client)
         sha1 = "1111111111111111111111111111111111111111"
         sha2 = "2222222222222222222222222222222222222222"
@@ -1501,7 +1515,7 @@ class TestSmartPackFetchFiltering(unittest.TestCase):
             local_git = Path(td) / ".git"
             (local_git / "objects" / "pack").mkdir(parents=True)
 
-            client = MagicMock()
+            client = mock_client()
             client.list_dir.return_value = [{"name": "pack-1.pack"}]
             client.get_file_bytes.return_value = b"PACKBYTES"
             h = self._helper(client)
@@ -1533,7 +1547,7 @@ class TestSmartPackFetchFiltering(unittest.TestCase):
             local_git = Path(td) / ".git"
             (local_git / "objects" / "pack").mkdir(parents=True)
 
-            client = MagicMock()
+            client = mock_client()
             client.list_dir.return_value = [{"name": "pack-1.pack"}]
             client.get_file_bytes.return_value = b"PACKBYTES"
             h = self._helper(client)
@@ -1563,7 +1577,7 @@ class TestSmartPackFetchFiltering(unittest.TestCase):
             local_git = Path(td) / ".git"
             (local_git / "objects" / "pack").mkdir(parents=True)
 
-            client = MagicMock()
+            client = mock_client()
             client.list_dir.return_value = []
             h = self._helper(client)
             sha1 = "1111111111111111111111111111111111111111"

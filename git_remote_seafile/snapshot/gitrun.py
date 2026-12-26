@@ -743,6 +743,28 @@ def _refuse_ignored_paths(stderr: "str | None") -> None:
             + "\nRename them, or leave them out on purpose with --exclude.")
 
 
+def config_said(git_dir: Path, work_tree: "Path | None", args: list[str], *, cwd: "Path | None" = None) -> str:
+    """What ``git config ARGS`` prints: ``""`` **only** when the setting is not there (git's exit 1).  A config git could not read is not an unset setting."""
+    proc = git(git_dir, work_tree, ["config", *args], cwd=cwd or work_tree or git_dir, check=False)
+    if proc.returncode not in (0, 1):
+        raise common.SnapshotError(f"the git configuration of {git_dir} could not be read: {(proc.stderr or '').strip()}")
+    return proc.stdout if proc.returncode == 0 else ""
+
+
+def holds(git_dir: Path, rev: str, path: str) -> bool:
+    """Whether *rev* holds the file *path*; raises when git cannot say."""
+    listed = _run(["git", "-C", str(git_dir), "ls-tree", "-z", rev, "--", path], stdout=subprocess.PIPE, stderr=subprocess.PIPE)          # empty means no such file; a failure is not that
+    if listed.returncode != 0:
+        raise common.SnapshotError(f"could not list '{rev}' in {git_dir} (rc={listed.returncode})\n{listed.stderr.decode('utf-8', errors='replace').strip()}")
+    return bool(listed.stdout)
+
+
+def require_absent(git_dir: Path, rev: str, path: str) -> None:
+    """Call when git could not show *path* of *rev*: returns when *rev* holds no such file, raises when git cannot say or holds one it could not read."""
+    if holds(git_dir, rev, path):
+        raise common.SnapshotError(f"{path} of {rev[:12]} is there and git could not read it; run the command again")
+
+
 def git(
     git_dir: Path,
     work_tree: Path | None,
@@ -870,7 +892,7 @@ def git(
             )
         # A file git could not open (on Windows one that another program holds open without sharing: a mail store, a password database, a SQLite file; on
         # Linux one nobody may read).  The sibling cases say what to do (an unreadable folder, ``sfblob put``'s hint): so does this (round 11b, Opus B3; class AB).
-        unopened = re.search(r"unable to index file '([^']+)'", detail)
+        unopened = re.search(r"unable to index file '(.+)'$", detail, re.M)
         if unopened and not short and "unstable object source data" not in detail and re.search(r"open\(.*\): (Permission denied|Device or resource busy|Text file busy)", detail):
             hint = (
                 f"\n{unopened.group(1)} could not be opened: another program may hold it open, or this account may not read it. Nothing was snapshotted. "

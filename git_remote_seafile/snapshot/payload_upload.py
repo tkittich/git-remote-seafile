@@ -555,6 +555,7 @@ def manifest_of(git_dir: Path, source: Path, commit: str) -> "dict[str, Any] | N
     """The large files *commit* names, in the shape a run's own manifest has; ``None`` when it names none."""
     held = gitrun.git(git_dir, source, ["cat-file", "blob", f"{commit}:{PAYLOAD_MANIFEST}"], cwd=source, check=False)
     if held.returncode != 0:
+        gitrun.require_absent(git_dir, commit, PAYLOAD_MANIFEST)
         return None
     try:
         data = json.loads(held.stdout)

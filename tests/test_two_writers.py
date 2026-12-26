@@ -75,7 +75,7 @@ class _Two(unittest.TestCase):
         def change(state):
             refs = {n: v for n, v in state.refs.items() if n != ref}
             return replace(state, refs={**refs, ref: to} if to else refs)
-        repolog.commit(self.client, self.rid, REPO, change)
+        repolog.commit(self.client, self.rid, REPO, change, started_from=None)
 
     def at_request(self, contains: str, nth: int, what) -> "list[int]":
         """Run *what* before the *nth* read whose path contains *contains*; the list is empty until it has run."""
@@ -191,7 +191,7 @@ class AWriterReadsBackWhatItWrites(_Two):
         self.assertNotIn("refs/heads/t", self.head().state.refs)
 
     def test_whatever_else_a_reader_refuses_writes_no_entry_and_no_list(self):
-        self.refused(lambda: repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, x="[]")), "log entry 2 was not sent", "extension")
+        self.refused(lambda: repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, x="[]"), started_from=None), "log entry 2 was not sent", "extension")
         self.refused(lambda: lists2.write_list(self.client, self.rid, REPO, "removed", 2, [1, 2]), "a name that is not text")          # type: ignore[list-item]
         self.refused(lambda: lists2.write_list(self.client, self.rid, REPO, "removed", 2, [], {"x": ["1"]}), "not in a format")
         self.refused(lambda: lists2.write_seen(self.client, self.rid, REPO, 2, {"refs/heads/a b": self.shas["main"]}), "not a commit and a ref")
@@ -213,14 +213,14 @@ class ACleanupBesideAnotherCommand(_Two):
             "indexes": payload2.write_index(self.client, self.rid, REPO, self.base.top + 1, []),
             "seen": lists2.write_seen(self.client, self.rid, REPO, self.base.top + 1, {"refs/heads/main": self.shas["main"]}),
         }
-        self.listed = repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, retired=(self.lists["retired"],), indexes=(self.lists["indexes"],), seen=self.lists["seen"]))
+        self.listed = repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, retired=(self.lists["retired"],), indexes=(self.lists["indexes"],), seen=self.lists["seen"]), started_from=None)
 
     def path(self, what: str) -> str:
         return f"{REPO}/lists2/{self.lists[what].name}"
 
     def cleanup(self, what: str) -> None:
         """What another machine's cleanup does to one list: the entry first, then the file."""
-        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, **{what: None if what == "seen" else ()}))
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, **{what: None if what == "seen" else ()}), started_from=None)
         self.files.pop(self.path(what), None)
 
     def replace_a_pack(self) -> None:
@@ -228,7 +228,7 @@ class ACleanupBesideAnotherCommand(_Two):
         new = replace(old, name=f"{old.name[:-13]}cafecafe.pack")
         for ending in (".pack", ".idx"):
             self.files[f"{REPO}/objects/pack2/{new.name[:-5]}{ending}"] = self.files[f"{REPO}/objects/pack2/{old.name[:-5]}{ending}"]
-        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, packs=(new, *s.packs[1:])))
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, packs=(new, *s.packs[1:])), started_from=None)
         for ending in (".pack", ".idx"):
             del self.files[f"{REPO}/objects/pack2/{old.name[:-5]}{ending}"]
 
@@ -300,7 +300,7 @@ class ACleanupBesideAnotherCommand(_Two):
         def judge(state):          # every look finds one file wrong, and the entry after it names another one instead
             nonlocal wrong
             wrong = {r.name for r in state.retired}
-            repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, retired=(replace(self.lists["retired"], name=f"removed-{self.head().top + 1}-{'0' * 8}"),)))
+            repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, retired=(replace(self.lists["retired"], name=f"removed-{self.head().top + 1}-{'0' * 8}"),)), started_from=None)
             return wrong
 
         with self.assertRaisesRegex(repolog.LogError, "run the command again"):
@@ -335,14 +335,14 @@ class ACleanupBesideAnotherCommand(_Two):
         folder = "refs.pre2-20260101"
         self.files[f"{REPO}/{folder}/heads/x"] = b"x"
         self.assertEqual(fence2.strays(self.client, self.rid, REPO), [folder])
-        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, taken_in=(folder,)))
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, taken_in=(folder,)), started_from=None)
         self.assertEqual(fence2.strays(self.client, self.rid, REPO, self.listed.state.taken_in), [])
 
     # -- a restore accepted on another machine while a gc runs ---------------------------------------
 
     def accept(self) -> None:
         """What ``doctor --accept-rollback`` writes: the wait of every retired list starts again."""
-        repolog.commit(self.client, self.rid, REPO, lambda s, seq: replace(s, retired=tuple(replace(r, since=seq, kind="removed") for r in s.retired)))
+        repolog.commit(self.client, self.rid, REPO, lambda s, seq: replace(s, retired=tuple(replace(r, since=seq, kind="removed") for r in s.retired)), started_from=None)
 
     def forget(self) -> gc2.Report:
         report = gc2.Report()
@@ -372,7 +372,7 @@ class ACleanupBesideAnotherCommand(_Two):
         def another(readable: bool) -> None:
             seq = self.head().top + 1
             made = lists2.retired(lists2.write_lists(self.client, self.rid, REPO, "removed", seq, [self.orphan]), "removed", seq)
-            repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, retired=s.retired + made))
+            repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, retired=s.retired + made), started_from=None)
             if not readable:
                 del self.files[f"{REPO}/lists2/{made[0].name}"]
 
@@ -407,7 +407,7 @@ class ARepairBesideAPush(_Two):
         self.assertEqual(self.head().state.broken, ("refs/heads/main", "refs/heads/new", "refs/heads/other"), told)
 
     def test_a_ref_recorded_as_broken_before_holds_nothing_up(self):
-        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, broken=tuple(sorted(s.refs))))
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, broken=tuple(sorted(s.refs))), started_from=None)
         fired = self.at_request(f"/upload-link/?p={REPO}/log/", 1, lambda: self.someone_sets("refs/heads/new", self.shas["mine"]))
         seen: "list[str]" = []
         with self.inside(self.elsewhere):

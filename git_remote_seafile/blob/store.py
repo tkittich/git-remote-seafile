@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from ..listing import Listing
+from ..listing import folder_is_there_in_parent, Listing
 from ..client import UPLOAD_RESTARTS, HashingReader, SeafileAPIError, TransferAborted, UploadCorruptedError, UploadSourceChangedError, _server_reads, status_of
 from . import cache as cache_mod
 from . import refs
@@ -299,9 +299,22 @@ class Store:
     def _listing(self, path: str, *, fresh: bool = True) -> "Listing | None":
         """The typed listing (entries and the folder's own ``oid``), or ``None`` for a folder that does not exist."""
         try:
-            return self.client.list_dir_listing(self.repo_id, path or "/", fresh=fresh)
+            listing = self.client.list_dir_listing(self.repo_id, path or "/", fresh=fresh)
         except SeafileAPIError as exc:
             raise _failure(f"could not list {path or '/'} in the library: {exc}", exc) from None
+        if listing is None:
+            self._require_gone(path)
+        return listing
+
+    def _require_gone(self, path: str) -> None:
+        """A listing answered "not found": go on only when the parent does not list the folder either."""
+        try:
+            there = folder_is_there_in_parent(self.client, self.repo_id, path)
+        except SeafileAPIError as exc:
+            raise _failure(f"could not list {path or '/'} in the library: {exc}", exc) from None
+        if there:
+            from .freshness import NotFresh
+            raise NotFresh(f"{path} is listed by its folder and was not found; nothing is decided from that (run it again)")
 
     def _list_or_none(self, path: str, *, fresh: bool = False) -> "list[dict[str, Any]] | None":
         """As ``_list``, but ``None`` for a folder that does not exist (not an empty one)."""
@@ -310,6 +323,7 @@ class Store:
         except SeafileAPIError as exc:
             raise _failure(f"could not list {path or '/'} in the library: {exc}", exc) from None
         if entries is None:
+            self._require_gone(path)
             return None
         return [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
 

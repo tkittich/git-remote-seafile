@@ -254,8 +254,10 @@ class VaultLock:
     def _holder(self) -> tuple[str, int, str | None] | None:
         try:
             text = self.path.read_text(encoding="utf-8", errors="replace").strip()
-        except OSError:
+        except FileNotFoundError:
             return None
+        except OSError as exc:          # there, and not readable (another account's): held, never stale
+            return f"unknown: the lock file cannot be read, {exc.strerror}", 0, None
         parts = text.split()
         if len(parts) < 2:
             return None

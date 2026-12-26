@@ -48,7 +48,7 @@ class AnUpgradedRepository(unittest.TestCase):
         name = "ab" * 32 + "-1-deadbeef"
         self.client.upload_file(self.rid, "/r/payload2/ab", name, b"the only copy", replace=False)
         listed = payload2.write_index(self.client, self.rid, "/r", self.head().top + 1, [name])
-        repolog.commit(self.client, self.rid, "/r", lambda state: replace(state, indexes=state.indexes + (listed,)))
+        repolog.commit(self.client, self.rid, "/r", lambda state: replace(state, indexes=state.indexes + (listed,)), started_from=None)
         del self.files[f"/r/lists2/{listed.name}"]          # the index is damaged: repair rebuilds it from what the folders hold
         with patch.object(SeafileClient, "copy_entries", lambda *args, **kw: False), self.assertRaisesRegex(upgrade2.UpgradeError, "the index was not rebuilt"):
             repair2.repair(self.client, self.rid, "/r")

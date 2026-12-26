@@ -38,10 +38,10 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from ..client import SeafileAPIError, _server_reads, TransferAborted
+from ..client import ListedButUnreadableError, SeafileAPIError, _server_reads, TransferAborted
 from ..numbering import copy_pattern
 from ..snapshot import climb
-from ..listing import Listing
+from ..listing import file_of, Listing
 from . import format_v1 as fmt, proof
 from . import freshness
 from . import overlay as ov
@@ -403,7 +403,10 @@ class OverlayWriter:
         if data is None and self.cache is not None:
             data = self.cache.body(entry.get("id"), size)    # the same file id and size are the same bytes (F8); it was admitted only after it decoded as a record
         if data is None:
-            data = self.client.get_file_bytes(self.repo, self._folder(rel), max_bytes=fmt.MAX_COMPRESSED)
+            try:
+                data = file_of(self.client, self.repo, self._folder(rel), max_bytes=fmt.MAX_COMPRESSED)
+            except ListedButUnreadableError as exc:          # one "not found": a pending file read as gone would leave its objects unprotected
+                raise freshness.NotFresh(f"{exc}") from None
             if data is None:
                 if rel.startswith("pending/"):
                     return None
@@ -1063,7 +1066,7 @@ class OverlayWriter:
                 got = self._read(name, entry)                       # through the body memo: a name read here is not read again by the held restart
                 data = got[2] if got is not None else None
             else:
-                data = self.client.get_file_bytes(self.repo, self._folder(name), max_bytes=fmt.MAX_COMPRESSED)
+                data = file_of(self.client, self.repo, self._folder(name), max_bytes=fmt.MAX_COMPRESSED)
         except SeafileAPIError:
             return True
         if data is None:

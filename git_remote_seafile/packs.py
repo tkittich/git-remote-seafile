@@ -13,7 +13,7 @@ from typing import Any
 
 from .client import SeafileClient, SeafileAPIError
 from .fence2 import PLACEHOLDER_STEM
-from .git_util import install_packfile, remove_tree
+from .git_util import install_packfile, remove_tree, write_atomic
 
 #: Lowercase only.  Git writes pack names as lowercase hex, and a name that
 #: differs from a local pack only by case is one file on Windows and macOS: a
@@ -159,9 +159,7 @@ def record_installed_packs(
         for name, size in packs.items():
             entry[name] = size if isinstance(size, int) else 0
         path.parent.mkdir(parents=True, exist_ok=True)
-        scratch = path.with_name("packs.json.tmp")
-        scratch.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        scratch.replace(path)
+        write_atomic(path, (json.dumps(data, indent=2, sort_keys=True) + "\n").encode("utf-8"))
     except OSError as ex:
         sys.stderr.write(
             f"Warning: could not record the fetched packfiles in {path} ({ex}); "

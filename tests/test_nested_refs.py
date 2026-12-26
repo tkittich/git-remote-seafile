@@ -60,7 +60,7 @@ class NestedRefs(unittest.TestCase):
         from dataclasses import replace
         sha = repolog.read_head(self.client, self.rid, REPO).state.refs["refs/heads/main"]
         with self.assertRaises(repolog.LogError):
-            repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, refs={**s.refs, "refs/heads/main/deeper": sha}))
+            repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, refs={**s.refs, "refs/heads/main/deeper": sha}), started_from=None)
         self.assertEqual(self.refs(), ["refs/heads/main"])
 
     def test_a_name_an_old_client_wrote_inside_a_ref_of_the_log_gets_a_name_beside_it(self):

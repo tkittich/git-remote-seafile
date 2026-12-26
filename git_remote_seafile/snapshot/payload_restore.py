@@ -8,6 +8,7 @@ from ..client_base import status_of
 import json
 import os
 import random
+import sys
 import time
 import unicodedata
 from pathlib import Path
@@ -456,6 +457,7 @@ def _restore_payload_files(
 ) -> int:
     from . import remote_ops, restore_names
     problems: list[str] = []
+    unset: list[str] = []          # restored whole, but its time or executable bit could not be set
     unholdable: list[str] = []
     done = 0
     lost: "set[str] | None" = None          # read from the repository only when a file fails: a restore that succeeds needs no word about it
@@ -519,8 +521,8 @@ def _restore_payload_files(
             if item.get("mode") == "100755" and os.name != "nt":
                 dest.chmod(git_util.with_execute_bits(dest.stat().st_mode))
             os.utime(dest, ns=(item["mtime_ns"], item["mtime_ns"]))
-        except (OSError, OverflowError, ValueError):
-            pass  # content verified; timestamps and mode are best effort
+        except (OSError, OverflowError, ValueError) as exc:          # content verified; the time and the mode are not worth failing for, but are said
+            unset.append(f"{rel} ({exc})")
         _claim(owners, dest, rel)
         done += 1
         fetched += item["size"]
@@ -533,6 +535,8 @@ def _restore_payload_files(
               "restored:\n  " + "\n  ".join(unholdable[:20])
               + (f"\n  ... and {len(unholdable) - 20} more" if len(unholdable) > 20 else "")
               + "\nRestore onto a Linux or macOS file system to get them.", flush=True)
+    if unset:
+        print(f"Warning: {len(unset)} large file(s) were restored, but the time or the executable bit of each could not be set, e.g. {unset[0]}", file=sys.stderr, flush=True)
     if problems:
         shown = "\n  ".join(problems[:20])
         more = f"\n  ... and {len(problems) - 20} more" if len(problems) > 20 else ""

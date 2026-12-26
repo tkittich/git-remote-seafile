@@ -97,7 +97,7 @@ class OneRuleTests(PushCase):
         def lose(parent):
             return repolog.State(**{**parent.__dict__, "lost": (gone,)})
 
-        repolog.commit(self.client, self.rid, REPO, lose)
+        repolog.commit(self.client, self.rid, REPO, lose, started_from=None)
         self.snapshot(gone)
         self.assertEqual(self.push_with(None).returncode, 0)
 
@@ -142,7 +142,7 @@ class OneRuleTests(PushCase):
 
         def drop(parent):
             return repolog.State(**{**parent.__dict__, "indexes": parent.indexes[1:]})
-        repolog.commit(self.client, self.rid, REPO, drop)
+        repolog.commit(self.client, self.rid, REPO, drop, started_from=None)
         self.assertEqual(head.state.indexes[0] in self.head().state.indexes, False)
         proc = run_git(["push", "origin", f"{first}:refs/heads/older"], self.src, self.env, check=False)
         self.assertNotEqual(proc.returncode, 0)

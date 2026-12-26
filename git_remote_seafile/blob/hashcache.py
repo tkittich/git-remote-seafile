@@ -40,7 +40,7 @@ def _save(path: Path, entries: "dict[str, dict[str, Any]]", current: "frozenset[
         entries = {key: entries[key] for key in current if key in entries}          # not saving at all froze the file for good, dead paths and all
         if len(entries) > ENTRIES_MAX:
             return
-    tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
+    tmp = path.with_name(path.name + f".{os.getpid()}.{os.urandom(4).hex()}.tmp")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp.write_text(json.dumps({"machine": payload_manifest._machine_id(), "entries": entries}, separators=(",", ":")), encoding="utf-8")

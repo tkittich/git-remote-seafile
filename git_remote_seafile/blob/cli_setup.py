@@ -352,6 +352,7 @@ def cmd_free(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     why = "nothing is due"
     ended = "done"          # or "stopped", "time", "interrupted": *why* can hold a server's words, and the exit code is not read from them
     refused = 0
+    stuck: "set[str]" = set()          # named by a reading and still set aside
     try:
         while True:
             report = hk_mod.Housekeeper(store, m.label, local_now=clock, writer=writer).free()
@@ -367,8 +368,12 @@ def cmd_free(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             for note in report.notes:
                 p.note(f"Note: {note}")
             refused += report.refused_deletes
+            stuck.update(report.unrescued)
             if report.refused or report.blocked:
                 why, ended = report.refused or report.blocked_why or "a guard refused", "stopped"
+                break
+            if report.disagreement:
+                why, ended = "the run doubted its own bookkeeping and freed nothing: see the notes above", "stopped"
                 break
             progress = deleted + moved          # what was deleted, or newly set aside: taking back its own leftovers is not progress (round 12, F1: a refused delete looped to --max-time and exited 0)
             if not report.due and not progress:
@@ -381,14 +386,30 @@ def cmd_free(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 break
     except KeyboardInterrupt:
         why, ended = "interrupted: what a run left is adopted by the next one", "interrupted"
-    if refused and ended != "interrupted":
-        said = "a delete was refused, so something that was to go is still there: see the notes above"
-        why = said if ended == "done" else f"{why}; {said}"
+    why, ended = _free_ending(store, why, ended, refused, stuck)
     p.line(f"store {sess.name}: freed {_n(total_objects, 'object')} ({_size(total_bytes)}) in {_n(len(runs), 'run')}; {why}")
     p.result({"store": sess.name, "runs": runs, "objects": total_objects, "bytes": total_bytes, "stopped": why})
     if ended == "interrupted":
         return 130
     return 0 if ended in ("done", "time") and not refused else 1
+
+
+def _free_ending(store: Any, why: str, ended: str, refused: int, stuck: "set[str]") -> "tuple[str, str]":
+    """What ``free`` says at its end, and how it ended: it is not "nothing is due" when a delete was refused or an object a file needs is still set aside."""
+    if ended == "interrupted":
+        return why, ended
+    if refused:
+        said = "a delete was refused, so something that was to go is still there: see the notes above"
+        why = said if ended == "done" else f"{why}; {said}"
+    # asked of the store now: a later run, a ``get`` or a ``verify`` elsewhere may have brought it back since
+    try:
+        still = [h for h in sorted(stuck) if not any(e.get("name") == h for e in store.client.list_dir(store.repo_id, store.blob_dir(h), fresh=True))]
+    except SeafileAPIError as exc:          # after the work: the summary must still be printed
+        return f"{why}; whether {_n(len(stuck), 'object')} left set aside came back could not be checked ({exc}): run `sfblob status --verify`", "stopped"
+    if still:
+        said = f"{_n(len(still), 'object')} a file still needs could not be brought back: see the notes above, and run `sfblob status --verify`"
+        why, ended = (said if ended == "done" else f"{why}; {said}"), "stopped"
+    return why, ended
 
 
 # ---- root ---------------------------------------------------------------------------------------------------------------------------------------------

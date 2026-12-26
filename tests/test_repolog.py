@@ -48,7 +48,7 @@ class Base(unittest.TestCase):
         return repolog.read_head(self.client, self.rid, REPO)
 
     def commit(self, name: str, sha: str):
-        return repolog.commit(self.client, self.rid, REPO, with_ref(name, sha))
+        return repolog.commit(self.client, self.rid, REPO, with_ref(name, sha), started_from=None)
 
     def path(self, seq: int) -> str:
         return repolog.entry_path(REPO, seq)
@@ -126,7 +126,7 @@ class TwoWritersTests(Base):
             state.refs["refs/heads/mine"] = C
             return state
 
-        repolog.commit(self.client, self.rid, REPO, change)
+        repolog.commit(self.client, self.rid, REPO, change, started_from=None)
         self.assertEqual(len(seen), 2)
         self.assertEqual(self.head().state.refs, {"refs/heads/main": A, "refs/heads/other": B, "refs/heads/mine": C})
 
@@ -137,7 +137,7 @@ class TwoWritersTests(Base):
             raise ValueError("fetch first")
 
         with self.assertRaisesRegex(ValueError, "fetch first"):
-            repolog.commit(self.client, self.rid, REPO, change)
+            repolog.commit(self.client, self.rid, REPO, change, started_from=None)
         self.assertEqual(self.head().seq, 0)
 
     def test_it_gives_up_when_it_never_gets_a_number(self):
@@ -148,7 +148,7 @@ class TwoWritersTests(Base):
             return state
 
         with self.assertRaisesRegex(repolog.LogError, "other writers took"):
-            repolog.commit(self.client, self.rid, REPO, change, tries=3)
+            repolog.commit(self.client, self.rid, REPO, change, tries=3, started_from=None)
 
     def test_writers_at_once_each_get_their_change_in_once(self):
         self.commit("refs/heads/main", A)
@@ -167,7 +167,7 @@ class TwoWritersTests(Base):
 
             client.upload_file = committed
             try:
-                repolog.commit(client, self.rid, REPO, with_ref(f"refs/heads/w{i}", B))
+                repolog.commit(client, self.rid, REPO, with_ref(f"refs/heads/w{i}", B), started_from=None)
             except BaseException as exc:          # shown by the assertion below
                 errors.append(exc)
 
@@ -356,7 +356,7 @@ class TheGatesForEveryWriter(Base):
         from dataclasses import replace
         self.commit("refs/heads/a", A)
         with self.assertRaisesRegex(repolog.LogError, "would sit inside another branch or tag"):          # a writer that builds a new state, as every writer but the tests' own helper does
-            repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, refs={**state.refs, "refs/heads/a/b": A}))
+            repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, refs={**state.refs, "refs/heads/a/b": A}), started_from=None)
         self.assertEqual(self.head().seq, 0, "nothing was written")
 
     def test_two_names_that_differ_only_in_case_are_refused_by_the_push_decision(self):
@@ -419,8 +419,8 @@ class DamagedLogTests(Base):
         self.assertEqual(self.head().seq, 1)
 
     def written_by_hand_long(self):          # two entries, each stored long
-        repolog.commit(self.client, self.rid, REPO, lambda s: repolog.State(refs={"refs/heads/main": "a" * 40}))
-        repolog.commit(self.client, self.rid, REPO, lambda s: s)
+        repolog.commit(self.client, self.rid, REPO, lambda s: repolog.State(refs={"refs/heads/main": "a" * 40}), started_from=None)
+        repolog.commit(self.client, self.rid, REPO, lambda s: s, started_from=None)
         self.assertTrue(all(v.endswith(b"\r") for k, v in self.stub.files[self.rid].items() if "/log/" in k), "the fault is there")
 
     def test_a_list_file_stored_one_byte_long_is_sent_again(self):

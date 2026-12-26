@@ -84,7 +84,7 @@ class Format2Case(unittest.TestCase):
         def change(state):
             return repolog.State(refs=refs, head=head, object_format="sha1", packs=packs)
 
-        return repolog.commit(self.client, self.rid, REPO, change)
+        return repolog.commit(self.client, self.rid, REPO, change, started_from=None)
 
     def first_repository(self) -> None:
         commit_file(self.src, "README.txt", "hello from the log\n", "first", self.env)
@@ -113,7 +113,7 @@ class ReadTests(Format2Case):
         self.assertIn(f"{main}\tHEAD", out)
 
     def test_a_repository_whose_log_holds_no_ref_clones_as_an_empty_one(self):
-        repolog.commit(self.client, self.rid, REPO, lambda state: repolog.State())
+        repolog.commit(self.client, self.rid, REPO, lambda state: repolog.State(), started_from=None)
         dst = self.clone("empty")          # git's own "empty repository" warning is in the user's language: not asserted (the CI Turkish leg)
         self.assertEqual(run_git(["for-each-ref"], dst, self.env).stdout, "")
 
@@ -243,7 +243,7 @@ class RefusalTests(Format2Case):
         going = repolog.Retired("replaced-1-cafebabe", "1" * 64, "deleting", 0)          # a delete that was in flight when the library was restored
         for item in (old, going):          # an entry names only lists the server holds
             client.upload_file(rid, f"{REPO}/lists2", item.name, b"x", replace=False)
-        repolog.commit(client, rid, REPO, lambda state: replace(state, retired=state.retired + (old, going)))
+        repolog.commit(client, rid, REPO, lambda state: replace(state, retired=state.retired + (old, going)), started_from=None)
         run_git(["fetch", "origin"], dst, self.env)
         done = run_helper(["doctor", self.url(), "--accept-rollback"], dst, self.env)
         head = repolog.read_head(client, rid, REPO)
@@ -259,7 +259,7 @@ class RefusalTests(Format2Case):
         client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
         rid = client.get_repo_id("testlib")
         client.upload_file(rid, f"{REPO}/lists2", "removed-0-deadbeef", b"x", replace=False)
-        repolog.commit(client, rid, REPO, lambda state: replace(state, retired=state.retired + (repolog.Retired("removed-0-deadbeef", "0" * 64, "removed", 0),)))
+        repolog.commit(client, rid, REPO, lambda state: replace(state, retired=state.retired + (repolog.Retired("removed-0-deadbeef", "0" * 64, "removed", 0),)), started_from=None)
         run_git(["fetch", "origin"], dst, self.env)
         self.stub.faults["fail_write_n"] = self.stub.write_calls + 1
         done = run_helper(["doctor", self.url(), "--accept-rollback"], dst, self.env, check=False)

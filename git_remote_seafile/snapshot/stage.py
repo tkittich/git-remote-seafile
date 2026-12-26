@@ -182,7 +182,7 @@ def apply_excludes(git_dir: Path, work_tree: Path, excludes: list[str]) -> list[
 #: unreadable *file* is an error and stops the run; an unreadable *directory*
 #: is only this warning, and everything under it silently missing from the
 #: snapshot is exactly the failure a backup must not have.
-_UNREADABLE_DIR = re.compile(r"could not open directory '([^']+)'")
+_UNREADABLE_DIR = re.compile(r"could not open directory '(.*?)': [^\n']*$", re.M | re.S)
 
 
 def unreadable_directories(*stderr_texts: "str | None") -> list[str]:
@@ -395,8 +395,7 @@ def build_snapshot(
             if wrote:
                 stall = prewrite.stall_limit_after_prewrite(spent)
                 add_expects = 0
-        folded = gitrun.git(git_dir, work_tree, ["config", "--bool", "core.ignorecase"],
-                     cwd=work_tree, check=False).stdout.strip() == "true"
+        folded = gitrun.config_said(git_dir, work_tree, ["--bool", "core.ignorecase"], cwd=work_tree).strip() == "true"
         if to_stage:
             # Respelled only for ``update-index`` (see staging_commands); the index is listed
             # only when that route is taken on a vault that folds case.

@@ -494,8 +494,7 @@ def release_links_that_became_files(git_dir: Path, work_tree: Path) -> list[str]
     Returns the paths released.
     """
     from . import payload_restore
-    setting = gitrun.git(git_dir, work_tree, ["config", "--bool", "core.symlinks"], cwd=work_tree, check=False)
-    if setting.stdout.strip() != "false":
+    if gitrun.config_said(git_dir, work_tree, ["--bool", "core.symlinks"], cwd=work_tree).strip() != "false":
         return []
     listing = gitrun.git(git_dir, work_tree, ["ls-files", "-s", "-z"], cwd=work_tree).stdout
     released = []

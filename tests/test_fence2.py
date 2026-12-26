@@ -19,7 +19,7 @@ from _helpers import remove_tree  # noqa: E402
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
 
 from git_remote_seafile import backup, diagnose, fence2, repolog, upgrade2  # noqa: E402
-from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
+from git_remote_seafile.client import ListedButUnreadableError, SeafileAPIError, SeafileClient  # noqa: E402
 from git_remote_seafile.listing import entries_of  # noqa: E402
 from git_remote_seafile.snapshot import payload_gc_run  # noqa: E402
 
@@ -235,7 +235,7 @@ class StrayTests(FenceCase):
             return repolog.State(refs=state.refs, head=state.head, object_format=state.object_format, packs=state.packs,
                                  taken_in=("refs.pre2-1a2b",))
 
-        repolog.commit(self.client, self.rid, REPO, name_it)
+        repolog.commit(self.client, self.rid, REPO, name_it, started_from=None)
         commit_file(self.src, "c.txt", "three\n", "third", self.env)
         self.push()
 
@@ -393,6 +393,22 @@ class OldClientTests(unittest.TestCase):
 
     def test_v0_1_0(self):
         self.old_writer("v0.1.0")
+
+
+class AnObsoleteLockFileThatDoesNotDownloadStopsNoPush(FenceCase):
+    def test_a_push_goes_on_and_says_the_file_was_left(self):
+        self.push()
+        commit_file(self.src, "b.txt", "two\n", "second", self.env)
+        self.stub.faults["raw_404_on"] = fence2.LOCK_FILE
+        done = self.push(check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("left as it is", done.stderr)
+
+    def test_the_upgrade_wait_looks_again_after_one_read_that_cannot_tell(self):
+        looks = [ListedButUnreadableError("x is listed but could not be read"), True]
+        with patch.object(fence2, "old_locks", return_value=fence2.OldLocks()), patch.object(fence2, "take_lock_file", side_effect=looks) as take:
+            upgrade2._wait_for_old_clients(self.client, self.rid, REPO, lambda _m: None, sleep=lambda _s: None)
+        self.assertEqual(take.call_count, 2)
 
 
 if __name__ == "__main__":

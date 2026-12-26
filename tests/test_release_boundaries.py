@@ -211,7 +211,7 @@ class Tail(Base):
         self.assertEqual((head.seq, head.top), (0, 1))
         before = self.files.copy()
         with self.assertRaisesRegex(repolog.LogDamaged, "unreadable final log"):
-            repolog.commit(*args, lambda state: self.fail("callback already ran"))
+            repolog.commit(*args, lambda state: self.fail("callback already ran"), started_from=None)
         with self.assertRaisesRegex(repolog.LogDamaged, "unreadable final log"):
             repolog.writer_head(*args)
         with self.assertRaisesRegex(repolog.LogDamaged, "unreadable final log"):

@@ -613,7 +613,7 @@ class TakeInGuards(UpgradeCase):
 
         def cleanup_meanwhile(*args, **kwargs):
             written = real(*args, **kwargs)
-            repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, indexes=()))
+            repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, indexes=()), started_from=None)
             return written
 
         with patch.object(upgrade2.lists2, "write_lists", cleanup_meanwhile), self.assertRaisesRegex(upgrade2.UpgradeError, "replaced its indexes"):
@@ -639,7 +639,7 @@ class TakeInGuards(UpgradeCase):
         real = lists2.write_lists
 
         def after_a_gc(*args, **kwargs):
-            repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, packs=state.packs[1:]))
+            repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, packs=state.packs[1:]), started_from=None)
             return real(*args, **kwargs)
 
         with patch.object(lists2, "write_lists", after_a_gc), self.assertRaises(upgrade2.UpgradeError) as caught:

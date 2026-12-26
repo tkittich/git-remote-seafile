@@ -926,7 +926,7 @@ def _new_nested_ref(parent: "State | None", wanted: "State") -> "str | None":
 
 def commit(
     client: SeafileClient, repo_id: str, repo_path: str,
-    change: "Callable[..., State]", *, tries: int = COMMIT_TRIES, started_from: "tuple[int, str] | None" = None,
+    change: "Callable[..., State]", *, started_from: "tuple[int, str] | None", tries: int = COMMIT_TRIES,
 ) -> Head:
     """Apply *change* to the newest state and write the result, again on a newer state if another writer got there first.
 
@@ -937,7 +937,7 @@ def commit(
     to move has moved: a loser must judge the new state, never resend what it built on the old one.
 
     *started_from* is the ``(number, id)`` of the head the writer built its work on (a pack it uploaded): every attempt first checks the log
-    still holds that entry, so a library restore in between is refused, never written over (design 3.6.8).
+    still holds that entry, so a library restore in between is refused, never written over (design 3.6.8).  It has no default: a writer that built on nothing says ``None``.
     """
     numbered = sum(1 for p in inspect.signature(change).parameters.values() if p.default is p.empty) >= 2
     for _attempt in range(tries):

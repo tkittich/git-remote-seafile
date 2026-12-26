@@ -146,6 +146,7 @@ client_dirs.py:_DirectoryMixin._drop_mkdir_copies | Warning | stderr | {} was cr
 client_files.py:_FileOpsMixin.remove_leftover | Note | stderr | a leftover file on the
 config.py:RemoteConfig.load | Warning | stderr | implausible seafile.* config ignored (
 fence2.py:put_back | Note | stderr | {}, so it was left
+fence2.py:put_back | Note | stderr | {}. It was left as
 freshcopy.py:copy_to_fresh_names | Note | stderr | not every file under {}
 freshcopy.py:copy_to_fresh_names | Note | stderr | {}
 gc2.py:_delete | Note | stdout | {} could not be deleted
@@ -360,6 +361,7 @@ snapshot/payload_restore.py:_end_continued_restore | Warning | stdout | could no
 snapshot/payload_restore.py:_end_continued_restore | Warning | stdout | the first run could not
 snapshot/payload_restore.py:_end_continued_restore | Warning | stdout | the first run wrote {}.
 snapshot/payload_restore.py:_end_continued_restore | Warning | stdout | {} file(s) differ from the
+snapshot/payload_restore.py:_restore_payload_files | Warning | stderr | {} large file(s) were restored,
 snapshot/payload_restore.py:_restore_payload_files | Warning | stdout | {} payload file(s) have names
 snapshot/payload_restore.py:clear_restore_pending | Warning | stdout | could not clear {} in
 snapshot/payload_restore.py:continue_restore | Note | stdout | an earlier run left partial
@@ -375,8 +377,10 @@ snapshot/remote_ops.py:push_kept_branches | Warning | stderr | on the set-aside 
 snapshot/remote_ops.py:push_kept_branches | Warning | stderr | the set-aside branch {} was
 snapshot/remote_ops.py:push_snapshot | Error | stderr | the push retry failed ({});
 snapshot/remote_ops.py:push_snapshot | Warning | stderr | could not re-check the remote
+snapshot/remote_ops.py:remember_pushed_tip | Warning | stderr | the push could not be
 snapshot/restore_names.py:report_names_not_restored_as_named | Warning | stdout | {} file(s) in this snapshot
 snapshot/restore_run.py:_resolve_assumed_branch | Note | stdout | the remote has no branch
+snapshot/restore_run.py:_restore | Warning | stderr | the modification time of {}
 snapshot/restore_run.py:_restore | Warning | stdout | these paths in the restored
 snapshot/restore_run.py:_restore | Warning | stdout | {} file(s) in this snapshot
 snapshot/restore_run.py:_restore | Warning | stdout | {} symbolic link(s) in this
@@ -392,6 +396,7 @@ snapshot/status.py:_status_pushed | Warning | stderr | the newest snapshot is no
 snapshot/status.py:status_command | Note | stdout | the counts below are a
 snapshot/status.py:status_command | Warning | stderr | the branch of this vault
 snapshot/status.py:status_command | Warning | stdout | {} director{} could not be
+snapshot/status.py:status_command | Warning | stdout | {} file(s) could not be
 snapshot/vault_store.py:_case_pair_note | Note | value | the folder {} holds both
 snapshot/vault_store.py:note_case_rule_unapplied | Note | stderr | A real run sets core.ignorecase
 snapshot/vault_store.py:say_if_modes_are_lost | Warning | stderr | the volume the vault is

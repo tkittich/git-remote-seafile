@@ -2821,6 +2821,7 @@ class TestAStateFileTheFolderListsIsNeverAbsent(unittest.TestCase):
             ("git_remote_seafile/refs.py", "_fetch_ref"): "paired with its listing",
             ("git_remote_seafile/snapshot/payload_guards.py", "_read_json_marker"): "verified.json, a note",
             ("git_remote_seafile/snapshot/payload_guards.py", "_write_json_marker"): "read-back warning",
+            ("git_remote_seafile/listing.py", "file_of"): "the shared read: absent only when the folder does not list the file",
         }
         root = Path(__file__).resolve().parent.parent
         files = [p for p in (root / "git_remote_seafile").glob("*.py")

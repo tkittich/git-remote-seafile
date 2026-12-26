@@ -218,7 +218,7 @@ class ForgetIsNotGuessing(Gc2Case):
         folder = f"{REPO}/grs-tmp/0-abcd0123"
         self.client.mkdir_p(self.rid, folder)
         self.client.upload_file(self.rid, folder, "x", b"y", replace=False)
-        repolog.commit(self.client, self.rid, REPO, lambda s: s)          # entry 1, so that the floor can rise above the folder's start
+        repolog.commit(self.client, self.rid, REPO, lambda s: s, started_from=None)          # entry 1, so that the floor can rise above the folder's start
         late = self.entry_time(1) + 100 * DAY
         gc2.sweep(self.client, self.rid, REPO, gc2.Report(), now=late, folders=False)
         self.assertIn(f"{folder}/x", self.files)
@@ -228,8 +228,8 @@ class ForgetIsNotGuessing(Gc2Case):
     def test_the_sweep_never_deletes_the_list_the_head_names_as_what_the_last_cleanup_saw(self):
         from dataclasses import replace
         listed = lists2.write_seen(self.client, self.rid, REPO, self.head().top + 1, {"refs/heads/main": "a" * 40})
-        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, seen=listed))
-        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, broken=()))          # one entry more, so that the floor rises above the list's start
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, seen=listed), started_from=None)
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, broken=()), started_from=None)          # one entry more, so that the floor rises above the list's start
         gc2.sweep(self.client, self.rid, REPO, gc2.Report(), now=self.entry_time(self.head().seq) + 100 * DAY)
         self.assertGreater(self.head().state.floor, int(listed.name.split("-")[1]), "the floor is above the list's start: only the head's naming keeps it")
         self.assertIn(f"{REPO}/lists2/{listed.name}", self.files)
@@ -238,7 +238,7 @@ class ForgetIsNotGuessing(Gc2Case):
         from dataclasses import replace
         listed = lists2.write_seen(self.client, self.rid, REPO, self.head().top + 1, {"refs/heads/main": "a" * 40})
         retired = lists2.write_list(self.client, self.rid, REPO, "replaced", self.head().top + 1, [f"lists2/{listed.name}"])
-        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, seen=listed, retired=s.retired + (repolog.Retired(retired[0], retired[1], "replaced", 1),)))
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, seen=listed, retired=s.retired + (repolog.Retired(retired[0], retired[1], "replaced", 1),)), started_from=None)
         gc2.forget(self.client, self.rid, REPO, gc2.Report(), now=self.entry_time(self.head().seq) + 40 * DAY)
         self.assertIn(f"{REPO}/lists2/{listed.name}", self.files)
 
@@ -249,7 +249,7 @@ class ForgetIsNotGuessing(Gc2Case):
         names = [n for n in lists2.read_list(self.client, self.rid, REPO, old.name, old.sha256) if n.startswith("objects/pack/")]
         self.assertTrue(names)
         again = lists2.write_list(self.client, self.rid, REPO, "retired", self.head().top + 1, names[:1])
-        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, retired=s.retired + (repolog.Retired(again[0], again[1], "removed", self.head().top + 1),)))
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, retired=s.retired + (repolog.Retired(again[0], again[1], "removed", self.head().top + 1),)), started_from=None)
         self.stub.mtimes[(self.rid, repolog.entry_path(REPO, self.head().seq))] = self.entry_time(0) + 20 * DAY          # the second list is 11 days old when the first is 31
         report = gc2.Report()
         gc2.forget(self.client, self.rid, REPO, report, now=self.entry_time(0) + 31 * DAY)
@@ -333,7 +333,7 @@ class ForgetTests(Gc2Case):
             return repolog.State(refs=state.refs, head=state.head, object_format=state.object_format, packs=state.packs,
                                  retired=(repolog.Retired(name, digest, "removed", 0),), taken_in=state.taken_in)
 
-        repolog.commit(self.client, self.rid, REPO, swap)
+        repolog.commit(self.client, self.rid, REPO, swap, started_from=None)
         report = gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 31 * DAY)
         self.assertIn(f"{REPO}/log/0/0000000000", self.files)
         self.assertGreaterEqual(len([n for n in report.notes or [] if "not a name this tool deletes" in n]), 4)
@@ -347,7 +347,7 @@ class ForgetTests(Gc2Case):
             return repolog.State(refs=state.refs, head=state.head, object_format=state.object_format, packs=state.packs,
                                  retired=(repolog.Retired(name, digest, "removed", 0),), taken_in=state.taken_in)
 
-        repolog.commit(self.client, self.rid, REPO, swap)
+        repolog.commit(self.client, self.rid, REPO, swap, started_from=None)
         gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 31 * DAY)
         self.assertIn(f"{REPO}/objects/pack2/{live}", self.files)
         self.clone_ok()
@@ -359,7 +359,7 @@ class ForgetTests(Gc2Case):
             return repolog.State(refs=state.refs, head=state.head, object_format=state.object_format, packs=state.packs,
                                  retired=(repolog.Retired(item.name, item.sha256, "damaged", 0),), taken_in=state.taken_in)
 
-        repolog.commit(self.client, self.rid, REPO, damage)
+        repolog.commit(self.client, self.rid, REPO, damage, started_from=None)
         before = {k: v for k, v in self.files.items() if "/log/" not in k}
         gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 3650 * DAY)
         self.assertEqual({k: v for k, v in self.files.items() if "/log/" not in k}, before, "no file but a log entry changed")
@@ -430,8 +430,8 @@ class SweepTests(Gc2Case):
         named = [f"objects/pack2/{kept['pack']}", f"payload2/{kept['large'][:2]}/{kept['large']}", f"lists2/{held_list}"]
         listed = lists2.write_list(self.client, self.rid, REPO, "retired", top, named)
         for _ in range(3):
-            repolog.commit(self.client, self.rid, REPO, lambda state: state)
-        repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, floor=self.head().seq, retired=state.retired + (repolog.Retired(listed[0], listed[1], "removed", self.head().seq),)))
+            repolog.commit(self.client, self.rid, REPO, lambda state: state, started_from=None)
+        repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, floor=self.head().seq, retired=state.retired + (repolog.Retired(listed[0], listed[1], "removed", self.head().seq),)), started_from=None)
         gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 5 * DAY)
         for what, path in (("pack", "objects/pack2/{}"), ("large", "payload2/{p}/{}")):
             self.assertIn(f"{REPO}/" + path.format(kept[what], p=kept[what][:2]), self.files, f"{what} a live retired list names is kept")
@@ -480,7 +480,7 @@ class SweepTests(Gc2Case):
     def test_the_floor_rises_when_more_than_a_window_of_entries_were_written_in_90_days(self):
         # Review F9: the sweep read only the newest entries, so a busy repository never saw an old one and its floor stayed where it was.
         for _ in range(5):
-            repolog.commit(self.client, self.rid, REPO, lambda state: state)
+            repolog.commit(self.client, self.rid, REPO, lambda state: state, started_from=None)
         top = self.head().seq
         now = self.entry_time() + 5 * DAY
         for n in range(0, 3):
@@ -504,8 +504,8 @@ class SweepTests(Gc2Case):
         """Second review round X3: `sweep` returned as soon as no entry was 90 days old, so a floor already raised never swept what started below it."""
         from dataclasses import replace
         for _ in range(4):
-            repolog.commit(self.client, self.rid, REPO, lambda state: state)
-        repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, floor=3))
+            repolog.commit(self.client, self.rid, REPO, lambda state: state, started_from=None)
+        repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, floor=3), started_from=None)
         orphan = "pack-" + "ab" * 20 + "-1-deadbeef.pack"
         self.client.upload_file(self.rid, f"{REPO}/objects/pack2", orphan, b"orphan", replace=False)
         report = gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 5 * DAY)
@@ -568,7 +568,7 @@ class MergeTests(unittest.TestCase):
             result = real(client, repo_id, base, kind, start, names, *a, **k)
             if kind == "replaced" and not gone:
                 gone.append(self.head().state.packs[0].name)
-                repolog.commit(client, repo_id, base, lambda state: replace(state, packs=tuple(p for p in state.packs if p.name != gone[0])))
+                repolog.commit(client, repo_id, base, lambda state: replace(state, packs=tuple(p for p in state.packs if p.name != gone[0])), started_from=None)
             return result
 
         report = gc2.Report()

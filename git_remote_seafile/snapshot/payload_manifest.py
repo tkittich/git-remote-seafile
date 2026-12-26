@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ..git_util import write_atomic
 from . import prewrite
 
 import functools
@@ -109,11 +110,11 @@ def load_manifest(git_dir: Path, work_tree: Path, rev: str | None) -> dict[str, 
     if immutable and key in gitrun._MANIFEST_TEXT:
         returncode, text = gitrun._MANIFEST_TEXT[key]
     else:
-        proc = gitrun.git(
-            git_dir, work_tree, ["show", f"{rev}:{payload_upload.PAYLOAD_MANIFEST}"], cwd=work_tree, check=False
-        )
-        returncode, text = proc.returncode, proc.stdout
-        if immutable:
+        if gitrun.holds(git_dir, rev, payload_upload.PAYLOAD_MANIFEST):          # asked first: "no such file" and "git failed" are different answers
+            returncode, text = 0, gitrun.git(git_dir, work_tree, ["show", f"{rev}:{payload_upload.PAYLOAD_MANIFEST}"], cwd=work_tree).stdout
+        else:
+            returncode, text = 1, ""
+        if immutable:          # a commit that holds none holds none for ever
             gitrun._MANIFEST_TEXT[key] = (returncode, text)
     if returncode != 0:
         return None
@@ -311,7 +312,7 @@ def add_manifest_to_index(
     from . import payload_upload
     # The note has newlines, which a text-mode pipe would translate on Windows and
     # so give the same tree a different blob on each platform; hand git a file.
-    note = git_dir / "payload-readme.tmp"
+    note = git_dir / f"payload-readme.{os.getpid()}.{os.urandom(4).hex()}.tmp"          # two runs must not share it: one removes it
     note.write_bytes(PAYLOAD_README_TEXT.encode("ascii"))
     try:
         readme = gitrun.git(
@@ -387,12 +388,10 @@ def load_hash_cache(git_dir: Path) -> dict[str, dict[str, int | str]]:
 
 def save_hash_cache(git_dir: Path, cache: dict[str, dict[str, int | str]]) -> None:
     from . import payload_upload
-    tmp = git_dir / (payload_upload._CACHE_NAME + ".tmp")
     document = json.dumps({"machine": _machine_id(), "entries": cache},
                           separators=(",", ":"))
     try:
-        tmp.write_text(document, encoding="utf-8")
-        os.replace(tmp, git_dir / payload_upload._CACHE_NAME)
+        write_atomic(git_dir / payload_upload._CACHE_NAME, document.encode("utf-8"))
     except OSError:
         pass  # a cache that cannot be written only costs a rehash
 

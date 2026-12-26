@@ -11,7 +11,8 @@ import argparse
 from typing import Any
 
 
-from ..client import SeafileAPIError
+from ..client import ListedButUnreadableError, SeafileAPIError
+from ..listing import file_of
 from . import cache as cache_mod
 from . import pins as pins_mod
 from . import format_v1 as fmt
@@ -126,28 +127,31 @@ def _verify(m: Machine, p: Printer, doc: "dict[str, Any]", deep: bool, subset: "
                 where.setdefault(h, path)
     present: "dict[str, int]" = {}
     for xx in sorted({h[:2] for h in objs}):
-        listing = store._listing(f"{store.root}/blobs/{xx}", fresh=True)
-        for e in (listing.entries if listing is not None else []):
+        for e in store.client.list_dir(store.repo_id, f"{store.root}/blobs/{xx}", fresh=True):          # one "not found" must not make every object of the folder missing
             n = str(e.get("name"))
             if len(n) == 64 and e.get("type") != "dir":
                 present[n] = int(e.get("size") or 0)
     problems: "list[str]" = []
+    said: "set[str]" = set()          # the objects a problem is already said of
     rescued = 0
     for h, size in sorted(objs.items()):
         if h not in present:
             if dry_run:                                       # a rescue renames or restores on the server
+                said.add(h)
                 problems.append(f"not under its name: {where[h]} ({h[:12]}); a run without --dry-run brings back what the quarantine or the trash holds")
                 continue
             if _rescue_any(store, h):
                 rescued += 1
                 present[h] = size
                 continue
+            said.add(h)
             problems.append(f"an object a layer names is not under its name and could not be brought back: {where[h]} ({h[:12]}); it may still be in the library's trash (a Note above says when that could not be searched): look there before treating it as lost")
         elif present[h] != size:
+            said.add(h)
             problems.append(f"{where[h]} is stored with {present[h]} bytes and the layer says {size}")
     if deep:
         for h in sorted(objs):
-            if any(h[:12] in x for x in problems):
+            if h in said:          # by the hash, not by looking for its letters in the messages (a file's name can hold them)
                 continue
             try:
                 store.prove(refs.full(f"sha256:{h}"), present[h])
@@ -174,7 +178,10 @@ def _delete_by_name(writer: OverlayWriter, path: str) -> bool:
     """Delete one file by its exact name; True when the server still has it afterwards (a 200 is not a deletion: a proxy's page answers 200, so the file is asked for again - round 12, F7)."""
     folder = writer._folder(path)
     writer.client.delete_file_checked(writer.repo, folder)
-    return writer.client.get_file_bytes(writer.repo, folder, max_bytes=fmt.MAX_COMPRESSED) is not None
+    try:
+        return file_of(writer.client, writer.repo, folder, max_bytes=fmt.MAX_COMPRESSED) is not None
+    except ListedButUnreadableError:          # it is listed: it is still there
+        return True
 
 
 def _not_of_a_running_put(p: Printer, store: Any, st: Any, ours: "list[dict[str, Any]]") -> "list[dict[str, Any]]":
@@ -336,7 +343,7 @@ def _dismiss_late(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_
 
 def _still_unreadable(writer: OverlayWriter, found: "dict[str, Any]") -> str:
     """Why a file reported unreadable is **not** to be deleted, or ``""``: a second download of the whole listed size that still does not decode."""
-    data = writer.client.get_file_bytes(writer.repo, writer._folder(found["path"]), max_bytes=fmt.MAX_COMPRESSED)
+    data = file_of(writer.client, writer.repo, writer._folder(found["path"]), max_bytes=fmt.MAX_COMPRESSED)
     if data is None:
         return "it is gone"
     if len(data) != found["size"]:

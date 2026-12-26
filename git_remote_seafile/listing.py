@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from .client_base import ListedButUnreadableError
 
 if TYPE_CHECKING:
+    from .client import SeafileClient
     from .client_dirs import _DirectoryMixin
 
 
@@ -46,3 +47,32 @@ def entries_of(client: "_DirectoryMixin", repo_id: str, folder: str, *, fresh: b
     if listed is None:          # the library's own root is always there
         raise ListedButUnreadableError(f"{path} is listed and could not be read: run the command again")
     return [e for e in listed if isinstance(e, dict)]
+
+
+def folder_is_there(client: "_DirectoryMixin", repo_id: str, path: str) -> bool:
+    """Whether the folder *path* exists: one "not found" is checked against its parent's listing."""
+    parent, _, name = ("/" + path.strip("/")).rpartition("/")
+    if not name or client.list_dir_checked(repo_id, path, fresh=True) is not None:          # asked itself first: a parent may not be readable (Pro folder permissions)
+        return True
+    return folder_is_there_in_parent(client, repo_id, path)
+
+
+def folder_is_there_in_parent(client: "_DirectoryMixin", repo_id: str, path: str) -> bool:
+    """Whether the folder above *path* lists it: for a caller that already got "not found" for the folder itself."""
+    parent, _, name = ("/" + path.strip("/")).rpartition("/")
+    return bool(name) and any(e.get("name") == name and e.get("type") == "dir" for e in entries_of(client, repo_id, parent or "/"))
+
+
+def file_of(client: "SeafileClient", repo_id: str, path: str, *, max_bytes: "int | None") -> "bytes | None":
+    """The bytes of the file at *path*; ``None`` **only** when its folder does not list it; :class:`ListedButUnreadableError` when it is listed and its bytes did not arrive
+    (one "not found", a proxy's empty answer).  A file listed with no bytes is ``b""``: that one is damaged, and asking again changes nothing."""
+    data = client.get_file_bytes(repo_id, path, max_bytes=max_bytes)
+    if data:
+        return data
+    parent, _, name = ("/" + path.strip("/")).rpartition("/")
+    entry = next((e for e in entries_of(client, repo_id, parent or "/") if e.get("name") == name and e.get("type") != "dir"), None)
+    if entry is None:
+        return None
+    if data is not None and entry.get("size") == 0:
+        return data
+    raise ListedButUnreadableError(f"{path} is listed but could not be read: run the command again")

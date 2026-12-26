@@ -14,6 +14,7 @@ from typing import Any
 
 from . import repolog
 from .client import SeafileAPIError, SeafileClient, UploadCorruptedError
+from .listing import file_of
 from .git_util import HEX_SHA_RE
 from .refs import is_valid_ref_name
 
@@ -110,7 +111,8 @@ def _later_format(data: bytes) -> "int | None":
 
 def read_body(client: SeafileClient, repo_id: str, repo_path: str, name: str, sha256: str) -> "dict[str, Any]":
     """The whole content of a list file, checked against the hash the log records for it."""
-    data = client.get_file_bytes(repo_id, f"{repo_path.rstrip('/')}/{FOLDER}/{name}", max_bytes=MAX_LIST_BYTES)
+    path = f"{repo_path.rstrip('/')}/{FOLDER}/{name}"
+    data = file_of(client, repo_id, path, max_bytes=MAX_LIST_BYTES)          # one "not found" for a listed file is "cannot tell", not damage
     if data is None or hashlib.sha256(data).hexdigest() != sha256:
         raise DamagedList(f"the list file {name} is missing or is not the one the log records")
     return _body_of(name, data)

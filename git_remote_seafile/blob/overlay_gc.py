@@ -76,6 +76,7 @@ class Outcome:
     dropped: "list[str]" = field(default_factory=list)          # listed neither under their name nor as a tombstone: dropped from the batch
     adopted: "list[str]" = field(default_factory=list)          # tombstones of a provably dead run, renamed to this run's suffix
     unrescued: "list[str]" = field(default_factory=list)        # named by a reading and not brought back (the rename did not settle)
+    stuck: "list[str]" = field(default_factory=list)            # ``unrescued`` and every other object a reading names that is not back under its name
     left: "dict[str, list[str]]" = field(default_factory=dict)  # fan-out folder -> the shas whose tombstone this run leaves (the body of the done file); the batch's folders are always keys
     deleted: "list[str]" = field(default_factory=list)          # slice 3a: tombstone names deleted this run (its own and the ones it adopted, whose object no reading names)
     freed_bytes: int = 0
@@ -327,8 +328,9 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
     out.rescued = list(rec.renamed_back)
     out.unrescued = list(rec.failed)
     named_and_gone = [h for h in wanted_all if (h in keep or everything) and not state[h].own and h not in set(out.rescued)]
-    if out.unrescued or named_and_gone:
-        out.notes.append(f"{len(set(out.unrescued)) + len(named_and_gone)} object(s) a reading names could not be brought back this run (the next run's inventory sees them; `get` and `verify` rescue meanwhile)")
+    out.stuck = sorted({name[:64] for name in out.unrescued} | set(named_and_gone))          # hashes: a failed rename back is recorded under its tombstone's name
+    if out.stuck:
+        out.notes.append(f"{len(out.stuck)} object(s) a reading names could not be brought back this run (the next run's inventory sees them; `get` and `verify` rescue meanwhile)")
     # the body of the done file: the tombstones this run leaves, **as the settle root listed them**, and every folder it worked in (a rename that lands late is then found next time)
     rescued = set(out.rescued)
     left = [h for h in wanted_all if h not in rescued]
@@ -745,7 +747,9 @@ def _give_back(hk: "Housekeeper", report: "Report", shas: "list[str]", out: Outc
     back = set(out.rescued)
     out.tombstoned = [h for h in out.tombstoned if h not in back]
     out.adopted = [h for h in out.adopted if h not in back]
-    out.notes.append(f"{why}: this run renamed its tombstones back ({len(back)} of {len(want)} found) and ended with nothing quarantined; it runs again by itself")
+    out.stuck = sorted({name[:64] for name in rec.failed})          # listed as tombstones and not renamed back; what was never renamed is not among them
+    kept = f"{len(out.stuck)} stay set aside; a later run takes them over" if out.stuck else "ended with nothing quarantined; it runs again by itself"
+    out.notes.append(f"{why}: this run renamed its tombstones back ({len(back)} of {len(want)} found) and {kept}")
     out.left = _group([h for h in shas if h not in back])
     for h in shas:
         out.left.setdefault(h[:2], [])
@@ -903,11 +907,14 @@ def _inventory_whole(hk: "Housekeeper", folders: "list[str] | None") -> "tuple[d
     out: "dict[str, dict[str, dict[str, Any]]]" = {}
     whole = True
     for xx in (sorted(present) if folders is None else [f for f in folders if f in present]):
-        listing = store._listing(f"{store.root}/blobs/{xx}", fresh=True)
-        if listing is not None and listing.oid != present[xx].get("id"):
+        try:
             listing = store._listing(f"{store.root}/blobs/{xx}", fresh=True)
             if listing is not None and listing.oid != present[xx].get("id"):
-                whole = False                                           # round 23, F-B (Opus): a folder that still disagrees with the id its parent gave may be a lagging copy that hides a name
+                listing = store._listing(f"{store.root}/blobs/{xx}", fresh=True)
+                if listing is not None and listing.oid != present[xx].get("id"):
+                    whole = False                                       # round 23, F-B (Opus): a folder that still disagrees with the id its parent gave may be a lagging copy that hides a name
+        except freshness.NotFresh:          # this folder cannot be told now: the others are still rescued and adopted, and nothing is judged from a part
+            listing = None
         if listing is not None:
             out[xx] = {str(e.get("name")): e for e in listing.entries}
         else:

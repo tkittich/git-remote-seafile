@@ -659,7 +659,7 @@ class RealServerTests(unittest.TestCase):
         self.client.mkdir_p(self.rid, folder)
         self.client.upload_file(self.rid, folder, name, orphan, replace=False)
         listed = payload2.write_index(self.client, self.rid, repo, 0, [name])
-        repolog.commit(self.client, self.rid, repo, lambda state: repolog.State(**{**state.__dict__, "indexes": state.indexes + (listed,)}))
+        repolog.commit(self.client, self.rid, repo, lambda state: repolog.State(**{**state.__dict__, "indexes": state.indexes + (listed,)}), started_from=None)
 
         gc = ("payload", "gc", "--remote", remote, "--payload-delete", "--vault", str(vault))
 
@@ -685,7 +685,7 @@ class RealServerTests(unittest.TestCase):
         index = payload2.write_index(self.client, self.rid, repo, head.top + 1, others)
         removed = lists2.write_list(self.client, self.rid, repo, "removed", head.top + 1, [f"payload2/{used_sha[:2]}/{used}"])
         repolog.commit(self.client, self.rid, repo, lambda state: repolog.State(**{**state.__dict__, "indexes": (index,),
-                       "retired": state.retired + (repolog.Retired(removed[0], removed[1], "removed", head.top + 1),)}))
+                       "retired": state.retired + (repolog.Retired(removed[0], removed[1], "removed", head.top + 1),)}), started_from=None)
         into = self.tmp / "gc_restored"
         self.assertEqual(self._snap("restore", "--remote", remote, "--into", into), 0)
         self.assertEqual(self._tree(into), self._tree(src))

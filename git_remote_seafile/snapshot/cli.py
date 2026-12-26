@@ -410,7 +410,7 @@ def run_command(args: argparse.Namespace) -> int:
             if args.dry_run:
                 if base:
                     base_tree = gitrun.git(
-                        git_dir, source, ["rev-parse", base + "^{tree}"], cwd=source, check=False
+                        git_dir, source, ["rev-parse", base + "^{tree}"], cwd=source
                     ).stdout.strip()
                     changed = tree != base_tree
                 else:

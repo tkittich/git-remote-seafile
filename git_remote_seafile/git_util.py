@@ -662,6 +662,16 @@ def read_advertised_refs(remote: str, url: str) -> list[str]:
     return [line for line in lines[1:] if line.startswith("refs/")]
 
 
+def write_atomic(path: Path, data: bytes) -> None:
+    """Write *path* through a temporary file of this write's own and rename it over: two processes never share one, and a reader sees the old bytes or the new."""
+    temp = path.with_name(f"{path.name}.{os.getpid()}.{os.urandom(4).hex()}.tmp")
+    try:
+        temp.write_bytes(data)
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 def write_advertised_refs(remote: str, url: str, names: list[str]) -> None:
     """Remember the non-empty advertisement of *remote* (temp file and rename; a failure is said and does not fail the fetch).
 
@@ -679,9 +689,7 @@ def write_advertised_refs(remote: str, url: str, names: list[str]) -> None:
         pass
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        temp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-        temp.write_bytes(body.encode("utf-8"))
-        os.replace(temp, path)
+        write_atomic(path, body.encode("utf-8"))
     except OSError as exc:
         sys.stderr.write(f"Note: what '{remote}' advertised could not be recorded ({exc}), so a later `fetch --prune` of an emptied remote is guarded less\n")
         sys.stderr.flush()

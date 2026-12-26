@@ -21,9 +21,9 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from . import backup, fence2, freshcopy, lists2, payload2, repolog
-from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient, read_listed_text
+from .client import MAX_TEXT_FILE_BYTES, ListedButUnreadableError, SeafileAPIError, SeafileClient, read_listed_text
 from .diagnose import find_conflict_copies
-from .listing import entries_of
+from .listing import entries_of, file_of, folder_is_there
 from .scratch import fetch_and_verify_pack_pair, init_scratch, scratch_needed, scratch_shortfall
 from .git_util import HEX_SHA_RE, clean_git_env, lines as git_lines, remove_tree, run_git_checked
 from .packs import is_valid_pack_name
@@ -314,20 +314,29 @@ def _wait_for_old_clients(client: SeafileClient, repo_id: str, base: str, say: C
     """
     folder = f"{base}/{fence2.TICKET_FOLDER}"
     deadline = time.time() + LEASE_CAP + 60
-    said = False
+    said = said_unread = False
     while True:
-        locks = fence2.old_locks(client, repo_id, base)
-        if locks.problem:
-            raise UpgradeError(locks.problem)
-        wait = locks.wait
-        if wait <= 0:          # none is held: take the one lock file of 0.1 to 0.4.2 too, unless one of those holds it now
-            try:
-                if fence2.take_lock_file(client, repo_id, base) is not None:
-                    return
-            except fence2.UnreadableLock as exc:          # written to between the judgement and now: another machine
-                raise UpgradeError(f"{exc}, so it cannot be told whether an older version is pushing now; if none is, delete that file in the library's web interface, then upgrade again") from exc
-            wait = 5.0
+        unread = None
+        try:
+            locks = fence2.old_locks(client, repo_id, base)
+            if locks.problem:
+                raise UpgradeError(locks.problem)
+            wait = locks.wait
+            if wait <= 0:          # none is held: take the one lock file of 0.1 to 0.4.2 too, unless one of those holds it now
+                try:
+                    if fence2.take_lock_file(client, repo_id, base) is not None:
+                        return
+                except fence2.UnreadableLock as exc:          # written to between the judgement and now: another machine
+                    raise UpgradeError(f"{exc}, so it cannot be told whether an older version is pushing now; if none is, delete that file in the library's web interface, then upgrade again") from exc
+                wait = 5.0
+        except ListedButUnreadableError as exc:          # "cannot tell" is another look, not the end of the upgrade
+            unread, wait = exc, 5.0
+            if not said_unread:          # the real reason now, not after the whole lease
+                say(f"{exc}. Looking again (at most {LEASE_CAP // 60:.0f} minutes)...")
+                said_unread = said = True
         if time.time() > deadline:
+            if unread is not None:
+                raise UpgradeError(str(unread)) from unread
             raise UpgradeError(f"an older version has held the repository's lock for longer than a lease can last: stop it on every machine, then upgrade again (its lock is {base}/{fence2.LOCK_FILE} "
                                f"or a ticket in {folder} other than {fence2.TICKET_NONCE}.json, which is this tool's own)")
         if not said:
@@ -711,7 +720,7 @@ def _said_with(exc: BaseException, note: str) -> str:
 
 def require_folder(client: SeafileClient, repo_id: str, base: str) -> None:
     """A path that was typed must be there: a missing folder lists as empty, and a mistyped one was "nothing here to upgrade", exit 0 (scan V8)."""
-    if base and client.list_dir_checked(repo_id, base, fresh=True) is None:
+    if base and not folder_is_there(client, repo_id, base):
         raise UpgradeError(f"there is no folder {base} in this library, so there is nothing to upgrade: check the path")
 
 
@@ -834,7 +843,8 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         short = scratch_shortfall(scratch_needed(sum(packs.values()) + sum(idx.values())))
         if short:
             raise UpgradeError(f"not started: {short}")
-    head_text = read_listed_text(client, repo_id, f"{base}/HEAD")
+    raw_head = file_of(client, repo_id, f"{base}/HEAD", max_bytes=MAX_TEXT_FILE_BYTES)
+    head_text = raw_head.decode("utf-8", errors="replace").strip() if raw_head else None
     tmp = Path(tempfile.mkdtemp(prefix="git-seaf-upgrade-"))
     moved_before = [n for n in pre2 if seen_before[n]]          # an empty folder is no sign that the branches are aside
     facts = _Facts(refs_moved=bool(moved_before))          # what a refusal may say about lifting the lock-out follows from these facts

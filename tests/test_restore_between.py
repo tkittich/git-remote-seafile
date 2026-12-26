@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import pathlib
 import sys
 import time
@@ -24,7 +25,7 @@ import test_upgrade2
 from e2e_harness import commit_file, init_repo, run_git
 
 from git_remote_seafile import fence2, gc2, lists2, payload2, repair2, repolog, upgrade2
-from git_remote_seafile.client import SeafileAPIError
+from git_remote_seafile.client import ListedButUnreadableError, SeafileAPIError
 
 DAY = 86400
 REPO = test_two_writers.REPO
@@ -33,7 +34,7 @@ SHA = "ab" * 32
 
 class ARepairThatLooksWholeIsJudgedAgain(test_two_writers._Two):
     def test_the_record_another_repair_confirmed_is_not_cleared(self):
-        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, broken=("refs/heads/other",)))
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, broken=("refs/heads/other",)), started_from=None)
         empty = self.work / "nothing"
         init_repo(empty, self.env)
         did: "list[int]" = []
@@ -109,6 +110,43 @@ class NothingIsBuiltOnWhatIsMissing(test_two_writers._Two):
         with patch.object(self.client, "_ask_now", ask):
             self.assertTrue(self.client._landed_after_lost_answer(self.rid, f"{REPO}/objects/pack2", name, size))
 
+    def once_not_found(self, fragment: str) -> "tuple[Any, list[str]]":
+        """The client, with the next request whose address holds *fragment* answered "not found"."""
+        real, said = self.client._ask_now, []
+
+        class NotFound:
+            status_code, text, headers = 404, "", {}
+
+        def ask(url, *a, **k):
+            if fragment in url and not said:
+                said.append(url)
+                return NotFound()
+            return real(url, *a, **k)
+
+        return patch.object(self.client, "_ask_now", ask), said
+
+    def test_one_false_not_found_on_a_list_file_does_not_call_it_damaged(self):
+        self.files[f"{REPO}/lists2/retired-0-00000000"] = b"x"
+        self.stub.listing_cache.clear()
+        patched, said = self.once_not_found("/file/")
+        with patched, self.assertRaises(ListedButUnreadableError):
+            lists2.read_body(self.client, self.rid, REPO, "retired-0-00000000", "0" * 64)
+        self.assertTrue(said)
+
+    def test_one_false_not_found_on_an_old_lock_does_not_say_delete_it(self):
+        self.files[f"{REPO}/.git-lock.d/abc.json"] = json.dumps({"holding": False}).encode()
+        self.stub.listing_cache.clear()
+        patched, said = self.once_not_found("/file/")
+        with patched, self.assertRaises(ListedButUnreadableError):
+            fence2.old_locks(self.client, self.rid, REPO)
+        self.assertTrue(said)
+
+    def test_one_false_not_found_on_a_folder_repair_reads_does_not_say_restore_it(self):
+        patched, said = self.once_not_found("objects/pack2")
+        with patched:
+            self.assertTrue(repair2._listed_folder(self.client, self.rid, f"{REPO}/objects/pack2"))
+        self.assertTrue(said)
+
     def test_a_cleanup_deletes_nothing(self):
         report = gc2.Report()
         gc2.merge_small(self.client, self.rid, REPO, report, threshold=2, freeze_bytes=10 ** 9)
@@ -120,9 +158,9 @@ class NothingIsBuiltOnWhatIsMissing(test_two_writers._Two):
         self.assertEqual(before, sorted(self.files))
 
     def test_an_entry_written_above_a_gap_is_not_reported_as_done(self):
-        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, head="refs/heads/topic"))
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, head="refs/heads/topic"), started_from=None)
         before = dict(self.files)
-        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, head="refs/heads/main"))
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, head="refs/heads/main"), started_from=None)
         real = repolog.append
 
         def append(*a: Any, **k: Any) -> Any:
@@ -131,11 +169,11 @@ class NothingIsBuiltOnWhatIsMissing(test_two_writers._Two):
             self.stub.listing_cache.clear()
             return real(*a, **k)
 
-        repolog.commit(self.client, self.rid, REPO, lambda s: s)
+        repolog.commit(self.client, self.rid, REPO, lambda s: s, started_from=None)
         before = dict(self.files)
-        repolog.commit(self.client, self.rid, REPO, lambda s: s)
+        repolog.commit(self.client, self.rid, REPO, lambda s: s, started_from=None)
         with patch.object(repolog, "append", append), self.assertRaisesRegex(repolog.OutcomeUnknown, "was written"):
-            repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, head="refs/heads/topic"))
+            repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, head="refs/heads/topic"), started_from=None)
 
 
 class AnEntryNamesOnlyListsThatAreThere(test_two_writers._Two):
@@ -193,7 +231,7 @@ class ARestoreAsTheEntryIsSentIsSaid(test_two_writers._Two):
             return real(*a, **k)
 
         with patch.object(repolog, "append", append), self.assertRaisesRegex(repolog.OutcomeUnknown, "repair"):
-            repolog.commit(self.client, self.rid, REPO, change)
+            repolog.commit(self.client, self.rid, REPO, change, started_from=None)
 
     def test_a_new_list(self):
         written = payload2.write_index(self.client, self.rid, REPO, 9, [payload2.object_name(SHA, 9)])
@@ -204,7 +242,7 @@ class ARestoreAsTheEntryIsSentIsSaid(test_two_writers._Two):
             return real(*a, **k)
 
         with patch.object(repolog, "append", append), self.assertRaisesRegex(repolog.OutcomeUnknown, "repair"):
-            repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, indexes=s.indexes + (written,)))
+            repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, indexes=s.indexes + (written,)), started_from=None)
 
     def test_a_check_that_cannot_be_made_is_said_and_the_entry_stands(self):
         written = payload2.write_index(self.client, self.rid, REPO, 9, [payload2.object_name(SHA, 9)])
@@ -222,15 +260,41 @@ class ARestoreAsTheEntryIsSentIsSaid(test_two_writers._Two):
 
         said = io.StringIO()
         with patch.object(repolog, "append", append), patch.object(self.client, "list_dir_checked", listing), contextlib.redirect_stderr(said):
-            repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, indexes=s.indexes + (written,)))
+            repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, indexes=s.indexes + (written,)), started_from=None)
         self.assertIn("could not be checked", said.getvalue())
         self.assertIn(written, self.head().state.indexes)
+
+
+class TheSharedReadSaysAbsentOnlyWhenTheFolderDoes(test_gc2.Gc2Case):
+    def test_not_listed_is_none_no_bytes_is_empty_and_listed_but_not_arriving_raises(self):
+        from git_remote_seafile.listing import file_of
+        folder = f"{test_gc2.REPO}/probe"
+        self.client.mkdir_p(self.rid, folder)
+        self.client.upload_file(self.rid, folder, "empty", b"", replace=False)
+        self.client.upload_file(self.rid, folder, "full", b"abc", replace=False)
+        self.assertIsNone(file_of(self.client, self.rid, f"{folder}/none", max_bytes=10))
+        self.assertEqual(file_of(self.client, self.rid, f"{folder}/empty", max_bytes=10), b"")
+        with patch.object(self.client, "get_file_bytes", return_value=None):
+            with self.assertRaises(ListedButUnreadableError):
+                file_of(self.client, self.rid, f"{folder}/full", max_bytes=10)
+
+    def test_a_folder_of_the_large_file_store_is_not_gone_after_one_not_found(self):
+        from git_remote_seafile.blob import freshness, store as store_mod
+        store = store_mod.Store(self.client, self.rid, "/s")
+        self.client.mkdir_p(self.rid, "/s/blobs/ab")
+        self.client.upload_file(self.rid, "/s/blobs/ab", "kept", b"x", replace=False)
+        for listed in (store._listing, store._list_or_none):
+            asked, said = NothingIsBuiltOnWhatIsMissing.once_not_found(self, "blobs/ab")
+            with asked, self.assertRaises(freshness.NotFresh):
+                listed("/s/blobs/ab", fresh=True)
+            self.assertTrue(said, "setup: nothing was answered not found")
+            self.assertIsNone(listed("/s/blobs/cd", fresh=True))
 
 
 class AListedLargeFileIsStillThere(test_two_writers._Two):
     def uploaded(self, start: "int | None" = None) -> "tuple[payload2.Session, str]":
         """A run that has a large file to list: recorded as lost before, and uploaded again (or found where an earlier run left it)."""
-        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, lost=(SHA,)))
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, lost=(SHA,)), started_from=None)
         session = payload2.Session(self.client, self.rid, REPO)
         name = payload2.object_name(SHA, session.start) if start is None else f"{SHA}-{start}-22222222"
         self.client.upload_file(self.rid, f"{REPO}/payload2/ab", name, b"xx", replace=False)
@@ -250,7 +314,7 @@ class AListedLargeFileIsStillThere(test_two_writers._Two):
 
     def test_one_that_started_below_the_floor_is_not_listed(self):
         session, _path = self.uploaded(start=1)
-        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, floor=2))
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, floor=2), started_from=None)
         self.refused(session)
 
     def test_one_that_is_there_is_listed(self):
@@ -300,7 +364,7 @@ class ACleanupDropsOnlyWhatItStillKnowsToBeGone(test_gc2.Gc2Case):
                     self.files.clear()
                     self.files.update(kept)
                 if accepted:
-                    real_commit(client, rid, path, lambda s: replace(s, retired=tuple(replace(r, since=r.since + 1, kind="removed") for r in s.retired)))
+                    real_commit(client, rid, path, lambda s: replace(s, retired=tuple(replace(r, since=r.since + 1, kind="removed") for r in s.retired)), started_from=None)
             written = real_commit(client, rid, path, change, **options)
             if len(entries) == 1:          # the library as it is after the mark and before any delete
                 kept.update(self.files)
@@ -333,6 +397,26 @@ class ACleanupDropsOnlyWhatItStillKnowsToBeGone(test_gc2.Gc2Case):
         """Nothing is put back: only the record of each list says its month began again."""
         self.forget_with_the_library_put_back_before_the_drop(accepted=True, put_back=False)
         self.assertEqual({"removed"}, {r.kind for r in self.head().state.retired})
+
+
+class ACleanupStopsWhenWhatItKeepsIsGone(test_gc2.Gc2Case):
+    def test_a_named_pack_that_goes_missing_before_the_delete_stops_it(self):
+        """What is about to be deleted may be the last copy of what the missing pack held."""
+        real, marked = repolog.commit, []
+
+        def commit(client: Any, rid: str, path: str, change: Any, **options: Any) -> Any:
+            written = real(client, rid, path, change, **options)
+            if not marked:
+                marked.append(sorted(self.old_files()))
+                del self.files[f"{test_gc2.REPO}/objects/pack2/{self.head().state.packs[0].name}"]
+                self.stub.listing_cache.clear()
+            return written
+
+        when = self.entry_time()
+        with patch.object(repolog, "commit", commit), self.assertRaisesRegex(repolog.LogError, "nothing more is deleted"):
+            gc2.forget(self.client, self.rid, test_gc2.REPO, gc2.Report(), now=when + 40 * DAY)
+        self.assertTrue(marked[0], "setup: there was something to delete")
+        self.assertEqual(sorted(self.old_files()), marked[0])
 
 
 if __name__ == "__main__":

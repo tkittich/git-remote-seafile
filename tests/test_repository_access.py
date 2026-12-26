@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import ast
 import pathlib
+import re
 import unittest
 
 PACKAGE = pathlib.Path(__file__).resolve().parent.parent / "git_remote_seafile"
-FOLDERS = ("PACK_FOLDER", "objects/pack2", "payload2.FOLDER", "lists2.FOLDER")
+FOLDERS = ("PACK_FOLDER", "objects/pack2", "payload2.FOLDER", "lists2.FOLDER", "payload2.object_path", "/payload2/", '"payload2"', "/lists2/", '"lists2"')
 #: module -> why it names a storage folder.  A new module is not here: ask ``repolog.something_named_is_gone`` (or ``Repository.missing``) before saying anything is stored.
 NAMES_A_FOLDER = {
     "doctor2.py": "reports sizes", "helper.py": "asks what an old-format remote holds",
@@ -16,6 +17,8 @@ NAMES_A_FOLDER = {
     "upgrade2.py": "copies into the new layout and checks each copy", "snapshot/payload_cli.py": "counts what is stored, for information",
     "snapshot/payload_gc_run.py": "retention: judges what nothing uses", "snapshot/payload_upload.py": "uploads large files and asks for them",
     "snapshot/placement.py": "times a small upload",
+    "client_base.py": "which folders belong to a repository", "lists2.py": "writes and reads the lists", "payload2.py": "the large-file store itself",
+    "snapshot/payload_restore.py": "says where it restores from", "upgrade_all.py": "which folders belong to a repository",
 }
 
 
@@ -38,9 +41,9 @@ UNCHECKED_LISTINGS = {
     "freshcopy.py": (2, "nothing is taken as arrived or removed"),
     "gc2.py": (2, "nothing is swept"),
     "helper.py": (1, "words the message of a refusal"),
-    "listing.py": (2, "the door itself: asks the parent"),
-    "repair2.py": (1, "raises"),
-    "upgrade2.py": (2, "refuses"),
+    "listing.py": (3, "the doors themselves: each asks the parent"),
+    "repair2.py": (2, "asks the parent, then raises"),
+    "upgrade2.py": (1, "refuses"),
 }
 
 
@@ -71,6 +74,58 @@ class OnlyACheckedPushIsRecorded(unittest.TestCase):
                         isinstance(n, ast.Call) and getattr(n.func, "attr", getattr(n.func, "id", "")) == "remember_pushed_tip" for n in ast.walk(function)):
                     found.add((f"snapshot/{path.name}", function.name))
         self.assertEqual(found, set(RECORDS_SUCCESS), "say here what asked for the files first")
+
+
+#: module -> (calls, why a ``None`` or an empty answer there cannot be read as "not there").  Everyone else asks ``listing.file_of``.
+RAW_READS = {
+    "blob/batch_put.py": (1, "nothing is taken as staged"), "blob/overlay_gc.py": (1, "an unread done body is unread, never empty"),
+    "blob/overlay_hk.py": (2, "nothing is pruned"), "blob/overlay_put.py": (3, "the two listings are judged by the proof; a copy that does not read back is tried no further"),
+    "blob/pins.py": (2, "read back after a write, and pin files judged by their listing"), "blob/store.py": (2, "handed on as None; the marker is judged by its folder"),
+    "cli.py": (1, "a probe that does not read back fails"), "lists2.py": (1, "read back after a write"), "packs.py": (1, "a listed pack that does not download fails the fetch after one re-list; repair asks the folder before calling it gone"),
+    "refs.py": (1, "a listed ref that reads empty is said unreadable"), "repolog.py": (3, "an entry that does not read at its listed size is judged by the log reader"),
+    "servertest.py": (3, "asks what the server does with a missing file"), "snapshot/payload_guards.py": (1, "a marker that does not read back was not written"),
+}
+
+
+class AFileIsAbsentOnlyWhenItsFolderSaysSo(unittest.TestCase):
+    def test_every_raw_read_is_accounted_for(self):
+        found = {}
+        for path in PACKAGE.rglob("*.py"):
+            name = path.relative_to(PACKAGE).as_posix()
+            calls = sum(isinstance(n, ast.Call) and getattr(n.func, "attr", "") in ("get_file_bytes", "get_file_text", "list_dir_listing")
+                        for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))))
+            if calls and name not in ("client.py", "client_dirs.py", "listing.py"):
+                found[name] = calls
+        self.assertEqual(found, {name: n for name, (n, _why) in RAW_READS.items()}, "use listing.file_of, or say here why None is safe")
+
+
+def _unjudged(tree):
+    """Lines where the output of a ``check=False`` git call is used and its exit code is not."""
+    def unchecked(node):
+        return (isinstance(node, ast.Call) and getattr(node.func, "attr", getattr(node.func, "id", "")) == "git"
+                and any(k.arg == "check" and getattr(k.value, "value", None) is False for k in node.keywords))
+    bad = [n.lineno for n in ast.walk(tree) if isinstance(n, ast.Attribute) and n.attr == "stdout" and unchecked(n.value)]
+    for fn in (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)):
+        names = {t.id for n in ast.walk(fn) if isinstance(n, ast.Assign) and unchecked(n.value) for t in n.targets if isinstance(t, ast.Name)}
+        used = {(n.value.id, n.attr): n.lineno for n in ast.walk(fn) if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)}
+        bad += [used[(v, "stdout")] for v in names if (v, "stdout") in used and (v, "returncode") not in used]
+    return sorted(bad)
+
+
+class AFailedGitCommandIsNotAnEmptyAnswer(unittest.TestCase):
+    def test_no_output_is_used_without_the_exit_code(self):
+        found = {p.name: lines for p in PACKAGE.rglob("*.py") if (lines := _unjudged(ast.parse(p.read_text(encoding="utf-8"))))}
+        self.assertEqual(found, {}, "let it raise (no check=False), or judge the exit code; settings: gitrun.config_said")
+
+    def test_the_rule_sees_both_spellings(self):
+        self.assertEqual(_unjudged(ast.parse("def f():\n    a = git(d, check=False).stdout\n    p = gitrun.git(d, check=False)\n    return p.stdout\n")), [2, 4])
+
+
+class NoTwoWritersShareATemporaryFile(unittest.TestCase):
+    def test_no_module_names_a_temporary_file_the_same_every_time(self):
+        found = [f"{path.name}: {hit}" for path in PACKAGE.rglob("*.py") for hit in re.findall(r"""(?:\+ *|with_name\()["'][^"'{}]*\.tmp["']|/ *["'][^"'{}]*\.tmp["']""",
+                                                                                              path.read_text(encoding="utf-8"))]
+        self.assertEqual(found, [], "git_util.write_atomic, or a name with the process id in it")
 
 
 if __name__ == "__main__":

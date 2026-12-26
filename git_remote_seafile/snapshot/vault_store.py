@@ -292,7 +292,7 @@ def ensure_byte_exact(
 
     # ``ls-files -v`` lowers the letter of an "assume unchanged" entry: git would never look at that
     # file again, whatever the configuration says now.
-    listed = gitrun.git(git_dir, vault, ["ls-files", "-v", "-z"], cwd=vault, check=False).stdout
+    listed = gitrun.git(git_dir, vault, ["ls-files", "-v", "-z"], cwd=vault).stdout
     marked = [line[2:] for line in listed.split("\0") if line[:1].islower()]
     if marked:
         gitrun.git(git_dir, vault, ["update-index", "--no-assume-unchanged", "-z", "--stdin"], cwd=vault,

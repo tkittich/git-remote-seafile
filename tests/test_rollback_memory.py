@@ -208,7 +208,7 @@ class Acceptance(Gc2Case):
         args = self.client, self.rid, REPO
         gc2.merge_small(*args, gc2.Report(), threshold=1, freeze_bytes=10**12)
         new = [repolog.Retired(*lists2.write_list(*args, kind, 2, []), kind, 2) for kind in ("deleting", "damaged")]
-        repolog.commit(*args, lambda s: replace(s, retired=s.retired + tuple(new)))
+        repolog.commit(*args, lambda s: replace(s, retired=s.retired + tuple(new)), started_from=None)
         args, folder, helper = self.start()
         before = self.head()
         self.assertEqual({r.kind for r in before.state.retired}, set(repolog.RETIRED_KINDS))
@@ -252,7 +252,7 @@ class Acceptance(Gc2Case):
         commit = repolog.commit
 
         def newer(*a, **kw):
-            commit(*args, lambda s: s)
+            commit(*args, lambda s: s, started_from=None)
             return commit(*a, **kw)
 
         with patch.object(repolog, "commit", newer), patch.object(remote2, "_clone_dir", return_value=folder):

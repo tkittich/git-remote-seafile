@@ -16,6 +16,7 @@ from typing import Any, TextIO
 
 
 from ..client import SeafileAPIError
+from ..git_util import write_atomic
 from ..units import parse_iso_time
 from . import names, overlay_ops, recover, settings as settings_mod
 from . import overlay as ov
@@ -201,9 +202,7 @@ class Machine:
 # ---- the machine's list of stores ---------------------------------------------------------------------------------------------------------------------
 def _save(m: Machine, data: "dict[str, Any]") -> None:
     m.config_dir.mkdir(parents=True, exist_ok=True, mode=0o700)          # file names and addresses: not for other accounts on this machine
-    tmp = m.config_dir / (CONFIG_FILE + ".tmp")
-    tmp.write_text(json.dumps(data, sort_keys=True, indent=1), encoding="utf-8", newline="\n")
-    os.replace(tmp, m.config_dir / CONFIG_FILE)
+    write_atomic(m.config_dir / CONFIG_FILE, json.dumps(data, sort_keys=True, indent=1).encode("utf-8"))
 
 
 def _name_of(m: Machine, entry: "dict[str, Any]", real: str) -> str:

@@ -44,7 +44,7 @@ class Stubbed(unittest.TestCase):
         self.files = self.stub.files.setdefault(self.rid, {})
 
     def commit(self, name: str, sha: str):
-        return repolog.commit(self.client, self.rid, REPO, with_ref(name, sha))
+        return repolog.commit(self.client, self.rid, REPO, with_ref(name, sha), started_from=None)
 
     def head(self):
         return repolog.read_head(self.client, self.rid, REPO)

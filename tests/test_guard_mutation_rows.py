@@ -22,6 +22,8 @@ def _rows() -> "list[tuple]":
 def _resolves(name: str) -> bool:
     """Whether unittest finds *name*.  Asked of the loader, not of the text: a method that moved to another class of the same module is still in the file,
     and its row then "fails" whatever the guard does, which an ``error_ok`` row hides."""
+    if not name.startswith("tests."):          # the tool runs ``python -m unittest <name>`` from the root: without it the import fails and the row proves nothing
+        return False
     queue = [unittest.TestLoader().loadTestsFromName(name)]
     found = 0
     while queue:

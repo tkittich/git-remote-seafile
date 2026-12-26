@@ -47,7 +47,7 @@ class Rollback(Gc2Case):
     def test_a_restore_during_sweep_stops_the_next_orphan_delete(self):
         args = self.client, self.rid, "/gc"
         earlier = dict(self.files)
-        repolog.commit(*args, lambda s: s)
+        repolog.commit(*args, lambda s: s, started_from=None)
         now = self.entry_time(1) + 100 * gc2.DAY
         for i in range(2):
             self.files[f"/gc/objects/pack2/pack-{'a'*40}-0-{i:08x}.pack"] = b"temp"

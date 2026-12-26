@@ -28,8 +28,8 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from . import numbering
-from .client import SeafileClient
-from .listing import entries_of
+from .client import ListedButUnreadableError, SeafileClient
+from .listing import entries_of, file_of
 
 if TYPE_CHECKING:
     from . import repolog
@@ -102,7 +102,10 @@ def old_locks(client: SeafileClient, repo_id: str, repo_path: str, now: "float |
         if name == f"{TICKET_NONCE}.json" or numbering.is_numbered_copy(f"{TICKET_NONCE}.json", name):
             continue          # the fence's own ticket, or a copy two first pushers left of it
         try:
-            ticket = json.loads(client.get_file_text(repo_id, f"{folder}/{name}") or "")
+            text = file_of(client, repo_id, f"{folder}/{name}", max_bytes=65536)
+            if text is None:          # given back since the folder was listed
+                continue
+            ticket = json.loads(text)
             holding = bool(ticket.get("holding"))
             ends = _ends(ticket)
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
@@ -117,7 +120,9 @@ def old_locks(client: SeafileClient, repo_id: str, repo_path: str, now: "float |
     path = f"{base}/{LOCK_FILE}"
     if LOCK_FILE not in _names(client, repo_id, base or "/"):
         return OldLocks(wait=wait)
-    data = client.get_file_bytes(repo_id, path, max_bytes=65536)
+    data = file_of(client, repo_id, path, max_bytes=65536)
+    if data is None:          # given back since the folder was listed
+        return OldLocks(wait=wait)
     if data == LOCK_BODY:
         return OldLocks(wait=wait)
     try:
@@ -137,8 +142,9 @@ def take_lock_file(client: SeafileClient, repo_id: str, repo_path: str) -> "bool
     listed = {e["name"]: e.get("size") for e in entries_of(client, repo_id, base)}
     path = f"{base}/{LOCK_FILE}"
     there = LOCK_FILE in listed
+    data = file_of(client, repo_id, path, max_bytes=65536) if there else None
+    there = data is not None
     if there:
-        data = client.get_file_bytes(repo_id, path, max_bytes=65536)
         if data == LOCK_BODY:
             return False
         try:
@@ -148,7 +154,7 @@ def take_lock_file(client: SeafileClient, repo_id: str, repo_path: str) -> "bool
         if not client.server_time_measured or client.get_server_time() < ends:          # this machine's clock must not decide that an old push is over
             return None
     client.upload_file(repo_id, base or "/", LOCK_FILE, LOCK_BODY, replace=there)
-    return True if client.get_file_bytes(repo_id, path, max_bytes=65536) == LOCK_BODY else None
+    return True if file_of(client, repo_id, path, max_bytes=65536) == LOCK_BODY else None
 
 
 def put_ticket(client: SeafileClient, repo_id: str, repo_path: str) -> bool:
@@ -182,6 +188,8 @@ def put_back(client: SeafileClient, repo_id: str, repo_path: str) -> list[str]:
             written.append("the lock file older versions obey")
     except UnreadableLock as exc:
         sys.stderr.write(f"Note: {exc}, so it was left as it is; versions 0.1 to 0.4.2 are not held off by it. If no older version is running, delete it in the library's web interface.\n")
+    except ListedButUnreadableError as exc:          # an obsolete file must not stop a push, a cleanup or a repair
+        sys.stderr.write(f"Note: {exc}. It was left as it is; versions 0.1 to 0.4.2 may not be held off until a later run reads it.\n")
     return written
 
 

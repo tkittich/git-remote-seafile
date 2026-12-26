@@ -140,6 +140,8 @@ def diff_stat(git_dir: Path, work_tree: Path, parent: str, tree: str) -> str:
         cwd=work_tree,
         check=False,
     )
+    if proc.returncode != 0:          # a report, after the snapshot is taken: it is said, not fatal
+        return f"(the summary of changes could not be made: {(proc.stderr or '').strip()})"
     return proc.stdout.rstrip()
 
 
@@ -175,13 +177,13 @@ def remember_pushed_tip(git_dir: Path, work_tree: Path, branch: str, tip: str, r
     (review c305b0a, fable-S3-3).
     """
     value = f"{branch} {tip} {remote}" if remote else f"{branch} {tip}"
-    gitrun.git(git_dir, work_tree, ["config", _PUSHED_KEY, value], cwd=work_tree, check=False)
+    if gitrun.git(git_dir, work_tree, ["config", _PUSHED_KEY, value], cwd=work_tree, check=False).returncode != 0:
+        print("Warning: the push could not be recorded in this vault's configuration, so a branch deleted on the remote may not be noticed", file=sys.stderr, flush=True)
 
 
 def recorded_pushed_tip(git_dir: Path, work_tree: Path, branch: str, remote: str | None = None) -> str | None:
     """The tip recorded by :func:`remember_pushed_tip` for *branch*, or ``None``."""
-    proc = gitrun.git(git_dir, work_tree, ["config", "--get", _PUSHED_KEY], cwd=work_tree, check=False)
-    name, _sep, rest = proc.stdout.strip().partition(" ")
+    name, _sep, rest = gitrun.config_said(git_dir, work_tree, ["--get", _PUSHED_KEY], cwd=work_tree).strip().partition(" ")
     tip, _sep, recorded_remote = rest.partition(" ")
     if remote and recorded_remote and recorded_remote != remote:
         return None  # an old two-field record keeps its meaning; one for another remote is not this remote's
@@ -195,7 +197,7 @@ def push_kept_branches(git_dir: Path, work_tree: Path, remote: str, branch: str)
     """Push the branches this vault set aside (``<branch>-kept-<id>``) that have not gone to *remote* yet, each with its large files listed, so that no machine's cleanup takes them.
     ``False`` when one could not be sent: it stays in the vault and the next run tries again."""
     refs = gitrun.git(git_dir, work_tree, ["for-each-ref", "--format=%(refname:strip=2) %(objectname)", f"refs/heads/{branch}-kept-*"], cwd=work_tree).stdout
-    sent = set(gitrun.git(git_dir, work_tree, ["config", "--get-all", _KEPT_KEY], cwd=work_tree, check=False).stdout.splitlines())
+    sent = set(gitrun.config_said(git_dir, work_tree, ["--get-all", _KEPT_KEY], cwd=work_tree).splitlines())
     ok = True
     for line in refs.splitlines():
         name, _sep, tip = line.partition(" ")

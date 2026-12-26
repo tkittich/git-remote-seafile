@@ -573,8 +573,7 @@ def drop_twin_spellings(git_dir: Path, work_tree: Path) -> None:
     # Also in a vault made case-sensitive for one folder of a folding source: a file renamed by case
     # elsewhere still answers to its old name.  Two real files are never one `samestat`, so both stay.
     # One call for both: a run's git calls are budgeted (GitCallBudgetTests).
-    rules = gitrun.git(git_dir, work_tree, ["config", "--bool", "--get-regexp", r"^(core\.ignorecase|snapshot\.casepairs)$"],
-                       cwd=work_tree, check=False).stdout
+    rules = gitrun.config_said(git_dir, work_tree, ["--bool", "--get-regexp", r"^(core\.ignorecase|snapshot\.casepairs)$"], cwd=work_tree)
     if not any(line.endswith(" true") for line in rules.splitlines()):
         return
     entries = [p for p in gitrun.git(git_dir, work_tree, ["ls-files", "-z"], cwd=work_tree).stdout.split("\0") if p]

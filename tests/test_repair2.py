@@ -143,7 +143,7 @@ class Repair2Tests(unittest.TestCase):
             self.client.upload_file(self.rid, f"{REPO}/payload2/{name[:2]}", name, data, replace=False)
         head = self.head()
         listed = payload2.write_index(self.client, self.rid, REPO, head.top + 1, [n for n, _ in objects])
-        repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, indexes=state.indexes + (listed,)))
+        repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, indexes=state.indexes + (listed,)), started_from=None)
         del self.files[f"{REPO}/lists2/{listed.name}"]
         return listed
 
@@ -250,7 +250,7 @@ class Repair2Tests(unittest.TestCase):
         a = "ab" * 32
         self.damaged_index_over((a, b"aaaa"))
         retired = lists2.retired(lists2.write_lists(self.client, self.rid, REPO, "retired", 0, [f"payload/objects/{a[:2]}/{a}"]), "removed", 0)
-        repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, retired=state.retired + retired))
+        repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, retired=state.retired + retired), started_from=None)
         done = self.repair()
         listing = payload2.read_listing(self.client, self.rid, REPO, self.head().state.indexes)
         self.assertEqual(sorted(listing.names), [a], "the live copy is listed again")
@@ -264,7 +264,7 @@ class Repair2Tests(unittest.TestCase):
         old = [(f"{a}-1-deadbeef", b"aaaa"), (f"{b}-1-cafebabe", b"bbbbbb")]
         self.damaged_index_over(*old)
         retired = lists2.retired(lists2.write_lists(self.client, self.rid, REPO, "retired", 0, [f"payload2/{a[:2]}/{old[0][0]}"]), "removed", 0)
-        repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, retired=state.retired + retired))
+        repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, retired=state.retired + retired), started_from=None)
         self.repair()
         listing = payload2.read_listing(self.client, self.rid, REPO, self.head().state.indexes)
         self.assertEqual(sorted(listing.names), [b])
@@ -298,9 +298,9 @@ class Repair2Tests(unittest.TestCase):
         self.client.mkdir_p(self.rid, f"{REPO}/payload2/ab")          # the object is there, so a rebuild that took the list for damaged would go through
         self.client.upload_file(self.rid, f"{REPO}/payload2/ab", name, b"aaaa", replace=False)
         listed = payload2.write_index(self.client, self.rid, REPO, self.head().top + 1, [name])
-        repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, indexes=state.indexes + (listed,)))
+        repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, indexes=state.indexes + (listed,)), started_from=None)
         self.stub.faults["raw_404_on"] = listed.name
-        with self.assertRaisesRegex(repair2.CannotTell, "is listed but could not be downloaded"):
+        with self.assertRaisesRegex(repair2.CannotTell, "is listed but could not be read"):
             repair2.repair(self.client, self.rid, REPO)
         self.assertEqual(self.head().state.indexes[-1].name, listed.name, "nothing was rebuilt")
 
@@ -324,7 +324,7 @@ class Repair2Tests(unittest.TestCase):
         self.assertFalse(any("could not be read" in note for note in (after.notes or [])), after.notes)
         import time
         swept = gc2.Report()
-        repolog.commit(self.client, self.rid, REPO, lambda state: state)          # an entry to raise the floor over
+        repolog.commit(self.client, self.rid, REPO, lambda state: state, started_from=None)          # an entry to raise the floor over
         gc2.sweep(self.client, self.rid, REPO, swept, now=time.time() + 400 * gc2.DAY)
         self.assertTrue(any("are never swept" in line for line in (swept.waiting or [])), f"a guard that leaves orphans is said (round 9): {swept}")
 
@@ -361,7 +361,7 @@ class Repair2Tests(unittest.TestCase):
         self.damaged_index_over((name, b"aaaa"))
         from dataclasses import replace
         listed = lists2.write_list(self.client, self.rid, REPO, "removed", self.head().top + 1, [f"payload2/{a[:2]}/{name}"])
-        repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, retired=state.retired + (repolog.Retired(listed[0], listed[1], "removed", 99),)))
+        repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, retired=state.retired + (repolog.Retired(listed[0], listed[1], "removed", 99),)), started_from=None)
         self.repair()
         self.assertEqual(payload2.read_listing(self.client, self.rid, REPO, self.head().state.indexes).names, {})
 
@@ -380,7 +380,7 @@ class Repair2Tests(unittest.TestCase):
     def test_a_list_that_is_being_deleted_is_no_source_of_objects(self):
         from dataclasses import replace
         self._merged()
-        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, retired=tuple(replace(r, kind="deleting") for r in s.retired)))
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, retired=tuple(replace(r, kind="deleting") for r in s.retired)), started_from=None)
         self.lose_the_newest_pack()
         self._repair_refused_outside_a_clone()
 
@@ -410,12 +410,12 @@ class Repair2Tests(unittest.TestCase):
         from unittest.mock import patch
 
         from git_remote_seafile import repair2
-        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, broken=("refs/heads/main",)))
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, broken=("refs/heads/main",)), started_from=None)
         older = run_git(["rev-parse", "main~1"], self.src, self.env).stdout.strip()
         real = repair2.Walk.incomplete
 
         def push_meanwhile(walk, refs):
-            repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, refs={**s.refs, "refs/heads/main": older}))
+            repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, refs={**s.refs, "refs/heads/main": older}), started_from=None)
             return real(walk, refs)
 
         with patch.object(repair2.Walk, "incomplete", push_meanwhile):

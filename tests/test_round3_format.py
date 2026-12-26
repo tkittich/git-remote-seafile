@@ -157,7 +157,7 @@ class AnEmptyLogWithAnOldLayoutBesideItIsNotAnEmptyRepository(_Log):
     def test_a_damaged_first_entry_is_not_a_blank_upgrade_target(self):
         self.put(0, b"not an entry\\n")
         with self.assertRaisesRegex(repolog.LogDamaged, "unreadable final log"):
-            repolog.commit(self.client, self.rid, REPO, lambda parent: repolog.State(refs={"refs/heads/main": "a" * 40}))
+            repolog.commit(self.client, self.rid, REPO, lambda parent: repolog.State(refs={"refs/heads/main": "a" * 40}), started_from=None)
         self.assertEqual(repolog.read_head(self.client, self.rid, REPO).top, 0)
 
 
@@ -201,12 +201,12 @@ class ACommitNamesOnlyPacksTheServerHolds(_Log):
     def test_an_entry_naming_a_pack_that_is_not_there_is_refused_and_one_that_is_there_is_written(self):
         pack = repolog.Pack("pack-aa-0-aaaaaaaa.pack", 3, "a" * 64)
         with self.assertRaises(repolog.LogError) as caught:
-            repolog.commit(self.client, self.rid, REPO, lambda state: repolog.State(refs={"refs/heads/main": "a" * 40}, packs=(pack,)))
+            repolog.commit(self.client, self.rid, REPO, lambda state: repolog.State(refs={"refs/heads/main": "a" * 40}, packs=(pack,)), started_from=None)
         self.assertIn("pack-aa-0-aaaaaaaa.pack", str(caught.exception))
         self.client.mkdir_p(self.rid, f"{REPO}/objects/pack2")
         for ext in (".pack", ".idx"):
             self.client.upload_file(self.rid, f"{REPO}/objects/pack2", f"pack-aa-0-aaaaaaaa{ext}", b"abc", replace=False)
-        won = repolog.commit(self.client, self.rid, REPO, lambda state: repolog.State(refs={"refs/heads/main": "a" * 40}, packs=(pack,)))
+        won = repolog.commit(self.client, self.rid, REPO, lambda state: repolog.State(refs={"refs/heads/main": "a" * 40}, packs=(pack,)), started_from=None)
         self.assertEqual(won.state.packs, (pack,))
 
 
@@ -653,7 +653,7 @@ class ARepairedCopyNotYetListedIsListedEvenWhenAnotherAlreadyIs(_Log):
         session = payload2.Session(self.client, self.rid, REPO)
         first = payload2.write_index(self.client, self.rid, REPO, 1, [f"{'ab' * 32}-1-deadbeef"])
         second = payload2.write_index(self.client, self.rid, REPO, 1, [f"{'cd' * 32}-1-deadbeef"])
-        repolog.commit(self.client, self.rid, REPO, lambda s: repolog.State(**{**s.__dict__, "indexes": (first,)}))
+        repolog.commit(self.client, self.rid, REPO, lambda s: repolog.State(**{**s.__dict__, "indexes": (first,)}), started_from=None)
         session.indexes, session.replaced = (first, second), {"cd" * 32}
         self.assertTrue(session.list_replacements())
         self.assertIn(second, repolog.read_head(self.client, self.rid, REPO).state.indexes)

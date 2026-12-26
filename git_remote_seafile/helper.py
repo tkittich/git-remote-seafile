@@ -17,7 +17,9 @@ from .client import (
     SeafileClient,
     SeafileAPIError,
     SeafilePermanentError,
+    MAX_TEXT_FILE_BYTES,
 )
+from .listing import file_of
 from .packs import (
     check_remote_has_packs,
     fetch_and_install_pack,
@@ -490,8 +492,9 @@ class RemoteHelper:
         # sees a helper that failed, not one that answered wrongly.
         # A file read under a folder that does not exist is a 403 or a 500 page on Seafile Professional (issue 6), and a path another
         # first pusher is making right now looks like that: the folder is asked for first, and only its absence ("not found") is "no HEAD".
-        head_content = (self.client.get_file_text(self.repo_id, self._full_path("HEAD"))
-                        if self.client.dir_exists(self.repo_id, self._full_path("")) else None)
+        raw_head = (file_of(self.client, self.repo_id, self._full_path("HEAD"), max_bytes=MAX_TEXT_FILE_BYTES)          # no bytes at all is "no HEAD", as it was
+                    if self.client.dir_exists(self.repo_id, self._full_path("")) else None)
+        head_content = raw_head.decode("utf-8", errors="replace").strip() if raw_head else None
         self._advertised = dict(self._refs_cache)
 
         # A ref this clone fetched before, listed now but unreadable, is not "a planted file":

@@ -116,7 +116,7 @@ class _PayloadFixture(unittest.TestCase):
         from git_remote_seafile.client import SeafileClient
 
         client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
-        return repolog.commit(client, client.get_repo_id("testlib"), self.base[: -len("/payload")], change)
+        return repolog.commit(client, client.get_repo_id("testlib"), self.base[: -len("/payload")], change, started_from=None)
 
     def remote_ref(self, name: str) -> str:
         from git_remote_seafile import repolog
@@ -3591,7 +3591,7 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
         head = repolog.read_head(client, rid, "/otherrepo")
         listed = payload2.write_index(client, rid, "/otherrepo", head.top + 1, sorted(names))
         repolog.commit(client, rid, "/otherrepo",
-                       lambda state: repolog.State(**{**state.__dict__, "indexes": state.indexes + (listed,)}))
+                       lambda state: repolog.State(**{**state.__dict__, "indexes": state.indexes + (listed,)}), started_from=None)
         rc, out, err = self.run_tool(
             "payload", "gc", "--remote", other, "--payload-delete", "--vault", self.empty_vault(),
         )

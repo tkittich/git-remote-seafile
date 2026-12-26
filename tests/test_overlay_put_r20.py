@@ -248,6 +248,9 @@ class AVanishedFile(_Base):
 
         def vanishing(repo, path, *a, **k):
             if pending.path.rpartition("/")[2] in path:
+                files = self.stub.files[self.rid]
+                for gone in [k for k in files if k.endswith(path.rpartition("/")[2])]:
+                    del files[gone]                       # deleted after it was listed: its folder no longer shows it
                 return None                                           # the 404 of a file that was deleted after it was listed
             return real(repo, path, *a, **k)
 

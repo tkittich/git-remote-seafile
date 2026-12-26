@@ -268,5 +268,36 @@ class TheDeadRun(_Slice2):
         self.assertEqual(len(self.tombstones_of(h)), 1)
 
 
+class AnObjectThatCannotBeRenamedBackIsCountedByItsHash(_Slice2):
+    def test_the_report_holds_the_hash_of_the_object_left_set_aside(self):
+        h = self.put_and_delete()
+        self.due_time()
+        other = op.OverlayWriter(self.store, "m2", ttl=100, now=self.now)
+        real = self.hk.client.rename_entry_result
+
+        def named_again_and_stuck(repo, old, new, *a, **k):
+            if ".gc-" in old.rpartition("/")[2]:
+                raise SeafileAPIError("502 on the rename back")
+            out = real(repo, old, new, *a, **k)
+            if h in old and ".gc-" in new:
+                other.write_pending(7, [h], 100)
+            return out
+
+        self.hk.client.rename_entry_result = named_again_and_stuck      # type: ignore[method-assign]
+        report = self.hk.free()
+        self.assertEqual(report.unrescued, [h], report.notes)
+
+
+class OneFolderThatCannotBeToldDoesNotEndTheInventory(_Slice2):
+    def test_the_inventory_is_marked_not_whole(self):
+        h = self.put_and_delete()
+        real = self.hk.client.list_dir_listing
+        folder = f"{self.store.root}/blobs/{h[:2]}"
+        self.hk.client.list_dir_listing = lambda repo, path, **k: None if path == folder else real(repo, path, **k)      # type: ignore[method-assign]
+        found, whole = gc._inventory_whole(self.hk, None)
+        self.assertFalse(whole)
+        self.assertNotIn(h[:2], found)
+
+
 if __name__ == "__main__":
     unittest.main()
