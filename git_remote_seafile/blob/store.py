@@ -389,6 +389,12 @@ class Store:
         raise StoreError(f"{self.root or '/'} holds no store now (no {MARKER}), and this machine has seen a store here: if it was renamed or moved, use its new "
                          "address with `sfblob init`; to start a new store here on purpose, run `sfblob init --remove --store NAME`, then `sfblob init` with this address")
 
+    def ask_the_marker(self) -> None:
+        """Refuses a store whose marker this version cannot read or must not use.  A folder with no marker is left to the command: ``put`` may make a store of it."""
+        if not self._marker_checked and MARKER in self._root_listing()[1]:
+            self._read_marker()
+            self._marker_checked = True
+
     def _root_listing(self) -> "tuple[list[dict[str, Any]], set[str]]":
         """The root folder's entries and their names, for the one question of whether a store is there."""
         entries = self._list(self.root)
@@ -501,7 +507,10 @@ class Store:
         except (ValueError, AttributeError, UnicodeDecodeError):
             raise StoreError(f"{self.root}/{MARKER} cannot be read as a store marker (if this folder holds nothing else of "
                              f"value, remove {self.root}/{MARKER} and run `put` again to make it a store afresh)") from None
-        if not isinstance(data, dict) or data.get("format") != FORMAT:
+        found = data.get("format") if isinstance(data, dict) else None
+        if isinstance(found, int) and found > FORMAT:
+            raise StoreError(f"{self.root}/{MARKER} is a marker of another format, {found}, written by a newer version; this version reads format {FORMAT}: upgrade git-remote-seafile")
+        if found != FORMAT:
             raise StoreError(f"{self.root}/{MARKER} is a marker of another format; this version reads format {FORMAT}")
         return data
 

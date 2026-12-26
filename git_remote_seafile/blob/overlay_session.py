@@ -208,6 +208,7 @@ def session_of(m: "Machine", name: str, entry: "dict[str, Any]") -> Session:
         store._sfblob_access = None                                     # type: ignore[attr-defined]  # what the server says is asked once per command, never kept between two
     except AttributeError:
         pass
+    store.ask_the_marker()          # here and not in each command: `ls` and `config` never asked, and showed a store of a later version as if it were whole
     return Session(m, name, entry, store)
 
 
