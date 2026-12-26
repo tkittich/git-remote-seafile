@@ -896,6 +896,20 @@ def _inventory(hk: "Housekeeper", folders: "list[str] | None") -> "dict[str, dic
     return _inventory_whole(hk, folders)[0]
 
 
+def _sweep_listing(hk: "Housekeeper", xx: str, parent_id: Any) -> "tuple[freshness.Listing | None, bool]":
+    """One fan-out folder of a sweep: its listing, or ``None`` when it cannot be told now, and whether it agrees with the id ``blobs/`` gave for it."""
+    store = hk.store
+    try:
+        listing = store._listing(f"{store.root}/blobs/{xx}", fresh=True)
+        if listing is None or listing.oid == parent_id:
+            return listing, True
+        listing = store._listing(f"{store.root}/blobs/{xx}", fresh=True)
+    except freshness.NotFresh:
+        return None, True
+    # round 23, F-B (Opus): a folder that still disagrees with the id its parent gave may be a lagging copy that hides a name
+    return listing, listing is None or listing.oid == parent_id
+
+
 def _inventory_whole(hk: "Housekeeper", folders: "list[str] | None") -> "tuple[dict[str, dict[str, dict[str, Any]]], bool]":
     """The names listed in these fan-out folders (``None``: every one), by a fresh listing of ``blobs/`` and then each folder.  **Not proved**: it only drives the rescue and the adoption;
     a folder whose id no longer matches is listed once more, and none of it can free a byte."""
@@ -907,14 +921,8 @@ def _inventory_whole(hk: "Housekeeper", folders: "list[str] | None") -> "tuple[d
     out: "dict[str, dict[str, dict[str, Any]]]" = {}
     whole = True
     for xx in (sorted(present) if folders is None else [f for f in folders if f in present]):
-        try:
-            listing = store._listing(f"{store.root}/blobs/{xx}", fresh=True)
-            if listing is not None and listing.oid != present[xx].get("id"):
-                listing = store._listing(f"{store.root}/blobs/{xx}", fresh=True)
-                if listing is not None and listing.oid != present[xx].get("id"):
-                    whole = False                                       # round 23, F-B (Opus): a folder that still disagrees with the id its parent gave may be a lagging copy that hides a name
-        except freshness.NotFresh:          # this folder cannot be told now: the others are still rescued and adopted, and nothing is judged from a part
-            listing = None
+        listing, agrees = _sweep_listing(hk, xx, present[xx].get("id"))
+        whole = whole and agrees
         if listing is not None:
             out[xx] = {str(e.get("name")): e for e in listing.entries}
         else:

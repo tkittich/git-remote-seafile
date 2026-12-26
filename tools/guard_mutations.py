@@ -750,7 +750,7 @@ M = [
     ('git_remote_seafile/snapshot/lock.py', 'return f"unknown: the lock file cannot be read, {exc.strerror}", 0, None', 'return None', 'tests.test_snapshot_gaps.CannotTellIsNotNothingThere.test_a_lock_file_that_cannot_be_read_is_held'),
     ('git_remote_seafile/snapshot/payload_restore.py', '    if unset:\n', '    if False:\n', 'tests.test_snapshot_gaps.CannotTellIsNotNothingThere.test_a_large_file_restored_without_its_time_is_said'),
     ('git_remote_seafile/blob/cli_setup.py', 'report.disagreement', 'False', 'tests.test_overlay_cli_r27.NothingStuckIsCalledDone.test_free_that_doubts_its_own_keep_set_does_not_exit_0'),
-    ('git_remote_seafile/blob/overlay_gc.py', '        except freshness.NotFresh:          # this folder cannot be told now', '        except ZeroDivisionError:          # this folder cannot be told now', 'tests.test_overlay_gc.OneFolderThatCannotBeToldDoesNotEndTheInventory', 'error_ok'),
+    ('git_remote_seafile/blob/overlay_gc.py', '    except freshness.NotFresh:\n        return None, True', '    except ZeroDivisionError:\n        return None, True', 'tests.test_overlay_gc.OneFolderThatCannotBeToldDoesNotEndTheInventory', 'error_ok'),
 ]
 
 def main() -> None:
