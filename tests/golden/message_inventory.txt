@@ -338,6 +338,7 @@ snapshot/gitrun.py:repository_at | Warning | stderr | {} names no repository tha
 snapshot/guards.py:check_paths_are_unsynced | Note | stderr | {} ({}) is inside synced
 snapshot/guards.py:check_paths_are_unsynced | Warning | stderr | --allow-synced overrides the synced-folder guard
 snapshot/guards.py:matched_synced_libraries | Warning | stderr | could not check for Seafile-synced
+snapshot/mtimes.py:_is_another_format | Warning | stderr | the record of file times
 snapshot/mtimes.py:apply_recorded_mtimes | Warning | stderr | the record of file times
 snapshot/mtimes.py:record_mtimes_in_index | Note | stderr | {} file(s) have a time
 snapshot/payload_cli.py:conversion_warning | Notice | value | payload mode is on by

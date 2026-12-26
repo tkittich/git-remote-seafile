@@ -238,6 +238,13 @@ def _without_extended_prefix(text: str) -> str:
     return text
 
 
+def _is_another_format(found: object) -> bool:
+    """Whether a record of format *found* is not one this version reads; a later one is said, as an upgrade would restore its times."""
+    if isinstance(found, int) and found > _MTIMES_FORMAT:
+        print(f"Warning: the record of file times is in format {found}, which a newer version wrote: upgrade git-remote-seafile to restore the times", file=sys.stderr, flush=True)
+    return found != _MTIMES_FORMAT
+
+
 def apply_recorded_mtimes(
     into: Path, *, rev: "str | None" = None, skip: "set[str] | None" = None
 ) -> tuple[int, int]:
@@ -266,7 +273,7 @@ def apply_recorded_mtimes(
         # A record of another format is not read as this one: its stamps may mean something else
         # (the manifest is held to the same rule; review dfd2269, gemini-4-hydrogen-2-E2).  The
         # times are best effort, so they are counted as skipped, not applied.
-        if data.get("format") != _MTIMES_FORMAT:
+        if _is_another_format(data.get("format")):
             return 0, len(files)
     except FileNotFoundError:
         return 0, 0

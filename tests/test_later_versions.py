@@ -4,12 +4,15 @@
 from __future__ import annotations
 
 import bz2
+import contextlib
 import gzip
 import hashlib
+import io
 import json
 import lzma
 import pathlib
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -23,7 +26,7 @@ import test_upgrade2  # noqa: E402
 from e2e_harness import run_helper  # noqa: E402
 from git_remote_seafile import later, payload2, repolog, upgrade2  # noqa: E402
 from git_remote_seafile.blob import format_v1 as fmt, overlay_cli  # noqa: E402
-from git_remote_seafile.snapshot import payload_upload  # noqa: E402
+from git_remote_seafile.snapshot import mtimes, payload_upload  # noqa: E402
 
 SHA = "ab" * 32
 
@@ -55,6 +58,20 @@ class ALaterManifest(unittest.TestCase):
 
     def test_the_helper_and_the_snapshot_tool_know_the_same_format(self):
         self.assertEqual(payload2.MANIFEST_FORMAT, payload_upload.PAYLOAD_FORMAT)
+
+
+class ALaterRecordOfFileTimes(unittest.TestCase):
+    def test_a_restore_says_why_no_time_was_set(self):
+        """F11: only "the modification time of 1 restored file(s) could not be set"."""
+        with tempfile.TemporaryDirectory() as tmp:
+            record = pathlib.Path(tmp) / ".seafile-payload" / "mtimes.json"
+            record.parent.mkdir()
+            for found, words in ((2, "is in format 2, which a newer version wrote: upgrade git-remote-seafile"), (0, ""), (None, "")):
+                record.write_text(json.dumps({"format": found, "files": {"a": 1}}), encoding="utf-8")
+                with self.subTest(found), contextlib.redirect_stderr(io.StringIO()) as said:
+                    self.assertEqual(mtimes.apply_recorded_mtimes(pathlib.Path(tmp)), (0, 1))
+                self.assertIn(words, said.getvalue())
+                self.assertEqual(bool(words), bool(said.getvalue()))
 
 
 class APushOfALaterManifest(test_payload2.PushCase):
