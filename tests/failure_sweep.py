@@ -329,8 +329,50 @@ def sfblob_get(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
     return lambda: world.ran(_sfblob(world, "get", "/", "-o", str(into))), lambda: _tree(into)
 
 
+def set_head(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
+    src = _repo_with_one_push(world)
+    run_git(["push", "-q", "origin", "main:topic"], src, world.env)
+    head = lambda: run_git(["ls-remote", "--symref", URL], world.work, world.env, check=False).stdout
+    return lambda: world.ran(run_helper(["set-head", URL, "topic"], world.work, world.env, check=False)), _with_doctor(world, head)
+
+
+def sfblob_init(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
+    world.stub.faults["listing_ids"] = world.stub.faults["replace_copies"] = 1
+    (world.work / "user").mkdir()
+    return lambda: world.ran(_sfblob(world, "init", "seafile://testlib/store")), lambda: str(_sfblob(world, "ls").returncode)
+
+
+def sfblob_config(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
+    _a_store(world)
+    return lambda: world.ran(_sfblob(world, "config", "wait", "45d")), lambda: _sfblob(world, "config", "wait").stdout
+
+
+def sfblob_free(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
+    _a_store(world)
+    assert _sfblob(world, "delete", "docs/a.txt", "--yes").returncode == 0
+    return lambda: world.ran(_sfblob(world, "free")), lambda: _stored(world)
+
+
+def payload_gc(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
+    args, source = _a_snapshot(world)
+    (source / "big.bin").write_bytes(b"second " * 60_000)
+    assert _snapshot_tool(world, *args) == 0, "the second snapshot failed"
+    report = ["payload", "gc", "--vault", str(world.work / "vault.git"), "--remote", URL, "--payload-keep", "1"]
+    collect = [*report, "--payload-delete", "--payload-accept-loss"]
+
+    def state() -> str:
+        """The newest snapshot, and what a report counts as stored, in use and unused: an object that was or was not taken out of use."""
+        done = subprocess.run([sys.executable, str(ROOT / "tools" / "seafile_snapshot.py"), *report], cwd=str(world.work), env=world.env, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=600)
+        counts = [line for line in done.stdout.splitlines() if line.split(":")[0].strip() in ("stored", "in use", "unused")]
+        return f"{_restored(world)}\n{done.returncode} {counts}"
+
+    return lambda: _snapshot_tool(world, *collect), state
+
+
 SCENARIOS = {"upgrade": upgrade, "repair": repair, "snapshot": snapshot, "restore": restore, "push": push, "new_branch": new_branch, "delete_branch": delete_branch, "clone": clone, "gc": gc, "take_in": take_in, "gc_full": gc_full,
-             "sfblob_put": sfblob_put, "sfblob_delete": sfblob_delete, "sfblob_undo": sfblob_undo, "sfblob_get": sfblob_get}
+             "sfblob_put": sfblob_put, "sfblob_delete": sfblob_delete, "sfblob_undo": sfblob_undo, "sfblob_get": sfblob_get,
+             "set_head": set_head, "sfblob_init": sfblob_init, "sfblob_config": sfblob_config, "sfblob_free": sfblob_free, "payload_gc": payload_gc}
 
 
 def sweep(name: str, modes: "tuple[str, ...]" = MODES, every: int = 1, last: "int | None" = None, say: Callable[[str], None] = lambda text: None, first: int = 1) -> "list[str]":

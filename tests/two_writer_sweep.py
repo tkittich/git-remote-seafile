@@ -373,7 +373,10 @@ def _large_files(w: World, state: repolog.State, bare: pathlib.Path) -> "list[st
 
 def _said_ok(w: World, commands: "list[tuple[Command, int]]") -> "list[str]":
     """Pushes and snapshots that said ok and are not there, of *commands* with their exit codes."""
-    refs = w.head().state.refs
+    try:
+        refs = w.head().state.refs
+    except Exception:          # noqa: BLE001 - no readable log: ``judge`` says so
+        return []
     look = w.base / "bare"
     bad = []
 
@@ -398,7 +401,7 @@ def _server(w: World) -> "dict[str, Any]":
 
 
 def _put_back_between(w: World, earlier: int, at: int) -> "list[Any]":
-    """Before request *at*, the server is what it was just before request *earlier*.  The list returned gets an entry when that happened."""
+    """Before request *at*, the server is what it was just before request *earlier*.  The list returned gets what was put back when that happened."""
     kept: "dict[str, Any]" = {}
     done: "list[Any]" = []
 
@@ -412,7 +415,7 @@ def _put_back_between(w: World, earlier: int, at: int) -> "list[Any]":
             held.clear()
             held.update(value)
         w.stub.listing_cache.clear()
-        done.append(True)
+        done.append(copy.deepcopy(kept))
 
     w.beside(earlier, look)
     return done
@@ -422,6 +425,28 @@ def _moments(trace: "list[str]", n: int, entry: int) -> "list[int]":
     """The earlier requests a restore before request *n* goes back to: the first, the last write, and the one after the first log entry."""
     writes = [m for m, request in enumerate(trace[:n - 1], 1) if not request.startswith("GET ") or "upload-link" in request]
     return sorted({m for m in (1, writes[-1] if writes else 0, entry) if 0 < m < n})
+
+
+def _restore_verdict(w: World, restored: "dict[str, Any]", code: int, damage: bool) -> "list[str]":
+    """What a command did wrong around a library restore.  What the restored library itself lacks is the restore's doing.  A command that failed said so, and then ``repair``
+    from a clone that has the history must mend what it left."""
+    after = _server(w)
+
+    def put(state: "dict[str, Any]") -> None:
+        for name, value in state.items():
+            held = getattr(w.stub, name)
+            held.clear()
+            held.update(copy.deepcopy(value))
+        w.stub.listing_cache.clear()
+
+    put(restored)
+    before = set(judge(w, damage))
+    put(after)
+    bad = [text for text in judge(w, damage) if text not in before]
+    if bad and code and (w.work / "a" / ".git").exists():
+        mended = REPAIR.run(w)
+        bad = [f"{text} (and repair from a clone, exit {mended.returncode}, does not mend it)" for text in judge(w, True) if text not in before]
+    return bad
 
 
 def _next_push_works(w: World) -> "list[str]":
@@ -465,7 +490,7 @@ def run_pair(name: str, shard: int = 0, shards: int = 1, *, only: "Callable[[str
                     continue
                 ran += 1
                 bad = [] if done.returncode != NOT_WHOLE else ["a clone, fetch or restore said ok and is not whole"]
-                bad += judge(w, damage) + _said_ok(w, [(first, done.returncode)] if n <= sent else [])
+                bad += _said_ok(w, [(first, done.returncode)] if n <= sent else []) + _restore_verdict(w, happened[0], done.returncode, damage)
                 if not damage:
                     bad += _next_push_works(w)
                 found += [f"{name} [#{n} {trace[n - 1][:100]}; back to before #{earlier}] exit {done.returncode}: {text}" for text in bad]
@@ -484,6 +509,8 @@ def run_pair(name: str, shard: int = 0, shards: int = 1, *, only: "Callable[[str
             seen = [(command, code) for command, code, overwritten in ((first, codes[0], second.replaces and n > sent), (second, codes[1], first.replaces and n <= listed)) if not overwritten]
             bad += judge(w, damage) + _said_ok(w, seen)
             refused = (done.returncode != 0 and not first.claims and not damage)
+            if refused and name == "set_head/delete" and "does not exist on remote" in done.stdout + done.stderr:
+                refused = False          # the branch it was to point at is deleted: there is nothing to run again
             if refused and first.run(w).returncode != 0:
                 bad.append(f"refused, and refused again: {(done.stdout + done.stderr)[-300:]}")
             found += [f"{name} [#{n} {trace[n - 1][:110]}] exits {codes}: {text}" for text in bad]

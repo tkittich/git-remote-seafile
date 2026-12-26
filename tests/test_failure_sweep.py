@@ -59,6 +59,43 @@ def an_undo_told_after_the_commit(world):
     return act, lambda: str(sorted(world.stub.files.get(rid, {})))
 
 
+#: verb -> the scenario that fails each of its requests, or why it has none.  A new verb is in neither, and the test below says so.
+COVERED: "dict[str, str]" = {"gc": "gc", "repair": "repair", "upgrade": "upgrade", "set-head": "set_head", "snapshot": "snapshot",
+                            "sfblob init": "sfblob_init", "sfblob put": "sfblob_put", "sfblob get": "sfblob_get", "sfblob delete": "sfblob_delete",
+                            "sfblob undo": "sfblob_undo", "sfblob config": "sfblob_config", "sfblob free": "sfblob_free",
+                            "snapshot restore": "restore", "snapshot payload gc": "payload_gc"}
+EXEMPT = {
+    "doctor": "reads only; the sweep runs it over the results of other scenarios",
+    "login": "asks a person for a password and writes a token on this machine",
+    "lfs-transfer": "git-lfs's transfer protocol: test_lfs_transfer covers its failures",
+    "lfs-setup": "writes this repository's git configuration; asks the server for nothing that changes",
+    "desktop-url": "reads the desktop client's settings on this machine",
+    "version": "prints a number",
+    "sfblob upgrade": "needs a store made by 0.11: test_overlay_migrate interrupts it",
+    "sfblob root": "a marker file on this machine: no request",
+    "sfblob cat": "the same code as get",
+    "sfblob ls": "reads only",
+    "sfblob status": "reads only unless --repair, which test_overlay_recover covers",
+    "snapshot drill": "a restore into a temporary folder, which `restore` covers",
+    "snapshot status": "reads only",
+    "snapshot maintain": "the local vault only",
+    "snapshot payload verify": "reads only",
+}
+
+
+class EveryCommandIsSwept(unittest.TestCase):
+    def test_each_verb_has_a_scenario_or_a_reason(self):
+        from git_remote_seafile import cli
+        from git_remote_seafile.blob import overlay_cli
+        from git_remote_seafile.snapshot import subcommands
+
+        verbs = set(cli._HANDLERS) | {f"sfblob {verb}" for verb in overlay_cli.VERBS}
+        verbs |= {"snapshot " + " ".join(command.words) for command in subcommands.COMMANDS if command.words != ("snapshot",)}
+        self.assertEqual(sorted(verbs - set(COVERED) - set(EXEMPT)), [], "add a scenario to failure_sweep.py, or say here why it needs none")
+        self.assertEqual(sorted((set(COVERED) | set(EXEMPT)) - verbs), [], "a verb that no longer exists")
+        self.assertEqual(sorted(set(COVERED.values()) - set(failure_sweep.SCENARIOS)), [])
+
+
 class TheSweep(unittest.TestCase):
     def test_it_finds_advice_to_undo_what_was_committed(self):
         """Upgrade review 2026-12-25, 1: every state the sweep looked at was right, and the words told the person to break it."""
