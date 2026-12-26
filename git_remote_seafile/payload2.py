@@ -192,10 +192,11 @@ def manifest_hashes(text: "str | bytes", where: str) -> "set[str]":
     return found
 
 
-def needed_by(run_git: Any, tips: "list[str]", parent_tips: "list[str]") -> "set[str]":
+def needed_by(run_git: Any, tips: "list[str]", parent_tips: "list[str]", unreadable: "list[str] | None" = None) -> "set[str]":
     """The large-file hashes of every commit reachable from *tips* and not from *parent_tips* (commits the entry makes newly reachable).
 
-    *run_git* is ``git_util.run_git``.  A commit with no manifest needs nothing.  Anything git cannot answer is an error.
+    *run_git* is ``git_util.run_git``.  A commit with no manifest needs nothing.  Anything git cannot answer is an error, and so is a manifest that makes no
+    sense, unless the caller passes *unreadable*: the reason of each such manifest is then added there, once, and what only it names is left out.
     """
     if not tips:
         return set()
@@ -229,14 +230,21 @@ def needed_by(run_git: Any, tips: "list[str]", parent_tips: "list[str]") -> "set
         at = eol + 1
         if header[-1] == "missing":
             continue                          # no manifest: this commit has no large files
-        if len(header) != 3 or header[1] != "blob" or not header[2].isdigit():
-            raise SeafileAPIError(f"the payload manifest of {commit[:12]} is not a file")
+        if len(header) != 3 or not header[2].isdigit():
+            raise SeafileAPIError(f"git cat-file gave an answer that cannot be read for the payload manifest of {commit[:12]}")
         size = int(header[2])
         text = blob[at:at + size]
         at += size + 1
         if header[0] not in seen:
             seen.add(header[0])
-            need |= manifest_hashes(text, commit[:12])
+            try:
+                if header[1] != "blob":
+                    raise SeafileAPIError(f"the payload manifest of {commit[:12]} is not a file")
+                need |= manifest_hashes(text, commit[:12])
+            except SeafileAPIError as exc:
+                if unreadable is None:
+                    raise
+                unreadable.append(str(exc))
     return need
 
 

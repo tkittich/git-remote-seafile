@@ -854,6 +854,12 @@ M = [
     ('git_remote_seafile/blob/cli_read.py', '            damaged = isinstance(exc, ReadBackMismatch)\n', '            damaged = False\n', 'tests.test_overlay_leftovers.SetAsideCopiesThatDiffer.test_no_state_makes_get_lose_or_miss_a_whole_copy'),
     ('git_remote_seafile/upgrade2.py', 'for i in state.indexes if i not in head.state.indexes) if lost else ()', 'for i in state.indexes if False) if lost else ()', 'tests.test_upgrade2.TakeInGuards.test_a_large_file_another_machine_uploads_meanwhile_is_not_recorded_as_lost'),
     ('git_remote_seafile/repair2.py', 'lost=tuple(h for h in parent.lost if h not in found)', 'lost=parent.lost', 'tests.test_repair2.Repair2Tests.test_a_large_file_the_rebuilt_index_lists_is_no_longer_recorded_as_lost'),
+    ('git_remote_seafile/upgrade2.py', '        return (), _needed_and_lost(walk, tips, set(), []), []', '        return (), (), []', 'tests.test_upgrade2.TakeInGuards.test_the_same_when_their_folder_is_there_and_empty'),
+    ('git_remote_seafile/gc2.py', '                raise RuntimeError("another gc has already replaced some of these packs")          # 3.6.1', '                pass          # 3.6.1', 'tests.test_writers_on_changed_state.CleanupWriters.test_each_refuses_what_its_row_says'),
+    ('git_remote_seafile/upgrade2.py', 'for p in head.state.packs) or any(i not in state.indexes for i in head.state.indexes)', 'for p in head.state.packs)', 'tests.test_writers_on_changed_state.OtherWriters.test_each_refuses_what_its_row_says'),
+    ('git_remote_seafile/repair2.py', '        return replace(parent, seen=None, retired=parent.retired + (', '        return replace(parent, seen=None, retired=head.state.retired + (', 'tests.test_writers_on_changed_state.RepairWriters.test_each_refuses_what_its_row_says'),
+    ('git_remote_seafile/upgrade2.py', '    gone = _needed_and_lost(walk, sound_tips, {name[:64] for name in old_payload}, unreadable)\n', '    gone = _needed_and_lost(walk, sound_tips, {name[:64] for name in old_payload}, unreadable) if "payload" in root else ()\n', 'tests.test_upgrade2.TakeInGuards.test_large_files_that_are_all_gone_are_announced_and_recorded_as_lost'),
+    ('git_remote_seafile/upgrade2.py', 'payload2.needed_by(run, tips, [], unreadable)', 'payload2.needed_by(run, tips, [])', 'tests.test_upgrade2.TakeInGuards.test_a_list_of_large_files_in_an_old_commit_that_makes_no_sense_stops_no_upgrade'),
 ]
 
 def main() -> None:

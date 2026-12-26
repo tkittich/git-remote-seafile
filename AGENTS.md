@@ -21,7 +21,9 @@ this file is the part that is easy to get wrong.
    **Review the fix as new code.** `python tools/contract_diff.py` prints who takes each new error or `None`: read every handler it marks as broader, and test the *command* above it, not only the
    function you changed (a test of the function alone locked in W471's half fix). Then sweep the commands it reaches: `python tests/failure_sweep.py -j 12 [--modes gone,lie] <scenario ...>` and
    `python tests/two_writer_sweep.py -j 12 <part of a pair>`, on a clone of the tree, before the commit.
-   Before you commit a fix, answer four questions in the commit message or the find's row: **What else writes or deletes this** (every writer takes the rule, class S)?
+   **Before you write** a fix, list every caller of what you change and answer five questions, in the commit message or the find's row:
+   **What worked before and can now stop or refuse** (a new error, a check now asked of a repository that never met it; run one such old repository: W517's first fix would have
+   refused every upgrade with one unreadable file in an old commit)? **What else writes or deletes this** (every writer takes the rule, class S)?
    **What if it stops half way, or after the lock** (class X, N)? **What if the answer is "don't know"** (class D)? **Is this one writer of a kind, with siblings** (class O: fix the shared writer)?
 6. **Before a commit:** `python tools/gates.py --changed`. A run over ten minutes goes in the background (`run_in_background`), never under a
    command time limit. Commit with the co-author trailer.

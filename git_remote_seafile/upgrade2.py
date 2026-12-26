@@ -491,8 +491,9 @@ def _old_payload_sizes(client: SeafileClient, repo_id: str, base: str) -> "dict[
     return {name: size for names in _old_objects(client, repo_id, base).values() for name, size in names.items()}
 
 
-def _needed_and_lost(walk: "_Walk", tips: "list[str]", held: "set[str]") -> "tuple[str, ...]":
-    """The large files the history of *tips* names that *held* does not hold."""
+def _needed_and_lost(walk: "_Walk", tips: "list[str]", held: "set[str]", unreadable: "list[str]") -> "tuple[str, ...]":
+    """The large files the history of *tips* names that *held* does not hold.  A manifest that makes no sense is added to *unreadable* and stops nothing: nobody can mend an old commit,
+    and every large file that is there is copied and listed whatever the manifests say (W517)."""
     if walk.bare is None or not tips:
         return ()
     bare = walk.bare
@@ -502,7 +503,7 @@ def _needed_and_lost(walk: "_Walk", tips: "list[str]", held: "set[str]") -> "tup
         return done.stdout, done.stderr, done.returncode
 
     try:
-        needed = payload2.needed_by(run, tips, [])
+        needed = payload2.needed_by(run, tips, [], unreadable)
     except SeafileAPIError as exc:
         raise UpgradeError(f"a payload manifest in the history could not be read ({exc}); run 'git-remote-seafile doctor <url>'") from exc
     return tuple(sorted(needed - held))
@@ -562,8 +563,8 @@ def _take_in_payload(client: SeafileClient, repo_id: str, base: str, walk: "_Wal
     """
     old_root = f"{base}/payload/objects"
     found = _old_objects(client, repo_id, base)
-    if not found:
-        return (), (), []
+    if not found:          # nothing to copy; what the history names is lost all the same, and a push is refused for a file that is neither listed nor recorded as lost (W517)
+        return (), _needed_and_lost(walk, tips, set(), []), []
     total = sum(len(v) for v in found.values())
     say(f"Copying {total} large file(s) inside the library (no data is sent)...")
     for prefix, names in sorted(found.items()):
@@ -583,7 +584,7 @@ def _take_in_payload(client: SeafileClient, repo_id: str, base: str, walk: "_Wal
     listed_names = sorted(n for names in found.values() for n in names)
     indexes = tuple(payload2.write_indexes(client, repo_id, base, 0, listed_names))
     present = {n[:64] for n in listed_names}
-    lost = _needed_and_lost(walk, tips, present)
+    lost = _needed_and_lost(walk, tips, present, [])          # what cannot be read was said before the lock
     old_files = sorted(f"payload/objects/{prefix}/{n}" for prefix, names in found.items() for n in names)
     return indexes, lost, old_files
 
@@ -809,9 +810,12 @@ def _survey(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[st
     if "payload" in root and _old_cleanup_record(client, repo_id, base)[1]:          # read before the lock as well: `--dry-run` says it, and nobody is locked out by surprise
         warnings.append("payload/gc-seen.json (what the last large-file cleanup saw) cannot be read: the first cleanup will ask before it takes anything out of use")
     sound_tips = sorted({v for n, v in {**seen_refs, **seen_side}.items() if n not in missing})
-    gone = _needed_and_lost(walk, sound_tips, {name[:64] for name in old_payload}) if "payload" in root else ()
+    unreadable: "list[str]" = []
+    gone = _needed_and_lost(walk, sound_tips, {name[:64] for name in old_payload}, unreadable)
+    if unreadable:
+        warnings.append(f"{len(unreadable)} list(s) of large files in old commits cannot be read ({unreadable[0]}); a large file that only they name, and that is not in this repository, will not be recorded as lost")
     if gone:
-        warnings.append(f"{len(gone)} large file(s) that old snapshots name are already gone ({gone[0][:12]}{' ...' if len(gone) > 1 else ''}); they will be recorded as lost")
+        warnings.append(f"{len(gone)} large file(s) that old snapshots name are not in this repository ({gone[0][:12]}{' ...' if len(gone) > 1 else ''}); they will be recorded as lost here (if another vault holds them, nothing is lost there)")
     copied_before = _names_with_sizes(client, repo_id, f"{base}/{PACK2}")          # a run again copies only what is not there yet
     short_quota = quota_short(client, backup_bytes + sum(s for n, s in {**packs, **idx, **aside, **aside_idx}.items() if copied_before.get(n) != s) + sum(old_payload.values()))
     if short_quota:          # before the lock: a copy refused half way leaves the repository half converted
@@ -990,7 +994,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         if payload_indexes:
             text += f" {len(payload_old)} large file(s) were copied inside the library."
         if payload_lost:
-            text += f" Warning: {len(payload_lost)} large file(s) that old snapshots name were already gone and are recorded as lost."
+            text += f" Warning: {len(payload_lost)} large file(s) that old snapshots name are not in this repository and are recorded as lost here."
         if aside_left:
             text += f" '{ASIDE}' (what the cleanup of an older version had set aside) is left as it is: nothing reads it now, delete it when you are satisfied."
         if broken:

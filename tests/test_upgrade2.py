@@ -293,7 +293,7 @@ class UpgradeTests(UpgradeCase):
         with self.assertRaises(upgrade2.UpgradeError):
             upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None, sleep=lambda s: None, confirm=lambda q: asked.append(q) or False)
         self.assertEqual(len(asked), 1)
-        self.assertIn("1 large file(s) that old snapshots name are already gone", asked[0])
+        self.assertIn("1 large file(s) that old snapshots name are not in this repository", asked[0])
         self.assertTrue(any(p.startswith(f"{REPO}/refs/") for p in self.files), "nothing was moved")
 
     def test_a_quota_with_no_room_for_the_copies_starts_nothing_and_one_that_fits_does(self):
@@ -645,6 +645,41 @@ class TakeInGuards(UpgradeCase):
         self.assertIn("Taken in: ", text)
         self.assertEqual(self.head().state.lost, ())
         self.assertNotIn("recorded as lost", text)
+
+    def all_gone(self, folder: bool) -> None:
+        """W517: with none of them left the upgrade recorded nothing, and every push of a new branch was refused with advice nobody could follow."""
+        import hashlib
+        gone = hashlib.sha256(b"zzzz").hexdigest()
+        self._vault_with([], [b"zzzz"])
+        if folder:
+            self.client.mkdir_p(self.rid, f"{REPO}/payload/objects")
+        said: "list[str]" = []
+        text = upgrade2.upgrade(self.client, self.rid, REPO, say=said.append, sleep=lambda s: None, check_only=True)
+        self.assertIn("1 large file(s) that old snapshots name are not in this repository", " ".join([text, *said]))
+        self.upgrade()
+        self.assertEqual(self.head().state.lost, (gone,))
+
+    def test_large_files_that_are_all_gone_are_announced_and_recorded_as_lost(self):
+        self.all_gone(folder=False)
+
+    def test_the_same_when_their_folder_is_there_and_empty(self):
+        self.all_gone(folder=True)
+
+    def test_a_list_of_large_files_in_an_old_commit_that_makes_no_sense_stops_no_upgrade(self):
+        """Nobody can mend an old commit: the upgrade says so before the lock, and records what the lists it can read name (review of W517)."""
+        import hashlib
+        (self.src / ".seafile-payload").mkdir()
+        for name, text in (("conflict", "<<<<<<< ours\n"), ("not-a-list", "{}")):
+            commit_file(self.src, ".seafile-payload/manifest.json", text, name, self.env)
+        self._vault_with([], [b"zzzz"])
+        said: "list[str]" = []
+        try:
+            text = upgrade2.upgrade(self.client, self.rid, REPO, say=said.append, sleep=lambda s: None, check_only=True)
+        except upgrade2.UpgradeError as exc:
+            self.fail(f"stopped by an old commit: {exc}")
+        self.assertIn("2 list(s) of large files in old commits cannot be read", " ".join([text, *said]))
+        self.upgrade()
+        self.assertEqual(self.head().state.lost, (hashlib.sha256(b"zzzz").hexdigest(),))
 
     def test_every_pack_a_take_in_copies_lands_beside_an_index_of_the_same_stem(self):
         """Round 11 mutation M4 survived: a pack and its index copied under different fresh stems left a pack git cannot use."""
