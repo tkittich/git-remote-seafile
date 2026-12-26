@@ -239,13 +239,7 @@ def require_whole(remote: str) -> None:
     push is refused and the ref is there all the same (two-writer sweep 2026-12-26).  A remote that is no Seafile address has no such log."""
     if not remote.startswith("seafile:"):
         return
-    from git_remote_seafile import repolog
-
-    library, base, server_url = payload_upload.payload_location(remote)
-    repo = payload_upload.repo_of(base)
-    client = payload_upload._api(lambda: payload_upload._open_client(server_url), "opening the Seafile client")
-    rid = payload_upload._api(lambda: client.get_repo_id(library), f"finding library {library!r}")
-    gone = payload_upload._api(lambda: repolog.something_named_is_gone(client, rid, repo), "checking that the remote repository is whole")
+    gone = payload_upload.named_but_gone(remote)
     if gone:
         raise NotWhole(f"{remote} names this snapshot, but {gone}, which holds part of it, is not on the server (a library restore, or a deletion): it is NOT safely stored. "
                                    f"In the vault, run: git-remote-seafile repair {remote} -- then run the snapshot again")

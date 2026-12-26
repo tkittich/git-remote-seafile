@@ -131,6 +131,16 @@ def repo_of(base: str) -> str:
     return base[: -len("/payload")] if base.endswith("/payload") else base
 
 
+def named_but_gone(remote: str) -> "str | None":
+    """A file the log of the repository at *remote* names that the server does not hold (``repolog.something_named_is_gone``)."""
+    from git_remote_seafile import repolog
+
+    library, base, server_url = payload_location(remote)
+    client = _api(lambda: _open_client(server_url), "opening the Seafile client")
+    rid = _api(lambda: client.get_repo_id(library), f"finding library {library!r}")
+    return _api(lambda: repolog.something_named_is_gone(client, rid, repo_of(base)), "checking that the remote repository is whole")
+
+
 def _session(client: Any, rid: str, base: str) -> Any:
     from git_remote_seafile import payload2
     return _api(lambda: payload2.session(client, rid, repo_of(base)), "reading the repository's large-file index")
