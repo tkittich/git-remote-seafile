@@ -575,6 +575,12 @@ def _damaged(git_dir: Path, rev: str, path: str, said: str) -> common.SnapshotEr
     return common.SnapshotError(f"{path} of {rev[:12]} is there and git could not read it: the repository in {git_dir} may be damaged ('git fsck' says what)\n{said.strip()}".strip())
 
 
+def answer_in(git_dir: Path, args: "list[str]", input_bytes: "bytes | None" = None) -> "tuple[bytes, bytes, int]":
+    """``git_util.run_git`` for the repository *git_dir*: what the shared readers (``payload2``) take, and judge the exit code of."""
+    done = _run(["git", "-C", str(git_dir), *args], input=input_bytes, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    return done.stdout, done.stderr, done.returncode
+
+
 def read_file(git_dir: Path, rev: str, path: str) -> "bytes | None":
     """The bytes of *path* in *rev*; ``None`` when *rev* holds no such file, and an error when git cannot say or cannot read it.
 

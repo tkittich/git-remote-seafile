@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
@@ -96,12 +97,8 @@ def check_manifest_shape(manifest: Any, where: str = "the payload manifest") -> 
 
 def _require_none(git_dir: Path, revs: "list[str]", said: str) -> None:
     """Returns when none of the commits *revs* holds a payload manifest; raises when git cannot say, or one does, which the caller could not read (*said*: git's reason)."""
-    def ask(args: "list[str]", input_bytes: bytes) -> "tuple[bytes, bytes, int]":
-        done = gitrun._run(["git", "-C", str(git_dir), *args], input=input_bytes, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        return done.stdout, done.stderr, done.returncode
-
     try:
-        rev = payload2.unread_manifest(ask, revs)
+        rev = payload2.unread_manifest(partial(gitrun.answer_in, git_dir), revs)
     except SeafileAPIError as exc:
         raise common.SnapshotError(f"{exc}\n{said.strip()}".strip()) from None
     if rev is not None:
