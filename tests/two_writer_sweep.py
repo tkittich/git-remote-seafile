@@ -365,6 +365,8 @@ def judge(w: World, damage: bool = False) -> "list[str]":
         look = failure_sweep._refs(w)
         if "NOT WHOLE" in look or not look.strip() and state.refs or "cannot clone" in look:
             bad.append(f"a mirror clone: {look[:200]}")
+        elif set(look.split("\n")) - {""} != {f"{name} {value}" for name, value in state.refs.items()}:
+            bad.append(f"a mirror clone shows other refs than the log: {look[:300]}")
     if state.indexes and not damage and not any(text.startswith(item.name) for item in state.indexes for text in bad):          # an index that is gone is said above
         bad += _large_files(w, state, bare)
     return bad

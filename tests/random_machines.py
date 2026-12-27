@@ -1,6 +1,7 @@
 """Three machines at random: every command may meet another one, be killed part way, or find the library put back to an earlier state, in any order and for many steps.
 
 ``two_writer_sweep.py`` puts one event at every request of one command, in a repository nothing has happened to.  This plays long histories in which every state is what the steps before it left.
+Not in it: two commands that alternate more than once each way, a machine whose clock is wrong, answers that fail or lag, forced pushes, tags, ``upgrade`` and older clients.
 A seed repeats a trial (the requests of a command are not always in the same order, so nearly always the same one): ``python tests/random_machines.py --seed 17``.
 
 What must hold after every step, and it is judged as in ``two_writer_sweep.py``: everything the log names is there; a new clone is whole; what a push or snapshot was told is stored is in its ref
@@ -32,7 +33,7 @@ sys.path.insert(1, str(pathlib.Path(__file__).resolve().parent.parent))
 import failure_sweep  # noqa: E402
 import two_writer_sweep as sweep  # noqa: E402
 from e2e_harness import init_repo, run_git  # noqa: E402
-from git_remote_seafile import gc2, lists2, repolog  # noqa: E402
+from git_remote_seafile import lists2, repolog  # noqa: E402
 
 URL, MACHINES = sweep.URL, "abm"
 #: Counts the requests of a command over all its processes in one file, a byte each (``W``: one that writes).  A killed process: before the n-th request is sent, or after the server did what it
@@ -57,6 +58,12 @@ if _die:
 _LENGTHS = {"push": (55, 29), "snapshot": (98, 54), "gc": (150, 60), "gc --full": (131, 85), "doctor": (120, 88), "payload gc": (400, 350), "repair": (60, 30), "restore": (60, 30), "fetch": (16, 8),
             "clone": (20, 10)}
 _ALL_LARGE = frozenset(hashlib.sha256(sweep._big(str(n))).hexdigest() for n in range(1, 5))
+
+
+#: how long what was taken out of use stays, written here again on purpose: the package's own numbers are among what is tested
+_KEEP = {"replaced": 86400, "removed": 30 * 86400}
+#: these write nothing to the library, so they excuse no damage
+_READERS = ("fetch", "clone", "doctor", "restore")
 
 
 class Play(NamedTuple):
@@ -95,6 +102,9 @@ class Trial(sweep.World):
         self.running: "list[str]" = []
         self.waiting: "dict[str, float]" = {}          # retired list -> until when it and what it names must stay
         self.unsure: "set[str]" = set()
+        self.live: "set[str] | None" = None          # what the log named at the last judgment
+        self.gone: "set[str]" = set()          # branches whose delete was told ok and that nobody has pushed since
+        self.trees: "dict[str, dict[str, bytes]]" = {}          # snapshot -> the files it was taken of
 
     # -- what a person types ---------------------------------------------------------------------
 
@@ -113,8 +123,8 @@ class Trial(sweep.World):
         self.git(who, "checkout", "-q", "main")
         return done, (ref, tip)
 
-    def do_as_told(self, who: str, done: Any) -> None:
-        """What the refusal *done* tells *who* to do before the command is run again."""
+    def do_as_told(self, who: str, done: Any) -> bool:
+        """What the refusal *done* tells *who* to do before the command is run again; whether it told anything."""
         said = str(done.stdout) + str(done.stderr)
         folder = self.folder(who)
         if "--accept-rollback" in said:
@@ -127,6 +137,9 @@ class Trial(sweep.World):
                 self.cli("doctor", URL, "--accept-rollback", who=folder)
                 self.git(who, "fetch", "origin", check=False)
             self.git(who, "merge", "-q", "-m", "merge", "origin/main", check=False)
+        else:
+            return False
+        return True
 
     def folder(self, who: str) -> str:
         return f"{who}/vault.git" if self.profile == "vault" and who != "m" else who
@@ -165,7 +178,16 @@ class Trial(sweep.World):
             return done, None
         vault = str(self.work / who / "vault.git")
         ref = run_git(["-C", vault, "symbolic-ref", "--short", "HEAD"], self.base, self.env).stdout.strip()
-        return done, (ref, run_git(["-C", vault, "rev-parse", "HEAD"], self.base, self.env).stdout.strip())
+        commit = run_git(["-C", vault, "rev-parse", "HEAD"], self.base, self.env).stdout.strip()
+        self.trees[commit] = {n.name: n.read_bytes() for n in tree.iterdir() if n.is_file()}
+        return done, (ref, commit)
+
+    def compare_restored(self, state: Any) -> None:
+        """The restore ``judge`` has just made holds what the newest snapshot was taken of."""
+        want, into = self.trees.get(state.refs.get(state.head, "")), self.work / "restored"
+        if want is not None and not self.damaged and not state.lost and into.is_dir():
+            other = [n for n, data in want.items() if not (into / n).is_file() or (into / n).read_bytes() != data]
+            self.bad += [f"a restore of the newest snapshot gives another {n}" for n in other]
 
     def moment(self, key: str) -> int:
         """A request of the command *key* to do something at: mostly one from its first write on, where there is most to break."""
@@ -185,6 +207,8 @@ class Trial(sweep.World):
         self.env["GRS_DIE"] = f"{count}|{at}|{how}|{every}"
         backs, deleted = self.backs, dict(self.deleted)
         self.running.append(name)
+        pushes = name.split()[1] if name.startswith("branch") else ""
+        self.gone.discard(pushes)
         self.forget(deletes)
         try:
             done, claim = act()
@@ -194,7 +218,11 @@ class Trial(sweep.World):
             if outer is not None:
                 self.env["GRS_DIE"] = outer
         self.forget(deletes)          # again: a library put back meanwhile brought the promise back, and the delete went on
+        self.gone.discard(pushes)
         requests = count.read_bytes() if count.exists() else b""
+        kill = kill and len(requests) >= at          # else it had ended before its moment came
+        if deletes and done.returncode == 0 and backs == self.backs and deleted.get(deletes, 0) + 2 == self.deleted[deletes]:
+            self.gone.add(deletes)
         if done.returncode == 0 and not kill:
             self.lengths[key] = (len(requests), max(1, requests.find(b"W") + 1 or len(requests) // 2))
         self.log.append(f"{note}{who}: {name}{f' (killed {how} request {at}, {every})' if kill else ''} -> {done.returncode}, {len(requests)} requests")
@@ -215,9 +243,12 @@ class Trial(sweep.World):
         """Run a refused command again, now alone, after doing what it says.  It must work, and soon."""
         done, rounds = play.done, 0
         while done.returncode and rounds < 5 and not (play.deletes and "remote ref does not exist" in str(done.stderr)):
-            self.do_as_told(play.who, done)
+            told = self.do_as_told(play.who, done)
+            if not told and not (interfered and rounds == 0):
+                self.bad.append(f"{play.name} of {play.who} ran alone and is refused without advice: {(str(done.stdout) + str(done.stderr))[-600:]}")
+                return done
             done, rounds = self.run_it(play.who, play.name, play.act, play.deletes, "  again ").done, rounds + 1
-            if self.backs and "are NOT on the server" in str(done.stdout):          # said rightly: the library was put back to before it was stored
+            if self.may_lose and "are NOT on the server" in str(done.stdout):          # said rightly: the library was put back to before it was stored
                 return done
         if rounds == 5:
             self.bad.append(f"{play.name} of {play.who} is refused, whatever is done: {(str(done.stdout) + str(done.stderr))[-600:]}")
@@ -235,11 +266,11 @@ class Trial(sweep.World):
         self.stub.listing_cache.clear()
         self.told = copy.deepcopy(told)
         self.backs += 1
-        self.may_lose, self.waiting = _ALL_LARGE, {}
+        self.may_lose, self.waiting, self.live, self.gone = _ALL_LARGE, {}, None, set()
         self.log.append(f"  the library is put back to before step {k}")
 
     def step(self) -> None:
-        rng = self.rng
+        rng, early = self.rng, self.backs
         self.moments.append((sweep._server(self), copy.deepcopy(self.told)))
         self.days = min(0.0, self.days + rng.choice([0, 0, 0.01, 1, 10, 40]))
         self.when(self.days)
@@ -271,16 +302,16 @@ class Trial(sweep.World):
         arm()
         play = self.run_it(who, name, act, deletes, kill=rng.random() < 0.25)
         self.stub.beside_at = 0
-        self.judge_now(self.backs != backs, play.done)
+        self.judge_now(self.backs != backs, play.done, writes=play.name not in _READERS)
         for one in (*met, play):
             if one.done.returncode:
-                done = self.follow(one, bool(fired or one.killed))
+                done = self.follow(one, bool(fired or one.killed or self.backs != early))
                 self.log.append(f"{one.who}: {one.name}, the same after what it says -> {done.returncode}")
                 self.judge_now(False, done)
 
-    def judge_now(self, put_back_meanwhile: bool, done: Any) -> None:
+    def judge_now(self, put_back_meanwhile: bool, done: Any, writes: bool = True) -> None:
         found = sweep.judge(self, self.damaged)
-        if found and put_back_meanwhile and done.returncode:          # the library was put back under a command, which said it failed: a repair by a machine with the history mends it
+        if found and put_back_meanwhile and writes and done.returncode:          # the library was put back under a command, which said it failed: a repair by a machine with the history mends it
             for who in MACHINES:
                 folder = self.folder(who)
                 self.cli("doctor", URL, "--accept-rollback", who=folder)
@@ -295,6 +326,10 @@ class Trial(sweep.World):
             self.bad += self.waits(state, put_back_meanwhile)
         if state is None or self.bad:
             raise Stopped
+        self.bad += [f"{ref} was deleted, was told ok, and is there" for ref in sorted(self.gone) if f"refs/heads/{ref}" in state.refs]
+        self.compare_restored(state)
+        if self.bad:
+            raise Stopped
         for ref, tips in self.told.items():
             value = state.refs.get(f"refs/heads/{ref}")
             for tip in tips:
@@ -307,14 +342,18 @@ class Trial(sweep.World):
     def waits(self, state: Any, put_back_meanwhile: bool) -> "list[str]":
         """What was taken out of use is there until its day or month is over, and its list stays in the log as long: somebody may still be reading it, and it is the way back from a mistake."""
         now, bad, kinds = time.time() + self.days * sweep.DAY, [], {r.name: r.kind for r in state.retired}
+        live = {f"objects/pack2/{p.name}" for p in state.packs} | {f"lists2/{i.name}" for i in state.indexes}
+        if self.live is not None and not put_back_meanwhile:          # what one command took out of use and deleted at once was in no list that a judgment saw
+            bad += [f"{name} was in use a moment ago, and it is deleted already" for name in sorted(self.live - live) if f"{sweep.REPO}/{name}" not in self.files]
+        self.live = live
         for name, until in self.waiting.items():
-            if now < until and kinds.get(name) not in gc2.KEEP_SECONDS:
+            if now < until and kinds.get(name) not in _KEEP:
                 bad.append(f"the list {name} is {kinds.get(name, 'gone')} {(until - now) / 3600:.0f} hours too early")
         self.waiting = {}
         for r in state.retired:
-            if r.kind not in gc2.KEEP_SECONDS:
+            if r.kind not in _KEEP:
                 continue
-            until = repolog.entry_at(self.client, self.rid, sweep.REPO, r.since) + gc2.KEEP_SECONDS[r.kind] - 3600
+            until = repolog.entry_at(self.client, self.rid, sweep.REPO, r.since) + _KEEP[r.kind] - 3600
             self.waiting[r.name] = until
             gone = [n for n in lists2.read_list(self.client, self.rid, sweep.REPO, r.name, r.sha256) if not n.endswith("/") and f"{sweep.REPO}/{n}" not in self.files]
             if gone and put_back_meanwhile:
@@ -354,11 +393,14 @@ class Trial(sweep.World):
                 last = self.run_it(who, "push", lambda who=who: self.work_on(who, "main"), "", "at the end ")
             self.follow(last, True)
         for days, args in ((0, ("gc",)), (40, ("gc", "--full")), (80, ("gc", "--full")), (80, ("doctor",))):
+            self.days = float(days)
             self.when(days)
-            done = self.cli(args[0], URL, *args[1:], who="m")
-            self.log.append(f"m: {' '.join(args)} at the end -> {done.returncode}")
-            if done.returncode and not self.damaged and "--accept-rollback" not in done.stdout + done.stderr:
-                self.bad.append(f"{' '.join(args)} at the end: {(done.stdout + done.stderr)[-600:]}")
+            last = self.run_it("m", " ".join(args), lambda args=args: (self.cli(args[0], URL, *args[1:], who="m"), None), "", "at the end ")
+            done = last.done
+            if done.returncode and not self.damaged:
+                done = self.follow(last, True)
+            if not self.damaged:          # before the clock goes on: what this cleanup took out of use must still be there
+                self.bad += self.waits(self.head().state, False)
         self.judge_now(False, done)
 
 

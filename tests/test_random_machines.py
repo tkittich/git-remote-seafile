@@ -7,10 +7,13 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import random_machines  # noqa: E402
+import two_writer_sweep as sweep  # noqa: E402
+from git_remote_seafile import gc2  # noqa: E402
 
 
 class AFewSeeds(unittest.TestCase):
@@ -48,6 +51,33 @@ class WhatATrialNotices(unittest.TestCase):
     def test_a_list_that_leaves_the_log_before_its_time(self):
         self.trial.waiting["replaced-1-aaaaaaaa"] = time.time() + self.trial.days * 86400 + 7200
         self.assertIn("the list replaced-1-aaaaaaaa is gone 2 hours too early", self.judged())
+
+    def test_a_cleanup_that_retires_and_deletes_in_one_go(self):
+        """No judgment sees the list, so only what was in use a moment ago tells."""
+        trial = self.trial
+        for _ in range(2):
+            trial.new_commit("a")
+            trial.git("a", "push", "-q", "origin", "main")
+        trial.judge_now(False, None)
+        with mock.patch.dict(gc2.KEEP_SECONDS, {"replaced": 0, "removed": 0}):
+            for _ in range(2):
+                gc2.gc(trial.client, trial.rid, sweep.REPO, threshold=2, now=time.time() + 5)
+        self.assertIn("was in use a moment ago, and it is deleted already", self.judged())
+
+    def test_a_deleted_branch_that_is_there(self):
+        self.trial.gone.add("main")
+        self.assertIn("main was deleted, was told ok, and is there", self.judged())
+
+    def test_damage_beside_a_command_that_writes_nothing_is_not_excused(self):
+        name = next(n for n in self.trial.files if "/objects/pack2/" in n and n.endswith(".pack"))
+        del self.trial.files[name]
+        with self.assertRaises(random_machines.Stopped):
+            self.trial.judge_now(True, subprocess.CompletedProcess([], 9), writes=False)
+
+    def test_a_refusal_without_advice(self):
+        play = self.trial.run_it("a", "doctor", lambda: (subprocess.CompletedProcess([], 1, "", "nothing you can do"), None), "")
+        self.trial.follow(play, False)
+        self.assertIn("ran alone and is refused without advice", "".join(self.trial.bad))
 
     def test_a_traceback(self):
         self.trial.run_it("a", "doctor", lambda: (subprocess.CompletedProcess([], 1, "", "Traceback (most recent call last):\n"), None), "")
