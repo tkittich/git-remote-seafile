@@ -25,7 +25,7 @@ class Terminal(io.StringIO):
 
 class StillWorking(unittest.TestCase):
     def setUp(self) -> None:
-        for name, value in (("AT", (0.4, 0.8)), ("THEN", 0.4), ("_LOOK", 0.02), ("LATELY", 0.5), ("_last_work", 0.0)):
+        for name, value in (("AT", (0.4, 0.8)), ("THEN", 0.4), ("_LOOK", 0.02), ("LATELY", 0.5), ("_last_work", 0.0), ("_answered", 0)):
             change = patch.object(still, name, value)
             change.start()
             self.addCleanup(change.stop)
