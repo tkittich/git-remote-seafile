@@ -67,8 +67,13 @@ class TheStatusAndRepair(_Cli):
         self.machine.cache_dir = self.work / "meta"
         self.write("a.txt")
         self.ok("put", "a.txt")
-        out = self.ok("status", "--accept-revert", "--dry-run", "--yes")
-        self.assertTrue("would forget" in out or "nothing to forget" in out, out)
+        self.ok("status")
+        memory = {p: p.read_bytes() for p in (self.work / "meta").rglob("*") if p.is_file()}
+        self.assertTrue(memory)
+        self.assertIn("would forget", self.ok("status", "--accept-revert", "--dry-run", "--yes"))
+        self.assertEqual({p: p.read_bytes() for p in (self.work / "meta").rglob("*") if p.is_file()}, memory)
+        self.ok("status", "--accept-revert", "--yes")
+        self.assertNotEqual({p: p.read_bytes() for p in (self.work / "meta").rglob("*") if p.is_file()}, memory)
 
 
 class NothingStuckIsCalledDone(_Cli):
@@ -664,8 +669,7 @@ class TheFreeVerb(_Cli):
 
         with patch.object(SeafileClient, "batch_delete_files", first_goes_the_rest_is_refused), patch.object(hk_mod.Housekeeper, "free", slow_report):
             code, out, err = self.sf("free", "--max-time", "1h")
-        if len(calls) < 2:
-            self.skipTest("this fixture frees everything in one delete: no refusal to meet")
+        self.assertGreaterEqual(len(calls), 2, "the refusal was not met")
         self.assertEqual(code, 1, out + err)
 
     def test_free_with_json_and_a_max_time_that_is_already_over_stops_after_one_run(self):

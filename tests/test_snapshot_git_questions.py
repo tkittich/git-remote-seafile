@@ -219,16 +219,21 @@ class FewerDirectCalls(unittest.TestCase):
 class WhatGitReadsButHasNoWorkTreeOrIsNoRepositoryStillBacksUp(Folders):
     """The 0.10.24 review: the first version of the check stopped every backup of these."""
 
-    def runs(self, source: pathlib.Path) -> None:
-        done = subprocess.run([sys.executable, str(ROOT / "tools" / "seafile_snapshot.py"), "--source", str(source), "--vault", str(self.root / f"{source.name}-v.git"),
+    def runs(self, source: pathlib.Path, *holds: str) -> None:
+        vault = self.root / f"{source.name}-v.git"
+        done = subprocess.run([sys.executable, str(ROOT / "tools" / "seafile_snapshot.py"), "--source", str(source), "--vault", str(vault),
                                "--no-push", "--default-excludes"], capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        stored = subprocess.run(["git", "-C", str(vault), "ls-tree", "-r", "--name-only", "snapshot"], capture_output=True, text=True, check=True).stdout.splitlines()
+        self.assertLessEqual(set(holds), set(stored), done.stdout + done.stderr)
 
     def test_a_bare_repository_and_a_folder_inside_it(self):
         bare = self.root / "bare.git"
         self.git("clone", "-q", "--bare", str(self.source()), str(bare))
-        self.runs(bare)
-        self.runs(bare / "hooks")
+        (bare / "hooks").mkdir(exist_ok=True)
+        (bare / "hooks" / "mine").write_text("a hook\n", encoding="utf-8")
+        self.runs(bare, "HEAD", "config", "hooks/mine")
+        self.runs(bare / "hooks", "mine")
 
     def test_a_pointer_to_a_bare_repository_beside_its_worktrees(self):
         holder = self.root / "holder"
@@ -236,7 +241,7 @@ class WhatGitReadsButHasNoWorkTreeOrIsNoRepositoryStillBacksUp(Folders):
         self.git("clone", "-q", "--bare", str(self.source()), str(holder / ".bare"))
         (holder / ".git").write_text("gitdir: ./.bare\n", encoding="utf-8")
         (holder / "note.txt").write_text("n\n", encoding="utf-8")
-        self.runs(holder)
+        self.runs(holder, "note.txt")
 
     def test_a_repository_set_to_bare(self):
         src = self.source()
@@ -249,15 +254,15 @@ class WhatGitReadsButHasNoWorkTreeOrIsNoRepositoryStillBacksUp(Folders):
         (stale / ".git").write_text("gitdir: /no/such/place\n", encoding="utf-8")
         (stale / "a.txt").write_text("a\n", encoding="utf-8")
         (stale / "inner" / "b.txt").write_text("b\n", encoding="utf-8")
-        self.runs(stale)
-        self.runs(stale / "inner")
+        self.runs(stale, "a.txt", "inner/b.txt")
+        self.runs(stale / "inner", "b.txt")
 
     def test_a_folder_that_only_looks_like_one(self):
         odd = self.root / "odd"
         (odd / "objects").mkdir(parents=True)
         (odd / "HEAD").write_text("not a ref\n", encoding="utf-8")
         (odd / "objects" / "o.txt").write_text("o\n", encoding="utf-8")
-        self.runs(odd)
+        self.runs(odd, "HEAD", "objects/o.txt")
 
 
 if __name__ == "__main__":

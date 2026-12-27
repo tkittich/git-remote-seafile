@@ -153,11 +153,16 @@ class EveryWriteFailingInTurn(_Cli):
                     self.setUp()
                 self.stub.write_calls = 0
                 self.stub.faults["fail_write_n"] = n
-                self.sf("put", "tree")
+                code, said, err = self.sf("put", "tree")
                 hit = self.stub.write_calls >= n
                 for key, data in self.objects().items():
                     self.assertEqual(key.rpartition("/")[2].split(" ")[0], hashlib.sha256(data).hexdigest())
                 self.stub.faults.pop("fail_write_n")
+                if code == 0:          # it said stored: the files come back before a second put can mend anything
+                    first = self.work / f"first{n}"
+                    self.store.cache.clear()
+                    self.ok("get", "tree", "-o", str(first) + "/")
+                    self.assertEqual([(first / "tree" / f"f{i}.txt").read_bytes() for i in range(N)], [content(i) for i in range(N)], said + err)
                 self.ok("put", "tree")
                 out = self.work / f"sweep{n}"
                 self.store.cache.clear()

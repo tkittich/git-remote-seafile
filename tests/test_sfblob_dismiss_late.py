@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import pathlib
 import sys
 import unittest
@@ -66,6 +67,10 @@ class DismissLate(_Cli):
         self.assertEqual(code, 0, out + err)
         self.assertIn("freed by the next `sfblob free`", out)
         self.assertNotIn("after the store's wait", out)
+        self.ok("free")
+        stands = {k.rpartition("/")[2] for k in self.stub.files[self.rid] if "/blobs/" in k}
+        for i in range(14):
+            self.assertEqual(hashlib.sha256(f"file {i}".encode()).hexdigest() in stands, i >= 6, f"f{i}.txt")
 
     def test_a_file_a_deleted_name_also_holds_is_listed_as_given_up(self):
         """W352: ``delete`` had hidden the other name, and the repair said no file was only in the late layers."""
@@ -89,7 +94,8 @@ class DismissLate(_Cli):
     def test_a_dry_run_writes_nothing(self):
         self.seed(8, 6)
         before = dict(self.stub.files[self.rid])
-        self.sf("status", "--repair", "--dry-run")
+        _code, out, err = self.sf("status", "--repair", "--dry-run")
+        self.assertIn("would stop being counted", out, err)
         self.assertEqual(self.stub.files[self.rid], before)
 
 

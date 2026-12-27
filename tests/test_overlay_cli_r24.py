@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import pathlib
 import re
 import sys
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -240,21 +241,22 @@ class TheSettingsAndTheContract(_R24):
         self.write("d/x.txt", b"x")
         self.ok("put", "d")
         self.ok("delete", "d/x.txt", "--yes")
-        self.ok("delete", "d", "--yes") if False else None
+        self.ok("put", "d")
+        self.ok("delete", "d/x.txt", "--yes")
+        self.assertEqual(len(overlay_ops.live_records(self.writer.read_store())), 2)
         self.assertEqual(self.sf("undo")[0], 0)
+        self.assertEqual(overlay_ops.live_records(self.writer.read_store()), [])
         self.assertEqual(sorted(self.view()), ["d/x.txt"])
 
     def test_an_ambiguous_id_is_a_refusal_with_its_code(self):                                              # A6
-        for n in ("a.txt", "b.txt"):
-            self.write(n)
-            self.ok("put", n)
-            self.ok("delete", n, "--yes")
-        ids = [d.id for d in overlay_ops.live_records(self.writer.read_store())]
-        common = os.path.commonprefix(ids)
-        if len(common) < 6:
-            self.skipTest("the two ids share no six-digit prefix")
-        code, out, _e = self.sf("undo", "--at", common, "--json")
-        self.assertEqual(json.loads(out)["code"], "ambiguous-id")
+        records = [SimpleNamespace(id="abcdef" + c * 58, obj={"path": f"{c}.txt", "layer": None}) for c in "12"]
+        store = SimpleNamespace(valid_layers=lambda: records)
+        with patch.object(overlay_ops, "live_records", lambda st: records):
+            for ask in (lambda text: overlay_ops.targets_for(store, record_id=text), lambda text: overlay_ops.resolve_layer(store, text)):
+                with self.assertRaises(overlay_ops.OpsRefusal) as caught:
+                    ask("abcdef")
+                self.assertEqual(caught.exception.code, "ambiguous-id")
+                self.assertTrue(ask("abcdef1"))
 
     def test_delete_counts_the_bytes_that_only_the_target_holds_through_the_history(self):                    # A7, C10
         self.write("a.txt", b"x" * 1000)

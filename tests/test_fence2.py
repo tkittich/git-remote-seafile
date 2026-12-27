@@ -337,7 +337,7 @@ class OldClientTests(unittest.TestCase):
         self.addCleanup(remove_tree, work)
         code = work / "code"
         if not _export(tag, code):
-            self.skipTest(f"{tag} is not among this repository's tags")
+            self.fail(f"{tag} is not among this repository's tags: fetch them (git fetch --tags)")
         stub = SeafileStub().start()
         self.addCleanup(stub.stop)
         env = make_helper_env(work / "bin", stub.base_url, code)

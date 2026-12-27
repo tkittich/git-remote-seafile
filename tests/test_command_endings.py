@@ -11,7 +11,7 @@ import io
 import pathlib
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 
@@ -27,11 +27,11 @@ class _Helper:
     path_defaulted = False
 
 
-def run_upgrade(*args: str, answer: str = "n", found=None):
+def run_upgrade(*args: str, answer: str = "n", found=None, upgrade=lambda *a, **k: "Upgraded."):
     out, err = io.StringIO(), io.StringIO()
     with patch.object(cli, "RemoteHelper", lambda *a, **k: _Helper()), \
             patch.object(upgrade2, "describe", lambda *a, **k: ("old", ["This repository is in the old format."])), \
-            patch.object(upgrade2, "upgrade", lambda *a, **k: "Upgraded."), \
+            patch.object(upgrade2, "upgrade", upgrade), \
             patch.object(doctor2, "check", lambda *a, **k: found if found is not None else []), \
             patch("sys.stdin.isatty", lambda: True), patch("builtins.input", lambda prompt="": answer), \
             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -41,8 +41,10 @@ def run_upgrade(*args: str, answer: str = "n", found=None):
 
 class UpgradeEndings(unittest.TestCase):
     def test_a_no_to_the_question_changes_nothing_and_is_a_no(self):
-        rc, out, _err = run_upgrade()
+        upgrade = Mock(return_value="Upgraded.")
+        rc, out, _err = run_upgrade(upgrade=upgrade)
         self.assertEqual(rc, 1)
+        upgrade.assert_not_called()
         self.assertIn("Nothing was changed.", out)
         self.assertNotIn("Upgraded.", out)
 

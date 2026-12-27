@@ -91,13 +91,16 @@ class ARunWithOneRequestFailing(_WithAStore):
         self.assertEqual(len(control.deleted), 1, (control.refused, control.notes))
         self.assertGreater(count[0], 15)
         lost: "list[str]" = []
+        freed = 0
         for at in range(1, count[0] + 1):
             for fault in FAULTS:
                 self.stub.files[self.rid].clear()
                 self.stub.files[self.rid].update(before)
                 self.run_failing(at, fault)
+                freed += not self.present(control.deleted[0].split(".gc-")[0])
                 if not self.present(self.needed):
                     lost.append(f"request {at} / {fault}")
+        self.assertGreater(freed, 0, "no run got as far as a delete: nothing was tried")
         self.assertEqual(lost, [], f"of {count[0]} requests: {lost[:8]}")
 
 

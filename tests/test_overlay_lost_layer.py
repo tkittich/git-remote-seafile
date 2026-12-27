@@ -122,12 +122,16 @@ class LostLayer(_Cli):
         self.ok("delete", "docs/b", "--yes")
 
     def test_a_copied_store_records_nothing(self):
+        self.machine.cache_dir = self.work / "meta"
+        self.ok("status")          # a machine that remembers the layers has something it could record
         later = (self.stub.clock or 1000) + 400 * 86400
         for key in self.layers():
             self.stub.birth[(self.rid, key)] = later
             self.stub.touch(self.rid, key)
         self.stub.clock = later + 100
-        self.sf("status", "--repair", "--yes")
+        code, out, err = self.sf("status", "--repair", "--yes")
+        self.assertNotEqual(code, 0)
+        self.assertIn("copied or synced", out + err)
         self.assertEqual(self.recorded(), set())
 
     def test_a_vanished_newest_layer_is_left_to_accept_revert(self):
@@ -225,8 +229,10 @@ class LostLayer(_Cli):
         self.files()[self.middle] = self.files()[self.middle][:-1]
         self.stub.touch(self.rid, self.middle)
         with patch.object(cli_status, "_still_unreadable", lambda writer, found: "it reads now"):
-            self.sf("status", "--repair", "--yes")
+            _code, out, err = self.sf("status", "--repair", "--yes")
+        self.assertIn("it reads now", out + err)
         self.assertEqual(self.recorded(), set())
+        self.assertIn(self.middle, self.files())
 
     def test_nothing_promises_freeing_while_a_layer_is_lost(self):
         self.lose(self.middle)
@@ -266,8 +272,10 @@ class LostLayer(_Cli):
         self.files()[self.middle] = self.files()[self.middle][:-1]
         self.stub.touch(self.rid, self.middle)
         with patch.object(cli_status, "_still_unreadable", lambda writer, found: "it reads now"):
-            self.sf("status", "--repair", "--yes")
+            _code, out, err = self.sf("status", "--repair", "--yes")
+        self.assertIn("it reads now", out + err)
         self.assertEqual(self.recorded(), set())
+        self.assertIn(self.middle, self.files())
 
     def test_a_layer_only_this_machine_remembers_is_marked_as_perhaps_removed_on_purpose(self):
         self.machine.cache_dir = self.work / "meta"

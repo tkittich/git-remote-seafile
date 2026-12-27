@@ -2112,7 +2112,7 @@ class PayloadRetentionTests(_PayloadFixture):
             rc, out, err = self.gc("--payload-delete")
         self.assertEqual(rc, 3, out + err)          # the short listing makes referenced objects look missing, which is said
         self.assertEqual(names(), before)
-        self.assertEqual(self.forget(31).deleted >= 0, True)
+        self.forget(31)
         self.assertEqual(self.object_count(), 2)
 
     def test_forget_deletes_the_list_files_and_leaves_what_an_index_lists(self):
@@ -2947,7 +2947,7 @@ class PayloadRetentionTests(_PayloadFixture):
         if os.name != "nt":
             self.assertTrue(restored.stat().st_mode & 0o100, "executable bit was not restored")
 
-    def test_a_flagless_run_is_refused_before_the_code_repository_is_pushed(self):
+    def test_a_run_without_the_flag_is_refused_on_a_payload_vault(self):
         self.assertEqual(self.snapshot()[0], 0)
         with self.assertRaises(snap.SnapshotError):
             snap.refuse_flagless_payload_vault(self.vault / ".git", self.src, "snapshot", None)

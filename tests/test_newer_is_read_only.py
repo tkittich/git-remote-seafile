@@ -71,6 +71,8 @@ class ANewerRepository(unittest.TestCase):
             self.assertIn("version 2", done.stdout + done.stderr, argv)
             self.unchanged(str(argv), before)
         done = run_helper(["upgrade", URL, "--yes"], self.src, self.env, check=False)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("nothing to do", done.stdout)
         self.unchanged("upgrade", before)
 
     def test_repair_says_it_and_does_not_crash(self):

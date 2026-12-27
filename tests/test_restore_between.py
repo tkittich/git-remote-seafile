@@ -54,6 +54,7 @@ class ARepairThatLooksWholeIsJudgedAgain(test_two_writers._Two):
 
         with patch.object(repair2.repolog, "commit", a_pack_is_lost_and_another_repair_runs), self.inside(self.src):
             repair2.repair(self.client, self.rid, REPO)
+        self.assertTrue(did, "the first repair wrote nothing: nothing happened in between")
         state = self.head().state
         present = {p.name for p in state.packs if f"{REPO}/objects/pack2/{p.name}" in self.files}
         self.assertEqual({p.name for p in state.packs}, present)
@@ -110,6 +111,7 @@ class NothingIsBuiltOnWhatIsMissing(test_two_writers._Two):
 
         with patch.object(self.client, "_ask_now", ask):
             self.assertTrue(self.client._landed_after_lost_answer(self.rid, f"{REPO}/objects/pack2", name, size))
+        self.assertTrue(said, "the folder was listed")
 
     def once_not_found(self, fragment: str) -> "tuple[Any, list[str]]":
         """The client, with the next request whose address holds *fragment* answered "not found"."""
@@ -383,6 +385,7 @@ class ACleanupDropsOnlyWhatItStillKnowsToBeGone(test_gc2.Gc2Case):
             with contextlib.suppress(fence2.WorkWaiting):          # the older files being back is also an older version's work to take in
                 gc2.forget(self.client, self.rid, test_gc2.REPO, report, now=when + 40 * DAY)
                 self.assertTrue([n for n in report.notes or [] if "no retired list was forgotten; run gc again" in n], report.notes)
+        self.assertGreaterEqual(len(entries), 2, "the drop was not reached: nothing was put back")
 
     def assert_every_old_file_is_still_named(self) -> None:
         self.assertTrue(self.old_files(), "the library was put back, so the old files are there")

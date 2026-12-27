@@ -3,6 +3,7 @@ a later run adopted its last tombstone (round 26, ONE: no grace), and the pendin
 
 from __future__ import annotations
 
+import json
 import pathlib
 import sys
 import unittest
@@ -258,14 +259,23 @@ class TheRound23Fixes(_Auto):
 
     def test_the_delete_pass_stops_at_the_time_budget(self):
         h, first = self.first_run()
-        real = gc.BUDGET
-        gc.BUDGET = -1                                                   # already over budget when the delete loop starts
-        try:
+        real, clock, late = gc._delete_own, self.hk.local_now, [0.0]
+        self.hk.local_now = lambda: clock() + late[0]
+
+        def entered(*args):                                              # the time is over when the delete loop starts, and not before: the renames were made
+            late[0] = gc.BUDGET + 1
+            return real(*args)
+
+        with unittest.mock.patch.object(gc, "_delete_own", entered):
             second = self.hk.free()
-        finally:
-            gc.BUDGET = real
+        self.assertTrue(late[0], "the delete pass was not reached")
+        self.assertEqual(second.adopted, [h])
         self.assertEqual(second.deleted, [])
-        self.assertEqual(second.removed_runs, [])
+        done = json.loads(self.stub.files[self.rid][f"{self.store.root}/gc/runs/{second.run}.done"])
+        self.assertEqual(done["tombstones"], {h[:2]: [h]}, "the next run is told of it")
+        self.assertEqual(self.names_in(h), [f"{h}.gc-{second.run}00"], "the bytes are there still, for the next run")
+        late[0] = 0.0
+        self.assertEqual(len(self.hk.free().deleted), 1)
 
 
 class TheHeldReadChecksAgain(_Auto):

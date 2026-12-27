@@ -57,19 +57,23 @@ class TheBatchedPutIsProved(_Cli):
         self.write("tree/y.txt", Y)
         real_parts, real_upload = self.store.client.upload_parts, batch_put.upload
 
+        reached: "list[str]" = []
+
         def without_y(repo, parent, parts):
+            reached.append("post")
             real_parts(repo, parent, [(n, d) for n, d in parts if n != y])
             return False
 
         def upload_then_lag(writer, wanted, pending_id):
             moved = real_upload(writer, wanted, pending_id)
-            self.stub.lagging_replica(snap)
+            self.stub.lagging_replica(snap, lambda path, actor: path.startswith(f"{self.store.root}/blobs"))          # of the objects only: a replica without pending/ stops the put before the confirm counts
             return moved
 
         real_confirm = OverlayWriter.presence_by_folder
 
         def caught_up(writer, objects, root=None, listed=None):
             seen = real_confirm(writer, objects, root, listed)
+            reached.append("confirm")
             self.stub.lag.clear()                                       # the replica catches up right after the confirm
             return seen
 
@@ -77,7 +81,9 @@ class TheBatchedPutIsProved(_Cli):
             code, out, err = self.sf("put", "tree")
         self.stub.lag.clear()
         named = any(y in json.dumps(fmt.decode(k.split(self.store.root + "/", 1)[1], v)) for k, v in self.stub.files[self.rid].items() if "/layers/" in k)
-        self.assertFalse(code == 0 and named and key not in self.stub.files[self.rid], out + err)
+        self.assertLessEqual({"post", "confirm"}, set(reached), "the fault this is about was not reached")
+        self.assertEqual((code, named), (1, False), out + err)          # today the listing's own proof stops it: the folder it answers is not the one the store's root names
+        self.assertIn("nothing was stored", err)
 
     def test_a_later_post_that_raises_keeps_what_was_staged_before(self):
         real = self.store.client.upload_parts
@@ -111,7 +117,7 @@ class TheBatchedPutIsProved(_Cli):
 
         with unittest.mock.patch.object(self.store.client, "move_entries", refused):
             self.ok("put", "tree")
-        self.assertLessEqual(len(calls), 3)
+        self.assertIn(len(calls), (1, 2, 3))
         self.assertEqual(len(self.objects()), 12)
 
     def test_a_part_that_landed_short_is_never_moved(self):

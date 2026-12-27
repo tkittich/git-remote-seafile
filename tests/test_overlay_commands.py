@@ -44,6 +44,7 @@ class Commands(_Cli):
         self.stub.clock += 5
         self.ok("delete", "docs/b.txt", "--yes")
         self.write("docs/c.txt", b"never stored")
+        self.write("docs/a.txt", b"changed here since")
         # q's object sits in housekeeping's quarantine, and one record is unreadable: what --verify and --repair would mend
         import hashlib
         sha = hashlib.sha256(b"content of q").hexdigest()
@@ -53,7 +54,7 @@ class Commands(_Cli):
 
     def state(self) -> "tuple":
         server = tuple(sorted((k, bytes(v)) for k, v in self.stub.files.get(self.rid, {}).items()))
-        local = tuple(sorted((str(p.relative_to(self.work)), p.read_bytes()) for p in self.cfg.rglob("*") if p.is_file()))
+        local = tuple(sorted((str(p.relative_to(self.work)), p.read_bytes()) for top in (self.cfg, self.home) for p in top.rglob("*") if p.is_file()))
         return server, local
 
     def test_every_command_is_in_the_table(self):

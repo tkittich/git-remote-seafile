@@ -148,14 +148,17 @@ class ALibraryPutBackDuringTheUpgrade(_Old):
             files.clear()
             files.update(before)
             self.stub.listing_cache.clear()
+            put_back.append(1)
             real()
 
+        put_back: "list[int]" = []
         self.assertIsNone(self.machine.cache_dir)
         with mock.patch.object(self.store, "lock", put_back_then_lock):
             code, out, err = self.sf("upgrade")
         self.assertEqual(code, 1, out + err)
         self.assertNotIn("migrated 1 folder", out)
-
+        self.assertEqual(put_back, [1])
+        self.assertIn("the store history is incomplete", err)
 
     def test_an_object_lost_after_its_folder_was_named_is_not_called_unwritten(self):
         a = self.old_put("a.txt", b"alpha")

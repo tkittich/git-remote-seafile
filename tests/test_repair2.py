@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -701,7 +702,10 @@ class Repair2Tests(unittest.TestCase):
         self.addCleanup(os.chdir, os.getcwd())          # in process, repair asks git about the current folder: this test's clone, never the checkout (shallow on one CI leg)
         os.chdir(self.src)
         with patch.object(scratch, "scratch_shortfall", lambda needed, where=None: next(answers)):
+            before, named = len(self.stub.log), {p.name for p in self.head().state.packs}
             repair2.repair(self.client, self.rid, REPO, say=said.append)
+        fetched = {m.group(0) for _verb, path in self.stub.log[before:] for m in [re.search(r"pack-[0-9a-f-]+\.pack", path)] if m and "/dir/" not in path}
+        self.assertLessEqual(fetched, named | {p.name for p in self.head().state.packs}, "a retired pack was downloaded")
         self.assertTrue(any("retired packfiles are not looked through" in line for line in said), said)
 
     def test_retired_packs_that_do_not_make_a_branch_whole_repair_nothing(self):

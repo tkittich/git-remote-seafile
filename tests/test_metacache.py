@@ -130,6 +130,11 @@ class TheWriterWithACache(_Base):
         w2.client.get_file_bytes = counting                            # type: ignore[method-assign]
         w2.read_store()
         self.assertEqual(calls["n"], 0, "a second machine-process reading the same store reads no record body")
+        with mock.patch.object(op, "ZIP_READS", False):
+            plain = self.writer()
+            plain.client.get_file_bytes = counting                         # type: ignore[method-assign]
+            plain.read_store()
+        self.assertGreaterEqual(calls["n"], 5, "without the cache each record is read, and counted")
 
     def test_a_layer_another_writer_adds_is_seen_through_the_cache(self):
         w = self.cached()

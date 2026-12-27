@@ -42,6 +42,13 @@ class TestTheConditionalWrite(E2ETestCase):
         self.stub.faults["upload_400_once"] = 1
         self._put(client, b"two\n")
         self.assertEqual(self.stub.files[REPO_ID]["/r/refs/heads/main"], b"two\n")
+        real = client._xfer
+        for status, times in ((400, 2), (403, 1), (500, 1)):
+            self.stub.faults["upload"] = status
+            with self.subTest(status=status), patch.object(client, "_xfer", wraps=real) as asked, self.assertRaises(SeafileAPIError):
+                self._put(client, b"three\n")
+            self.stub.faults.clear()
+            self.assertEqual(asked.call_count, times, status)
 
     def test_each_failure_says_whether_anything_can_have_been_written(self):
         client = self._client()

@@ -710,8 +710,11 @@ class TestForceWithLease(E2ETestCase):
 
     def test_a_plain_push_of_rewritten_history_is_still_refused(self):
         src = self._diverged("lease_plain")
+        before = self._remote_main("lease_plain")
         proc = run_git(["push", "origin", "main"], src, self.env, check=False)
         self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("non-fast-forward", proc.stderr)
+        self.assertEqual(self._remote_main("lease_plain"), before)
 
     def test_force_with_lease_over_the_value_the_user_saw_succeeds(self):
         src = self._diverged("lease_ok")
@@ -779,6 +782,8 @@ class TestLeaseOptionsAsGitSendsThem(E2ETestCase):
         run_git(["checkout", "-q", "-b", "feature"], src, self.env)
         proc = run_git(["push", "--force-with-lease", "origin", "feature"], src, self.env, check=False)
         self.assertEqual(proc.returncode, 0, f"{proc.stdout}\n{proc.stderr}")
+        head = run_git(["rev-parse", "HEAD"], src, self.env).stdout.strip()
+        self.assertEqual(run_git(["ls-remote", self.url("new_lease"), "refs/heads/feature"], self.work, self.env).stdout.split()[:1], [head])
 
     def test_force_if_includes_pushes_work_that_includes_the_remote(self):
         src = self._pushed("includes_ok")
@@ -788,6 +793,7 @@ class TestLeaseOptionsAsGitSendsThem(E2ETestCase):
         if "unknown option" in proc.stderr:
             self.skipTest("this git has no --force-if-includes (before 2.30)")
         self.assertEqual(proc.returncode, 0, f"{proc.stdout}\n{proc.stderr}")
+        self.assertEqual(self._remote_branch("includes_ok"), run_git(["rev-parse", "HEAD"], src, self.env).stdout.strip())
 
     def test_force_if_includes_refuses_a_fetched_but_unmerged_update(self):
         src = self._pushed("includes_stale")

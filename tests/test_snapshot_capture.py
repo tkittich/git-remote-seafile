@@ -248,14 +248,17 @@ class ResumedRestoreTests(_Fixture):
             snap.restore_names, "destination_name_problem", lambda into: lambda rel: "is refused here" if rel == "big.bin" else None)
         with refuse:
             rc, out, err, into = self.restore("partial")
+        self.assertEqual(rc, 3, out + err)
         self.assertIn("were not restored", out.replace("were not\nrestored", "were not restored"))
         self.assertNotIn("is complete", out)
         self.assertFalse((into / "big.bin").exists())
         with refuse:
             rc, out, err, into = self.restore("fresh")
+        self.assertEqual(rc, 3, out + err)
         self.assertIn("1 large file(s) not restored", out)
         with refuse:
             rc, out, err = self.run_tool("drill", "all", "--remote", self.remote)
+        self.assertEqual(rc, 3, out + err)
         self.assertIn("every downloaded payload file matches", out)
         self.assertNotIn("every sampled payload file", out)
         self.assertNotIn("verified byte-exact against", out)

@@ -9,6 +9,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -76,5 +77,16 @@ class Sha256Maintenance(unittest.TestCase):
         run_git(["fsck"], dst, self.env)
 
     def test_repair_of_a_sound_repository_reads_every_pack(self):
-        told = repair2.repair(self.client, self.rid, REPO)
-        self.assertNotIn("SHA1", told.text if hasattr(told, "text") else str(told))
+        before, judged, real = self.head(), [], repair2._judge_pack
+
+        def judge(client, repo_id, base, pack, tmp):
+            judged.append(pack.name)
+            return real(client, repo_id, base, pack, tmp)
+
+        with patch.object(repair2, "_judge_pack", judge):
+            told = repair2.repair(self.client, self.rid, REPO)
+        self.assertEqual(told.outcome, repair2.CLEAN, told)
+        self.assertIn("nothing to repair", told)
+        self.assertEqual(sorted(judged), sorted(p.name for p in before.state.packs))
+        self.assertEqual(len(judged), 5)
+        self.assertEqual(self.head(), before)

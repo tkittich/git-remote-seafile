@@ -6,6 +6,7 @@ from __future__ import annotations
 import pathlib
 import sys
 import unittest
+import unittest.mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -32,13 +33,15 @@ class TheReadsOfAPut(_Base):
             return real(*a, **k)
 
         w.client.get_file_bytes = counting                              # type: ignore[method-assign]
-        r = w.put([self.file("a.txt", b"alpha")])
+        with unittest.mock.patch.object(op, "ZIP_READS", False):          # one request a record, so that the reads can be counted
+            r = w.put([self.file("a.txt", b"alpha")])
         self.assertTrue(r.stored, r.why)
         return calls["n"]
 
     def test_the_after_read_does_not_read_every_record_again(self):
         """Opus, Gemini, DeepSeek: a put read every record twice, so its cost grew twice as fast as the store (4,104 requests at 1,000 delete records)."""
         few, many = self.counted_put(3), self.counted_put(23)
+        self.assertGreaterEqual(many - few, 20, "the reads are not counted")
         self.assertLessEqual(many - few, 20 + 6, f"{few} file reads with 3 delete records, {many} with 23: about one read per record, not two")
 
     def test_the_stale_check_reuses_the_witness_listing_of_pending(self):
@@ -139,6 +142,7 @@ class TheRound21Repairs(_Base):
 
         w._too_new = tn                                                # type: ignore[method-assign]
         r = w.put([self.file("a.txt", b"alpha")])
+        self.assertTrue(theirs.get("gone"), "the other put did not finish in between")
         self.assertTrue(r.stored, r.why)
         self.assertEqual(r.restarts, [])
 

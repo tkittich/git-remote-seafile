@@ -613,6 +613,7 @@ class ATakeInAfterGcMergedTheOldPacksAway(UpgradeCase):
         gc2.gc(self.client, self.rid, REPO, now=later)
         gone = [n for n in live if f"{REPO}/objects/pack2/{n}" not in self.files]
         self.assertEqual(gone, [], "a live pack was deleted")
+        self.assertEqual([n for n in first if f"{REPO}/objects/pack2/{n}" in self.files], [], "the retired packs are the ones that go")
 
 
 class TakeInGuards(UpgradeCase):

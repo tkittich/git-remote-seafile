@@ -90,7 +90,7 @@ class ALateSendAndALiveRunsTombstone(_Auto):
 
 
 class RepairOfACutRead(_Cli):
-    def test_a_cut_read_of_a_valid_layer_makes_repair_delete_it(self):
+    def test_a_cut_read_of_a_valid_layer_does_not_make_repair_delete_it(self):
         self.ok("init", ADDRESS)
         self.write("a.txt", b"precious")
         self.ok("put", "a.txt")
@@ -107,12 +107,14 @@ class RepairOfACutRead(_Cli):
 
         with mock.patch.object(SeafileClient, "get_file_bytes", cut), mock.patch.object(metacache.MetaCache, "body", lambda *a, **k: None):
             code, out, err = self.sf("status", "--repair", "--yes")
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("the transfer was cut", out + err)
         self.assertIn(layer, self.stub.files[self.rid], "a valid layer was deleted on the evidence of one cut read")
         self.assertIn("a.txt", self.ok("ls"))
 
 
 class TheSweepAndALiveRun(_Auto):
-    def test_a_run_that_starts_after_the_decision_is_an_orphan_to_the_sweep(self):
+    def test_a_run_that_starts_after_the_decision_is_no_orphan_to_the_sweep(self):
         self.put_and_delete("a.txt", b"alpha")
         hb = self.put_and_delete("b.txt", b"bravo")
         self.due_time()
@@ -130,6 +132,9 @@ class TheSweepAndALiveRun(_Auto):
 
         with mock.patch.object(overlay_gc, "_earlier", earlier):
             r = self.hk.free()
+        self.assertTrue(hasattr(earlier, "done"), "the second housekeeper never started")
+        self.assertFalse(r.refused)
+        self.assertIn(f"{root}/blobs/{hb[:2]}/{hb}.gc-{live}", self.stub.files[self.rid])
         self.assertNotIn(f"{hb}.gc-{live}", r.orphans_adopted, "a live run's tombstone was adopted as an orphan")
 
 

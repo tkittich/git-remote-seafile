@@ -91,6 +91,28 @@ class RepairKeepsWhatItDidNotRepair(_Cli):
         self.assertNotEqual(code, 0, out + err)
         self.assertFalse(json.loads(out)["ok"])
 
+    def test_a_missing_object_fails_the_run_that_repaired_everything_else(self):
+        """Every unreadable file is gone afterwards, which used to be all that kept the run above from ending in success."""
+        self.ok("init", ADDRESS)
+        self.write("a.txt", b"alpha")
+        self.ok("put", "a.txt")
+        sha = hashlib.sha256(b"alpha").hexdigest()
+        lost = f"{self.store.root}/blobs/{sha[:2]}/{sha}"
+        damaged = f"{self.store.root}/layers/0/0000000099-{'a' * 64}"
+        self.stub.files[self.rid][damaged] = b"corrupt"
+        kept = self.stub.files[self.rid].pop(lost)
+        self.stub.touch(self.rid, lost, damaged)
+        code, out, err = self.sf("status", "--verify", "--repair", "--yes", "--json")
+        self.assertEqual(code, 1, out + err)
+        said = json.loads(out)
+        self.assertFalse(said["ok"])
+        self.assertEqual(said["stores"][0]["repaired"], 1)
+        self.assertIn("a.txt", " ".join(said["stores"][0]["problems"]))
+        self.assertNotIn(damaged, self.stub.files[self.rid])
+        self.stub.files[self.rid].update({lost: kept, damaged: b"corrupt"})          # and with the object there, the same repair is a success
+        self.stub.touch(self.rid, lost, damaged)
+        self.ok("status", "--verify", "--repair", "--yes")
+
 
 class ATimeTheSystemCannotSet(_Cli):
     def test_get_restores_the_file_and_says_so(self):

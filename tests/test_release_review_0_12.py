@@ -74,7 +74,7 @@ class Base(unittest.TestCase):
 
 
 class BrokenRefTests(Base):
-    def test_gc_full_moves_a_broken_refs_surviving_objects_into_removed_and_forget_deletes_them(self):
+    def test_gc_full_moves_none_of_the_objects_a_broken_ref_still_has(self):
         # The head records side as broken (as upgrade/repair would), although all its objects are present.
         repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, broken=("refs/heads/side",)), started_from=None)
         said: "list[str]" = []
@@ -85,7 +85,7 @@ class BrokenRefTests(Base):
         gc2.gc(self.client, self.rid, REPO, now=self.newest_time() + 31 * DAY)
         self.assertTrue(self.fetch_side_ok(), "side must still be cloneable")
 
-    def test_a_push_that_replaces_a_broken_ref_leaves_it_recorded_broken(self):
+    def test_a_push_that_replaces_a_broken_ref_clears_the_record(self):
         repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, broken=("refs/heads/side",)), started_from=None)
         run_git(["checkout", "-q", "side"], self.src, self.env)
         commit_file(self.src, "fix.txt", "fixed\n", "fix", self.env)
@@ -117,7 +117,7 @@ class FullGcVersusZeroPackPush(Base):
 
 
 class NoPackPushRace(Base):
-    def test_a_push_with_no_new_objects_can_name_a_commit_gc_full_just_retired(self):
+    def test_a_push_with_no_new_objects_cannot_name_a_commit_gc_full_just_retired(self):
         head0 = self.head()
         exclude = {v for v in head0.state.refs.values() if v}
         upd = push2.Update("refs/heads/feature", self.side_tip, None)
@@ -141,7 +141,7 @@ class NoPackPushRace(Base):
 class FenceCopyTests(Base):
     """Two first pushers both run fence2.put_back: each sees the marker (and ticket) missing and uploads it; Seafile numbers the second."""
 
-    def test_a_numbered_copy_of_the_marker_refuses_every_later_push(self):
+    def test_a_numbered_copy_of_the_marker_refuses_no_later_push(self):
         # what the second of two simultaneous put_back calls leaves (replace=0 onto a taken name)
         self.client.upload_file(self.rid, f"{REPO}/refs/heads", fence2.MARKER_NAME, b"", replace=False)
         print(sorted(p for p in self.files if "/refs/" in p))
@@ -153,7 +153,7 @@ class FenceCopyTests(Base):
         self.files[f"{REPO}/refs/heads/older"] = (self.side_tip + "\n").encode()
         self.assertEqual(fence2.strays(self.client, self.rid, REPO), ["refs/heads/older"])
 
-    def test_a_numbered_copy_of_the_ticket_blocks_upgrade_take_in(self):
+    def test_a_numbered_copy_of_the_ticket_does_not_block_a_take_in(self):
         self.client.upload_file(self.rid, f"{REPO}/{fence2.TICKET_FOLDER}", f"{fence2.TICKET_NONCE}.json", fence2.ticket_body(), replace=False)
         print(sorted(p for p in self.files if fence2.TICKET_FOLDER in p))
         waits = []
@@ -167,7 +167,7 @@ class FenceCopyTests(Base):
 
 
 class LostEnvTests(Base):
-    def test_a_plain_push_with_a_stale_lost_variable_records_the_tips_own_payload_as_lost_silently(self):
+    def test_a_stale_lost_variable_does_nothing_to_a_plain_push(self):
         sha = "ab" * 32
         (self.src / ".seafile-payload").mkdir()
         (self.src / ".seafile-payload" / "manifest.json").write_text(
@@ -204,7 +204,7 @@ class UpgradeStrayFileTests(unittest.TestCase):
         cls.stub.stop()
         cls._tmp.cleanup()
 
-    def test_a_stray_file_under_refs_is_found_only_after_the_irreversible_steps(self):
+    def test_a_stray_file_under_refs_is_found_before_the_irreversible_steps(self):
         self.stub.reset()
         client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
         rid = client.get_repo_id("testlib")
@@ -232,7 +232,7 @@ class RestoreUnderPushTests(Base):
             repolog.commit(self.client, self.rid, REPO, lambda s: s, started_from=(started.seq, started.digest))
         self.assertEqual(self.head().digest, old.digest)
 
-    def test_a_push_in_flight_across_a_library_restore_names_a_pack_the_restore_removed(self):
+    def test_a_push_in_flight_across_a_library_restore_is_refused(self):
         repolog.commit(self.client, self.rid, REPO, lambda s: s, started_from=None)          # e.g. a gc witness entry: changes no ref
         head = self.head()
         exclude = {v for v in head.state.refs.values() if v}

@@ -506,14 +506,18 @@ class PushRaceTests(PushCase):
         self.push("origin", "main", "v1")
         bob = self.clone("bob")
         commit_file(self.src, "b.txt", "b\n", "b", self.env)
+        raced: "list[int]" = []
 
         def race() -> None:
             run_git(["push", "origin", ":refs/tags/v1"], bob, self.env)
             gc2.gc(self.client, self.rid, REPO, full_run=True)
+            raced.append(1)
 
         self.during_pack_upload(race)
         done = self.push("origin", "main", "v1:refs/tags/release", check=False)
         self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(raced, [1])
+        self.assertEqual(sorted(self.head().state.refs), ["refs/heads/main", "refs/tags/release"])
         self.mirror_is_sound()
 
     def test_a_tag_another_person_made_meanwhile_is_not_moved_without_force(self):
@@ -572,7 +576,9 @@ class UnreliableServerTests(PushCase):
         self.push("origin", "main")
         commit_file(self.src, "b.txt", "two\n", "second", self.env)
         self.stub.faults["upload_lost_answer"] = "/log/"
+        entries = self.head().seq
         self.push("origin", "main")
+        self.assertEqual(self.head().seq, entries + 1, "the entry that landed is the push: it is not made twice")
         self.assertEqual(self.head().state.refs["refs/heads/main"], self.sha("main"))
 
     def test_an_entry_that_never_landed_is_an_error_that_says_it_may_have(self):

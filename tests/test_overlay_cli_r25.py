@@ -172,7 +172,7 @@ class TheOpener(_Cli):
             cli_common._me = cli_put._me = real_me
             self.store._listing = real                                              # type: ignore[method-assign]
         self.assertEqual(code, 0, err)
-        self.assertLess(sum(1 for c in calls if "/layers" in c), 6, calls)
+        self.assertIn(sum(1 for c in calls if "/layers" in c), range(1, 6), calls)
 
     def test_a_department_library_is_not_mine_and_is_called_by_its_name(self):
         def answer(path: str, **_kw):
@@ -202,7 +202,7 @@ class TheOpener(_Cli):
         self.assertEqual(code, 1)
         self.assertIn("folder permission", err)
 
-    def test_accept_revert_reaches_the_cache_the_next_put_reads(self):
+    def test_status_and_put_use_one_cache(self):
         self.write("a.txt")
         self.ok("put", "a.txt")
         self.machine.cache_dir = self.work / "meta"

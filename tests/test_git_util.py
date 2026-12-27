@@ -1358,7 +1358,7 @@ class AdvertisedRecordTests(unittest.TestCase):
         path.write_bytes(b"")
         self.assertEqual(read_advertised_refs("origin", "u"), [])
 
-    def test_a_write_that_cannot_happen_is_silent(self):
+    def test_a_write_that_cannot_happen_does_not_raise(self):
         from git_remote_seafile.git_util import write_advertised_refs
 
         (self.git_dir / "seafile-advertised").write_bytes(b"a file where the folder belongs")

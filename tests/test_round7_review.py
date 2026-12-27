@@ -256,7 +256,7 @@ class TheHuntOnTheseFixes(Stubbed):
         sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "tools"))
         import gates
         chosen = gates.suite_for_changes(["git_remote_seafile/blob/cli_read.py"])
-        self.assertIn("test_sfblob_placement", chosen or ["test_sfblob_placement"])
+        self.assertTrue(chosen is None or "test_sfblob_placement" in chosen, chosen)          # ``None`` is the whole suite
 
 
 class TheChecksThatReadSourcesAlwaysRun(unittest.TestCase):

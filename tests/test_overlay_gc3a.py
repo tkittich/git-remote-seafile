@@ -3,6 +3,7 @@ finished runs a grace old, behind the audit and the 20-object / 20 MiB limit.  R
 
 from __future__ import annotations
 
+import json
 import pathlib
 import sys
 import unittest
@@ -65,7 +66,8 @@ class TheDelete(_Auto):
         self.assertEqual(r.tombstoned, [h], (r.refused, r.notes))
         self.assertEqual(r.deleted, [f"{h}.gc-{r.run}00"])
         self.assertEqual(self.names_in(h), [], "its tombstone went to the server's trash in the same run")
-        self.assertEqual(self.done_body_of(r.run)["tombstones"] if hasattr(self, "done_body_of") else {}, {})
+        done = json.loads(self.stub.files[self.rid][f"{self.store.root}/gc/runs/{r.run}.done"])
+        self.assertEqual(done["tombstones"], {h[:2]: []}, "nothing is left for a later run")
 
     def test_an_object_a_reading_names_is_never_deleted_by_the_run_that_made_its_tombstone(self):
         h = self.put_and_delete()
@@ -85,7 +87,7 @@ class TheDelete(_Auto):
         self.assertEqual(r.deleted, [])
         self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{r.run}00"])
 
-    def test_a_tombstone_whose_object_a_reading_names_and_is_not_listed_is_left(self):
+    def test_a_tombstone_whose_object_a_reading_names_and_is_not_listed_is_renamed_back(self):
         """The audit: a rescue not made yet (a reading names the object and only the tombstone holds it) is never deleted."""
         h, first = self.first_run()
         self.after_a_grace()
@@ -136,7 +138,7 @@ class TheDelete(_Auto):
         self.assertEqual(second.deleted, [])
         self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{second.run}00"], "adopted, and left: nothing proves the listed twin is the tombstone's copy")
 
-    def test_a_dead_run_is_never_deleted_from(self):
+    def test_what_a_dead_run_left_is_adopted_and_deleted(self):
         h = self.put_and_delete()
         self.due_time()
         dead = "d" * 16

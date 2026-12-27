@@ -14,7 +14,7 @@ from git_remote_seafile.blob import overlay as ov  # noqa: E402
 from git_remote_seafile.blob import overlay_put as op  # noqa: E402
 
 
-class ADisagreementQuarantinesAnObjectTheViewNames(_Auto):
+class ADisagreementQuarantinesNoObjectTheViewNames(_Auto):
     def test_an_in_use_candidate_is_not_renamed(self):
         p = self.work / "live.txt"
         p.write_bytes(b"live bytes")
