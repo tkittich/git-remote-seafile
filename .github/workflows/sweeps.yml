@@ -1,7 +1,8 @@
 name: Sweeps
 
 # Every request of every command failed in turn (tests/failure_sweep.py), and a whole second command or a library
-# restore between each two requests (tests/two_writer_sweep.py).  Hours on one machine, so shared out here.
+# restore between each two requests (tests/two_writer_sweep.py), and long random histories of three machines with new
+# seeds in every run (tests/random_machines.py).  Hours on one machine, so shared out here.
 # Not part of ci.yml: push a commit to a ci/sweep-<topic> branch, or start it by hand.
 #
 #   gh workflow run sweeps.yml --ref <branch>
@@ -24,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        sweep: [failure_sweep, two_writer_sweep]
+        sweep: [failure_sweep, two_writer_sweep, random_machines]
         share: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

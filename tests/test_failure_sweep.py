@@ -14,6 +14,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import failure_sweep  # noqa: E402
+from git_remote_seafile import lists2  # noqa: E402
 
 
 def a_command_that_ignores_a_failure(world):
@@ -111,7 +112,9 @@ class TheSweep(unittest.TestCase):
     def test_what_counts_as_such_advice(self):
         for said, wanted in (("Error: x. To undo, delete /a/b", "delete /a/b"), ("Error: x: do not restore, move or delete anything, and run doctor", ""),
                              ("Error: the server did not move refs/ aside as asked (the server refused to rename the folder /a); run the upgrade again", ""),
-                             ("Delete the copy when you are satisfied\nError: HTTP 503", ""), ("Error: x. Do not delete the ticket; restore the refs", "restore the refs")):
+                             ("Delete the copy when you are satisfied\nError: HTTP 503", ""), ("Error: x. Do not delete the ticket; restore the refs", "restore the refs"),
+                             (f"Error: a pack could not be downloaded whole; run repair again. {lists2.EVERY_TIME}", ""),
+                             ("Error: x. Move that file to another folder", "Move that file to another folder")):
             with self.subTest(said=said):
                 self.assertEqual(failure_sweep.undo_advice(said), wanted)
 

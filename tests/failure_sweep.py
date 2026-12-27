@@ -96,9 +96,9 @@ def _remove(folder: pathlib.Path) -> None:
 
 
 def undo_advice(said: str) -> str:
-    """The words of an error that tell a person to undo something by hand (not "do not delete ...", nor what the server "refused to rename"), or ``""``.  Only from the first error on: what a run says before it is not about the failure."""
+    """The words of an error that tell a person to undo something by hand (not "do not delete ...", nor what the server "refused to rename", nor what to do "if it is the same everywhere"), or ``""``.  Only from the first error on: what a run says before it is not about the failure."""
     at = re.search(r"(?im)^.*\berror\b", said)
-    text = re.sub(r"(?i)\b(?:(?:do|did|could) not|refused to) [^.;:]*", "", said[at.start():]) if at else ""
+    text = re.sub(r"(?i)\bif it is the same everywhere, [^.;(]*|\b(?:(?:do|did|could) not|refused to) [^.;:]*", "", said[at.start():]) if at else ""
     found = re.search(r"(?i)\b(?:restore|move|delete|rename)\b[^.;\n]*", text)
     return found.group(0) if found else ""
 

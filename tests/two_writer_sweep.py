@@ -47,11 +47,16 @@ _CLOCK = "import os, time\n_skew, _real = float(os.environ.get('GRS_SKEW', '0'))
 class World(failure_sweep.World):
     """A server and several people's folders, with a clock that can be moved: the server's and every machine's together (``when``), or one command's (``GRS_SKEW``)."""
 
+    #: runs first in every process of a command
+    prelude = _CLOCK
+    #: the large files a library that was put back may have taken with it, and that nobody has stored again since: these may be recorded as lost
+    may_lose: "frozenset[str]" = frozenset()
+
     def __init__(self) -> None:
         super().__init__()
         self.stub.explicit_dirs = True          # an emptied folder stays, as on a real server
         launcher = self.base / "bin" / "_grs_launcher.py"
-        launcher.write_text(_CLOCK + launcher.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+        launcher.write_text(self.prelude + launcher.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
         self.env.update({f"GIT_{role}_{what}": "p@example.invalid" for role in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")})
         self.client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
         self.rid = self.client.get_repo_id("testlib")
@@ -71,7 +76,7 @@ class World(failure_sweep.World):
         return run_helper(list(args), self.work / who, {**self.env, **env}, check=False)
 
     def snapshot_tool(self, *args: str, who: str = "m") -> Any:
-        code = f"{_CLOCK}import sys\nsys.path.insert(0, {str(ROOT)!r})\nsys.argv = ['git-seafile-snapshot', *sys.argv[1:]]\nfrom git_remote_seafile.snapshot import cli\nsys.exit(cli.main())"
+        code = f"{self.prelude}import sys\nsys.path.insert(0, {str(ROOT)!r})\nsys.argv = ['git-seafile-snapshot', *sys.argv[1:]]\nfrom git_remote_seafile.snapshot import cli\nsys.exit(cli.main())"
         return subprocess.run([sys.executable, "-c", code, *args], cwd=str(self.work / who), env=self.env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=600)
 
     def head(self) -> repolog.Head:
@@ -376,8 +381,9 @@ def _large_files(w: World, state: repolog.State, bare: pathlib.Path) -> "list[st
             need = payload2.manifest_hashes(shown.stdout, ref)
             if need - listing.hashes() - set(state.lost):
                 bad.append(f"a large file of {ref} is in no index")
-            elif need - good:
+            elif need - good - (set(state.lost) & w.may_lose):
                 bad.append(f"a large file of {ref} is gone")
+    w.may_lose -= good
     done = _restore(w)
     return bad if done.returncode == 0 else [*bad, "a restore fails: " + (done.stdout + done.stderr)[-300:]]
 
