@@ -121,7 +121,7 @@ def _names_in(index: str, names: "list[str]") -> "Iterator[tuple[str, str]]":
     for name in names:
         parsed = parse_name(name)
         if parsed is None:
-            raise lists2.DamagedList(f"the index {index} holds {name[:70]!r}, which is not an object name")
+            raise lists2.DamagedList(f"the index {index} holds {name[:70]!r}, which is not an object name: 'git-remote-seafile repair <url>' takes it out of use")
         yield parsed[0], name
 
 

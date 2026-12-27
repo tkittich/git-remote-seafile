@@ -24,7 +24,7 @@ class Terminal(io.StringIO):
 
 class StillWorking(unittest.TestCase):
     def setUp(self) -> None:
-        for name, value in (("AT", (0.2, 0.6)), ("THEN", 0.4), ("_LOOK", 0.02)):
+        for name, value in (("AT", (0.4, 0.8)), ("THEN", 0.4), ("_LOOK", 0.02)):
             change = patch.object(still, name, value)
             change.start()
             self.addCleanup(change.stop)
@@ -38,11 +38,11 @@ class StillWorking(unittest.TestCase):
 
     def slow_request(self) -> None:
         with still.request():
-            time.sleep(1.2)
+            time.sleep(1.5)
 
     def test_a_server_that_does_not_answer_is_said_and_said_again(self) -> None:
         said = self.said(self.slow_request)
-        self.assertGreaterEqual(said.count("Note: still working: the server has not answered for "), 2, said)
+        self.assertGreaterEqual(said.count("Note: still working: one request to the server has taken "), 2, said)
 
     def test_nothing_is_said_into_a_pipe_or_after_q(self) -> None:
         self.assertEqual(self.said(self.slow_request, io.StringIO()), "")
@@ -53,7 +53,42 @@ class StillWorking(unittest.TestCase):
         self.assertEqual(self.said(quiet), "")
 
     def test_nothing_is_said_at_a_prompt(self) -> None:
-        self.assertEqual(self.said(lambda: time.sleep(0.6)), "")
+        self.assertEqual(self.said(lambda: time.sleep(1.0)), "")
+
+    def test_a_long_pause_is_not_made_up_for(self) -> None:
+        """A person who thought for minutes got every missed line at once with the next request."""
+        def thinks_then_asks() -> None:
+            time.sleep(1.5)
+            with still.request():
+                time.sleep(0.25)
+        self.assertEqual(self.said(thinks_then_asks), "")
+
+    def test_lines_that_were_missed_are_one_line(self) -> None:
+        def blocked() -> None:
+            with still.request(), patch.object(still, "_hushed", True):
+                time.sleep(1.25)
+                still.hush(False)
+                time.sleep(0.15)
+        self.assertEqual(self.said(blocked).count("still working"), 1)
+
+    def test_a_command_inside_another_is_watched_once(self) -> None:
+        """``git-remote-seafile snapshot`` runs the snapshot tool's own entry point: each watch took the other's lines for output."""
+        def nested() -> None:
+            with stderr_may_close():
+                self.slow_request()
+        lines = self.said(nested).splitlines()
+        self.assertLessEqual(len(lines), 3, lines)
+        self.assertGreaterEqual(len(lines), 2, lines)
+
+    def test_a_wait_between_requests_is_said(self) -> None:
+        self.assertIn(still.SLOW_DOWN, self.said(lambda: still.pause(0.7, still.SLOW_DOWN)))
+
+    def test_no_wait_of_the_client_is_silent(self) -> None:
+        """A pause between two requests goes through ``still.pause``; the short ones named here end before the first line is due."""
+        short = {"client.py": 2, "client_files.py": 0, "client_dirs.py": 0}          # the cooldown inside a request, which is told; 0.3 s after a dropped connection
+        for name, allowed in short.items():
+            source = (ROOT / "git_remote_seafile" / name).read_text(encoding="utf-8")
+            self.assertEqual(source.count("time.sleep("), allowed, name)
 
     def test_output_starts_the_wait_again(self) -> None:
         def talks() -> None:
@@ -65,7 +100,7 @@ class StillWorking(unittest.TestCase):
 
     def test_many_quick_requests_are_counted(self) -> None:
         def busy() -> None:
-            end = time.monotonic() + 0.8
+            end = time.monotonic() + 1.0
             while time.monotonic() < end:
                 with still.request():
                     time.sleep(0.01)

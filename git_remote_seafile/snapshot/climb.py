@@ -6,6 +6,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, wait
 from typing import Any, Callable
 
+from .. import still
 from ..client_base import status_of
 
 
@@ -293,6 +294,8 @@ def run_climbing(
     resume_at = 0.0
     said = False
     pool = ThreadPoolExecutor(max_workers=climber.ceiling, thread_name_prefix=f"grs-{noun}")
+    told = still.doing(lambda _so_far: f"{noun}: {len(items) - len(queue) - len(running)} of {len(items)} file(s) done")
+    told.__enter__()
     try:
         while queue or running:
             now = clock()
@@ -341,6 +344,7 @@ def run_climbing(
         raise
     finally:
         pool.shutdown(wait=True, cancel_futures=True)
+        told.__exit__(None, None, None)
     if climber.rates and not said:
         say(climb_line(climber, noun))
     return climber

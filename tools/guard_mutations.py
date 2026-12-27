@@ -979,11 +979,14 @@ M = [
     ('git_remote_seafile/snapshot/gitrun.py', '"-z", "--full-tree", rev, "--", path]', '"-z", rev, "--", path]', 'tests.test_one_reader_of_snapshot_files'),
     ('git_remote_seafile/client.py', '        with still.request(request.body):\n            return super().send(request, **kwargs)', '        return super().send(request, **kwargs)', 'tests.test_still_working.StillWorking.test_every_request_of_the_client_is_watched'),
     ('git_remote_seafile/client.py', 'self._file_session = _Session()', 'self._file_session = requests.Session()', 'tests.test_still_working.StillWorking.test_every_request_of_the_client_is_watched'),
-    ('git_remote_seafile/still.py', '    if stderr is None or not _is_terminal(stderr):', '    if stderr is None:', 'tests.test_still_working.StillWorking.test_nothing_is_said_into_a_pipe_or_after_q'),
-    ('git_remote_seafile/still.py', 'if _hushed or time', 'if time', 'tests.test_still_working.StillWorking.test_nothing_is_said_into_a_pipe_or_after_q'),
+    ('git_remote_seafile/still.py', 'or _watched or not _is_terminal(stderr):', 'or _watched:', 'tests.test_still_working.StillWorking.test_nothing_is_said_into_a_pipe_or_after_q'),
+    ('git_remote_seafile/still.py', 'if text and not _hushed and', 'if text and', 'tests.test_still_working.StillWorking.test_nothing_is_said_into_a_pipe_or_after_q'),
     ('git_remote_seafile/still.py', '        if not _under_way:\n            return ""\n        started, words = min(_under_way.values(), key=lambda item: item[0])', '        started, words = min(_under_way.values(), key=lambda item: item[0], default=(_last_output, lambda seconds: "waiting"))', 'tests.test_still_working.StillWorking.test_nothing_is_said_at_a_prompt'),
     ('git_remote_seafile/helper.py', 'still.hush(val != "true")', 'pass', 'tests.test_still_working.StillWorking.test_the_helper_is_quiet_when_git_is'),
     ('git_remote_seafile/children.py', 'None if kwargs.get("stderr") is None else still.doing(', 'still.doing(', 'tests.test_still_working.StillWorking.test_a_child_that_cannot_speak_is_spoken_for'),
+    ('git_remote_seafile/still.py', 'or _watched or', 'or', 'tests.test_still_working.StillWorking.test_a_command_inside_another_is_watched_once'),
+    ('git_remote_seafile/still.py', '            said, since = 0, now\n', '            pass\n', 'tests.test_still_working.StillWorking.test_a_long_pause_is_not_made_up_for'),
+    ('git_remote_seafile/still.py', '            while _due(said) <= now - since:          # one line, whatever was missed\n                said += 1\n', '            said += 1\n', 'tests.test_still_working.StillWorking.test_lines_that_were_missed_are_one_line'),
 ]
 
 def main() -> None:

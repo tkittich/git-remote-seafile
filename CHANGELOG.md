@@ -58,6 +58,15 @@ Coming from 0.10: this holds what 0.11 changed (see [0.11.0]) and what is listed
   - `restore`, `drill`, `payload verify` and `payload gc` use the remote the vault remembers; `--remote` is no longer needed.
   - A first snapshot after `--dry-run` no longer reads the whole folder a second time and reports that it is rebuilding the index.
   - `doctor <url> --accept-rollback` run outside the clone that refused fails and names that clone.
+- **After the format review and the random runs of 2026-12-27** (W527 to W565):
+  - **At a terminal a waiting command says so:** after 5 seconds without output, again after 15, 30 and 60, then once a minute (`Note: still working: ...`). Against a server that had stopped answering, every command was silent for two minutes. Nothing is added to pipes, logs or `git push -q`.
+  - **Files of a later version are never called damaged:** a log entry, list, manifest, marker or file times that a newer version wrote stop a writing command with the words to upgrade.
+  - With `safe.bareRepository=explicit` in the git settings, `upgrade`, `repair` and `gc` work, and the snapshot tool does with git older than 2.45 too.
+  - `sfblob` asks for the store's marker before it reads, says what it wrote when it is stopped half way, and says what is still set aside instead of "nothing is due".
+  - A first push or a first snapshot that was stopped no longer blocks its address or its vault; a snapshot that was stored no longer ends as a plain failure.
+  - `payload gc` names the branch that needs a missing large file and what brings it back. `repair` and `doctor` report an index or cleanup record that holds something else than it should.
+  - A restore whose snapshot the library no longer holds says so and names a new folder; a file whose time could not be read is named.
+  - A server is called unfit for a repository only when two of three probes say so.
   - `lfs-setup` beside other remotes (GitHub) now selects the transfer agent for the `seafile://` remotes only; run it again where large files of a push were not reaching Seafile.
   - A single "not found" from the server is no longer read as an empty folder anywhere: the folder above is asked first. A folder it lists and that still cannot be read stops the command with "run the command again".
   - A snapshot job started by the tool's full path (cron, systemd, launchd) finds `git-remote-seafile`.

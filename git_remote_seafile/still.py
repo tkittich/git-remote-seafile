@@ -17,12 +17,14 @@ from typing import Any, Callable, Iterator, TextIO
 AT = (5.0, 15.0, 30.0, 60.0)
 THEN = 60.0
 _LOOK = 0.5
+SLOW_DOWN = "the server asked this client to slow down, and it waits"
 
 _lock = threading.Lock()
 _under_way: "dict[object, tuple[float, Callable[[float], str]]]" = {}
 _answered = 0
 _last_output = time.monotonic()
 _hushed = False
+_watched = False
 
 
 def hush(quiet: bool) -> None:
@@ -61,12 +63,18 @@ def request(body: Any = None) -> "Iterator[None]":
             return f"sending to the server, {sent / 1048576:.1f} of {total / 1048576:.1f} MiB so far"
         if seconds < AT[0]:
             return f"{_answered} requests to the server so far"
-        return f"the server has not answered for {seconds:.0f} s"
+        return f"one request to the server has taken {seconds:.0f} s so far"          # an upload, a slow answer or none: which one is not known here
 
     with doing(words):
         yield
     with _lock:
         _answered += 1
+
+
+def pause(seconds: float, why: str) -> None:
+    """Sleep between two requests; a person is told *why* when it adds up."""
+    with doing(lambda _so_far: why):
+        time.sleep(seconds)
 
 
 def line() -> str:
@@ -78,17 +86,25 @@ def line() -> str:
     return f"Note: still working: {words(time.monotonic() - started)}.\n"
 
 
+def _due(said: int) -> float:
+    return AT[said] if said < len(AT) else AT[-1] + THEN * (said - len(AT) + 1)
+
+
 def _watch(stream: TextIO, ended: threading.Event) -> None:
-    said, since = 0, _last_output
+    said, since, last = 0, _last_output, _last_output
+    busy = time.monotonic()
     while not ended.wait(_LOOK):
-        if _last_output != since:
-            said, since = 0, _last_output
-        due = AT[said] if said < len(AT) else AT[-1] + THEN * (said - len(AT) + 1)
-        if _hushed or time.monotonic() - since < due:
-            continue
+        now = time.monotonic()
+        if _last_output != last:
+            said, since, last = 0, _last_output, _last_output
         text = line()
         if text:
-            said += 1
+            busy = now
+        elif now - busy >= AT[0]:          # a person thinks at a prompt: that is no silence of the command
+            said, since = 0, now
+        if text and not _hushed and now - since >= _due(said):
+            while _due(said) <= now - since:          # one line, whatever was missed
+                said += 1
             try:
                 stream.write(text)
                 stream.flush()
@@ -119,10 +135,13 @@ def _is_terminal(stream: "TextIO | None") -> bool:
 
 @contextmanager
 def watching(stderr: "TextIO | None") -> "Iterator[TextIO | None]":
-    """Watch the command that runs in this block; gives the stream to use as its stderr.  Nothing at all when *stderr* is no terminal."""
-    if stderr is None or not _is_terminal(stderr):
+    """Watch the command that runs in this block; gives the stream to use as its stderr.  Nothing at all when *stderr* is no terminal, or when
+    a command runs inside another one's watch (``git-remote-seafile snapshot``): the two took each other's lines for output."""
+    global _watched
+    if stderr is None or _watched or not _is_terminal(stderr):
         yield stderr
         return
+    _watched = True
     real_out = sys.stdout
     seen_out: Any = Seen(real_out)
     if _is_terminal(real_out):
@@ -136,6 +155,7 @@ def watching(stderr: "TextIO | None") -> "Iterator[TextIO | None]":
     try:
         yield seen
     finally:
+        _watched = False
         ended.set()
         watch.join(5.0)
         if sys.stdout is seen_out:

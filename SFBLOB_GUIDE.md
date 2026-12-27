@@ -182,6 +182,8 @@ Two kinds, in the places your operating system keeps them, under a folder called
 | macOS | `~/Library/Application Support/git-remote-seafile` | `~/Library/Caches/git-remote-seafile` |
 | Linux, WSL | `~/.config/git-remote-seafile` (or `$XDG_CONFIG_HOME`) | `~/.cache/git-remote-seafile` (or `$XDG_CACHE_HOME`) |
 
+`SFBLOB_STORE=NAME` picks the store where `--store` is not typed; `SFBLOB_CACHE=DIR` moves the folder of fetched objects alone.
+
 `GIT_REMOTE_SEAFILE_HOME=DIR` puts both under `DIR` (as `config/` and `cache/`); `GIT_REMOTE_SEAFILE_CONFIG_DIR` and `GIT_REMOTE_SEAFILE_CACHE_DIR` move one kind. Your login is not here: it is `SEAFILE_TOKEN`, else `~/.git-seafile.json`, else the Seafile desktop client's account. The store's own setting (`wait`) is not on the machine at all: it is a record in the library. A machine that used an earlier 0.12 build has its config copied once from the old `sfblob` folder (the old folder is left as it was).
 
 ## 8. Scripts

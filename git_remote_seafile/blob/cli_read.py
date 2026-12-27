@@ -9,6 +9,7 @@ from pathlib import Path, PurePath
 from typing import Any
 
 
+from .. import still
 from ..client import SeafileAPIError, SeafileConnectionError
 from ..git_util import with_execute_bits
 from . import names, overlay_ops, placement, recover, refs
@@ -232,6 +233,8 @@ def _get_to_stdout(m: Machine, p: Printer, args: argparse.Namespace, sess: Any) 
         ref = refs.full(f"sha256:{view[tgt.name][0]}")
     if not args.dry_run:
         p.out.flush()
+        if p.out.isatty():          # the file itself is on the screen: no line of ours in the middle of it
+            still.hush(True)
         store.cat(ref, stream)
         stream.flush()
     return 0

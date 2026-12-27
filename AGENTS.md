@@ -53,7 +53,7 @@ no runtime dependency except `requests`, no dev dependencies.
 | `PAYLOAD.md`, `SNAPSHOT.md`, `DESIGN.md` | specifications; the code is held to them |
 | `USER_GUIDE.md`, `SNAPSHOT_GUIDE.md`, `UPGRADING.md` | the user-facing guides; `SNAPSHOT_GUIDE.md` is the old User Guide section 15 (a stub with a map stays there), `UPGRADING.md` holds the per-release "what may change" notes |
 | `CHANGELOG.md`, `.github/release-notes/` | per-release notes (checked by tests) |
-| `RUNBOOK.md` | the operations runbook: §0 is three diagnostics, then a recipe per failure mode |
+| `RUNBOOK.md` | the operations runbook: §0 is two diagnostics, then a recipe per failure mode |
 | `ROADMAP.md` | §1 is the live backlog — review findings become its rows; §2 records what shipped, by release |
 | `review-prompt.md` | the old prompt of the review rounds; the 0.12 rounds' prompts, reports and ledgers are in the specs tree, `reviews/0.12/` |
 

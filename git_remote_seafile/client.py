@@ -1476,7 +1476,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                 throttled += 1
                 wait = self._retry_after_seconds(sent)
                 _start_cooldown(wait)
-                time.sleep(min(max(wait, 0.0), RETRY_AFTER_CAP_SECONDS))
+                still.pause(min(max(wait, 0.0), RETRY_AFTER_CAP_SECONDS), still.SLOW_DOWN)
                 continue
             attempt += 1
             if sent.status_code != 400:          # 400: nothing was written; framed differently once more
@@ -1740,7 +1740,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                     max_attempts += 1
                     wait = self._retry_after_seconds(up_resp)
                     _start_cooldown(wait)
-                    time.sleep(min(max(wait, 0.0), RETRY_AFTER_CAP_SECONDS))
+                    still.pause(min(max(wait, 0.0), RETRY_AFTER_CAP_SECONDS), still.SLOW_DOWN)
                     up_resp = None
                     continue
                 if up_resp.status_code < 500:
@@ -1940,7 +1940,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                         attempts += 1
                         wait = self._retry_after_seconds(resp)
                         _start_cooldown(wait)
-                        time.sleep(min(max(wait, 0.0), RETRY_AFTER_CAP_SECONDS))
+                        still.pause(min(max(wait, 0.0), RETRY_AFTER_CAP_SECONDS), still.SLOW_DOWN)
                         continue
                 # The chunk failed or went unanswered, and the server may hold it all the same: a resend of a
                 # chunk it holds answers 400 (measured on CE 13.0.29, RESUME.md section 1).  Ask before any
@@ -2052,7 +2052,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                 return "stored"
             if offset_refused and not last and held != offset and held != end:
                 return "corrupt"          # the server refused our offset and holds neither it nor the chunk's end
-            time.sleep(min(0.5 * (tries + 1), 5.0))        # in flight or assembling: wait and ask again
+            still.pause(min(0.5 * (tries + 1), 5.0), "the server puts the uploaded file together")        # in flight or assembling: wait and ask again
             tries += 1
         return "unknown"
 

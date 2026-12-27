@@ -19,7 +19,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from . import backup, fence2, freshcopy, git_util, lists2, payload2, repolog
+from . import backup, fence2, freshcopy, git_util, lists2, payload2, repolog, still
 from .client import MAX_TEXT_FILE_BYTES, ListedButUnreadableError, SeafileAPIError, SeafileClient, read_listed_text
 from .diagnose import find_conflict_copies
 from .listing import entries_of, file_of, file_sizes, folder_is_there, judged, listed_size
@@ -361,7 +361,8 @@ def _wait_for_old_clients(client: SeafileClient, repo_id: str, base: str, say: C
         if not said:
             say(f"Waiting for an older version that is using the repository (at most {LEASE_CAP // 60:.0f} minutes)...")
             said = True
-        sleep(min(5.0, wait))
+        with still.doing(lambda _so_far: "an older version is using the repository, and this waits for it"):
+            sleep(min(5.0, wait))
 
 
 #: where 0.10's cleanup put what no branch or tag reached, to be dropped after a grace period

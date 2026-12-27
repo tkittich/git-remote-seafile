@@ -33,12 +33,12 @@ will fail here with a message saying so.
 
 ## 1. A Push Was Not Accepted
 
-**Symptom.** `error <dst> ...` or `log entry N was sent and could not be read back` / `another client wrote entry N first`.
+**Symptom.** `error <dst> ...`, or `log entry N was sent and could not be read back`.
 
 The repository is a log of write-once entries (see [DESIGN.md](DESIGN.md)); a push counts only when its entry reads back as its own bytes. Three things you may see:
 
 - **`fetch first` / `non-fast-forward` / `stale info`** — normal Git. Someone pushed to that branch. `git pull`, merge, push again.
-- **`another client wrote entry N first`** — two pushes raced and yours lost. Nothing was changed. Push again; it sees the new state.
+- **`other writers took the next log entry N times in a row`** or **`other machines changed the repository N times while its files were looked at`** — several machines write at this moment. A lost race is tried again by itself, so this is rare. Nothing was changed: run the command again.
 - **`... could not be read back ...: the change may or may not have been made`** — the write or its read-back failed (a server error, a dropped connection). Run the same command again: it looks at the log and either finds its own entry (and says so) or makes the change. Nothing needs cleaning up; stray uploads are swept by `gc`.
 
 No lock exists, so there is nothing to release. `lock-status` and `unlock` were removed in 0.12.
@@ -57,7 +57,7 @@ No lock exists, so there is nothing to release. `lock-status` and `unlock` were 
 
 > **HTTP 404 on `/api2/...` for a server you can open in a browser** is almost always a Seafile served under a path (`https://host/seafile/`). Set `SEAFILE_SERVER` to the prefixed URL; `git-remote-seafile doctor` prints the server it resolved. See [USER_GUIDE.md](USER_GUIDE.md) section 7.1.
 
-> **HTTP 403 ending `This account may not see here` (or `write here`)** is a permission: the account has the library but not this folder. On Seafile Professional a folder permission applies to everything below it. Push somewhere the account may write, or have the library owner change the permission.
+> **HTTP 403 saying `This account may not ... here` (read, see, write)** is a permission: the account has the library but not this folder. On Seafile Professional a folder permission applies to everything below it. Push somewhere the account may write, or have the library owner change the permission.
 
 ---
 
@@ -128,7 +128,7 @@ Limits:
 
 ## 3. Damaged or Missing Packs
 
-**Symptom.** `fatal: bad object <sha>`, `a packfile the log names is missing or damaged`, or `doctor` shows `[FAIL]` for a pack.
+**Symptom.** `fatal: bad object <sha>`, `N packfile(s) the log names are missing or the wrong size` (a `[FAIL]` of `doctor`), or a clone, fetch or push that names the `repair` command.
 
 ```bash
 git-remote-seafile repair seafile://code/myproject --dry-run   # say what it would do
@@ -158,15 +158,15 @@ git-remote-seafile repair seafile://code/myproject
 `gc` writes the log entry first and deletes after, so a failed run leaves the repository whole and usable. Re-run it. Typical causes:
 
 - **Not enough scratch space**: `gc` checked and stopped before downloading. Point `TMPDIR` (or `TEMP`/`TMP` on Windows) at a larger volume.
-- **`the log could not be read and checked`**: the server answered badly; nothing was deleted. Re-run later.
+- **`a retired list could not be read, so nothing was forgotten or swept in this run`**: the reason follows. If the server answered badly, run it again later; if it says so every time, run `doctor <url>`, which names a damaged list and the `repair` command.
 - **A git command timed out**: section 8.
 
 ---
 
 ## 6. The server refuses large uploads (HTTP 413)
 
-**Symptom.** `Warning: the server refused an upload of N MiB (HTTP 413)` (or `the connection was
-closed`), then smaller uploads, then `Notice: this push went through in packs of at most ...`.
+**Symptom.** `Warning: the server refused an upload of N MiB (HTTP 413)` (or `the connection was closed`),
+then smaller uploads, then `Notice: this push went through in packs of at most ...`.
 
 A reverse proxy in front of Seafile limits the request body (nginx's `client_max_body_size`) and a
 pack is bigger. The push copes: it leaves what that attempt uploaded (a later `gc` sweeps it), rebuilds with a cap half the
@@ -188,8 +188,6 @@ orphan `.idx` may remain; section 4 covers it.
 
 ---
 
----
-
 ## 7. The Server's History Setting
 
 Restoring a file or folder from the library's history is safe: clones notice an earlier state (section 2). The server's history keeps deleted packs for its retention window; `gc` never deletes a pack a branch reaches. `doctor <url>` shows the history setting and `--set-history DAYS` changes it (owner or admin). See [USER_GUIDE.md](USER_GUIDE.md) section 8.0.1 on why a short window is a risk only for what `gc` and `--payload-delete` remove.
@@ -201,8 +199,8 @@ Restoring a file or folder from the library's history is safe: clones notice an 
 **Symptom.** The push, fetch or `gc` fails with a message naming the command and a number of seconds:
 
 ```text
-git: pack-objects ... did not finish within 300s and was killed.
-git: repack -a -d ... did not finish within 300s; aborting compaction.
+git pack-objects ... did not finish within 300s and was killed.
+git repack -a -d ... did not finish within 300s; aborting.
 ```
 
 A cut-short `cat-file --batch-check` is not fatal and shows up as a warning instead:

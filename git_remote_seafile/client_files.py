@@ -12,6 +12,7 @@ from urllib.parse import quote, unquote, urlparse
 import requests
 from .client_base import ListedButUnreadableError, MAX_TEXT_FILE_BYTES, NotAFileError, RefusedWrite, SeafileAPIError, SeafileAuthError, SeafileConnectionError, SeafilePermanentError, TransferAborted, UploadCorruptedError, UploadSourceChangedError, WriteRefused, _FAN_OUT, _HEX2, _LAYOUT_DIR_NAMES, _LINK_IN_ERROR, _STORE_LAYOUT, _denied_hint, _inside_scope, _is_layout_dir, _is_seafile_copy_of, _link_authority_is_sane, _refuse_write, _scrub_transfer_error, _transfer_authority  # noqa: F401
 
+from . import still
 from .client_host import ClientHost
 
 if TYPE_CHECKING:
@@ -228,7 +229,7 @@ class _FileOpsMixin(ClientHost):
                 break
             wait = self._retry_after_seconds(resp)
             _client()._start_cooldown(wait)
-            time.sleep(min(max(wait, 0.0), _client().RETRY_AFTER_CAP_SECONDS))
+            still.pause(min(max(wait, 0.0), _client().RETRY_AFTER_CAP_SECONDS), still.SLOW_DOWN)
             resp = send()
         return resp
 

@@ -5,7 +5,7 @@ first: cron, systemd timers, Task Scheduler, CI, backup scripts, and AI agents
 acting for a user. Nothing here is new behaviour — every claim below is a
 contract the tools already keep and their tests already enforce; this page only
 assembles it in one place. For recovering after something breaks, the manual
-for humans is [RUNBOOK.md](RUNBOOK.md); its §0 is three diagnostics that need
+for humans is [RUNBOOK.md](RUNBOOK.md); its §0 is two diagnostics that need
 no preparation.
 
 ## The output contract (`git-remote-seafile` and `git seafile-snapshot`; `sfblob` has its own below)
@@ -33,6 +33,11 @@ Every message opens with a level word, and the level is the instruction:
 Report commands print a greppable verdict and exit `1` when it is negative:
 `doctor`'s `[FAIL]`. Match on the word as well as the exit code. These
 strings are part of the tested contract; matching on them is stable.
+
+**A silent run is not a stuck one.** At a terminal a command that has printed nothing for 5 seconds says `Note: still working: ...` and what it
+waits for (again after 15, 30 and 60 seconds, then once a minute). Into a pipe or a log it does not, so a job sees no line of it: a server that
+stopped answering costs up to about two minutes before the `Error:`. Only the snapshot tool's long steps also write a line a minute into a log
+(`still staging the tree ...`). Set a job's time limit above that; `git push -q` never prints it.
 
 ## `sfblob`
 
@@ -148,6 +153,6 @@ Every `Error:` message names the flag or the action that fixes the problem —
 that is a tested convention, so a message that names no way forward is a bug
 worth reporting. On failure, capture: the exact message, the exit code, the
 output of `git-remote-seafile version`, and, for a snapshot run, the `--json`
-document. With those four in hand, [RUNBOOK.md](RUNBOOK.md) §0's three
+document. With those four in hand, [RUNBOOK.md](RUNBOOK.md) §0's two
 diagnostics cover the common failures; each of its sections is a recipe keyed
 by the error you saw.
