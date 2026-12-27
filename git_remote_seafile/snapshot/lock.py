@@ -372,6 +372,7 @@ class VaultLock:
                                 "(or this container before it was restarted)")
                     raise common.SnapshotError(
                         f"another snapshot is running ({who}); lock: {self.path}.\n"
+                        "It may be tidying the vault after its snapshot, which can take hours in a large one.\n"
                         f"If you are certain that run is dead, delete the lock "
                         f"file and retry."
                     ) from None

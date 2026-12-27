@@ -174,6 +174,12 @@ class WhatTheSnapshotToolAsksGit(unittest.TestCase):
         self.assertEqual(asked, self.BOTH[:1])
         self.assertIn("(it was interrupted); the snapshot itself succeeded", said)
 
+    def test_a_git_that_does_not_start_does_not_fail_it_either(self):
+        def none(cmd):
+            raise OSError("no memory")
+
+        self.assertIn("(no memory); the snapshot itself succeeded", self.tidied(none)[1])
+
     def test_a_vault_that_is_not_to_be_tidied_is_left_alone(self):
         self.setting = "false\n"
         self.assertEqual(self.tidied(lambda cmd: self.fail("asked")), ([], ""))

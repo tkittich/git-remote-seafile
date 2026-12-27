@@ -87,16 +87,14 @@ def tidy(git_dir: Path, work_tree: Path) -> None:
     from . import lock
     try:
         with lock.VaultLock(git_dir):
-            if gitrun.git(git_dir, None, ["config", "--type=bool", "--get", "maintenance.auto"], cwd=work_tree, check=False).stdout.strip() == "false":
+            if gitrun.config_said(git_dir, None, ["--type=bool", "--get", "maintenance.auto"], cwd=work_tree).strip() == "false":
                 return
-            for args in (["maintenance", "run", "--auto", "--quiet"], ["gc", "--auto", "--quiet"]):          # git before 2.29 has no ``maintenance``
+            for args in (["maintenance", "run", "--auto", "--quiet"], ["gc", "--auto", "--quiet"]):          # the second for a git before 2.29, which has no ``maintenance``, and as a second try
                 done = gitrun.git(git_dir, None, args, cwd=work_tree, check=False, status="tidying the vault", measure_dir=git_dir / "objects", stall_limit=None)
                 if done.returncode == 0:
                     return
-                if "is not a git command" not in done.stderr:
-                    break
             why = " ".join((done.stderr or "").split())[:300] or f"exit code {done.returncode}"
-    except common.SnapshotError as exc:          # another run holds the vault, and tidies it at its own end
+    except (common.SnapshotError, OSError) as exc:          # another run holds the vault, and tidies it at its own end; or git could not be started
         why = str(exc).partition("\n")[0]
     except KeyboardInterrupt:
         why = "it was interrupted"
