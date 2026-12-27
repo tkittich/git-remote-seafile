@@ -556,6 +556,17 @@ def run_command(args: argparse.Namespace) -> int:
     except common.SnapshotError as exc:
         print(f"Error: {with_url(str(exc), address)}", file=sys.stderr)
         return 1
+    except _package_errors() as exc:          # from a call nobody turned into a SnapshotError: what the server or the log refused is said, and never a traceback (W552)
+        print(f"Error: {with_url(str(exc) or type(exc).__name__, address)}", file=sys.stderr)
+        return 1
+
+
+def _package_errors() -> "tuple[type[Exception], ...]":
+    """What the package raises with words for a person.  Anything else is a bug, and its traceback is wanted."""
+    import requests
+
+    from .. import client_base, fence2, repolog, upgrade2
+    return (client_base.SeafileAPIError, client_base.SeafileAuthError, repolog.LogError, upgrade2.UpgradeError, fence2.WorkWaiting, requests.RequestException)
 
 
 if __name__ == "__main__":

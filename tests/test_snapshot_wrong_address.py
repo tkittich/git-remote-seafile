@@ -10,6 +10,8 @@ import tempfile
 import unittest
 import unittest.mock
 
+import requests
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_snapshot_payload import _git, _PayloadFixture, snap  # noqa: E402
@@ -248,6 +250,19 @@ class ARestoreWhoseSnapshotIsGone(_PayloadFixture):
             self.assertEqual(rc, 1, out + err)
             self.assertNotIn(self.GONE, err)
             self.assertIn(self.CONTINUE, err)
+
+
+class WhatThePackageRefusesInsideACommand(_PayloadFixture):
+    """W552: a library put back while ``payload gc`` read the log ended in a traceback: each call of the package had to be wrapped by hand, and some were not."""
+
+    def test_every_error_with_words_is_said_and_a_bug_keeps_its_traceback(self):
+        for error in (SeafileAPIError("log entry 6 is listed and was not read: run the command again"), repolog.LogDamaged("log entry 1 is missing"), upgrade2.UpgradeError("not started: a lock"),
+                      requests.ConnectionError("the link dropped")):
+            with self.subTest(type(error).__name__), unittest.mock.patch.object(snap.payload_gc_run, "payload_command", side_effect=error):
+                rc, out, err = self.run_tool("payload", "gc", "--remote", self.remote)
+                self.assertEqual((rc, err.count(f"Error: {error}"), "Traceback" in err), (1, 1, False), out + err)
+        with unittest.mock.patch.object(snap.payload_gc_run, "payload_command", side_effect=KeyError("a bug")), self.assertRaises(KeyError):
+            self.run_tool("payload", "gc", "--remote", self.remote)
 
 
 class AFolderWithoutALog(_PayloadFixture):

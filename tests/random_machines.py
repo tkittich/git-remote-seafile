@@ -131,6 +131,8 @@ class Trial(sweep.World):
             self.cli("doctor", URL, "--accept-rollback", who=folder)
         elif "git-remote-seafile repair" in said:
             self.cli("repair", URL, who=folder)
+        elif self.may_lose and "Take a new snapshot once the files are back" in said:          # the library was put back to before a file was stored that no source has any more: said once, rightly
+            return True
         elif self.profile == "git" and re.search(r"fetch first|non-fast-forward|stale info|moved since|was deleted since|remote rejected", said):
             fetched = self.git(who, "fetch", "origin", check=False)
             if "--accept-rollback" in str(fetched.stderr):
@@ -227,7 +229,7 @@ class Trial(sweep.World):
             self.lengths[key] = (len(requests), max(1, requests.find(b"W") + 1 or len(requests) // 2))
         self.log.append(f"{note}{who}: {name}{f' (killed {how} request {at}, {every})' if kill else ''} -> {done.returncode}, {len(requests)} requests")
         if "Traceback (most recent call last)" in str(done.stdout) + str(done.stderr):
-            self.bad.append(f"a traceback of {name}: {(str(done.stdout) + str(done.stderr))[-900:]}")
+            self.bad.append(f"a traceback of {name}: {(str(done.stdout) + str(done.stderr))[-3500:]}")
         if done.returncode == sweep.NOT_WHOLE and not self.damaged:
             self.bad.append(f"{name} said ok and is not whole")
         if claim and done.returncode == 0 and backs == self.backs and deleted.get(claim[0]) == self.deleted.get(claim[0]):          # a branch another machine deleted meanwhile promises nothing

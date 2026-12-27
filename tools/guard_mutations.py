@@ -946,6 +946,7 @@ M = [
     ('git_remote_seafile/upgrade2.py', 'That leaves out every one of these: {pushed}. ', '', 'tests.test_later_versions.AnOlderClientPushedALaterManifest.test_without_one_the_advice_to_leave_it_out_is_followed_and_pushing_goes_on'),
     ('git_remote_seafile/snapshot/profile.py', '    try:\n        with lock.VaultLock(git_dir):\n            if gitrun.config_said(', '    try:\n        if True:\n            if gitrun.config_said(', 'tests.test_stopped_first_push.WhatTheSnapshotToolAsksGit.test_the_vault_is_tidied_under_its_lock_without_a_limit_and_a_failure_is_a_note'),
     ('git_remote_seafile/snapshot/profile.py', '"--get", "maintenance.auto"], cwd=work_tree).strip() == "false":', '"--get", "maintenance.auto"], cwd=work_tree).strip() == "never":', 'tests.test_stopped_first_push.WhatTheSnapshotToolAsksGit.test_a_vault_that_is_not_to_be_tidied_is_left_alone'),
+    ('git_remote_seafile/snapshot/cli.py', '    except _package_errors() as exc:', '    except ZeroDivisionError as exc:', 'tests.test_snapshot_wrong_address.WhatThePackageRefusesInsideACommand.test_every_error_with_words_is_said_and_a_bug_keeps_its_traceback'),
 ]
 
 def main() -> None:
