@@ -17,10 +17,14 @@ from typing import Any, Callable, Iterator, TextIO
 AT = (5.0, 15.0, 30.0, 60.0)
 THEN = 60.0
 _LOOK = 0.5
+#: How long after the last request or child process the command still counts as at work: it does a little of its own between two.
+LATELY = 2.0
 SLOW_DOWN = "the server asked this client to slow down, and it waits"
 
 _lock = threading.Lock()
 _under_way: "dict[object, tuple[float, Callable[[float], str]]]" = {}
+_of_all: "list[Callable[[], str]]" = []          # what a run of many files at once says of the whole
+_last_work = 0.0
 _answered = 0
 _last_output = time.monotonic()
 _hushed = False
@@ -42,14 +46,29 @@ def spoke() -> None:
 @contextmanager
 def doing(words: "Callable[[float], str]") -> "Iterator[None]":
     """While the block runs, *words* (given its seconds so far) says what the command waits for."""
+    global _last_work
     key = object()
     with _lock:
-        _under_way[key] = (time.monotonic(), words)
+        _last_work = time.monotonic()
+        _under_way[key] = (_last_work, words)
     try:
         yield
     finally:
         with _lock:
+            _last_work = time.monotonic()
             del _under_way[key]
+
+
+@contextmanager
+def many(words: "Callable[[], str]") -> "Iterator[None]":
+    """While the block runs, *words* says how far a run of many files is; what one of them waits for is said after it."""
+    with _lock:
+        _of_all.append(words)
+    try:
+        yield
+    finally:
+        with _lock:
+            _of_all.remove(words)
 
 
 @contextmanager
@@ -78,12 +97,16 @@ def pause(seconds: float, why: str) -> None:
 
 
 def line() -> str:
-    """What to say now; ``""`` when nothing is under way."""
+    """What to say now; ``""`` when nothing is under way and nothing was lately."""
+    now = time.monotonic()
     with _lock:
-        if not _under_way:
-            return ""
-        started, words = min(_under_way.values(), key=lambda item: item[0])          # the one that has taken longest
-    return f"Note: still working: {words(time.monotonic() - started)}.\n"
+        said = [words() for words in _of_all]
+        if _under_way:
+            started, one = min(_under_way.values(), key=lambda item: item[0])          # the one that has taken longest
+            said.append(one(now - started))
+        elif not said and _answered and now - _last_work < LATELY:
+            said.append(f"{_answered} requests to the server so far")
+    return f"Note: still working: {'; '.join(said)}.\n" if said else ""
 
 
 def _due(said: int) -> float:
@@ -92,15 +115,12 @@ def _due(said: int) -> float:
 
 def _watch(stream: TextIO, ended: threading.Event) -> None:
     said, since, last = 0, _last_output, _last_output
-    busy = time.monotonic()
     while not ended.wait(_LOOK):
         now = time.monotonic()
         if _last_output != last:
             said, since, last = 0, _last_output, _last_output
         text = line()
-        if text:
-            busy = now
-        elif now - busy >= AT[0]:          # a person thinks at a prompt: that is no silence of the command
+        if not text and now - _last_work >= AT[0]:          # a person thinks at a prompt: that is no silence of the command
             said, since = 0, now
         if text and not _hushed and now - since >= _due(said):
             while _due(said) <= now - since:          # one line, whatever was missed
@@ -124,6 +144,21 @@ class Seen:
     def write(self, text: str) -> int:
         spoke()
         return self._stream.write(text)
+
+    def flush(self) -> None:
+        spoke()          # ``input`` writes its question past this object, and flushes this one first
+        self._stream.flush()
+
+
+class OnTheScreen:
+    """Where a file is shown on a terminal: from its first byte on, no line of ours is printed into it."""
+
+    def __init__(self, stream: Any) -> None:
+        self._stream = stream
+
+    def write(self, data: bytes) -> int:
+        hush(True)
+        return int(self._stream.write(data))
 
 
 def _is_terminal(stream: "TextIO | None") -> bool:

@@ -18,7 +18,11 @@ def printed() -> str:
     """Every text in the package, the holes of an f-string left as holes."""
     texts = []
     for path in (ROOT / "git_remote_seafile").rglob("*.py"):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        notes = {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Expr)}          # docstrings: nobody sees them on a screen
+        for node in ast.walk(tree):
+            if id(node) in notes:
+                continue
             if isinstance(node, ast.JoinedStr):
                 texts.append("".join(str(v.value) if isinstance(v, ast.Constant) else "\0" for v in node.values))
             elif isinstance(node, ast.Constant) and isinstance(node.value, str):

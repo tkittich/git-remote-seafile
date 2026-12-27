@@ -871,11 +871,12 @@ The table below covers the common failures. For a repository that is unreadable,
 
 ### Is It Still Working?
 
-At a terminal, a command that has printed nothing for 5 seconds says what it waits for, again after 15, 30 and 60 seconds, and then once a minute:
+At a terminal, a command that waits for the server or for git and has printed nothing for 5 seconds says so, again after 15, 30 and 60 seconds, and then once a minute:
 
 - `Note: still working: 37 requests to the server so far.`: a slow link or a busy server. Let it run.
 - `Note: still working: one request to the server has taken 30 s so far.`: a large upload, a slow answer, or no answer. A read is tried four times, 30 seconds each, so a server that is down or unreachable ends in an `Error:` after about two minutes. Ctrl-C is safe: run the same command again later.
 - `Note: still working: sending to the server, 12.0 of 64.0 MiB so far.` (or `receiving from the server`): a transfer.
+- `Note: still working: 3 of 40 file(s) by 4 parallel upload(s), 512.0 MiB so far; ...`: many files at once (`hasher(s)`: files being read on this machine).
 - `Note: still working: git has been running for 20 s.`: git reads or packs on this machine, or waits for a push or fetch of its own.
 
 Nothing of this is printed into a pipe or a log file, or by `git push -q`. Some Windows terminals (older Git Bash windows) look like a pipe to a program and show none of it either.

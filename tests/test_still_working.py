@@ -5,6 +5,7 @@ import io
 import pathlib
 import subprocess
 import sys
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -24,7 +25,7 @@ class Terminal(io.StringIO):
 
 class StillWorking(unittest.TestCase):
     def setUp(self) -> None:
-        for name, value in (("AT", (0.4, 0.8)), ("THEN", 0.4), ("_LOOK", 0.02)):
+        for name, value in (("AT", (0.4, 0.8)), ("THEN", 0.4), ("_LOOK", 0.02), ("LATELY", 0.5), ("_last_work", 0.0)):
             change = patch.object(still, name, value)
             change.start()
             self.addCleanup(change.stop)
@@ -63,6 +64,42 @@ class StillWorking(unittest.TestCase):
                 time.sleep(0.25)
         self.assertEqual(self.said(thinks_then_asks), "")
 
+    def test_short_requests_between_work_of_its_own_are_said(self) -> None:
+        """A look seldom lands in a request of a few milliseconds: such a command was taken for one at a prompt."""
+        def alternates() -> None:
+            with patch.object(still, "_LOOK", 0.1):
+                end = time.monotonic() + 1.5
+                while time.monotonic() < end:
+                    with still.request():
+                        pass
+                    time.sleep(0.25)
+        self.assertRegex(self.said(alternates), r"still working: \d+ requests to the server so far")
+
+    def test_a_question_starts_the_wait_again(self) -> None:
+        """``input`` prints past ``sys.stdout`` and flushes it first."""
+        with patch.object(sys, "stdout", Terminal()):
+            def asks() -> None:
+                with still.request():
+                    time.sleep(0.3)
+                sys.stdout.flush()
+                time.sleep(0.3)
+            self.assertEqual(self.said(asks), "")
+
+    def test_many_files_and_what_one_waits_for(self) -> None:
+        def uploads() -> None:
+            with still.many(lambda: "3 of 40 file(s)"):
+                still.pause(0.6, still.SLOW_DOWN)
+        self.assertIn(f"still working: 3 of 40 file(s); {still.SLOW_DOWN}.", self.said(uploads))
+
+    def test_a_file_on_the_screen_is_not_broken_up(self) -> None:
+        shown = io.BytesIO()
+
+        def shows() -> None:
+            with still.request():
+                still.OnTheScreen(shown).write(b"text")
+                time.sleep(0.6)
+        self.assertEqual((self.said(shows), shown.getvalue()), ("", b"text"))
+
     def test_lines_that_were_missed_are_one_line(self) -> None:
         def blocked() -> None:
             with still.request(), patch.object(still, "_hushed", True):
@@ -73,12 +110,14 @@ class StillWorking(unittest.TestCase):
 
     def test_a_command_inside_another_is_watched_once(self) -> None:
         """``git-remote-seafile snapshot`` runs the snapshot tool's own entry point: each watch took the other's lines for output."""
+        watches: "list[int]" = []
+
         def nested() -> None:
             with stderr_may_close():
+                watches.append(sum(thread.name == "grs-still-working" for thread in threading.enumerate()))
                 self.slow_request()
-        lines = self.said(nested).splitlines()
-        self.assertLessEqual(len(lines), 3, lines)
-        self.assertGreaterEqual(len(lines), 2, lines)
+        self.assertGreaterEqual(self.said(nested).count("still working"), 2)
+        self.assertEqual(watches, [1])
 
     def test_a_wait_between_requests_is_said(self) -> None:
         self.assertIn(still.SLOW_DOWN, self.said(lambda: still.pause(0.7, still.SLOW_DOWN)))

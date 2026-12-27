@@ -107,12 +107,16 @@ class Listing:
         return set(self.names)
 
 
-def read_listing(client: SeafileClient, repo_id: str, repo_path: str, indexes: "tuple[repolog.Listed, ...]") -> Listing:
-    """Read and hash-check every index the head names.  One that cannot be read is an error: reading it as empty would make everything look unlisted."""
+def read_listing(client: SeafileClient, repo_id: str, repo_path: str, indexes: "tuple[repolog.Listed, ...]", *, again: "str | None" = "run the same command again") -> Listing:
+    """Read and hash-check every index the head names.  One that cannot be read is an error: reading it as empty would make everything look unlisted.
+    A damaged one is said with the way out, and then to do *again* what stopped (``None``: the caller says it)."""
     names: dict[str, list[str]] = {}
     for listed in indexes:
-        for sha, name in _names_in(listed.name, lists2.read_list(client, repo_id, repo_path, listed.name, listed.sha256)):
-            names.setdefault(sha, []).append(name)
+        try:
+            for sha, name in _names_in(listed.name, lists2.read_list(client, repo_id, repo_path, listed.name, listed.sha256)):
+                names.setdefault(sha, []).append(name)
+        except lists2.DamagedList as damaged:
+            raise damaged if again is None else lists2.DamagedList(lists2.way_on(damaged, again)) from damaged
     return Listing(names)
 
 
@@ -121,7 +125,7 @@ def _names_in(index: str, names: "list[str]") -> "Iterator[tuple[str, str]]":
     for name in names:
         parsed = parse_name(name)
         if parsed is None:
-            raise lists2.DamagedList(f"the index {index} holds {name[:70]!r}, which is not an object name: 'git-remote-seafile repair <url>' takes it out of use")
+            raise lists2.DamagedList(f"the index {index} holds {name[:70]!r}, which is not an object name")
         yield parsed[0], name
 
 

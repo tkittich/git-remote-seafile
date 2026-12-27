@@ -981,12 +981,16 @@ M = [
     ('git_remote_seafile/client.py', 'self._file_session = _Session()', 'self._file_session = requests.Session()', 'tests.test_still_working.StillWorking.test_every_request_of_the_client_is_watched'),
     ('git_remote_seafile/still.py', 'or _watched or not _is_terminal(stderr):', 'or _watched:', 'tests.test_still_working.StillWorking.test_nothing_is_said_into_a_pipe_or_after_q'),
     ('git_remote_seafile/still.py', 'if text and not _hushed and', 'if text and', 'tests.test_still_working.StillWorking.test_nothing_is_said_into_a_pipe_or_after_q'),
-    ('git_remote_seafile/still.py', '        if not _under_way:\n            return ""\n        started, words = min(_under_way.values(), key=lambda item: item[0])', '        started, words = min(_under_way.values(), key=lambda item: item[0], default=(_last_output, lambda seconds: "waiting"))', 'tests.test_still_working.StillWorking.test_nothing_is_said_at_a_prompt'),
+    ('git_remote_seafile/still.py', 'elif not said and _answered and now - _last_work < LATELY', 'elif not said', 'tests.test_still_working.StillWorking.test_nothing_is_said_at_a_prompt'),
     ('git_remote_seafile/helper.py', 'still.hush(val != "true")', 'pass', 'tests.test_still_working.StillWorking.test_the_helper_is_quiet_when_git_is'),
     ('git_remote_seafile/children.py', 'None if kwargs.get("stderr") is None else still.doing(', 'still.doing(', 'tests.test_still_working.StillWorking.test_a_child_that_cannot_speak_is_spoken_for'),
     ('git_remote_seafile/still.py', 'or _watched or', 'or', 'tests.test_still_working.StillWorking.test_a_command_inside_another_is_watched_once'),
     ('git_remote_seafile/still.py', '            said, since = 0, now\n', '            pass\n', 'tests.test_still_working.StillWorking.test_a_long_pause_is_not_made_up_for'),
     ('git_remote_seafile/still.py', '            while _due(said) <= now - since:          # one line, whatever was missed\n                said += 1\n', '            said += 1\n', 'tests.test_still_working.StillWorking.test_lines_that_were_missed_are_one_line'),
+    ('git_remote_seafile/still.py', '        elif not said and _answered and now - _last_work < LATELY:\n            said.append(f"{_answered} requests to the server so far")\n', '', 'tests.test_still_working.StillWorking.test_short_requests_between_work_of_its_own_are_said'),
+    ('git_remote_seafile/still.py', '        spoke()          # ``input`` writes its question past this object, and flushes this one first\n', '', 'tests.test_still_working.StillWorking.test_a_question_starts_the_wait_again'),
+    ('git_remote_seafile/still.py', '        hush(True)\n        return int(', '        return int(', 'tests.test_still_working.StillWorking.test_a_file_on_the_screen_is_not_broken_up'),
+    ('git_remote_seafile/upgrade2.py', 'indexes, again=None)', 'indexes)', 'tests.test_later_versions.AnOldPushWaitsWhileAnIndexIsDamaged.test_the_take_in_names_the_way_out_and_it_works'),
 ]
 
 def main() -> None:

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import errno
-from .. import git_util
+from .. import git_util, still
 from ..blob import store as blob_store
 from ..client_base import status_of
 
@@ -144,7 +144,7 @@ def _download_verified(
     failed: "NotFetched | None" = None          # some copy could not be asked: then "not found" is not an answer
     for wait_seconds in _DOWNLOAD_WAITS:
         if failed_transfer:
-            time.sleep(wait_seconds)
+            still.pause(wait_seconds, "waiting before a download that failed is tried again")
         failed_transfer = False
         try:
             # A failed transfer leaves its bytes, and the retry continues them; a partial that hashed wrong was

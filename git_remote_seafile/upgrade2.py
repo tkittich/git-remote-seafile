@@ -1048,7 +1048,7 @@ def _take_in_preflight(client: SeafileClient, repo_id: str, base: str, allow_low
 def _large_files_listed(client: SeafileClient, repo_id: str, base: str, indexes: "tuple[repolog.Listed, ...]", so_far: str) -> "set[str]":
     """The hashes the large-file *indexes* list.  One that is damaged, gone or never given is said with the way out (*so_far*: what was done until now): the take-in ended in its bare name."""
     try:
-        return payload2.read_listing(client, repo_id, base, indexes).hashes() if indexes else set()
+        return payload2.read_listing(client, repo_id, base, indexes, again=None).hashes() if indexes else set()
     except (lists2.DamagedList, ListedButUnreadableError) as exc:
         raise UpgradeError(f"{so_far}: {lists2.way_on(exc, 'run the upgrade again')}") from exc
 

@@ -200,7 +200,7 @@ class AnOldPushWaitsWhileAnIndexIsDamaged(test_upgrade2.UpgradeCase):
                 self.files[f"{test_upgrade2.REPO}/lists2/{record.name}"] = odd
                 self.stub.touch(self.rid, f"{test_upgrade2.REPO}/lists2/{record.name}")
                 repolog.commit(self.client, self.rid, test_upgrade2.REPO, lambda state, record=record: dataclasses.replace(state, indexes=(record,)), started_from=None)
-                self.assertIn("repair", self.upgrade(check=False).stderr)
+                self.assertEqual(self.upgrade(check=False).stderr.count("git-remote-seafile repair"), 1)
                 looked = run_helper(["doctor", test_upgrade2.URL], self.src, self.env, check=False)
                 self.assertNotEqual(looked.returncode, 0, looked.stdout + looked.stderr)
                 self.assertIn(record.name, looked.stdout + looked.stderr)

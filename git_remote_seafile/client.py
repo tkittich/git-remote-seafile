@@ -2052,7 +2052,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                 return "stored"
             if offset_refused and not last and held != offset and held != end:
                 return "corrupt"          # the server refused our offset and holds neither it nor the chunk's end
-            still.pause(min(0.5 * (tries + 1), 5.0), "the server puts the uploaded file together")        # in flight or assembling: wait and ask again
+            still.pause(min(0.5 * (tries + 1), 5.0), "asking the server what it holds of the upload")        # in flight or assembling: wait and ask again
             tries += 1
         return "unknown"
 

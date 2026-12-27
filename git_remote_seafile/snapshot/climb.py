@@ -294,7 +294,7 @@ def run_climbing(
     resume_at = 0.0
     said = False
     pool = ThreadPoolExecutor(max_workers=climber.ceiling, thread_name_prefix=f"grs-{noun}")
-    told = still.doing(lambda _so_far: f"{noun}: {len(items) - len(queue) - len(running)} of {len(items)} file(s) done")
+    told = still.many(lambda: f"{len(items) - len(queue) - len(running)} of {len(items)} file(s) by {len(running)} parallel {noun}(s), {meter.total / 1048576:.1f} MiB so far")
     told.__enter__()
     try:
         while queue or running:
