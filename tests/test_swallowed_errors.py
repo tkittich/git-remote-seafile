@@ -31,6 +31,16 @@ class TheWarningsAboutWhatIsNotListed(unittest.TestCase):
             RemoteHelper._warn_if_tracked_refs_may_be_hidden(h, set())
         self.assertIn("could not check whether refs this clone tracks are hidden", err.getvalue())
 
+    def test_a_ref_that_may_only_be_hidden_is_named_with_what_not_to_do(self):
+        h = helper()
+        for risk, tracked in (("this account is not the owner", {"refs/heads/main", "refs/heads/kept"}), ("", {"refs/heads/kept"}), ("this account is not the owner", {"refs/heads/main"})):
+            h.client.hidden_history_risk.return_value = risk
+            with self.subTest(risk=risk, tracked=tracked), mock.patch("git_remote_seafile.helper.tracked_remote_names", return_value=tracked), mock.patch("sys.stderr", io.StringIO()) as err:
+                RemoteHelper._warn_if_tracked_refs_may_be_hidden(h, {"refs/heads/main"})
+                if risk and "refs/heads/kept" in tracked:
+                    self.assertRegex(err.getvalue(), r"1 ref\(s\) .* not listed by the server \(for example refs/heads/kept\), and this account is not the owner.*do not fetch with --prune")
+                else:
+                    self.assertEqual(err.getvalue(), "")
 
     def test_a_pack_listing_that_fails_does_not_drop_the_moved_repository_warning(self):
         """W390: the push made a moved repository anew without a word."""

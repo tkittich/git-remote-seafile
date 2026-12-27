@@ -2777,6 +2777,46 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertIn("changed while it was being uploaded", out + err)
         self.assertNotIn(self.object_key(self.big1), self.server_files())
 
+    def test_a_large_file_that_is_not_in_place_after_its_download_fails_the_restore(self):
+        self.assertEqual(self.snapshot()[0], 0)
+        with unittest.mock.patch.object(snap.payload_restore, "_download_verified", return_value=None):
+            rc, out, err, _into = self.restore("nothing-placed")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("big1.bin: downloaded and verified, but the file is not in place", out + err)
+        self.assertNotIn("byte-exact", out)
+
+    def test_a_large_file_whose_folder_cannot_be_made_is_named_and_the_others_come(self):
+        self.assertEqual(self.snapshot()[0], 0)
+        real = pathlib.Path.mkdir
+
+        def refused(path, *a, **k):
+            if path.name == "sub" and "no-folder" in str(path):
+                raise PermissionError(13, "refused", str(path))
+            return real(path, *a, **k)
+
+        with unittest.mock.patch.object(pathlib.Path, "mkdir", refused):
+            rc, out, err, into = self.restore("no-folder")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("sub/big2.bin: skipped, cannot create its directory", out + err)
+        self.assertEqual((into / "big1.bin").read_bytes(), self.big1)
+
+    def test_a_repaired_copy_that_cannot_be_listed_stops_a_strict_run_and_warns_after_a_push(self):
+        from git_remote_seafile import payload2
+        from git_remote_seafile.client import SeafileAPIError
+        run = unittest.mock.Mock()
+        run.list_replacements.side_effect = SeafileAPIError("HTTP 503")
+        with unittest.mock.patch.dict(payload2._SESSIONS, {("x",): run}, clear=True), contextlib.redirect_stderr(io.StringIO()) as err:
+            with self.assertRaisesRegex(snap.common.SnapshotError, "could not be listed .*HTTP 503.*run again"):
+                snap.payload_upload.list_repaired_copies(strict=True)
+            snap.payload_upload.list_repaired_copies()
+        self.assertIn("Warning: a repaired copy of a large file could not be listed", err.getvalue())
+
+    def test_a_history_whose_settings_git_cannot_read_decides_no_delete(self):
+        failed = subprocess.CompletedProcess([], 128, "", "fatal: bad config")
+        with unittest.mock.patch.object(snap.gitrun, "git", return_value=failed):
+            with self.assertRaisesRegex(snap.common.SnapshotError, "its configuration could not be read"):
+                snap.payload_guards.require_complete_history(self.src / ".git", walk=False)
+
     def _uploads_answer(self, answers):
         """The first uploads of big1 store something and raise what *answers* holds, one after another; the names they were sent under are returned."""
         original, names = SeafileClient.upload_file, []

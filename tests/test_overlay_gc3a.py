@@ -6,16 +6,19 @@ from __future__ import annotations
 import pathlib
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from _limits import limited  # noqa: E402
 from test_overlay_gc import _Slice2  # noqa: E402
 
+from git_remote_seafile.blob import freshness  # noqa: E402
 from git_remote_seafile.blob import overlay as ov  # noqa: E402
 from git_remote_seafile.blob import overlay_gc as gc  # noqa: E402
 from git_remote_seafile.blob import overlay_hk as hk  # noqa: E402
 from git_remote_seafile.blob import overlay_put as op  # noqa: E402
+from git_remote_seafile.client import SeafileAPIError  # noqa: E402
 
 
 class _Auto(_Slice2):
@@ -145,6 +148,40 @@ class TheDelete(_Auto):
         r = self.hk.free()
         self.assertEqual(r.deleted, [f"{h}.gc-{r.run}00"], "no done file: it is adopted to this run's suffix first, then deleted with the run's own after the re-read")
         self.assertEqual(r.adopted, [h])
+
+
+class WhatAReadingCannotProve(_Auto):
+    def beside(self, path: str, data: bytes = b"x") -> str:
+        full = f"{self.store.root}/{path}"
+        self.stub.files[self.rid][full] = data
+        self.stub.birth[(self.rid, full)] = 1000
+        self.stub.listing_cache.clear()
+        return full
+
+    def test_a_put_that_ends_between_the_listing_and_the_read_makes_the_reading_no_proof(self):
+        """Its layer may be newer than the listing: a reading that skipped the missing record would name neither, and the run would delete what the put stored."""
+        self.put_and_delete()
+        self.beside("pending/listed-and-gone")
+        self.beside("layers/0/listed-and-gone")
+        real = self.hk.writer._read
+        for gone, proof in (("pending/", False), ("layers/", True)):
+            with self.subTest(gone), patch.object(self.hk.writer, "_read", lambda path, e, gone=gone: None if path.startswith(gone) else real(path, e)):
+                root = self.hk.writer.fresh_root()
+                if proof:
+                    gc._read_through(self.hk, root)
+                else:
+                    with self.assertRaisesRegex(freshness.NotFresh, "is gone: the listing is older than the file"):
+                        gc._read_through(self.hk, root)
+
+    def test_a_staging_folder_the_server_will_not_delete_is_said_and_counted(self):
+        self.put_and_delete()
+        out = gc.Outcome()
+        with patch.object(gc.batch_put, "is_a_puts_folder", return_value=True), patch.object(self.hk.client, "delete_entry", side_effect=SeafileAPIError("HTTP 403")):
+            left = self.beside("staging/0123456789abcdef/0")
+            gc._sweep_staging(self.hk, out, lambda: False)
+        self.assertIn(left, self.stub.files[self.rid])
+        self.assertEqual(out.refused_deletes, 1)
+        self.assertIn("a staging folder was not removed: HTTP 403", " ".join(out.notes))
 
 
 class AStoredHousekeepingSetting(_Auto):

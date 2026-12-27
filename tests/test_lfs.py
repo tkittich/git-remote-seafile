@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 
 import sys
 
-from git_remote_seafile.client import SeafileAPIError, SeafileClient
+from git_remote_seafile.client import UPLOAD_RESTARTS, SeafileAPIError, SeafileClient, UploadCorruptedError
 from git_remote_seafile.lfs import PART_SUFFIX, LFSTransferAgent
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -76,6 +76,47 @@ class TestLFSUploadAgainstTheStub(unittest.TestCase):
         self.assertEqual(len(self.uploaded), 1)
         self.assertTrue(self.uploaded[0].startswith(self.name + PART_SUFFIX), self.uploaded)
         self.assertEqual(self.stored(), {self.path: self.DATA})
+
+    def test_a_copy_the_server_stored_wrong_is_removed_and_sent_again_under_a_new_name(self):
+        sent = self.client.upload_file
+        for broken in (1, UPLOAD_RESTARTS + 1):
+            with self.subTest(broken=broken):
+                self.stub.files.get(REPO_ID, {}).clear()
+                del self.uploaded[:]
+
+                def stores_wrong(repo_id, parent_dir, filename, *args, broken=broken, **kwargs):
+                    if len(self.uploaded) >= broken:
+                        return sent(repo_id, parent_dir, filename, *args, **kwargs)
+                    self.uploaded.append(filename)
+                    self.stub.files.setdefault(REPO_ID, {})[f"{parent_dir}/{filename}"] = b"one byte too long"
+                    raise UploadCorruptedError("one byte too long")
+
+                with patch.object(self.client, "upload_file", stores_wrong):
+                    resp = self.upload()
+                self.assertEqual(len(set(self.uploaded)), min(broken + 1, UPLOAD_RESTARTS + 1))
+                if broken == 1:
+                    self.assertNotIn("error", resp)
+                    self.assertEqual(self.stored(), {self.path: self.DATA})
+                else:
+                    self.assertIn("one byte too long", resp["error"]["message"])
+                    self.assertEqual(self.stored(), {})
+
+    def test_a_repair_that_cannot_look_again_or_cannot_copy_replaces_nothing(self):
+        self.stub.files.setdefault(REPO_ID, {})[self.path] = b"damaged"
+        with patch.object(self.agent, "_classify", side_effect=["damaged", "unknown"]):
+            self.assertIn("could not be checked", self.upload()["error"]["message"])
+        with patch.object(self.agent, "_copy_hashed", return_value=False):
+            self.assertIn("nothing was replaced", self.upload()["error"]["message"])
+        self.assertEqual((self.uploaded, self.stored()), ([], {self.path: b"damaged"}))
+        self.assertFalse(self.agent._copy_hashed(str(Path(self.local).parent / "not-there"), Path(self.agent._temp_dir.name) / "c", self.OID))
+
+    def test_a_download_that_breaks_is_an_error_git_lfs_reads(self):
+        out = io.StringIO()
+        with patch.object(self.client, "download_file_to", side_effect=SeafileAPIError("HTTP 503")), patch("sys.stdout", out):
+            self.agent.handle_download({"event": "download", "oid": self.OID})
+        [resp] = [json.loads(x) for x in out.getvalue().splitlines() if x]
+        self.assertEqual((resp["event"], resp["error"]["code"]), ("complete", 500))
+        self.assertIn("HTTP 503", resp["error"]["message"])
 
     def test_a_peer_that_stored_the_same_bytes_first_is_kept_and_its_numbered_copy_is_left_alone(self):
         real = self.client.upload_file

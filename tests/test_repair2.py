@@ -599,6 +599,17 @@ class Repair2Tests(unittest.TestCase):
             repair2.repair(self.client, self.rid, REPO)
         self.assertEqual(self.head().state.indexes[-1].name, listed.name, "nothing was rebuilt")
 
+    def test_a_rebuild_beside_an_unread_retired_list_looks_again_or_stops(self):
+        """What such a list names may be on its way out: adopting it unread would bring a file into use that a cleanup is about to delete."""
+        from git_remote_seafile import repair2
+        self._merged()
+        before = dict(self.files)
+        for forgotten, answer in ((True, repair2._Moved), (False, repair2.UpgradeError)):
+            with self.subTest(forgotten=forgotten), patch.object(repair2.lists2, "read_list", side_effect=SeafileAPIError("HTTP 503")), \
+                    patch.object(repair2, "_no_longer_named", return_value=forgotten), self.assertRaises(answer):
+                repair2._rebuild_indexes(self.client, self.rid, REPO, self.head(), [])
+        self.assertEqual(self.files, before)
+
     def test_a_retired_list_that_is_gone_stops_gc_until_repair_sets_it_aside(self):
         """Review of the classes D, I, N, T (W156): every ``gc`` refused for good, and ``repair`` said there was nothing to repair."""
         from git_remote_seafile import gc2, repair2

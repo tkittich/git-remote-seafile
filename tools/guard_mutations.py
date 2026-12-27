@@ -1014,6 +1014,10 @@ M = [
     ('git_remote_seafile/gc2.py', '        if missing_refs:\n', '        if False:\n', 'tests.test_gc2.FullTests.test_packs_that_do_not_prove_everything_move_nothing'),
     ('git_remote_seafile/upgrade2.py', '        if set(late_packs) - set(packs):', '        if False:', 'tests.test_upgrade2.InFlightTests.test_a_branch_pushed_just_before_the_refs_are_moved_brings_its_pack_along'),
     ('git_remote_seafile/snapshot/payload_upload.py', '                        name = payload2.object_name(sha, run.start)          # a new name, used once', '                        pass', 'tests.test_snapshot_payload.PayloadRetentionTests.test_a_copy_the_server_stored_wrong_is_removed_and_sent_again_under_a_new_name'),
+    ('git_remote_seafile/blob/overlay_gc.py', '                elif top == "pending":', '                elif False:', 'tests.test_overlay_gc3a.WhatAReadingCannotProve.test_a_put_that_ends_between_the_listing_and_the_read_makes_the_reading_no_proof'),
+    ('git_remote_seafile/snapshot/payload_guards.py', '    if config.returncode not in (0, 1):', '    if False:', 'tests.test_snapshot_payload.PayloadRetentionTests.test_a_history_whose_settings_git_cannot_read_decides_no_delete'),
+    ('git_remote_seafile/snapshot/payload_restore.py', '        if not dest.is_file():       # a placement', '        if False:       # a placement', 'tests.test_snapshot_payload.PayloadRetentionTests.test_a_large_file_that_is_not_in_place_after_its_download_fails_the_restore'),
+    ('git_remote_seafile/helper.py', '        if not (missing and isinstance(risk, str) and risk):', '        if True:', 'tests.test_swallowed_errors.TheWarningsAboutWhatIsNotListed.test_a_ref_that_may_only_be_hidden_is_named_with_what_not_to_do'),
 ]
 
 def main() -> None:
