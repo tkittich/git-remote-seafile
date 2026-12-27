@@ -11,6 +11,7 @@ import unittest.mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import e2e_harness  # noqa: E402
+from _helpers import requires_non_ascii_names  # noqa: E402
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
 from git_remote_seafile import git_util  # noqa: E402
@@ -134,6 +135,7 @@ class ATypedWord(_Store):
 
 
 class NamesThatOnlyUnicodeFoldingMakesOne(_Store):
+    @requires_non_ascii_names
     def test_are_two_files_in_a_put_and_a_get(self):
         both = ("Stra\u00dfe.txt", "strasse.txt")
         for n in both:
@@ -146,6 +148,7 @@ class NamesThatOnlyUnicodeFoldingMakesOne(_Store):
         self.ok("get", "d")
         self.assertEqual({(self.home / "d" / n).read_bytes() for n in both}, {n.encode() for n in both})
 
+    @requires_non_ascii_names
     def test_a_third_name_is_compared_with_every_one_before_it(self):
         """With only the last destination remembered, ``strasse`` was set against ``Stra\u00dfe`` and replaced the ``STRASSE`` written a moment before."""
         three = ("STRASSE.txt", "Stra\u00dfe.txt", "strasse.txt")
@@ -161,6 +164,7 @@ class NamesThatOnlyUnicodeFoldingMakesOne(_Store):
         self.assertIn("would replace d/STRASSE.txt", out + err)
         self.assertEqual((self.home / "d/STRASSE.txt").read_bytes(), b"STRASSE.txt")
 
+    @requires_non_ascii_names
     def test_are_one_to_a_get_where_the_volume_makes_them_one(self):
         self.write("d/Stra\u00dfe.txt", b"one")
         self.ok("put", "d")

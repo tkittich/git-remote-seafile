@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+from _helpers import requires_non_ascii_names  # noqa: E402
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 from test_snapshot_payload import _git, _PayloadFixture  # noqa: E402
 import test_upgrade2  # noqa: E402
@@ -30,6 +31,7 @@ from git_remote_seafile.client import SeafileClient  # noqa: E402
 
 
 class TwoFilesOneStoredName(_Cli):
+    @requires_non_ascii_names
     def test_two_spellings_of_one_name_are_refused_and_nothing_is_uploaded(self):
         self.ok("init", ADDRESS)
         name = "caf\u00e9.txt"

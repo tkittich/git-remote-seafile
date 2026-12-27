@@ -12,6 +12,7 @@ import unittest.mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import e2e_harness  # noqa: E402
+from _helpers import FS_HOLDS_NON_ASCII  # noqa: E402
 from test_upgrade2 import REPO, URL, UpgradeCase  # noqa: E402
 
 from git_remote_seafile import lfs, lfs_setup, upgrade2  # noqa: E402
@@ -107,6 +108,8 @@ class TheAddressOfTheLfsAgent(unittest.TestCase):
     @unittest.skipUnless(shutil.which("sh"), "needs a shell, which git-lfs uses too")
     def test_reaches_it_through_a_shell(self):
         for url in self.URLS:
+            if not (url.isascii() or FS_HOLDS_NON_ASCII):
+                continue          # this process cannot hand such a word to a shell at all
             with self.subTest(url):
                 args = lfs_setup.agent_args(url)
                 got = subprocess.run(["sh", "-c", f"printf '%s\\n' {args}"], capture_output=True, check=True).stdout.decode("utf-8").splitlines()
