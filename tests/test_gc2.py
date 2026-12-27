@@ -13,7 +13,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import format1  # noqa: E402
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
 
-from git_remote_seafile import fence2, gc2, lists2, repolog, upgrade2  # noqa: E402
+from git_remote_seafile import fence2, gc2, git_util, lists2, repolog, upgrade2  # noqa: E402
 from git_remote_seafile.client import SeafileClient  # noqa: E402
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -345,6 +345,34 @@ class ForgetTests(Gc2Case):
         self.assertGreaterEqual(len([n for n in report.notes or [] if "not a name this tool deletes" in n]), 4)
         self.assertEqual(self.old_files(), [], "the legitimate names in the same list were still deleted")
 
+    def test_a_large_file_is_not_deleted_while_the_indexes_cannot_be_read(self):
+        from unittest.mock import patch
+        sha = "ab" * 32
+        leaf = f"{sha}-0-{'c' * 8}"
+        self.files[f"{REPO}/payload2/ab/{leaf}"] = b"large"
+        name, digest = lists2.write_list(self.client, self.rid, REPO, "retired", 0, [f"payload2/ab/{leaf}"])
+
+        def swap(state):
+            return repolog.State(refs=state.refs, head=state.head, object_format=state.object_format, packs=state.packs,
+                                 retired=(repolog.Retired(name, digest, "removed", 0),), taken_in=state.taken_in)
+
+        repolog.commit(self.client, self.rid, REPO, swap, started_from=None)
+        later = self.entry_time() + 31 * DAY
+        report = gc2.Report()
+        with patch.object(gc2.payload2, "read_listing", side_effect=ValueError("damaged")):
+            gc2.forget(self.client, self.rid, REPO, report, now=later)
+        self.assertIn(f"{REPO}/payload2/ab/{leaf}", self.files)
+        self.assertTrue(any("indexes could not be read (damaged); no large file was deleted" in n for n in report.notes), report.notes)
+
+    def test_an_entry_whose_outcome_is_unknown_deletes_nothing(self):
+        from unittest.mock import patch
+        before = self.old_files()
+        report = gc2.Report()
+        with patch.object(gc2.repolog, "commit", side_effect=repolog.OutcomeUnknown("entry 9 was sent and could not be read back")):
+            gc2.forget(self.client, self.rid, REPO, report, now=self.entry_time() + 31 * DAY)
+        self.assertEqual((self.old_files(), report.deleted), (before, 0))
+        self.assertIn("entry 9 was sent and could not be read back", report.notes)
+
     def test_a_live_pack_named_in_a_list_is_left_alone(self):
         live = self.head().state.packs[0].name
         name, digest = lists2.write_list(self.client, self.rid, REPO, "retired", 0, [f"objects/pack2/{live}"])
@@ -615,6 +643,39 @@ class MergeTests(unittest.TestCase):
             gc2.gc(self.client, self.rid, REPO, threshold=3, freeze_bytes=10 ** 9)
         self.assertEqual(self.head().seq, before)
 
+    def test_a_merge_that_cannot_prove_the_new_pack_changes_nothing(self):
+        """Each proof between reading the small packs and the entry that stops naming them, failing alone (no test reached them)."""
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        before, download, checked = self.head().seq, self.client.download_file_to, git_util.run_git_checked
+
+        def other_bytes(repo, path, dest, *a, **k):
+            ok = download(repo, path, dest, *a, **k)
+            if pathlib.Path(dest).name.startswith("back-"):
+                pathlib.Path(dest).write_bytes(b"something else")
+            return ok
+
+        def not_there(repo, path, dest, *a, **k):
+            return False if pathlib.Path(dest).name.startswith("back-") else download(repo, path, dest, *a, **k)
+
+        def one_object_short(cmd, *a, **k):
+            done = checked(cmd, *a, **k)
+            return SimpleNamespace(stdout=done.stdout.split(b"\n", 1)[1]) if "show-index" in cmd else done
+
+        class OtherHashes(upgrade2.Walk):
+            def add(self, *a, **k):
+                super().add(*a, **k)
+                self.hashes = dict.fromkeys(self.hashes, "0" * 64)
+        for why, broken in (("is not what was uploaded", patch.object(self.client, "download_file_to", other_bytes)),
+                            ("could not be read back", patch.object(self.client, "download_file_to", not_there)),
+                            ("the merged pack holds", patch.object(git_util, "run_git_checked", one_object_short)),
+                            ("does not hash to its record", patch.object(upgrade2, "Walk", OtherHashes))):
+            with self.subTest(why), broken:
+                report = gc2.Report()
+                gc2.merge_small(self.client, self.rid, REPO, report, threshold=3, freeze_bytes=10 ** 9, max_pack_bytes=None, say=lambda text: None)
+                self.assertIn(why, " ".join(report.notes or []))
+                self.assertEqual((report.merged, self.head().seq), (0, before))
+
     def test_five_small_packs_become_one_and_nothing_is_lost(self):
         self.assertEqual(len(self.head().state.packs), 5)
         report = gc2.gc(self.client, self.rid, REPO, threshold=3, freeze_bytes=10 ** 9)
@@ -790,6 +851,25 @@ class FullTests(unittest.TestCase):
         with patch.object(gc2.lists2, "write_list", then_a_push), self.assertRaises(fence2.WorkWaiting):
             gc2.gc(self.client, self.rid, REPO, full_run=True)
         self.assertEqual(self.head().seq, before)
+
+    def test_packs_that_do_not_prove_everything_move_nothing(self):
+        from unittest.mock import patch
+        before = self.head().seq
+
+        class OtherHashes(upgrade2.Walk):
+            def add(self, *a, **k):
+                super().add(*a, **k)
+                self.hashes = dict.fromkeys(self.hashes, "0" * 64)
+
+        class Unread(upgrade2.Walk):
+            def add(self, *a, **k):
+                raise upgrade2.UpgradeError("the download stopped")
+        for why, broken in (("does not hash to its record", patch.object(upgrade2, "Walk", OtherHashes)), ("a packfile could not be read (the download stopped)", patch.object(upgrade2, "Walk", Unread)),
+                            ("the live packs would not hold everything", patch.object(upgrade2.Walk, "incomplete", lambda walk, refs: list(refs)))):
+            with self.subTest(why), broken:
+                report = gc2.gc(self.client, self.rid, REPO, full_run=True)
+                self.assertIn(why, " ".join(report.notes or []))
+                self.assertEqual((report.moved, self.head().seq), (0, before))
 
     def test_a_new_pack_that_reads_back_wrong_moves_nothing(self):
         """Surviving mutation M7 of the second round: the read-back hash of every new pack is checked before the entry that names it."""

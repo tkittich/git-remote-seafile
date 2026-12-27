@@ -118,11 +118,15 @@ def _revert_one(store: "Store", folder: str, sha: str, hit: dict, *, damaged: bo
         sys.stderr.write(f"Note: restoring {name} from the library's trash failed ({type(exc).__name__}); it may still be there: run it again\n")
         sys.stderr.flush()
         return False
-    if resp.status_code != 200:
+    if resp.status_code != 200:          # said like the request that failed (W569): the caller's "not in the store" alone reads as "lost"
+        sys.stderr.write(f"Note: the server refused to restore {name} from the library's trash (HTTP {resp.status_code}); it may still be there: run it again, or restore it in the web interface\n")
+        sys.stderr.flush()
         return False
     listing = store._listing(folder, fresh=True)
     entry = next((e for e in (listing.entries if listing else ()) if e.get("name") == name and e.get("type") != "dir"), None)
     if entry is None or listing is None:
+        sys.stderr.write(f"Note: the server answered that it restored {name} from the library's trash, and does not list it: run it again\n")
+        sys.stderr.flush()
         return False
     present = next((e for e in listing.entries if e.get("name") == sha), None)
     if present is not None and (not damaged or present.get("type") == "dir"):          # something is under the object's own name: not ours to replace

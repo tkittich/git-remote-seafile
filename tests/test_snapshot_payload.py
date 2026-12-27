@@ -2777,6 +2777,45 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertIn("changed while it was being uploaded", out + err)
         self.assertNotIn(self.object_key(self.big1), self.server_files())
 
+    def _uploads_answer(self, answers):
+        """The first uploads of big1 store something and raise what *answers* holds, one after another; the names they were sent under are returned."""
+        original, names = SeafileClient.upload_file, []
+
+        def upload(client, rid, parent, name, content, *a, **kw):
+            if name.startswith(_sha(self.big1)):
+                names.append(name)
+                if len(names) <= len(answers):
+                    self.stub.files[rid][f"{parent}/{name}"] = b"what a broken upload left"
+                    raise answers[len(names) - 1]
+            return original(client, rid, parent, name, content, *a, **kw)
+
+        with unittest.mock.patch.object(SeafileClient, "upload_file", upload), _one_upload_at_a_time():
+            rc, out, err = self.snapshot()
+        left = [k for k, v in self.stub.files[self.client_rid()].items() if v == b"what a broken upload left"]
+        return names, rc, out + err, left
+
+    def client_rid(self) -> str:
+        return SeafileClient(server_url=self.stub.base_url, token="e2e-token").get_repo_id("testlib")
+
+    def test_an_upload_whose_source_changed_leaves_nothing_and_the_others_go_on(self):
+        from git_remote_seafile.client import UploadSourceChangedError
+        names, rc, said, left = self._uploads_answer([UploadSourceChangedError("changed")])
+        self.assertEqual((len(names), left), (1, []))
+        self.assertNotEqual(rc, 0)
+        self.assertIn("big1.bin: changed while it was being uploaded; run again", said)
+        self.assertTrue(any(_sha(self.big2) in k for k in self.server_files()), "the other file is up")
+
+    def test_a_copy_the_server_stored_wrong_is_removed_and_sent_again_under_a_new_name(self):
+        from git_remote_seafile.client import UPLOAD_RESTARTS, UploadCorruptedError
+        names, rc, said, left = self._uploads_answer([UploadCorruptedError("one byte too long")])
+        self.assertEqual((rc, len(set(names)), left), (0, 2, []), said)
+        self.stub.reset()
+        remove_tree(self.vault)
+        names, rc, said, left = self._uploads_answer([UploadCorruptedError("one byte too long")] * (UPLOAD_RESTARTS + 1))
+        self.assertEqual((len(set(names)), left), (UPLOAD_RESTARTS + 1, []))
+        self.assertNotEqual(rc, 0)
+        self.assertIn("one byte too long", said)
+
     def test_a_file_that_shrinks_mid_upload_is_refused(self):
         original = SeafileClient.upload_file
         target = self.src / "big1.bin"

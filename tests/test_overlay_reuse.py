@@ -102,7 +102,7 @@ class TheTrash(_Cli):
 
     TOMB = "gc-abc123"
 
-    def serve_trash(self, restore: bool = True, name: "str | None" = None, payload: "bytes | None" = None) -> "list[tuple[str, dict]]":
+    def serve_trash(self, restore: bool = True, name: "str | None" = None, payload: "bytes | None" = None, status: int = 200) -> "list[tuple[str, dict]]":
         name = name or f"{self.sha}.{self.TOMB}"
         calls: "list[tuple[str, dict]]" = []
         real = self.store.client._json_or_none
@@ -113,7 +113,7 @@ class TheTrash(_Cli):
             return real(path)
 
         class Resp:
-            status_code = 200
+            status_code = status
 
         def put(url, params=None, data=None, timeout=None):
             calls.append((url, dict(data or {})))
@@ -139,9 +139,22 @@ class TheTrash(_Cli):
     def test_a_trash_that_does_not_give_it_back_is_a_failed_file_not_a_crash(self):
         self.serve_trash(restore=False)
         (self.home / "a.txt").unlink()
-        code, _o, err = self.sf("get", "a.txt")
+        with unittest.mock.patch("sys.stderr", io.StringIO()) as notes:
+            code, _o, err = self.sf("get", "a.txt")
         self.assertEqual(code, 4)
         self.assertIn("not in the store", err)
+        self.assertIn("answered that it restored", notes.getvalue())
+
+    def test_a_server_that_refuses_the_restore_is_quoted(self):
+        """W569: only a request that raised was said; a refusal left "not in the store", which reads as "lost"."""
+        for status in (403, 500):
+            with self.subTest(status=status):
+                self.serve_trash(restore=False, status=status)
+                (self.home / "a.txt").unlink(missing_ok=True)
+                with unittest.mock.patch("sys.stderr", io.StringIO()) as notes:
+                    code, _o, _err = self.sf("get", "a.txt")
+                self.assertEqual(code, 4)
+                self.assertIn(f"refused to restore {self.sha}.{self.TOMB} from the library's trash (HTTP {status}); it may still be there", notes.getvalue())
 
     def test_a_deep_verify_after_a_rescue_reads_the_object_it_brought_back(self):
         self.serve_trash()

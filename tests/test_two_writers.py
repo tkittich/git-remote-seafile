@@ -115,6 +115,26 @@ class _Two(unittest.TestCase):
         return out.getvalue().partition("\n\n")[2]
 
 
+class APushThatCannotSettle(_Two):
+    def test_a_repository_that_never_holds_still_is_an_error_for_every_ref(self):
+        before = self.head().seq
+        with patch.object(push2.repolog, "commit", side_effect=push2._Rebuild()) as asked:
+            said = self.helper_push("refs/heads/mine:refs/heads/a", "refs/heads/mine:refs/heads/b")
+        self.assertEqual(asked.call_count, push2.REBUILDS)
+        for ref in ("refs/heads/a", "refs/heads/b"):
+            self.assertIn(f"error {ref} ", said)
+            self.assertNotIn(f"ok {ref}", said)
+        self.assertEqual(said.count("the repository kept changing under this push"), 2, said)
+        self.assertEqual(self.head().seq, before)
+
+    def test_a_ref_this_clone_does_not_have_and_one_that_would_go_back_are_refused(self):
+        self.someone_sets("refs/heads/t", self.shas["other"])
+        said = self.helper_push("refs/heads/not-here:refs/heads/a", "refs/heads/main:refs/heads/t")
+        self.assertIn("error refs/heads/a local ref does not exist", said)
+        self.assertIn("error refs/heads/t non-fast-forward", said)
+        self.assertEqual(self.head().state.refs["refs/heads/t"], self.shas["other"])
+
+
 class AForcedPushReplacesWhatGitListed(_Two):
     """``--force`` answers "this is not a fast-forward"; it does not say "whatever has landed since I looked".  Plain git refuses each of these ("cannot lock ref")."""
 

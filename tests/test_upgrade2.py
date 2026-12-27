@@ -933,6 +933,48 @@ class UsersDefaultObjectFormatTests(UpgradeCase):
 
 
 class InFlightTests(UpgradeCase):
+    def _old_push_just_before_the_move(self, branch: str) -> str:
+        """Upgrade while an older version pushes a new commit to *branch* right before the refs are moved; the commit."""
+        real, new = upgrade2._rename_refs, []
+
+        def then_an_old_push(*args, **kwargs):
+            if not new:
+                run_git(["checkout", "-q", "-B", branch], self.src, self.env)
+                commit_file(self.src, "late.txt", "late\n", "late", self.env)
+                new.append(self.sha(branch))
+                format1.push(self.client, self.rid, REPO, self.src, self.env, [f"refs/heads/{branch}"])
+            return real(*args, **kwargs)
+
+        with patch.object(upgrade2, "_rename_refs", then_an_old_push):
+            try:
+                upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None)
+            finally:
+                self.late = new[0]
+        return new[0]
+
+    def _late_commit_is_whole(self, branch: str) -> None:
+        state = self.head().state
+        self.assertEqual((state.refs[f"refs/heads/{branch}"], state.broken), (self.late, ()))
+        dst = self.work / f"clone-{self.tag}"
+        run_git(["clone", "-b", branch, URL, str(dst)], self.work, self.env)
+        self.assertEqual((dst / "late.txt").read_text(), "late\n")
+
+    def test_a_branch_pushed_just_before_the_refs_are_moved_brings_its_pack_along(self):
+        self._old_push_just_before_the_move("late")
+        self._late_commit_is_whole("late")
+
+    def test_a_branch_moved_just_before_the_refs_are_moved_stops_the_upgrade_and_the_next_run_takes_it(self):
+        with self.assertRaisesRegex(upgrade2.UpgradeError, "Nothing was written to the log. Run the upgrade again"):
+            self._old_push_just_before_the_move("main")
+        self.assertIsNone(repolog.read_head(self.client, self.rid, REPO))
+        upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None)
+        self._late_commit_is_whole("main")
+
+    def test_packs_whose_every_ref_went_meanwhile_are_not_upgraded_to_nothing(self):
+        with patch.object(upgrade2, "_after_move", return_value=[]), self.assertRaisesRegex(upgrade2.UpgradeError, "has packfiles and no branch or tag"):
+            upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None)
+        self.assertIsNone(repolog.read_head(self.client, self.rid, REPO))
+
     def test_an_old_clients_write_that_lands_while_the_upgrade_copies_is_taken_in_afterwards_and_nothing_is_lost(self):
         """Concurrency (audit of 2026-12-12): an old client's push lands in the new `refs/` between the upgrade's rename and entry 0."""
         side = self.sha("side")

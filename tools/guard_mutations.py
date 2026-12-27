@@ -1007,6 +1007,13 @@ M = [
     ('git_remote_seafile/snapshot/remote_ops.py', '_KEPT_KEY, record], cwd=work_tree, check=False).returncode != 0:', '_KEPT_KEY, record], cwd=work_tree, check=False).returncode < 0:', 'tests.test_snapshot_payload.KeptBranchTests.test_a_branch_whose_check_after_the_push_failed_is_checked_again'),
     ('git_remote_seafile/snapshot/payload_restore.py', '    if code == 0:\n        for name in (_LEFT', '    if True:\n        for name in (_LEFT', 'tests.test_snapshot_git_fails.ARestoredFolderGitCannotReadOrWrite.test_the_record_of_what_was_left_out_goes_only_after_the_pending_mark'),
     ('git_remote_seafile/snapshot/restore_run.py', '        except common.SnapshotError as unread:\n', '        except common.SnapshotError as unread:\n            raise exc\n', 'tests.test_snapshot_git_fails.ARestoredFolderGitCannotReadOrWrite.test_nobody_is_told_to_delete_a_restore_that_may_be_continued'),
+    ('git_remote_seafile/blob/recover.py', '    if resp.status_code != 200:          # said', '    if False:          # said', 'tests.test_overlay_reuse.TheTrash.test_a_server_that_refuses_the_restore_is_quoted'),
+    ('git_remote_seafile/blob/recover.py', '        sys.stderr.write(f"Note: the server answered that it restored', '        str(f"Note: the server answered that it restored', 'tests.test_overlay_reuse.TheTrash.test_a_trash_that_does_not_give_it_back_is_a_failed_file_not_a_crash'),
+    ('git_remote_seafile/gc2.py', '            if push2._sha256(back) != pack.sha256:\n                report', '            if False:\n                report', 'tests.test_gc2.MergeTests.test_a_merge_that_cannot_prove_the_new_pack_changes_nothing'),
+    ('git_remote_seafile/gc2.py', '        if not made or counted != len(ids):', '        if not made:', 'tests.test_gc2.MergeTests.test_a_merge_that_cannot_prove_the_new_pack_changes_nothing'),
+    ('git_remote_seafile/gc2.py', '        if missing_refs:\n', '        if False:\n', 'tests.test_gc2.FullTests.test_packs_that_do_not_prove_everything_move_nothing'),
+    ('git_remote_seafile/upgrade2.py', '        if set(late_packs) - set(packs):', '        if False:', 'tests.test_upgrade2.InFlightTests.test_a_branch_pushed_just_before_the_refs_are_moved_brings_its_pack_along'),
+    ('git_remote_seafile/snapshot/payload_upload.py', '                        name = payload2.object_name(sha, run.start)          # a new name, used once', '                        pass', 'tests.test_snapshot_payload.PayloadRetentionTests.test_a_copy_the_server_stored_wrong_is_removed_and_sent_again_under_a_new_name'),
 ]
 
 def main() -> None:

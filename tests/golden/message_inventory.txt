@@ -61,6 +61,8 @@ blob/overlay_put.py:OverlayWriter._warn_if_layers_are_gone | Warning | stderr | 
 blob/overlay_put.py:OverlayWriter.put | Warning | result.notes.append | stored, but a put made
 blob/overlay_session.py:read_warning | Warning | p.note | {}; what is listed or
 blob/recover.py:_revert_one | Note | stderr | restoring {} from the library's
+blob/recover.py:_revert_one | Note | stderr | the server answered that it
+blob/recover.py:_revert_one | Note | stderr | the server refused to restore
 blob/recover.py:_revert_one | Note | stderr | {}, restored from the library's
 blob/recover.py:rescue | Note | stderr | {}... could not be brought
 blob/recover.py:restore_from_trash | Note | stderr | the library's trash could not
