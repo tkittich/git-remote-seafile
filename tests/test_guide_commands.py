@@ -123,6 +123,8 @@ CANNOT_RUN: "dict[tuple[str, str], str]" = {
     ("USER_GUIDE.md", r'Move-Item "C:\path\to\synced-folder\myproject" "C:\code\myproject"'): _WINDOWS,
     ("UPGRADING.md", "uv tool install --force git+https://github.com/tkittich/git-remote-seafile.git@v0.12.0"): _INSTALL,
     ("UPGRADING.md", "pipx install --force git+https://github.com/tkittich/git-remote-seafile.git@v0.12.0"): _INSTALL,
+    ("UPGRADING.md", "uv tool install --force git+https://github.com/tkittich/git-remote-seafile.git@v0.10.25"): _INSTALL,
+    ("UPGRADING.md", "pipx install --force git+https://github.com/tkittich/git-remote-seafile.git@v0.10.25"): _INSTALL,
     ("UPGRADING.md", "cd /path/to/your/checkout && git pull && pip install -e ."): _INSTALL,
     ("SNAPSHOT_GUIDE.md", "git --git-dir=<vault>/.git --work-tree=<source> …"): "not a whole command: it shows the shape of the ones the tool runs",
     ("SNAPSHOT_GUIDE.md", "systemctl --user daemon-reload"): _SYSTEMD,

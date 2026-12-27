@@ -2,7 +2,7 @@
 
 What may change for you from one release to the next, newest first. Apart from the one `upgrade` step of 0.12 (below), there is no migration step and no state stored outside your libraries and the small local caches of `sfblob`: reinstall (see [User Guide section 5](USER_GUIDE.md#upgrading--version-compatibility)) and run `git-remote-seafile doctor`. Every entry says the same two things, what is stored and what is renamed, and then the behaviours that may surface on a workflow that already works. The full list of changes is in [CHANGELOG.md](CHANGELOG.md); running a mixed fleet of versions is covered in the [User Guide](USER_GUIDE.md#upgrading--version-compatibility).
 
-**Start here if you are moving to 0.12:** [Coming from 0.10](#coming-from-010) or [Coming from 0.11](#coming-from-011). **Several repositories in one library?** Read [Upgrading a whole library](#upgrading-a-whole-library) first: one command does them all. The release-by-release notes are [further down](#release-by-release).
+**Start here if you are moving to 0.12:** [Coming from 0.10](#coming-from-010) or [Coming from 0.11](#coming-from-011). **On 0.9 or earlier?** Go to 0.10.25 first: [Coming from 0.9 or earlier](#coming-from-09-or-earlier). **Several repositories in one library?** Read [Upgrading a whole library](#upgrading-a-whole-library) first: one command does them all. The release-by-release notes are [further down](#release-by-release).
 
 ## Upgrading a whole library
 
@@ -24,11 +24,28 @@ git-remote-seafile upgrade seafile://<library> --all
 - **Name a folder** (`seafile://<library>/<folder>`) to do only what is under it.
 - There is no command for all your libraries at once: a shared library may be in use by someone who has not updated.
 
+## Coming from 0.9 or earlier
+
+The upgrade to 0.12 is supported and tested from 0.10 and 0.11 only. Go to **0.10.25** first:
+
+1. **Install 0.10.25 on every machine** that uses the repository, the way you installed it before:
+
+   ```bash
+   uv tool install --force git+https://github.com/tkittich/git-remote-seafile.git@v0.10.25
+   pipx install --force git+https://github.com/tkittich/git-remote-seafile.git@v0.10.25
+   git-remote-seafile version                                     # must say 0.10.25
+   ```
+
+2. **Check:** `git fetch` in a clone, and `git-remote-seafile doctor seafile://<library>/<path>`. Repositories are not converted in this step.
+3. Go on with [Coming from 0.10](#coming-from-010).
+
+Do not leave a machine behind: some versions before 0.10 do not notice that a repository was upgraded, and see it as empty (0.1 and 0.2, [below](#release-by-release)).
+
 ## Coming from 0.10
 
 **Snapshot vaults: was a vault's first run a `--dry-run`?** Then 0.10 may have stored files with Windows line endings converted, and Git LFS files as their small pointers, while `restore --verify` still said byte-exact. 0.12 reads every git-stored file again on its first real run on each vault, once, so new snapshots are right; **older snapshots of such a vault stay wrong**.
 
-For anyone on 0.10.0 to 0.10.24. 0.12 changes how a repository is stored, so **every machine moves together** and each repository is converted once.
+For anyone on 0.10. 0.12 changes how a repository is stored, so **every machine moves together** and each repository is converted once.
 
 ### How to upgrade
 
@@ -164,7 +181,7 @@ A repository that is the whole library (`seafile://library`) is copied into the 
 
 **Upgrading to v0.12.0 (draft, not released).** 0.12 removes things; a script that uses one of them stops with a message naming what to do instead.
 
-- **A new repository format: run `git-remote-seafile upgrade <url>` once for each repository.** 0.12 keeps a repository's state in a log of write-once files instead of ref files and a lock, so two machines pushing at once cannot overwrite each other, and a delete can no longer remove something newer. **0.12 only reads a repository made by an earlier version; it refuses to push to one until it is upgraded**, and an upgraded repository stops working with every older version (they say so; none of them can damage it). So: update every machine that uses the repository first, then run the upgrade once, on any of them. It takes a few minutes, moves nothing by hand, can be run again if it stops, and cannot be undone; the old files stay for a month and then `gc` removes them (until then the repository counts twice against the library's quota). A snapshot vault's large files are copied inside the library too (next point). New repositories are made in the new format. There is no lock any more: `lock-status`, `unlock` and the `seafile.lock*` settings are gone.
+- **A new repository format: run `git-remote-seafile upgrade <url>` once for each repository.** 0.12 keeps a repository's state in a log of write-once files instead of ref files and a lock, so two machines pushing at once cannot overwrite each other, and a delete can no longer remove something newer. **0.12 only reads a repository made by an earlier version; it refuses to push to one until it is upgraded**, and an upgraded repository stops working with every older version (they say so; none of them can damage it). So: update every machine that uses the repository first, then run the upgrade once, on any of them. It takes a few minutes, moves nothing by hand, can be run again if it stops, and is taken back only by going back to the copy it makes first ([Taking an upgrade back](#taking-an-upgrade-back)); the old files stay for a month and then `gc` removes them (until then the repository counts twice against the library's quota). A snapshot vault's large files are copied inside the library too (next point). New repositories are made in the new format. There is no lock any more: `lock-status`, `unlock` and the `seafile.lock*` settings are gone.
 - **`upgrade` says which branches are already broken before it locks anything.** After it has read every packfile and before the lock and the rename that cannot be undone, it names the branches and tags that are already missing objects and asks whether to go on (`--yes` goes on). A large file an old snapshot named and nobody holds is still recorded as lost after the lock, and said then.
 - **Two names are gone:** `lfs-setup --all-remotes` (set `lfs.standalonetransferagent` with `git config`) and `sfblob migrate` (it is `sfblob upgrade`).
 - **Remove 0.1.x, 0.2.x and 0.7.0 to 0.8.7 first.** 0.1 and 0.2 see an upgraded repository as empty, so their `fetch --prune` drops that clone's tracking branches; their pushes are refused only while the lock file the upgrade leaves is there. 0.7.0 to 0.8.7 delete that file when they try to push (they are refused all the same). Without it, a machine on 0.1, 0.2 or 0.4.0 to 0.4.2 can push, and its `gc` can delete the placeholder that keeps other old versions from seeing an empty repository. The next push, `gc`, `repair` or `doctor` of 0.12 writes it all back; a write an old version made is taken in by `upgrade`. What 0.12 stores is in other folders, which no old version touches.
