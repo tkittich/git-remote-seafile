@@ -367,6 +367,37 @@ class SetAsideCopiesThatDiffer(_Left):
         self.sf("free")
         self.assertEqual(self.files.get(self.plain), b"alpha")
 
+    def test_a_copy_that_cannot_be_chosen_is_reported_under_its_hash(self):
+        from git_remote_seafile.blob import recover
+        short, whole = self.aside(b"ALPHA", b"alpha")
+        folder = self.plain.rpartition("/")[0]
+        names = {str(e["name"]): e for e in self.store._listing(folder, fresh=True).entries}
+        report = recover.Recovery()
+        recover.rename_whole_back(self.store, folder, self.sha, names, report, 5, read=False)
+        self.assertEqual((report.failed, report.renamed_back), ([self.sha], []))
+        self.assertEqual((self.files.get(short), self.files.get(whole)), (b"ALPHA", b"alpha"))
+
+    def test_a_damaged_object_keeps_its_name_when_the_copy_cannot_take_it(self):
+        """The server refuses the first rename; or the folder changed since it was read."""
+        from git_remote_seafile.blob import recover
+        for state in ("refused", "the object is another file now", "the copy is another file now"):
+            with self.subTest(state):
+                for path in [n for n in self.files if n.startswith(self.plain)]:
+                    del self.files[path]
+                self.files[self.plain] = b"alpha"
+                [copy] = self.aside(b"alpha")
+                self.seed(self.plain, b"alp")
+                folder, _, name = copy.rpartition("/")
+                by_name = {str(e["name"]): dict(e) for e in self.store._listing(folder, fresh=True).entries}
+                entry, present = by_name[name], by_name[self.sha]
+                if state != "refused":
+                    (present if "object" in state else entry)["id"] = "f" * 40
+                asked = []
+                with patch.object(self.store.client, "rename_entry_result", lambda *a, asked=asked: asked.append(a) or (403, None)):
+                    self.assertFalse(recover._take_the_name(self.store, folder, name, self.sha, entry, present))
+                self.assertEqual(len(asked), 1 if state == "refused" else 0)
+                self.assertEqual((self.files.get(self.plain), self.files.get(copy)), (b"alp", b"alpha"))
+
     def test_with_no_whole_copy_nothing_is_given_the_name(self):
         from git_remote_seafile.blob import recover
         paths = self.aside(b"alp", b"alphaXX")

@@ -33,8 +33,8 @@ def _git(*args: str) -> tuple[str, int]:
 def repository_remotes() -> list[tuple[str, str]]:
     """``(remote name, url)`` for every fetch and push URL in this repository's own config."""
     out, code = _git("config", "--local", "--get-regexp", r"^remote\..*\.(url|pushurl)$")
-    if code != 0:
-        return []
+    if code not in (0, 1):          # "no remotes" would select the agent for every remote, GitHub too
+        raise RuntimeError("git could not read this repository's remotes; make `git remote -v` work, then run it again")
     found = []
     for line in out.splitlines():
         key, _, value = line.partition(" ")
@@ -125,7 +125,11 @@ def run_lfs_setup(rest: list[str]) -> int:
         report.error("lfs-setup configures the repository you are in, and this is not a git repository.")
         return report.finish()
 
-    remotes = repository_remotes()
+    try:
+        remotes = repository_remotes()
+    except RuntimeError as ex:
+        report.error(f"{ex}")
+        return report.finish()
     seafile_urls = sorted({url for _n, url in remotes if url.lower().startswith("seafile://")})
     if positional:
         url = positional[0]

@@ -123,6 +123,26 @@ class RoundTripTests(GitCredTestCase):
                 self.use_helper(helper)
                 self.assertFalse(gitcred.approve(self.URL, "seafile-token", "tok"))
 
+    def test_what_git_answers_is_believed_only_where_it_is_ours(self) -> None:
+        """The answers a credential helper can give, without one: (exit code, output) for each question."""
+        name = "seafile-token"
+        path = gitcred.build_request(self.URL, name).get("path", "")
+        ours = f"username={name}\npassword=tok\npath={path}\n"
+
+        def told(*answers: "tuple[int | None, str]"):
+            return mock.patch.object(gitcred, "_run", side_effect=list(answers))
+
+        for said, found in ((ours, True), (ours.replace(f"path={path}", "path=another"), False), (ours.replace(name, "alice"), False), (ours.replace("tok", ""), False)):
+            with self.subTest("fill", said=said), told((0, said)):
+                self.assertEqual(gitcred.fill(self.URL, None).found is not None, found)
+        for answers, kept in ((((0, ""), (0, ours)), True), (((1, ""), (0, ours)), False), (((0, ""), (1, ours)), False), (((0, ""), (0, ours.replace("tok", "old"))), False),
+                              (((0, ""), (0, ours.replace(name, "alice"))), False)):
+            with self.subTest("approve", answers=answers), told(*answers):
+                self.assertEqual(gitcred.approve(self.URL, name, "tok"), kept)
+        for answers, gone in ((((0, ""), (1, "")), True), (((0, ""), (0, ours)), False), (((0, ""), (None, "")), False), (((0, ""), (0, f"username={name}\n")), True)):
+            with self.subTest("reject", answers=answers), told(*answers):
+                self.assertEqual(gitcred.reject(self.URL, name), gone)
+
     def test_the_bare_name_is_tried_after_the_account_name(self) -> None:
         gitcred.approve(self.URL, "seafile-token", "bare")
         outcome = gitcred.fill(self.URL, "alice")

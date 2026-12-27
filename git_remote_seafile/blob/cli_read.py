@@ -311,6 +311,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             except NamesError as exc:
                 problems.append(f"{stored}: {exc}")
                 failed += 1
+                results.append({"path": stored, "to": None, "status": "failed"})
                 continue
             account = place.apart(stored, explicit=bool(tgt.name) and not tgt.top, single=single) if place is not None and not args.output else None
             if account is not None and place is not None:                                    # another account's file, outside what this account also put to: never in place
@@ -320,6 +321,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 except NamesError as exc:
                     problems.append(f"{stored}: {exc}")
                     failed += 1
+                    results.append({"path": stored, "to": None, "status": "failed"})
                     continue
                 apart_count[account] = apart_count.get(account, 0) + 1
             shown = Path(str(target))
@@ -360,6 +362,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 if tpath.is_dir() and not tpath.is_symlink():
                     problems.append(f"{tpath}: is a folder here and a file in the store: -o DIR puts the copy elsewhere")
                     failed += 1
+                    results.append({"path": stored, "to": str(tpath), "status": "failed"})
                     continue
             try:
                 times.making(dest_root, tpath.parent)
@@ -376,6 +379,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             except (SeafileConnectionError, StoreTransportError) as exc:
                 problems.append(f"{stored}: the connection failed: {exc}")
                 failed += 1
+                results.append({"path": stored, "to": str(tpath), "status": "failed"})
                 transport = True
                 break
             except (NamesError, StoreError, OSError, SeafileAPIError) as exc:
@@ -413,6 +417,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             except (NamesError, OSError) as exc:
                 problems.append(f"{stored}/: {exc}")
                 failed += 1
+                results.append({"path": stored + "/", "to": None, "status": "failed"})
     if not args.dry_run and not transport:          # last, after every write into them (a run again after a break sets them)
         unset = times.apply()
         if unset:

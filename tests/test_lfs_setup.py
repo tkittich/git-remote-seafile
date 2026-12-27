@@ -48,6 +48,23 @@ class _Repo(unittest.TestCase):
 
 
 class TestLfsSetup(_Repo):
+    def test_remotes_git_cannot_read_are_not_no_remotes(self):
+        """W568: with a URL given, "no other remotes" selected the agent for GitHub too."""
+        from git_remote_seafile import cli, lfs_setup
+        from git_remote_seafile.report import CommandReport
+        git(self.repo, "remote", "add", "origin", "seafile://code/proj")
+        self.assertEqual(self.setup_lfs()[0], 0)
+        git(self.repo, "config", "--unset", "lfs.standalonetransferagent")
+        real = lfs_setup.run_git
+        with patch.object(lfs_setup, "run_git", lambda args: (b"", b"fatal: injected", 128) if "--get-regexp" in args else real(args)):
+            rc, _out, err = self.setup_lfs("seafile://code/other")
+            with patch("sys.stdout", io.StringIO()) as out, patch("sys.stderr", io.StringIO()) as said:
+                cli._doctor_lfs(CommandReport())
+        self.assertNotEqual(rc, 0)
+        self.assertIn("could not read this repository's remotes", err)
+        self.assertEqual(self.cfg("lfs.standalonetransferagent"), "")
+        self.assertIn("where Git LFS sends large files was not checked", out.getvalue() + said.getvalue())
+
     def test_the_library_comes_from_the_repositorys_seafile_remote(self):
         git(self.repo, "remote", "add", "origin", "seafile://code/proj")
         rc, out, err = self.setup_lfs()

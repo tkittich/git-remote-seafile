@@ -17,6 +17,7 @@ try:
 except ImportError:  # package-style: python -m unittest tests.test_helper
     from tests._helpers import make_helper
 
+from git_remote_seafile import git_util
 from git_remote_seafile.client import SeafileAPIError, SeafilePermanentError
 from git_remote_seafile.safety import SafetyError, check_preflight_safety
 from git_remote_seafile.git_util import GitError
@@ -444,6 +445,21 @@ class TestRemoteHelper(unittest.TestCase):
 
 
 
+
+    def test_a_push_whose_git_cannot_say_whether_the_clone_is_shallow_sends_nothing(self):
+        """W568: "git could not say" was read as "not shallow"."""
+        h = make_helper()
+        h.client = mock_client()
+        h.repo_id, h.repo_path, h._refs_cache = "repo1", "/git-repo", {}
+        with patch("git_remote_seafile.helper.is_shallow_repository", git_util.is_shallow_repository), \
+                patch("git_remote_seafile.git_util._repo_git", return_value=(b"", b"fatal: injected\n", 128)), \
+                patch("sys.stdout", io.StringIO()) as out, patch("sys.stderr", new_callable=io.StringIO):
+            h.cmd_push(["HEAD:refs/heads/main", "HEAD:refs/heads/b"])
+        for ref in ("main", "b"):
+            self.assertIn(f"error refs/heads/{ref} git could not say whether this clone is shallow: fatal: injected; ", out.getvalue())
+        self.assertIn("nothing was pushed", out.getvalue())
+        self.assertTrue(out.getvalue().endswith("\n\n"))
+        h.client.upload_file.assert_not_called()
 
     def test_a_helper_that_never_saw_the_option_is_not_a_dry_run(self):
         """The flag defaults off.  If it did not, every push would be a preview."""

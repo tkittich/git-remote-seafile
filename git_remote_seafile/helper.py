@@ -910,15 +910,16 @@ class RemoteHelper:
         # fetch side already withholds its skip for the same repository shape.
         # A dry run is answered above: it builds no pack, so the shallow
         # boundary is not a question it needs answered.
-        if is_shallow_repository():
+        try:
+            why = ("refusing to push from a shallow repository (git reports "
+                   "--is-shallow-repository true): the pack would stop at the "
+                   "shallow boundary and the ref would name commits the remote does "
+                   "not hold. Run 'git fetch --unshallow' and push again" if is_shallow_repository() else "")
+        except GitError as exc:
+            why = f"{exc}; a push from a shallow clone would leave the remote unreadable, so nothing was pushed. Push again"
+        if why:
             for spec in push_specs:
-                self._ref_error(
-                    self._spec_destination(spec),
-                    "refusing to push from a shallow repository (git reports "
-                    "--is-shallow-repository true): the pack would stop at the "
-                    "shallow boundary and the ref would name commits the remote does "
-                    "not hold. Run 'git fetch --unshallow' and push again",
-                )
+                self._ref_error(self._spec_destination(spec), why)
             sys.stdout.write("\n")
             sys.stdout.flush()
             return

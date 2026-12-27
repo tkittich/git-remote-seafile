@@ -236,6 +236,9 @@ _NOT_ON_DISK_MARK = "seafilesnapshot.restorenotondisk"
 _AS_TEXT_MARK = "seafilesnapshot.restoreastext"
 
 
+_ASK_AGAIN = "run the same command again to ask once more, and if it says the same, restore into an empty folder"
+
+
 class RestoreRefused(common.SnapshotError):
     """An unfinished restore that must not be continued: running it again would refuse again."""
 
@@ -249,8 +252,10 @@ def in_restored(into: Path, *args: str) -> "str | None":
 
 
 def pending_restore(into: Path) -> "str | None":
-    """The commit an unfinished restore in *into* was restoring, or ``None``."""
-    return in_restored(into, "config", "--local", "--get", _PENDING_MARK) or None
+    """The commit an unfinished restore in *into* was restoring, or ``None``.  Raises when git cannot say: read as "none", the person was told to delete what can be continued (W568)."""
+    if not (into / ".git").is_dir():
+        return None
+    return gitrun.config_said(into / ".git", into, ["--local", "--get", _PENDING_MARK], cwd=into).strip() or None
 
 
 def mark_restore_pending(into: Path, rev: str, unholdable: int = 0, as_text: int = 0,
@@ -262,13 +267,13 @@ def mark_restore_pending(into: Path, rev: str, unholdable: int = 0, as_text: int
         (unholdable, f"{unholdable} file(s) whose names this volume cannot hold"),
         (names_differ, "name(s) that were not restored as named"),
     ) if count]
-    if sha and left_out:
-        in_restored(into, "config", _LEFT_OUT_MARK, "; ".join(left_out))
-    if sha and as_text:
-        in_restored(into, "config", _AS_TEXT_MARK, f"{as_text} symbolic link(s) written as text files")
-    if sha and (unholdable or names_differ):
-        in_restored(into, "config", _NOT_ON_DISK_MARK, "true")
-    if not sha or in_restored(into, "config", _PENDING_MARK, sha) is None:
+    marks = [(_LEFT_OUT_MARK, "; ".join(left_out))] if left_out else []
+    if as_text:
+        marks.append((_AS_TEXT_MARK, f"{as_text} symbolic link(s) written as text files"))
+    if unholdable or names_differ:
+        marks.append((_NOT_ON_DISK_MARK, "true"))
+    # The pending mark last, and only after the others: without them a continued restore would call itself complete (W568).
+    if not sha or any(in_restored(into, "config", name, value) is None for name, value in (*marks, (_PENDING_MARK, sha))):
         print("Warning: could not mark this restore as resumable; if it stops while fetching large "
               "files, delete the folder and restore again.", flush=True)
     else:
@@ -276,12 +281,12 @@ def mark_restore_pending(into: Path, rev: str, unholdable: int = 0, as_text: int
 
 
 def clear_restore_pending(into: Path) -> None:
-    if not pending_restore(into):
-        return
-    in_restored(into, "config", "--unset", _LEFT_OUT_MARK)       # absent unless something was left out
-    in_restored(into, "config", "--unset", _NOT_ON_DISK_MARK)
-    in_restored(into, "config", "--unset", _AS_TEXT_MARK)
-    if in_restored(into, "config", "--unset", _PENDING_MARK) is None:
+    # The pending mark first: a run that finds it must also find what the first one left out.
+    code = gitrun.git(into / ".git", into, ["config", "--unset", _PENDING_MARK], cwd=into, check=False).returncode
+    if code == 0:
+        for name in (_LEFT_OUT_MARK, _NOT_ON_DISK_MARK, _AS_TEXT_MARK):
+            in_restored(into, "config", "--unset", name)          # absent unless something was left out
+    elif code != 5:          # 5: there is no such mark
         print(f"Warning: could not clear {_PENDING_MARK} in {into}; running this restore again "
               "would check the large files once more.", flush=True)
 
@@ -305,34 +310,49 @@ def _require_same_restore(remote: str, into: Path, sha: str, wanted: "str | None
         raise refuse(f"its {payload_upload.PAYLOAD_MANIFEST} is missing or has been changed")
 
 
+def _marks_of_the_first_run(into: Path) -> "dict[str, str] | None":
+    """What the first run recorded, by mark; ``None`` when git could not read it (exit 1 is "no such mark")."""
+    found: dict[str, str] = {}
+    for name in (_LEFT_OUT_MARK, _AS_TEXT_MARK, _NOT_ON_DISK_MARK):
+        proc = gitrun.git(into / ".git", into, ["config", "--local", "--get", name], cwd=into, check=False)
+        if proc.returncode not in (0, 1):
+            return None
+        found[name] = proc.stdout.strip()
+    return found
+
+
 def _end_continued_restore(into: Path, sha: str, skipped: int) -> bool:
     """Say what is not as the snapshot has it; True when something was left out."""
-    left_out = in_restored(into, "config", "--local", "--get", _LEFT_OUT_MARK)
-    as_text = in_restored(into, "config", "--local", "--get", _AS_TEXT_MARK)
-    not_on_disk = in_restored(into, "config", "--local", "--get", _NOT_ON_DISK_MARK)
+    marks = _marks_of_the_first_run(into)
+    left_out, as_text, not_on_disk = (marks[name] for name in (_LEFT_OUT_MARK, _AS_TEXT_MARK, _NOT_ON_DISK_MARK)) if marks is not None else ("", "", "")
+    if marks is None:
+        print(f"\nWarning: could not read what the first run recorded in {into / '.git'}, so whether it "
+              f"left something out is not known; {_ASK_AGAIN}.", flush=True)
     # The other files were verified by the first run.  What differs from the snapshot now (edited,
     # deleted, or never written) is named, not changed.
-    diff = in_restored(into, "-c", "core.quotePath=false", "diff", "--name-status", "--no-renames", sha)
-    changed = (diff or "").splitlines()
-    if diff is None:
-        print("\nWarning: could not compare the other files with the snapshot (git diff failed), so "
-              "whether they are all there is not known.", flush=True)
+    diff = gitrun.git(into / ".git", into, ["-c", "core.quotePath=false", "diff", "--name-status", "--no-renames", sha], cwd=into, check=False)
+    compared = diff.returncode == 0
+    changed = diff.stdout.strip().splitlines() if compared else []
+    if not compared:
+        print(f"\nWarning: could not compare the other files with the snapshot (git diff failed: {(diff.stderr or '').strip()}), so "
+              f"whether they are all there is not known; {_ASK_AGAIN}.", flush=True)
     if changed:
         print(f"\nWarning: {len(changed)} file(s) differ from the snapshot (changed or removed since the "
               "first run, or never written by it); they are left as they are:\n  "
               + "\n  ".join(changed[:10]) + (f"\n  ... and {len(changed) - 10} more" if len(changed) > 10 else ""),
               flush=True)
-    clear_restore_pending(into)
+    if marks is not None and compared:          # else the same command again asks once more
+        clear_restore_pending(into)
     if left_out:
         print(f"\nWarning: the first run could not restore everything: {left_out}.", flush=True)
     if as_text:          # a Warning as in the fresh run, and as there not a reason for "not complete": the files are on the disk
         print(f"\nWarning: the first run wrote {as_text}.", flush=True)
-    whole = not (left_out or not_on_disk or changed or diff is None or skipped)
+    whole = not (marks is None or left_out or not_on_disk or changed or not compared or skipped)
     print(f"restore of {sha[:12]} into {into} is complete" if whole else
           f"restore of {sha[:12]} into {into} is not complete: see the warnings above")
     if not whole:
         # One fact for the exit status, decided from the same facts as the line above: it said "not complete" and exited 0 when only `changed` or a failed
-        # diff was the reason (round 11b, Opus B1; class AC), and the mark just cleared means no later run can continue it.
+        # diff was the reason (round 11b, Opus B1; class AC), and once the mark is cleared no later run can continue it.
         from . import runreport
         runreport.RUN_FACTS["left_out"] = True
     return not whole

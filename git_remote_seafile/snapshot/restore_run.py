@@ -439,6 +439,8 @@ def _resolve_assumed_branch(clone: Path, assumed: str, remote: str) -> str:
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
+    if proc.returncode != 0:          # no list is not "no branches", which would restore the assumed one unasked (W568)
+        raise common.SnapshotError(f"could not list the branches of {remote} (rc={proc.returncode})\n{proc.stderr.strip()}")
     prefix = "refs/remotes/origin/"
     names = [
         line[len(prefix):]
@@ -589,7 +591,12 @@ def restore(
         return _restore(remote, into, branch, ref, verify, branch_explicit, allow_low_disk,
                         payload_sample, only)
     except common.SnapshotError as exc:
-        if resumable and payload_restore.pending_restore(into):
+        try:
+            pending = resumable and payload_restore.pending_restore(into)
+        except common.SnapshotError as unread:
+            raise common.SnapshotError(f"{exc}\nWhat was restored was left in {into}. Whether it can be continued is not known ({unread}): run the same command again, "
+                                       "and delete the folder only if that says it is not empty.") from exc
+        if pending:
             raise common.SnapshotError(f"{exc}\n{_how_to_go_on(remote, into, exc)}") from exc
         if was_empty and _take_back(into, first_new):
             raise common.SnapshotError(f"{exc}\nNothing was written to {into}.") from exc

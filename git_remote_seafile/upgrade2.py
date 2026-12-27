@@ -416,6 +416,8 @@ def _machines(walk: "_Walk", tips: "list[str]") -> "str | None":
         return None
     done = run_git_checked([*git_util.inside(walk.bare), "log", "--max-count=2000", "--date-order", "--format=%B%x00", "--stdin"],
                           input="".join(f"{t}\n" for t in tips).encode(), capture_output=True, env=walk.env, check=False)
+    if done.returncode != 0:
+        return f"Whether machines take snapshots here could not be read ({done.stderr.decode('utf-8', 'replace').strip()}): if any do, update each before it runs again"
     seen: "dict[str, str]" = {}
     for message in done.stdout.decode("utf-8", "replace").split("\0"):
         found = _SNAPSHOT_BY.match(message.strip())

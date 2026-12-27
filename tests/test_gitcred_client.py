@@ -61,6 +61,16 @@ class GitFallbackTests(_StoreCase):
              patch.object(gitcred, "fill", side_effect=AssertionError("git must not be asked")):
             self.assertEqual(SeafileClient(URL).token, "env")
 
+    def test_a_git_config_file_for_the_address_in_the_clear_changes_nothing(self) -> None:
+        """The address typed is https; a file naming the same host over http must not take the token there."""
+        (self.home / ".git-seafile.json").write_text('{"server": "http://sf.example/seafile", "credential_store": "git"}', encoding="utf-8")
+        gitcred.approve(URL, "seafile-token", "bare")
+        client = SeafileClient(URL)
+        self.assertEqual((client.server_url, client.token, client._config_wants_git), (URL, "bare", False))
+        (self.home / ".git-seafile.json").write_text('{"server": "http://sf.example/seafile", "token": "file"}', encoding="utf-8")
+        client = SeafileClient(URL)
+        self.assertEqual((client.server_url, client.token), (URL, "bare"))
+
     def test_a_config_for_another_server_does_not_lend_its_account(self) -> None:
         (self.home / ".git-seafile.json").write_text(
             '{"server": "https://other.example", "username": "alice"}', encoding="utf-8"

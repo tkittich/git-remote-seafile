@@ -9,6 +9,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any, Callable
 
+from . import common
 from . import gitrun
 from . import payload_manifest
 from . import payload_restore
@@ -172,8 +173,9 @@ def snapshot_file_names(repo: Path, rev: str) -> list[str]:
         stderr=subprocess.PIPE,
     )
     names: list[str] = []
-    if listing.returncode != 0:
-        return names  # the checkout and the byte check report a revision that cannot be read
+    if listing.returncode != 0:          # an empty list would read as "every name came back as it was" (W568)
+        raise common.SnapshotError(f"could not list '{rev}' in {repo} (rc={listing.returncode}), so whether every name came back as it was is not known\n"
+                                   f"{listing.stderr.decode('utf-8', errors='replace').strip()}")
     for entry in listing.stdout.split(b"\0"):
         meta, _, path = entry.partition(b"\t")
         fields = meta.split()
@@ -304,6 +306,7 @@ def report_names_not_restored_as_named(
     """
     on_disk = names_on_disk(repo)
     if on_disk is None:
+        print(f"\nWarning: {repo} could not be listed, so whether every name came back as it was is not known.", flush=True)
         return mismatched
     # ``--only``: a path outside the selection is not asked about at all, so an unselected case twin
     # cannot class a selected file as collided and drop its real mismatch (RESTORE_ONLY.md D4).

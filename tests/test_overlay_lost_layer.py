@@ -337,7 +337,8 @@ class LostLayer(_Cli):
         self.files()[key] = b"\x00 damaged"
         self.stub.touch(self.rid, key)
         out = self.sf("status", "--repair", "--yes")[1]
-        self.assertIn("left alone", out)
+        self.assertIn("(a put may still be running under it: run this again after ", out)
+        self.assertIn("nothing else to repair now", out)
         self.assertIn(key, self.files())
         self.stub.clock += 9 * 86400
         self.sf("status", "--repair", "--yes")
@@ -349,7 +350,8 @@ class LostLayer(_Cli):
         self.damage(key)
         looks = iter(["it downloads short"])
         with patch.object(cli_status, "_still_unreadable", lambda writer, found: next(looks, "")):
-            self.sf("status", "--repair", "--yes")
+            out = self.sf("status", "--repair", "--yes")[1]
+        self.assertIn("(not recorded as lost: run `sfblob status --repair` again)", out)
         self.assertIn(key, self.files())
         self.ok("status", "--repair", "--yes")
         self.assertNotIn(key, self.files())

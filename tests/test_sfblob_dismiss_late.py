@@ -6,10 +6,13 @@ from __future__ import annotations
 import pathlib
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
+
+from git_remote_seafile.blob import overlay_put  # noqa: E402
 
 
 class DismissLate(_Cli):
@@ -26,6 +29,15 @@ class DismissLate(_Cli):
 
     def verdict(self) -> str:
         return self.writer.read_store().verdict(None)[0]
+
+    def test_a_dismissal_that_was_not_stored_is_not_reported_as_done(self):
+        self.seed(8, 6)
+        with patch.object(overlay_put.OverlayWriter, "put", return_value=overlay_put.PutResult("not stored", why="somebody else wrote")):
+            code, out, err = self.sf("status", "--repair", "--yes")
+        self.assertEqual(code, 1, out + err)
+        self.assertNotIn("dismissed", out)
+        self.assertIn("somebody else wrote", err)
+        self.assertEqual(self.verdict(), "refuse")
 
     def test_six_late_layers_stop_freeing_and_one_dismissal_unblocks_it_without_deleting(self):
         self.seed(8, 6)

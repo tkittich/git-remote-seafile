@@ -991,6 +991,22 @@ M = [
     ('git_remote_seafile/still.py', '        spoke()          # ``input`` writes its question past this object, and flushes this one first\n', '', 'tests.test_still_working.StillWorking.test_a_question_starts_the_wait_again'),
     ('git_remote_seafile/still.py', '        hush(True)\n        return int(', '        return int(', 'tests.test_still_working.StillWorking.test_a_file_on_the_screen_is_not_broken_up'),
     ('git_remote_seafile/upgrade2.py', 'indexes, again=None)', 'indexes)', 'tests.test_later_versions.AnOldPushWaitsWhileAnIndexIsDamaged.test_the_take_in_names_the_way_out_and_it_works'),
+    ('git_remote_seafile/git_util.py', '    if code != 0:\n        raise GitError(f"git could not say whether this clone is shallow', '    if False:\n        raise GitError(f"git could not say whether this clone is shallow', 'tests.test_helper.TestRemoteHelper.test_a_push_whose_git_cannot_say_whether_the_clone_is_shallow_sends_nothing'),
+    ('git_remote_seafile/git_util.py', '    if code != 0:\n        raise GitError(f"git could not say whether this is a partial', '    if False:\n        raise GitError(f"git could not say whether this is a partial', 'tests.test_git_util'),
+    ('git_remote_seafile/git_util.py', '    out, err, code = _config_get(key, *options)\n    if code not in (0, 1):\n', '    out, err, code = _config_get(key, *options)\n    if False:\n', 'tests.test_git_util'),
+    ('git_remote_seafile/upgrade2.py', '    if done.returncode != 0:\n        return f"Which machines', '    if False:\n        return f"Which machines', 'tests.test_upgrade_all.TheSmallAids.test_machines_that_could_not_be_read_are_not_no_machines'),
+    ('git_remote_seafile/snapshot/restore_names.py', '    if listing.returncode != 0:          # an empty list', '    if False:          # an empty list', 'tests.test_snapshot_git_fails.EveryGitCommandFailingInTurn.test_of_a_whole_restore'),
+    ('git_remote_seafile/snapshot/restore_run.py', '    if proc.returncode != 0:          # no list is not', '    if False:          # no list is not', 'tests.test_snapshot_git_fails.EveryGitCommandFailingInTurn.test_of_a_whole_restore'),
+    ('git_remote_seafile/snapshot/payload_restore.py', 'for name, value in (*marks, (_PENDING_MARK, sha))):', 'for name, value in ((_PENDING_MARK, sha), *marks)):', 'tests.test_snapshot_git_fails.TheMarksOfTheFirstRun'),
+    ('git_remote_seafile/snapshot/payload_restore.py', '        if proc.returncode not in (0, 1):\n            return None\n', '', 'tests.test_snapshot_git_fails.EveryGitCommandFailingInTurn.test_of_a_restore_that_is_continued'),
+    ('git_remote_seafile/blob/cli_read.py', '                failed += 1\n                results.append({"path": stored + "/", "to": None, "status": "failed"})\n', '                failed += 1\n', 'tests.test_overlay_documents'),
+    ('git_remote_seafile/git_util.py', '    if code not in (0, 1):\n        raise GitError(f"git could not read what this clone', '    if False:\n        raise GitError(f"git could not read what this clone', 'tests.test_git_util'),
+    ('git_remote_seafile/git_util.py', ' and "--global" in options and b"$HOME" in err:', ' and False:', 'tests.test_git_util'),
+    ('git_remote_seafile/lfs_setup.py', '    if code not in (0, 1):          # "no remotes"', '    if False:          # "no remotes"', 'tests.test_lfs_setup'),
+    ('git_remote_seafile/snapshot/vault_store.py', '    if proc.returncode not in (0, 1) and path.is_dir()', '    if False and path.is_dir()', 'tests.test_snapshot_git_fails.ARestoredFolderGitCannotReadOrWrite.test_a_setting_of_the_vault_that_cannot_be_read_is_not_unset'),
+    ('git_remote_seafile/snapshot/remote_ops.py', '_KEPT_KEY, record], cwd=work_tree, check=False).returncode != 0:', '_KEPT_KEY, record], cwd=work_tree, check=False).returncode < 0:', 'tests.test_snapshot_payload.KeptBranchTests.test_a_branch_whose_check_after_the_push_failed_is_checked_again'),
+    ('git_remote_seafile/snapshot/payload_restore.py', '    if code == 0:\n        for name in (_LEFT', '    if True:\n        for name in (_LEFT', 'tests.test_snapshot_git_fails.ARestoredFolderGitCannotReadOrWrite.test_the_record_of_what_was_left_out_goes_only_after_the_pending_mark'),
+    ('git_remote_seafile/snapshot/restore_run.py', '        except common.SnapshotError as unread:\n', '        except common.SnapshotError as unread:\n            raise exc\n', 'tests.test_snapshot_git_fails.ARestoredFolderGitCannotReadOrWrite.test_nobody_is_told_to_delete_a_restore_that_may_be_continued'),
 ]
 
 def main() -> None:

@@ -1,4 +1,4 @@
-"""Every request a command makes, failing in turn: the command must fail loudly or leave the result of a clean run, and a rerun must get there.
+"""Every request a command makes, and every git command it starts, failing in turn: the command must fail loudly or leave the result of a clean run, and a rerun must get there.
 
 A command is run once cleanly to count its requests and to learn the result.  Then, for each request and each way of failing (a 500, a "yes" that did
 nothing, a dropped connection), the server and the local folder are put back and it is run again.  Nothing here knows which request is which, so a
@@ -42,7 +42,27 @@ from git_remote_seafile.repolog import UNFINISHED_UPGRADE as UNFINISHED  # noqa:
 ROOT = pathlib.Path(os.environ.get("SWEEP_ROOT") or pathlib.Path(__file__).resolve().parent.parent)
 URL = "seafile://testlib/sweep"
 MODES = ("error", "lie", "drop", "late", "stuck", "gone")          # gone: one read answered "not found"; late: the write is applied and its answer is lost (round 11, Opus O1: the first three all fail *before* the write); stuck: the same request fails however often it is sent, so a read fails too
+GIT = "git"          # another way of failing: not a request but a git command that one of our processes starts answers with an error
 _SERVER_STATE = ("files", "dirs", "mtimes", "birth", "heads")
+
+
+#: loaded by every Python the scenario starts: counts the git commands of the package and makes one of them fail
+_GIT_FAILS = """import os, sys
+at = os.environ.get("GRS_SWEEP_GIT")
+if at:
+    sys.path.insert(0, ROOT)
+    from git_remote_seafile import children
+    real = children.Child.__init__
+    def start(self, cmd, *args, **kwargs):
+        if str(cmd[0]) == "git":
+            with open(os.path.join(at, "seen"), "a", encoding="utf-8") as seen:
+                seen.write(ascii(" ".join(map(str, cmd[1:]))) + chr(10))
+            with open(os.path.join(at, "seen"), encoding="utf-8") as seen, open(os.path.join(at, "fail"), encoding="ascii") as fail:
+                if len(seen.readlines()) == int(fail.read()):
+                    cmd = [sys.executable, "-S", "-c", "import sys; sys.stderr.write('fatal: injected'); sys.exit(128)"]
+        real(self, cmd, *args, **kwargs)
+    children.Child.__init__ = start
+"""
 
 
 class World:
@@ -57,6 +77,12 @@ class World:
         self.env["GIT_REMOTE_SEAFILE_HOME"] = str(self.work / "home")
         # the snapshot tool wants an identity for its vault
         (pathlib.Path(self.env["HOME"]) / ".gitconfig").write_text("[user]\n\tname = sweep\n\temail = sweep@example.invalid\n", encoding="utf-8", newline="\n")
+        self.git_marks = self.base / "git"
+        self.git_marks.mkdir()
+        (self.git_marks / "sitecustomize.py").write_text(_GIT_FAILS.replace("ROOT", repr(str(ROOT))), encoding="utf-8")
+        self.env["GRS_SWEEP_GIT"] = str(self.git_marks)
+        self.env["PYTHONPATH"] = os.pathsep.join(x for x in (str(self.git_marks), self.env.get("PYTHONPATH", "")) if x)
+        self.fail_git(0)
         self._kept: "dict[str, Any]" = {}
         self.said = ""          # what the last command of a scenario printed
 
@@ -64,6 +90,14 @@ class World:
         """The exit code of a scenario's command; its words are kept for :func:`undo_advice`."""
         self.said = "".join(part.decode("utf-8", "replace") if isinstance(part, bytes) else part or "" for part in (done.stdout, done.stderr))
         return done.returncode
+
+    def fail_git(self, n: int) -> None:
+        """The *n*-th git command from here on fails (0: none)."""
+        (self.git_marks / "seen").write_text("", encoding="utf-8")
+        (self.git_marks / "fail").write_text(str(n), encoding="ascii")
+
+    def git_commands(self) -> "list[str]":
+        return (self.git_marks / "seen").read_text(encoding="utf-8").splitlines()
 
     def committed(self) -> bool:
         """Whether the repository has a log: from then on a change is there or not, and nothing is half done."""
@@ -98,7 +132,7 @@ def _remove(folder: pathlib.Path) -> None:
 def undo_advice(said: str) -> str:
     """The words of an error that tell a person to undo something by hand (not "do not delete ...", nor what the server "refused to rename", nor what to do "if it is the same everywhere", nor a restore "into a new folder", which leaves everything as it is), or ``""``.  Only from the first error on: what a run says before it is not about the failure."""
     at = re.search(r"(?im)^.*\berror\b", said)
-    text = re.sub(r"(?i)\bif it is the same everywhere, [^.;(]*|\b(?:(?:do|did|could) not|refused to) [^.;:]*|\brestore (?:from there )?into a new folder\b", "", said[at.start():]) if at else ""
+    text = re.sub(r"(?i)\bif it is the same everywhere, [^.;(]*|\b(?:(?:do|did|could) not|refused to) [^.;:]*|\brestore (?:from there )?into a new folder\b|partial restore was left in [^\n]*", "", said[at.start():]) if at else ""
     found = re.search(r"(?i)\b(?:restore|move|delete|rename)\b[^.;\n]*", text)
     return found.group(0) if found else ""
 
@@ -240,7 +274,13 @@ def snapshot(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
 def restore(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
     _a_snapshot(world)
     into = world.work / "into"          # not emptied between a failed run and its rerun: the same command again continues
-    return lambda: _snapshot_tool(world, "restore", "--remote", URL, "--into", str(into)), lambda: _tree(into)
+
+    def act() -> int:
+        if f"left in {into} for inspection; delete it before running the restore again" in world.said:
+            _remove(into)          # a person who does what the last run said
+        return _snapshot_tool(world, "restore", "--remote", URL, "--into", str(into))
+
+    return act, lambda: _tree(into)
 
 
 #: scenario -> may this be left by a failed run, to be continued by the same command?  A restore leaves part of the files; an upgrade
@@ -389,18 +429,25 @@ def sweep(name: str, modes: "tuple[str, ...]" = MODES, every: int = 1, last: "in
         old = result()
         world.keep()
         world.stub.requests = 0
+        world.fail_git(0)
         if act() != 0:
             return [f"{name}: the clean run failed"]
         whole = not says_lost(world.said)          # a scenario over a damaged repository says so in its clean run too
-        count = world.stub.requests
+        requests, commands = world.stub.requests, len(world.git_commands())
         new = result()
-        say(f"{name}: {count} requests")
+        say(f"{name}: {requests} requests, {commands} git commands")
         found: "list[str]" = []
         for mode in modes:
+            count = commands if mode == GIT else requests
             for n in range(first if last is None else max(1, count - last + 1), count + 1, every):
                 world.put_back()
-                world.stub.requests, world.stub.sweep_at, world.stub.sweep_mode, world.stub.swept = 0, n, mode, ""
+                world.stub.requests, world.stub.sweep_at, world.stub.sweep_mode, world.stub.swept = 0, 0 if mode == GIT else n, mode, ""
+                world.fail_git(n if mode == GIT else 0)
+                world.said = ""
                 code = act()
+                if mode == GIT:
+                    world.stub.swept = "".join(world.git_commands()[n - 1:n])
+                    world.fail_git(0)
                 advice = undo_advice(world.said) if code != 0 and world.committed() else ""
                 world.stub.sweep_at = 0
                 if not world.stub.swept:
@@ -446,13 +493,13 @@ def main(argv: "list[str]") -> int:
     """``failure_sweep.py [-j N] [scenario ...]``: each share of a scenario and mode is a process of its own."""
     parser = argparse.ArgumentParser(description=main.__doc__)
     parser.add_argument("-j", type=int, default=24, help="processes at once")
-    parser.add_argument("--modes", default=",".join(MODES), help="ways of failing, with commas (default: all)")
+    parser.add_argument("--modes", default=",".join((GIT, *MODES)), help="ways of failing, with commas (default: all)")
     parser.add_argument("--share", type=share, default=(0, 1), metavar="N/OF", help="only every OF-th job, from the N-th (one runner of several)")
     parser.add_argument("scenarios", nargs="*", choices=[[], *SCENARIOS], metavar="scenario")
     args = parser.parse_args(argv)
     modes = args.modes.split(",")
-    if not set(modes) <= set(MODES):
-        parser.error(f"--modes takes {', '.join(MODES)}")
+    if not set(modes) <= {GIT, *MODES}:
+        parser.error(f"--modes takes {', '.join((GIT, *MODES))}")
     jobs = [(name, mode, part) for name in args.scenarios or SCENARIOS for mode in modes for part in range(1, SHARES + 1)][args.share[0]::args.share[1]]
     total = 0
     with concurrent.futures.ProcessPoolExecutor(max_workers=args.j) as pool:

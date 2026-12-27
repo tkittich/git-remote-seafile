@@ -4597,6 +4597,12 @@ class KeptBranchTests(_PayloadFixture):
                 with unittest.mock.patch.object(snap.payload_upload, "verify_payload_after_push", **patched):
                     return snap.remote_ops.push_kept_branches(git_dir, work, self.remote, "snapshot")
 
+        real = snap.gitrun.git
+        with unittest.mock.patch.object(snap.gitrun, "git", lambda gd, wt, args, **k: subprocess.CompletedProcess(args, 128, "", "injected") if "--add" in args else real(gd, wt, args, **k)), \
+                unittest.mock.patch("builtins.print") as said:
+            send(return_value=None)
+        self.assertIn("this vault could not record it", " ".join(str(c.args[0]) for c in said.call_args_list if c.args))
+        self.assertEqual(recorded(), "")
         self.assertFalse(send(side_effect=snap.common.SnapshotError("no answer")))
         self.assertEqual("", recorded())
         self.assertTrue(send(return_value=None))

@@ -15,6 +15,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
 from git_remote_seafile.blob import freshness, overlay_cli, overlay_hk, overlay_ops, overlay_put  # noqa: E402
+from git_remote_seafile.blob import store as store_mod  # noqa: E402
 
 #: verb -> command lines tried (in a store with files, a deleted file, an undone one, a quarantined object, an unreadable record and an old 0.11 pin)
 LINES: "dict[str, list[tuple[str, ...]]]" = {
@@ -118,7 +119,22 @@ class Commands(_Cli):
         with mock.patch.object(overlay_put.OverlayWriter, "put", return_value=overlay_put.PutResult("unknown", why="the answer was lost")):
             code, _out, err = self.sf("put", "docs/new.txt")
         self.assertEqual(code, 3, err)
+        self.assertIn("the answer was lost", err)
         self.assertIn("run the same command again", err)
+
+    def test_a_put_that_could_not_read_the_store_first_says_what_it_does_not_know(self):
+        self.write("docs/new.txt", b"new bytes")
+        real, first = overlay_put.OverlayWriter.read_store, [True]
+
+        def read(writer, *a, **k):
+            if first and first.pop():
+                raise store_mod.StoreError("HTTP 503 (injected)")
+            return real(writer, *a, **k)
+
+        with mock.patch.object(overlay_put.OverlayWriter, "read_store", read):
+            code, _out, err = self.sf("put", "docs")
+        self.assertEqual(code, 0, err)
+        self.assertIn("Note: what the store holds could not be read first (HTTP 503 (injected)), so files this put hides from the view are not named", err)
 
     def test_ctrl_c_in_free_is_130(self):
         with mock.patch.object(overlay_hk.Housekeeper, "free", side_effect=KeyboardInterrupt):

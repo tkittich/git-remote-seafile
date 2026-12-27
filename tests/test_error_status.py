@@ -38,6 +38,14 @@ def answering(status: int) -> SeafileClient:
     return made
 
 
+class AFolderIsNeverWrittenOver(unittest.TestCase):
+    def test_only_not_there_allows_the_write(self):
+        answering(404).refuse_folder("r", "/a")
+        for status, said in ((200, "is a folder on the server"), (403, "cannot tell whether /a is a folder"), (500, "cannot tell whether /a is a folder")):
+            with self.subTest(status=status), self.assertRaisesRegex(SeafileAPIError, said):
+                answering(status).refuse_folder("r", "/a")
+
+
 class EveryClientMethodGivesItsErrorTheStatus(unittest.TestCase):
     CALLS = {
         "get_repo_id": ("lib",), "list_dir": ("r", "/a"), "dir_exists": ("r", "/a"), "refuse_folder": ("r", "/a"), "mkdir_p": ("r", "/a"), "get_file_bytes": ("r", "/a/b"),

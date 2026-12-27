@@ -1,6 +1,6 @@
 name: Sweeps
 
-# Every request of every command failed in turn (tests/failure_sweep.py), and a whole second command or a library
+# Every request and every git command of every command failed in turn (tests/failure_sweep.py), and a whole second command or a library
 # restore between each two requests (tests/two_writer_sweep.py), and long random histories of three machines with new
 # seeds in every run (tests/random_machines.py).  Hours on one machine, so shared out here.
 # Not part of ci.yml: push a commit to a ci/sweep-<topic> branch, or start it by hand.

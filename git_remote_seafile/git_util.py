@@ -519,14 +519,12 @@ def _repo_git(*args: str) -> tuple[bytes, bytes, int]:
 def is_shallow_repository() -> bool:
     """True if the local clone is shallow (``--depth``), so history is grafted.
 
-    A non-zero exit -- "not a repository", or a git too old for
-    ``--is-shallow-repository`` -- is reported as False rather than raised: the
-    callers that matter are asking a question with a safe default, and
-    ``objects_may_be_incomplete()`` re-adds the fail-safe on top.
+    Raises when git cannot say.  That was read as "no", and it is the one question that keeps a push from a
+    shallow clone out of the remote, where no new clone could read the branch (W568).
     """
-    out, _, code = _repo_git("rev-parse", "--is-shallow-repository")
+    out, err, code = _repo_git("rev-parse", "--is-shallow-repository")
     if code != 0:
-        return False
+        raise GitError(f"git could not say whether this clone is shallow: {err.decode('utf-8', 'replace').strip()}")
     return out.decode("utf-8", errors="replace").strip().lower() == "true"
 
 
@@ -536,10 +534,13 @@ def _fetch_destinations(remote: str) -> list[str]:
     ``+refs/heads/*:refs/remotes/origin/*`` gives ``refs/remotes/origin/``; a mirror's
     ``+refs/*:refs/*`` gives ``refs/``; a refspec with no destination, or a negative
     one (``^refs/...``), stores nothing.  No refspec at all falls back to git's
-    default, ``refs/remotes/<remote>/``.
+    default, ``refs/remotes/<remote>/``.  Raises when git cannot say: the default in a
+    mirror reads as "tracks nothing", and an empty listing would then prune every branch (W568).
     """
-    out, _, code = _repo_git("config", "--get-all", f"remote.{remote}.fetch")
-    specs = out.decode("utf-8", errors="replace").split() if code == 0 else []
+    out, err, code = _repo_git("config", "--get-all", f"remote.{remote}.fetch")
+    if code not in (0, 1):
+        raise GitError(f"git could not read what this clone fetches from '{remote}': {err.decode('utf-8', 'replace').strip()}")
+    specs = out.decode("utf-8", errors="replace").split()
     patterns: list[str] = []
     for spec in specs:
         spec = spec.lstrip("+")
@@ -565,9 +566,12 @@ def remote_tracking_refs(remote: str) -> list[str]:
     """
     if not remote or "://" in remote or remote.startswith("-"):
         return []
-    out, err, code = _repo_git(
-        "for-each-ref", "--count=8", "--format=%(refname)", *_fetch_destinations(remote)
-    )
+    try:
+        destinations = _fetch_destinations(remote)
+    except GitError as exc:
+        out, err, code = b"", str(exc).encode(), 128
+    else:
+        out, err, code = _repo_git("for-each-ref", "--count=8", "--format=%(refname)", *destinations)
     if code != 0:          # "could not list" is not "tracks nothing": the caller uses that to let a `fetch --prune` delete branches
         if not os.environ.get("GIT_DIR"):          # no clone here at all (`ls-remote` outside one): nothing to prune
             _, rev_err, rev_code = _repo_git("rev-parse", "--git-dir")
@@ -707,9 +711,9 @@ def tracked_remote_names(remote: str) -> set[str]:
             source = ""
         else:
             continue
-        out, _, code = _repo_git("for-each-ref", "--format=%(refname)", prefix)
+        out, err, code = _repo_git("for-each-ref", "--format=%(refname)", prefix)
         if code != 0:
-            continue
+            raise GitError(f"git could not list this clone's refs of '{remote}': {err.decode('utf-8', 'replace').strip()}")
         for line in out.decode("utf-8", errors="replace").splitlines():
             rest = line.strip()[len(prefix):]
             if not rest or rest == "HEAD":
@@ -727,12 +731,14 @@ def has_promisor_remote() -> bool:
 
     ``git clone --filter=blob:none`` records the remote it may lazily fetch
     from as ``remote.<name>.promisor = true``.  That is the durable marker of a
-    clone whose objects can be missing on purpose; a nonzero exit from the
+    clone whose objects can be missing on purpose; exit 1 from the
     config lookup just means no remote carries the key.
     """
-    out, _, code = _repo_git("config", "--get-regexp", r"^remote\..*\.promisor$")
-    if code != 0:
+    out, err, code = _repo_git("config", "--get-regexp", r"^remote\..*\.promisor$")
+    if code == 1:
         return False
+    if code != 0:
+        raise GitError(f"git could not say whether this is a partial clone: {err.decode('utf-8', 'replace').strip()}")
     for line in out.decode("utf-8", errors="replace").splitlines():
         parts = line.split(None, 1)
         if len(parts) == 2 and parts[1].strip().lower() == "true":
@@ -1051,20 +1057,30 @@ def _config_get(key: str, *options: str) -> "tuple[bytes, bytes, int]":
     ``git config`` looks for the repository of the folder it runs in even when it is asked for ``--global``, and one it cannot
     read (a ``.git`` file that points nowhere) ends it with status 128 before any file is read.  That is no answer
     about the setting: it was taken for "not a boolean" by one reader and for "unset" by the others.  So when git cannot read
-    the repository, it is asked again without one, which leaves the settings of the account and the machine."""
+    the repository, it is asked again without one, which leaves the settings of the account and the machine.
+    Without ``HOME`` (some services) there is no account's file, so nothing is set in it."""
     args = ["config", *options, "--get", key]
     out, err, code = run_git(args)
     if code not in (0, 1) and run_git(["rev-parse", "--git-dir"])[2] != 0:
         out, err, code = run_git(["--git-dir", os.path.join(tempfile.gettempdir(), "grs-no-repository"), *args])
+    if code not in (0, 1) and "--global" in options and b"$HOME" in err:
+        code = 1
     return out, err, code
+
+
+def _config_text(key: str, *options: str) -> "str | None":
+    """The value of *key*, ``None`` when it is not set; one that git could not read is said, and then counts as not set."""
+    out, err, code = _config_get(key, *options)
+    if code not in (0, 1):
+        sys.stderr.write(f"Warning: git could not read the setting {key} ({err.decode('utf-8', 'replace').strip()}); it counts as not set.\n")
+        sys.stderr.flush()
+    return out.decode("utf-8").strip() if code == 0 and out else None
 
 
 def get_git_config(key: str, default: str | None = None) -> str | None:
     """Read a git configuration value."""
-    out, _, code = _config_get(key)
-    if code != 0 or not out:
-        return default
-    return out.decode("utf-8").strip()
+    value = _config_text(key)
+    return default if value is None else value
 
 
 def _trusted_config_value(key: str) -> str | None:
@@ -1075,9 +1091,9 @@ def _trusted_config_value(key: str) -> str | None:
     config is never read.
     """
     for scope in ("--global", "--system"):
-        out, _, code = _config_get(key, scope)
-        if code == 0 and out:
-            return out.decode("utf-8").strip()
+        value = _config_text(key, scope)
+        if value is not None:
+            return value
     return None
 
 

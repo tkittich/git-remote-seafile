@@ -306,7 +306,11 @@ def _doctor_history(helper: Any, set_history: int | None, report: CommandReport)
 def _doctor_lfs(report: CommandReport) -> None:
     """Warn when this repository's Git LFS settings point at a library its remote no longer names."""
     from .lfs_setup import stale_lfs_destination
-    stale = stale_lfs_destination()
+    try:
+        stale = stale_lfs_destination()
+    except RuntimeError as exc:
+        report.warn(f"where Git LFS sends large files was not checked: {exc}")
+        return
     if stale:
         configured, remotes = stale
         report.warn(

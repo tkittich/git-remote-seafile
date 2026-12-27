@@ -59,7 +59,7 @@ Coming from 0.10: this holds what 0.11 changed (see [0.11.0]) and what is listed
   - `restore`, `drill`, `payload verify` and `payload gc` use the remote the vault remembers; `--remote` is no longer needed.
   - A first snapshot after `--dry-run` no longer reads the whole folder a second time and reports that it is rebuilding the index.
   - `doctor <url> --accept-rollback` run outside the clone that refused fails and names that clone.
-- **After the format review and the random runs of 2026-12-27** (W527 to W565):
+- **After the format review and the random runs of 2026-12-27** (W527 to W568):
   - **At a terminal a command that waits for the server or for git says so:** after 5 seconds without output, again after 15, 30 and 60, then once a minute (`Note: still working: ...`). Against a server that had stopped answering, every command was silent for two minutes. Nothing is added to pipes, logs or `git push -q`.
   - **Files of a later version are never called damaged:** a log entry, list, manifest, marker or file times that a newer version wrote stop a writing command with the words to upgrade.
   - With `safe.bareRepository=explicit` in the git settings, `upgrade`, `repair` and `gc` work, and the snapshot tool does with git older than 2.45 too.
@@ -71,6 +71,8 @@ Coming from 0.10: this holds what 0.11 changed (see [0.11.0]) and what is listed
   - `lfs-setup` beside other remotes (GitHub) now selects the transfer agent for the `seafile://` remotes only; run it again where large files of a push were not reaching Seafile.
   - A single "not found" from the server is no longer read as an empty folder anywhere: the folder above is asked first. A folder it lists and that still cannot be read stops the command with "run the command again".
   - A snapshot job started by the tool's full path (cron, systemd, launchd) finds `git-remote-seafile`.
+  - A git command that fails is never read as "nothing there": a push stops when git cannot say whether the clone is shallow, a restore when it cannot list the names or the branches, and a continued restore no longer says "complete" when the record of what the first run left out cannot be read.
+  - `sfblob get --json` lists every file it counts as not restored.
 
 - `gc` gives its output packs a name of their own run: a delete from an earlier run that arrived late could remove a later pack of the same bytes.
 

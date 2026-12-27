@@ -12,7 +12,7 @@ import io
 import pathlib
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -91,6 +91,43 @@ class AFileIsNotTheFolderOfItsName(AgainstTheStub):
             with self.assertRaises(SeafileAPIError) as caught:
                 call()
             self.assertIn("a file has that name", str(caught.exception))
+
+
+class ACopyMadeByTwoAtOnce(AgainstTheStub):
+    """Seafile makes "x (1)" when two clients create "x" at once.  ``mkdir_many`` is what a batched ``sfblob put`` uses."""
+
+    def test_mkdir_many_removes_its_own_empty_copy_and_only_names_a_persons(self):
+        self.stub.explicit_dirs = True
+        for name, own in (("objects", True), ("mine", False)):
+            with self.subTest(name):
+                real = self.client.session.post
+
+                def post(url, *a, name=name, real=real, **k):          # the other client's create of the same folder lands with ours
+                    answer = real(url, *a, **k)
+                    if url.endswith(f"/repo/{name}"):
+                        self.stub.dirs[self.rid].add(f"/repo/{name} (1)")
+                    return answer
+
+                with contextlib.redirect_stderr(io.StringIO()) as err, patch.object(self.client.session, "post", post):
+                    self.client.mkdir_many(self.rid, "/repo", [name, "other"])
+                folders = {e["name"] for e in self.client.list_dir(self.rid, "/repo", fresh=True)}
+                self.assertEqual((name in folders, "other" in folders, f"{name} (1)" in folders), (True, True, not own))
+                self.assertEqual(err.getvalue().count(f"/repo/{name} (1)"), 0 if own else 1, err.getvalue())
+
+
+class AFolderTheServerDidNotMake(AgainstTheStub):
+    def test_mkdir_many_says_so_and_does_not_remember_it_as_made(self):
+        real = self.client.session.post
+
+        def post(url, *a, **k):
+            return MagicMock(status_code=403, text="no", headers={}) if url.endswith("/repo/no") else real(url, *a, **k)
+
+        self.stub.explicit_dirs = True
+        with patch.object(self.client.session, "post", post), self.assertRaises(SeafileAPIError) as caught:
+            self.client.mkdir_many(self.rid, "/repo", ["d", "yes", "no"])
+        self.assertEqual(caught.exception.http_status, 403)
+        known = {path for _, path in self.client._known_dirs}
+        self.assertEqual({f"/repo/{n}" for n in ("d", "yes", "no")} & known, {"/repo/d", "/repo/yes"})
 
 
 class NoWriteAnswersYesOrNo(unittest.TestCase):

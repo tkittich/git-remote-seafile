@@ -24,6 +24,7 @@ from git_remote_seafile.blob import freshness  # noqa: E402
 from git_remote_seafile.blob import overlay as ov  # noqa: E402
 from git_remote_seafile.blob import overlay_put as op  # noqa: E402
 from git_remote_seafile.blob.store import StoreError  # noqa: E402
+from git_remote_seafile.client import SeafileAPIError  # noqa: E402
 
 
 def hold_second_object(stub):
@@ -348,6 +349,7 @@ class TheLostAndCutWrites(_WithAWriter):
         blind = SizeBlind(self.store, "m1", ttl=100, now=lambda: float(self.stub.clock or 0))
         # the read-back of the blind writer still catches the cut body (a second line of defence), so the put goes on with a new pending file
         self.assertTrue(blind.put([self.spec]).stored)
+        self.assertEqual([n for n in self.stub.files[self.rid] if "/pending/" in n], [], "the cut file is not a lease, and nobody else deletes it")
 
     def test_a_layer_reported_ok_and_not_stored_is_written_again(self):
         self.stub.faults["drop_upload"] = "/layers/"
@@ -629,6 +631,26 @@ class AnOvertakenPut(_WithAWriter):
         self.assertEqual([n for n in r.notes if "shows instead" in n], [])
 
 
+class ARecordTheReadMissed(_WithAWriter):
+    def test_only_what_this_version_can_judge_is_let_pass(self):
+        """``_too_new``: writing beside a record of a later format is writing blind."""
+        w = op.OverlayWriter(self.store, "m1", ttl=100, now=lambda: float(self.stub.clock or 0))
+        layer, pending = "layers/00000001-x", "pending/x"
+        for name, answer, decoded, want in ((layer, None, None, True), (pending, None, None, False), (layer, SeafileAPIError("503"), None, True), (pending, SeafileAPIError("503"), None, True),
+                                            (layer, b"x", fmt.TooNew("later"), True), (pending, b"x", fmt.TooNew("later"), True), (layer, b"x", fmt.FormatError("torn"), False), (layer, b"x", None, False)):
+            with self.subTest(name=name, answer=answer, decoded=decoded), mock.patch.object(op, "file_of", side_effect=[answer]), mock.patch.object(fmt, "decode", side_effect=[decoded]), \
+                    mock.patch.object(w, "_read", side_effect=[answer if not isinstance(answer, bytes) else (0, 0, answer)]):
+                self.assertEqual(w._too_new(name), want)
+        with mock.patch.object(w, "_read", return_value=None):
+            self.assertEqual((w._too_new(layer, {}), w._too_new(pending, {})), (True, False))
+
+    def test_a_file_named_by_its_hash_must_be_in_the_store(self):
+        w = self.writer
+        with self.assertRaisesRegex(StoreError, "a.bin: the object .* is not in the store .*: nothing was stored"):
+            w.put([op.FileSpec("a.bin", None, 0, digest="a" * 64, size=5)])
+        self.assertEqual([n for n in self.stub.files[self.rid] if "/layers/" in n], [])
+
+
 class AStoreWhoseLayersAreGone(_WithAWriter):
     def test_a_machine_new_to_the_store_is_warned_not_told_it_is_empty(self):
         """W398."""
@@ -640,6 +662,25 @@ class AStoreWhoseLayersAreGone(_WithAWriter):
             other.read_store()
             other.read_store()
         self.assertEqual(err.getvalue().count("lists no layer, so it reads as empty"), 1)
+
+    def test_a_store_that_never_had_a_layer_draws_no_warning(self):
+        """Without stored objects nothing went; and a layer file that is there and cannot be read is said as that."""
+        self.writer.put([self.spec])
+        held = self.stub.files[self.rid]
+        [layer] = [n for n in held if "/layers/" in n]
+        for state in ("no objects", "a layer that cannot be read"):
+            with self.subTest(state):
+                before = dict(held)
+                if state == "no objects":
+                    for name in [n for n in held if "/blobs/" in n or n == layer]:
+                        del held[name]
+                else:
+                    held[layer] = b"torn"
+                with mock.patch("sys.stderr", io.StringIO()) as err:
+                    op.OverlayWriter(self.store, "m2", ttl=100, now=lambda: float(self.stub.clock or 0)).read_store()
+                self.assertNotIn("lists no layer", err.getvalue())
+                held.clear()
+                held.update(before)
 
     def test_a_new_store_is_not_warned_about(self):
         with mock.patch("sys.stderr", io.StringIO()) as err:

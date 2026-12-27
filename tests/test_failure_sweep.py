@@ -7,6 +7,7 @@ and does nothing -- the form that found a silent loss in 0.10.23.
 from __future__ import annotations
 
 import pathlib
+import subprocess
 import sys
 import unittest
 from unittest.mock import patch
@@ -28,6 +29,18 @@ def a_command_that_ignores_a_failure(world):
         return 0
 
     return act, lambda: str(sorted(name for name in world.stub.files.get(rid, {}) if name.startswith("/blind/")))
+
+
+def a_command_that_ignores_a_failed_git(world):
+    """Two git commands; the second one's answer is written down whatever it was."""
+    code = ("import pathlib, subprocess; from git_remote_seafile import children; run = lambda *a: children.run(['git', *a], stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout; "
+            "run('version'); pathlib.Path('answer').write_bytes(run('hash-object', '--stdin'))")
+    answer = world.work / "answer"
+
+    def act() -> int:
+        return world.ran(subprocess.run([sys.executable, "-c", code], cwd=world.work, env=world.env, stdin=subprocess.DEVNULL, capture_output=True))
+
+    return act, lambda: answer.read_text(encoding="ascii") if answer.exists() else "nothing"
 
 
 def a_create_that_is_sent_again(world):
@@ -116,6 +129,7 @@ class TheSweep(unittest.TestCase):
                              (f"Error: a pack could not be downloaded whole; run repair again. {lists2.EVERY_TIME}", ""),
                              ("Error: big.bin: object not found. If they are not found again, a cleanup took them: restore into a new folder to get the snapshot the library has now.", ""),
                              ("Error: x. Restore the library to an earlier state, then restore into a new folder", "Restore the library to an earlier state, then "),
+                             ("Error: x\nThe partial restore was left in C:\\a for inspection; delete it before running the restore again.", ""),
                              ("Error: x. Move that file to another folder", "Move that file to another folder")):
             with self.subTest(said=said):
                 self.assertEqual(failure_sweep.undo_advice(said), wanted)
@@ -128,6 +142,14 @@ class TheSweep(unittest.TestCase):
         """Round 11, Opus O1: the write reached the server and the answer did not; a blind resend left ``MARKER (1)``."""
         with patch.dict(failure_sweep.SCENARIOS, {"fixed": a_create_that_is_sent_again}):
             self.assertEqual(failure_sweep.sweep("fixed", modes=("late",)), [])
+
+    def test_it_finds_a_command_that_ignores_a_failed_git(self):
+        with patch.dict(failure_sweep.SCENARIOS, {"deaf": a_command_that_ignores_a_failed_git}):
+            [found] = failure_sweep.sweep("deaf", modes=("git",))
+        self.assertIn("deaf [git #2 'hash-object --stdin']: SILENT", found)
+
+    def test_a_repair_whose_git_fails_does_not_call_itself_done(self):
+        self.assertEqual(failure_sweep.sweep("repair", modes=("git",), every=6), [])
 
     def test_it_finds_a_command_that_ignores_a_failure(self):
         with patch.dict(failure_sweep.SCENARIOS, {"blind": a_command_that_ignores_a_failure}):

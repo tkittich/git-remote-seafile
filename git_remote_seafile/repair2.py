@@ -166,7 +166,7 @@ def _lacks(state: repolog.State) -> "list[str]":
         get_git_dir()
     except git_util.GitError:          # not in a repository: it has none of them
         return sorted(state.refs)
-    if run_git(["rev-parse", "--is-shallow-repository"])[0].decode().strip() == "true":
+    if git_util.is_shallow_repository():
         return sorted(state.refs)
     if run_git(["rev-list", "--objects", "--stdin"], input_bytes="".join(f"{tip}\n" for tip in state.refs.values()).encode())[2] == 0:
         return []
@@ -483,7 +483,7 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
             return _look_and_repair(client, repo_id, repo_path, run, dry_run=dry_run, max_pack_bytes=max_pack_bytes, say=say)
         except _Moved:
             say("Another machine changed the repository while repair looked at it: it is looked at again.")
-        except (UpgradeError, SeafileAPIError, repolog.LogError) as exc:
+        except (UpgradeError, SeafileAPIError, repolog.LogError, git_util.GitError) as exc:
             if run.written or run.fence:          # part of it is done: what is done is said, and "nothing was changed" would not be true
                 exc.args = ("".join(run.written) + str(exc).replace("nothing was changed", "nothing more was changed"),)
                 if isinstance(exc, repolog.LogRolledBack):
@@ -616,7 +616,7 @@ def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, run: _
             if incomplete or not salvaged:
                 raise UpgradeError("run this in a clone that has the missing objects (it is not inside a repository)") from exc
             git_dir = None
-        if incomplete and run_git(["rev-parse", "--is-shallow-repository"])[0].decode().strip() == "true":
+        if incomplete and git_util.is_shallow_repository():
             raise UpgradeError("this clone is shallow: it would repair with part of the history; run 'git fetch --unshallow' first")
         have = _scratch_objects(usable)
         repaired = [n for n in salvaged if n not in invalid]

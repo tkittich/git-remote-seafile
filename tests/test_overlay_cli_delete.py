@@ -471,6 +471,8 @@ class TheProvedDelete(_Cli):
         type(self.writer).write_record = write_record                    # type: ignore[method-assign,assignment]
         self.addCleanup(setattr, type(self.writer), "write_record", real)
         code, out, err = self.sf("delete", "a.txt", "--yes")
+        self.assertEqual((code, err), (1, ""))
+        self.assertIn("NOT deleted: the delete of a.txt was undone while this command ran", out)
         self.assertEqual(len(self.writer.read_store().deletes), 1, "no second delete record: the undo stands")
         self.assertIn("a.txt", self.writer.read_store().view())
 

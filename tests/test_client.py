@@ -15,6 +15,7 @@ from urllib.parse import quote
 
 import requests
 
+from git_remote_seafile import gitcred
 from tests.cooldown import faked_sleep, no_wait_left_over
 from git_remote_seafile.client import (
     ListedButUnreadableError,
@@ -2660,6 +2661,37 @@ class TestServerUnderAPath(unittest.TestCase):
         called = client.session.get.call_args.args[0]
         self.assertEqual(called, f"{self.PREFIXED}/api2/repos/")
 
+    def test_the_desktop_clients_account_gives_its_name_and_never_a_plainer_address(self):
+        for row, typed, want in (((self.PREFIXED, "db-tok", "me@example.com"), None, (self.PREFIXED, "db-tok", "me@example.com")),
+                                 ((self.PREFIXED, "db-tok", None), None, (self.PREFIXED, "db-tok", None)),
+                                 ((self.PREFIXED.replace("https:", "http:"), "db-tok", "me@example.com"), "https://corp.example.com", ("https://corp.example.com", "db-tok", "me@example.com"))):
+            with self.subTest(row=row, typed=typed), tempfile.TemporaryDirectory() as td:
+                home = Path(td)
+                (home / "ccnet").mkdir()
+                con = sqlite3.connect(str(home / "ccnet" / "accounts.db"))
+                con.execute("CREATE TABLE Accounts (url TEXT, token TEXT, username TEXT, lastVisited INTEGER)")
+                con.execute("INSERT INTO Accounts VALUES (?, ?, ?, 1)", row)
+                con.commit()
+                con.close()
+                with patch.dict("os.environ", {}, clear=True), patch("pathlib.Path.home", return_value=home):
+                    client = SeafileClient(server_url=typed)
+                    named = SeafileClient(server_url=typed, username="typed")
+                self.assertEqual((client.server_url, client.token, client.username), want)
+                self.assertEqual((named.token, named.username), ("db-tok", "typed"))
+
+    def test_the_message_names_only_what_was_there_and_not_used(self):
+        for env, named in (({}, None), ({"SEAFILE_TOKEN": "tok"}, "SEAFILE_TOKEN was set without SEAFILE_SERVER"), ({"SEAFILE_SERVER": self.PREFIXED}, None),
+                           ({"SEAFILE_SERVER": self.PREFIXED, "SEAFILE_TOKEN": "tok"}, "SEAFILE_SERVER names corp.example.com")):
+            with self.subTest(env=env), tempfile.TemporaryDirectory() as td, patch.dict("os.environ", env, clear=True), patch("pathlib.Path.home", return_value=Path(td)), \
+                    patch("git_remote_seafile.gitcred.fill", return_value=gitcred.Outcome(tried=["seafile-token"])):
+                with self.assertRaises(SeafileAuthError) as caught:
+                    SeafileClient(server_url="https://elsewhere.example.com")
+                said = str(caught.exception)
+                if named:
+                    self.assertIn(named, said)
+                else:
+                    self.assertIn("for 'https://elsewhere.example.com' (git credential helper had nothing under seafile-token). Set SEAFILE_TOKEN", said, "nothing was there, so nothing is named")
+
     def test_the_token_is_still_scoped_to_the_authority_not_the_path(self):
         env = {"SEAFILE_SERVER": self.PREFIXED, "SEAFILE_TOKEN": "tok"}
         with tempfile.TemporaryDirectory() as td, \
@@ -2729,11 +2761,18 @@ class TestAStateFileTheFolderListsIsNeverAbsent(unittest.TestCase):
     two readers; the payload's fence baseline, the mark list, ``HEAD`` and the lock
     sweep each read a 404 or an empty body as "not there".  One reader now decides."""
 
+    def test_a_file_the_folder_does_not_list_is_absent(self):
+        folder = _ListingFake([], None)
+        folder.list_dir = lambda _r, _p: [{"name": "HEAD", "type": "dir"}, {"name": "HEAD2", "type": "file"}]
+        for read in (read_listed_text, read_listed_bytes):
+            with self.subTest(read=read.__name__):
+                self.assertIsNone(read(folder, "r", "/repo/HEAD"), "a folder of the name and a file beside it are not the file")
+
     def test_a_listed_file_that_reads_absent_or_empty_raises(self):
         for body in (None, b"", b"  \n"):
             for read in (read_listed_text, read_listed_bytes):
                 with self.subTest(body=body, read=read.__name__):
-                    with self.assertRaises(ListedButUnreadableError):
+                    with self.assertRaisesRegex(ListedButUnreadableError, "answered not found" if body is None else "an empty body"):
                         read(_ListingFake(["HEAD"], body), "r", "/repo/HEAD")
 
     def test_an_unlisted_file_is_absent_and_a_readable_one_is_read(self):

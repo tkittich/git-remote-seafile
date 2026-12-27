@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import pathlib
+import subprocess
 import sys
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 from unittest.mock import patch
 
@@ -32,6 +34,13 @@ class TheSmallAids(UpgradeCase):
         format1.push(self.client, self.rid, REPO, self.src, self.env, ["refs/heads/main"])
         done = run_helper(["upgrade", URL, "--dry-run"], self.src, self.env)
         self.assertIn("old-laptop (last 2026-12-01, version 0.10.23)", done.stderr)
+
+    def test_machines_that_could_not_be_read_are_not_no_machines(self):
+        """W568: the line that names the machines to update was left out when git failed."""
+        failed = subprocess.CompletedProcess([], 128, b"", b"fatal: injected\n")
+        with patch.object(upgrade2, "run_git_checked", return_value=failed):
+            said = upgrade2._machines(SimpleNamespace(bare=self.src, env=self.env), ["1" * 40])
+        self.assertEqual(said, "Whether machines take snapshots here could not be read (fatal: injected): if any do, update each before it runs again")
 
     def test_doctor_names_the_copy_that_still_takes_quota(self):
         self.upgrade()

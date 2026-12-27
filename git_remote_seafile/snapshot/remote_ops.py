@@ -230,7 +230,8 @@ def push_kept_branches(git_dir: Path, work_tree: Path, remote: str, branch: str)
             ok = False
             if not isinstance(exc, payload_upload.RecordedLost):          # anything else is asked again by the next run
                 continue
-        gitrun.git(git_dir, work_tree, ["config", "--add", _KEPT_KEY, record], cwd=work_tree, check=False)
+        if gitrun.git(git_dir, work_tree, ["config", "--add", _KEPT_KEY, record], cwd=work_tree, check=False).returncode != 0:
+            print(f"Warning: the set-aside branch {name} was sent, and this vault could not record it: the next run sends it again, also when it was deleted on the server since", file=sys.stderr, flush=True)
     return ok
 
 

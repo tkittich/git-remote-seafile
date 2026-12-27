@@ -744,6 +744,43 @@ class TestCloneCompletenessProbes(unittest.TestCase):
         self.assertFalse(has_promisor_remote())
         self.assertFalse(objects_may_be_incomplete())
 
+    def test_a_question_git_could_not_answer_is_not_a_no(self):
+        """W568: each of the two failing by itself, in a clone that is whole."""
+        os.chdir(str(self._two_commit_source()))
+        real = git_util.run_git
+        for question, part in ((is_shallow_repository, "--is-shallow-repository"), (has_promisor_remote, "--get-regexp")):
+            with self.subTest(part), patch.object(git_util, "run_git", lambda args, *a, part=part, **k: (b"", b"fatal: injected", 128) if part in args else real(args, *a, **k)):
+                with self.assertRaisesRegex(git_util.GitError, "injected"):
+                    question()
+                self.assertTrue(objects_may_be_incomplete())
+
+    def test_a_mirror_whose_refspecs_cannot_be_read_does_not_track_nothing(self):
+        """Review of W568: "tracks nothing" lets a ``fetch --prune`` of an empty listing delete every branch."""
+        src, dst = self._two_commit_source(), self.root / "mirror"
+        subprocess.run(["git", "clone", "--mirror", str(src), str(dst)], check=True, capture_output=True)
+        os.chdir(str(dst))
+        self.assertTrue(git_util.remote_tracking_refs("origin"))
+        real = git_util.run_git
+        for part in ("remote.origin.fetch", "for-each-ref"):
+            with self.subTest(part), patch.object(git_util, "run_git", lambda args, *a, part=part, **k: (b"", b"fatal: injected", 128) if part in args else real(args, *a, **k)):
+                for ask in (git_util.remote_tracking_refs, git_util.tracked_remote_names):
+                    with self.assertRaisesRegex(git_util.GitError, "injected"):
+                        ask("origin")
+
+    def test_no_home_folder_is_no_setting_and_no_warning(self):
+        os.chdir(str(self._two_commit_source()))
+        with patch.object(git_util, "run_git", return_value=(b"", b"fatal: $HOME not set\n", 128)), patch("sys.stderr", io.StringIO()) as err:
+            self.assertIsNone(git_util._config_text("seafile.gittimeout", "--global"))
+        self.assertEqual(err.getvalue(), "")
+
+    def test_a_setting_git_could_not_read_is_said(self):
+        os.chdir(str(self._two_commit_source()))
+        real = git_util.run_git
+        with patch.object(git_util, "run_git", lambda args, *a, **k: (b"", b"fatal: injected", 128) if "--get" in args else real(args, *a, **k)), \
+                patch("sys.stderr", io.StringIO()) as err:
+            self.assertEqual(get_git_config("seafile.gcthreshold", "7"), "7")
+        self.assertIn("Warning: git could not read the setting seafile.gcthreshold (fatal: injected)", err.getvalue())
+
     def test_an_unanswerable_probe_fails_safe(self):
         """No git, no answer -- and "no answer" must mean "fetch", not "skip"."""
         os.chdir(str(self.root))  # not a repository

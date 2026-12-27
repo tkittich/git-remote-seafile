@@ -102,6 +102,7 @@ cli.py:_doctor_history | Warning | stdout | {}
 cli.py:_doctor_history | [ok] | stdout | the library now keeps {}
 cli.py:_doctor_history | [ok] | stdout | {}
 cli.py:_doctor_lfs | Warning | stdout | Git LFS in this repository
+cli.py:_doctor_lfs | Warning | stdout | where Git LFS sends large
 cli.py:_doctor_old_format | Warning | stdout | cannot tell whether this repository
 cli.py:_doctor_old_format | Warning | stdout | {}
 cli.py:_doctor_settings | [ok] | stdout | every setting is at its
@@ -191,6 +192,7 @@ gc2.py:merge_small | Note | stdout | {} could not be read
 gc2.py:merge_small | Note | stdout | {} is not what was
 gc2.py:sweep | Note | stdout | a retired list could not | x2
 gc2.py:sweep | Note | stdout | {}
+git_util.py:_config_text | Warning | stderr | git could not read the
 git_util.py:_env_git_timeout | Warning | stderr | SEAFILE_GIT_TIMEOUT='{}' is not an integer;
 git_util.py:_git_bool | Warning | stderr | git could not read the
 git_util.py:_git_bool | Warning | stderr | {} is not a boolean;
@@ -235,7 +237,7 @@ lfs_setup.py:run_lfs_setup | Error | stderr | lfs-setup configures the repositor
 lfs_setup.py:run_lfs_setup | Error | stderr | the URL {} contains a
 lfs_setup.py:run_lfs_setup | Error | stderr | this repository has no seafile://
 lfs_setup.py:run_lfs_setup | Error | stderr | this repository has several seafile://
-lfs_setup.py:run_lfs_setup | Error | stderr | {}
+lfs_setup.py:run_lfs_setup | Error | stderr | {} | x2
 lfs_setup.py:run_lfs_setup | Note | stdout | keeping {}.direction = {}
 lfs_setup.py:run_lfs_setup | Note | stdout | keeping {}.path = {}
 lfs_setup.py:run_lfs_setup | Note | stdout | lfs.standalonetransferagent was {}; it is
@@ -372,6 +374,7 @@ snapshot/payload_manifest.py:fs_clock_probe | Note | note | the source is on a
 snapshot/payload_manifest.py:say_reserved_by_git | Warning | stdout | {} file(s) are under a
 snapshot/payload_manifest.py:say_reserved_folder_files | Warning | stdout | {} file(s) are in {},
 snapshot/payload_restore.py:_end_continued_restore | Warning | stdout | could not compare the other
+snapshot/payload_restore.py:_end_continued_restore | Warning | stdout | could not read what the
 snapshot/payload_restore.py:_end_continued_restore | Warning | stdout | the first run could not
 snapshot/payload_restore.py:_end_continued_restore | Warning | stdout | the first run wrote {}.
 snapshot/payload_restore.py:_end_continued_restore | Warning | stdout | {} file(s) differ from the
@@ -389,10 +392,11 @@ snapshot/profile.py:maintain_vault | Note | stdout | {} leftover temporary file(
 snapshot/profile.py:sweep_temp_packs | Warning | stdout | could not remove leftover temporary
 snapshot/profile.py:tidy | Note | stderr | the vault was not tidied
 snapshot/remote_ops.py:push_kept_branches | Warning | stderr | on the set-aside branch {}:
-snapshot/remote_ops.py:push_kept_branches | Warning | stderr | the set-aside branch {} was
+snapshot/remote_ops.py:push_kept_branches | Warning | stderr | the set-aside branch {} was | x2
 snapshot/remote_ops.py:push_snapshot | Error | stderr | the push retry failed ({});
 snapshot/remote_ops.py:push_snapshot | Warning | stderr | could not re-check the remote
 snapshot/remote_ops.py:remember_pushed_tip | Warning | stderr | the push could not be
+snapshot/restore_names.py:report_names_not_restored_as_named | Warning | stdout | {} could not be listed,
 snapshot/restore_names.py:report_names_not_restored_as_named | Warning | stdout | {} file(s) in this snapshot
 snapshot/restore_run.py:_resolve_assumed_branch | Note | stdout | the remote has no branch
 snapshot/restore_run.py:_restore | Warning | stderr | the modification time of {}

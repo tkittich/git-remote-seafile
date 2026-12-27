@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import io
 import pathlib
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -114,7 +116,9 @@ class TheTrashCursor(unittest.TestCase):
             def _listing(self, *a, **k):
                 return None
 
-        recover.restore_from_trash(Store(), "a" * 64)                    # the revert then fails (no session): only the reading of the trash is under test
+        with patch("sys.stderr", io.StringIO()) as err:
+            self.assertFalse(recover.restore_from_trash(Store(), "a" * 64))                    # the revert then fails (no session): only the reading of the trash is under test
+        self.assertIn(f"Note: restoring {'a' * 64}.gc-0123456789abcdef from the library's trash failed (AttributeError); it may still be there: run it again", err.getvalue())
         self.assertEqual(len(Store.client.calls), 2, Store.client.calls)
         self.assertIn("scan_stat=NEXT", Store.client.calls[1])
         self.assertNotIn("&page=", Store.client.calls[1])

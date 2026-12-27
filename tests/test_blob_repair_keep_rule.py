@@ -9,6 +9,7 @@ import json
 import pathlib
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -50,6 +51,11 @@ class TheKeepRule(unittest.TestCase):
         for body in (b"not json at all", b'{"half', json.dumps([1, 2]).encode(), json.dumps({"v": 1}).encode()):
             with self.subTest(body=body):
                 self.assertEqual(judged(body), "")
+
+    def test_a_file_that_is_gone_or_came_short_is_left_alone(self):
+        for data, size, why in ((None, 5, "it is gone"), (b"hal", 5, "it downloads as 3 bytes where 5 are listed"), (b"halfs", 5, "")):
+            with self.subTest(why=why), patch.object(cli_status, "file_of", return_value=data):
+                self.assertEqual(cli_status._still_unreadable(_Writer(b""), {"path": f"settings/{'a' * 64}", "size": size}), why)
 
 
 if __name__ == "__main__":
