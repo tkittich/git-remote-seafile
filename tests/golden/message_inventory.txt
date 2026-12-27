@@ -415,6 +415,7 @@ snapshot/status.py:status_command | Warning | stdout | {} file(s) could not be
 snapshot/vault_store.py:_case_pair_note | Note | value | the folder {} holds both
 snapshot/vault_store.py:note_case_rule_unapplied | Note | stderr | A real run sets core.ignorecase
 snapshot/vault_store.py:say_if_modes_are_lost | Warning | stderr | the volume the vault is
+still.py:line | Note | value | still working: {}.
 upgrade2.py:_add_what_reads | Note | say | {}. It is left where
 upgrade2.py:_take_in | Warning | value | {} large file(s) they need
 upgrade2.py:_take_in | Warning | value | {} of them are missing

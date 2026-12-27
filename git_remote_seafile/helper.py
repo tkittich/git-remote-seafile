@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import fence2, push2, remote2
+from . import fence2, push2, remote2, still
 from .config import RemoteConfig
 from . import repolog
 from .client import (
@@ -1242,6 +1242,8 @@ class RemoteHelper:
                     # helper does not object, and dies otherwise.
                     sys.stdout.write("ok\n")
                 elif opt in ("progress", "verbosity"):
+                    if opt == "progress":          # git says false for ``-q`` and where its own output is no terminal
+                        still.hush(val != "true")
                     sys.stdout.write("ok\n")
                 else:
                     if opt in _IGNORED_REQUESTS and val != "false":

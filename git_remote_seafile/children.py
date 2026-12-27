@@ -21,6 +21,8 @@ import threading
 import time
 from typing import Any, Callable
 
+from . import still
+
 #: How long a child may take to end by itself once it was asked to (Ctrl-C reaches it from the terminal; elsewhere it is sent SIGTERM).
 GRACE = 5.0
 #: How long the pipes are read on after the child has ended: what it wrote is in them already.
@@ -130,6 +132,8 @@ class Child:
     def __init__(self, cmd: "list[str]", *, input: "bytes | None" = None, each_error_line: "Callable[[bytes], None] | None" = None, **kwargs: Any) -> None:
         if input is not None:
             kwargs["stdin"] = subprocess.PIPE
+        program = os.path.splitext(os.path.basename(str(cmd[0])))[0]
+        self._told = None if kwargs.get("stderr") is None else still.doing(lambda seconds: f"{program} has been running for {seconds:.0f} s")          # else it speaks for itself
         self._own_group = os.name != "nt" and bool(kwargs.get("start_new_session"))
         self.proc = subprocess.Popen(cmd, **kwargs)
         self._fed: "OSError | None" = None
@@ -159,9 +163,13 @@ class Child:
                 self._fed = InputNotGiven(f"its input could not be written to the end ({type(exc).__name__}: {exc})")
 
     def __enter__(self) -> "Child":
+        if self._told is not None:
+            self._told.__enter__()
         return self
 
     def __exit__(self, kind: "type[BaseException] | None", *exc: object) -> None:
+        if self._told is not None:
+            self._told.__exit__(None, None, None)
         if self.proc.poll() is not None:
             return
         if os.name == "nt" and kind is not None and issubclass(kind, Exception):

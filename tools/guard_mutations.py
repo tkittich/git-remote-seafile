@@ -977,6 +977,13 @@ M = [
     ('git_remote_seafile/payload2.py', '    require_entries(item.name, body)\n', '', 'tests.test_later_versions.AnOldPushWaitsWhileAnIndexIsDamaged.test_the_take_in_names_the_way_out_and_it_works'),
     ('git_remote_seafile/snapshot/mtimes.py', '            unread.append(f"{path} ({exc.strerror})")\n', '', 'tests.test_snapshot_capture.OddSourcesTests.test_a_time_that_cannot_be_read_is_said'),
     ('git_remote_seafile/snapshot/gitrun.py', '"-z", "--full-tree", rev, "--", path]', '"-z", rev, "--", path]', 'tests.test_one_reader_of_snapshot_files'),
+    ('git_remote_seafile/client.py', '        with still.request(request.body):\n            return super().send(request, **kwargs)', '        return super().send(request, **kwargs)', 'tests.test_still_working.StillWorking.test_every_request_of_the_client_is_watched'),
+    ('git_remote_seafile/client.py', 'self._file_session = _Session()', 'self._file_session = requests.Session()', 'tests.test_still_working.StillWorking.test_every_request_of_the_client_is_watched'),
+    ('git_remote_seafile/still.py', '    if stderr is None or not _is_terminal(stderr):', '    if stderr is None:', 'tests.test_still_working.StillWorking.test_nothing_is_said_into_a_pipe_or_after_q'),
+    ('git_remote_seafile/still.py', 'if _hushed or time', 'if time', 'tests.test_still_working.StillWorking.test_nothing_is_said_into_a_pipe_or_after_q'),
+    ('git_remote_seafile/still.py', '        if not _under_way:\n            return ""\n        started, words = min(_under_way.values(), key=lambda item: item[0])', '        started, words = min(_under_way.values(), key=lambda item: item[0], default=(_last_output, lambda seconds: "waiting"))', 'tests.test_still_working.StillWorking.test_nothing_is_said_at_a_prompt'),
+    ('git_remote_seafile/helper.py', 'still.hush(val != "true")', 'pass', 'tests.test_still_working.StillWorking.test_the_helper_is_quiet_when_git_is'),
+    ('git_remote_seafile/children.py', 'None if kwargs.get("stderr") is None else still.doing(', 'still.doing(', 'tests.test_still_working.StillWorking.test_a_child_that_cannot_speak_is_spoken_for'),
 ]
 
 def main() -> None:

@@ -22,6 +22,7 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from . import still
 from .git_util import get_git_config_bool
 from .numbering import is_numbered_copy
 from .seafile_paths import get_candidate_db_paths  # noqa: F401  (the accounts reader in client_credentials looks it up here, so tests can patch it on this module)
@@ -445,7 +446,15 @@ class UploadFraming:
         return mp
 
 
-class _ScopedSession(requests.Session):
+class _Session(requests.Session):
+    """A session whose requests a person at a terminal is told about when they take long (``still``)."""
+
+    def send(self, request: Any, **kwargs: Any) -> requests.Response:
+        with still.request(request.body):
+            return super().send(request, **kwargs)
+
+
+class _ScopedSession(_Session):
     """A session whose ``Authorization`` header never leaves the Seafile server's URL.
 
     ``requests`` drops the header on a redirect to another host, scheme or port, but
@@ -670,7 +679,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
         # one carries no Authorization header: download and upload links embed
         # their own short-lived token, and a clustered deployment may serve them
         # from a different host, where the account token has no business going.
-        self._file_session = requests.Session()
+        self._file_session = _Session()
         # A ``.netrc`` entry for the host would make requests replace the Token header with Basic
         # auth, and send the netrc password on the file session that is meant to carry no
         # credential; the answer was "HTTP 401 ... refresh your token" for a good token (review
@@ -1324,7 +1333,11 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
         (fable2-C1).  The text names the method and the link's origin, never its token.
         """
         try:
-            yield from resp.iter_content(chunk_size=chunk_size)
+            got = 0
+            with still.doing(lambda _seconds: f"receiving from the server, {got / 1048576:.1f} MiB of this file so far"):
+                for chunk in resp.iter_content(chunk_size=chunk_size):
+                    got += len(chunk)
+                    yield chunk
         except SeafileConnectionError:
             raise
         except requests.RequestException as ex:
