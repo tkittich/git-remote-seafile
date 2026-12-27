@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import ast
 import pathlib
+import re
+import time
 import unittest
 
 _TESTS = pathlib.Path(__file__).resolve().parent
@@ -72,6 +74,23 @@ class NoTestBearingBaseClassTests(unittest.TestCase):
                         f"subclassed -- its cases would run twice"
                     )
         self.assertEqual(offenders, [], "\n".join(offenders))
+
+
+class FakedSleepTests(unittest.TestCase):
+    def test_sleeps_are_counted_by_the_one_fake_that_leaves_child_processes_alone(self):
+        """``patch("...time.sleep") as slept`` also counts how often ``subprocess`` looked at a child: red now and then on Linux, never on Windows."""
+        counted = re.compile(r"""sleep["']\)\s+as\s|sleep["']\s*,[^\n]*append""")
+        found = [path.name for path in sorted(pathlib.Path(__file__).parent.glob("test_*.py")) if path.name != "test_suite_shape.py" and counted.search(path.read_text(encoding="utf-8"))]
+        self.assertEqual(found, [], "use tests.cooldown.faked_sleep")
+
+    def test_the_fake_does_not_count_the_wait_for_a_child(self):
+        from tests.cooldown import faked_sleep
+        waits: dict = {"__name__": "subprocess"}
+        exec("import time\ndef look():\n    time.sleep(0.001)\n", waits)          # as ``subprocess.Popen._wait`` does on Linux
+        with faked_sleep() as slept:
+            waits["look"]()
+            time.sleep(60)
+        self.assertEqual(slept, [60])
 
 
 class TemporaryTreeCleanupTests(unittest.TestCase):

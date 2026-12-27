@@ -15,6 +15,7 @@ from git_remote_seafile.blob import freshness  # noqa: E402
 from git_remote_seafile.blob import overlay as ov  # noqa: E402
 from git_remote_seafile.blob import overlay_hk as hk  # noqa: E402
 from git_remote_seafile.blob import overlay_put as op  # noqa: E402
+from tests.cooldown import faked_sleep
 
 
 class _Busy(_WithAStore):
@@ -187,10 +188,10 @@ class AStoreThatMovesSeveralTimesInARow(_Busy):
                 raise freshness.NotFresh("blobs/ moved")
             return real(*a, **k)
 
-        with mock.patch.object(writer, "proved_presence", moving), mock.patch.object(op.time, "sleep") as slept:
+        with mock.patch.object(writer, "proved_presence", moving), faked_sleep() as slept:
             sizes = writer.presence_folder_by_folder(digests, writer.fresh_root(), writer.fresh_root, gave_up="gave up")
         self.assertEqual(sorted(sizes), digests)
-        self.assertEqual(slept.call_count, 5)
+        self.assertEqual(len(slept), 5)
 
         calls[0] = -100                                       # for ever: it still ends, and says why
         with mock.patch.object(writer, "proved_presence", side_effect=freshness.NotFresh("for ever")), mock.patch.object(op.time, "sleep"):

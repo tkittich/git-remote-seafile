@@ -30,7 +30,7 @@ class LostAnswer(unittest.TestCase):
         self.session = self.client.session
         patch.object(self.client, "dir_exists", return_value=True).start()
         self.session.get = MagicMock(return_value=MagicMock(status_code=200, text=LINK))
-        self.slept = patch("git_remote_seafile.client.time.sleep").start()
+        patch("git_remote_seafile.client.time.sleep").start()
         self.addCleanup(patch.stopall)
 
     def _folder(self, *entries: dict) -> None:

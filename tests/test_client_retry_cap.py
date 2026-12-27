@@ -13,7 +13,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
-from tests.cooldown import no_wait_left_over
+from tests.cooldown import faked_sleep, no_wait_left_over
 
 from git_remote_seafile import client as client_module
 from git_remote_seafile.client import SeafileAPIError, SeafileClient
@@ -49,11 +49,10 @@ class TestRetryAfterIsCapped(unittest.TestCase):
         self.addCleanup(server.shutdown)
         client = SeafileClient(server_url=f"http://127.0.0.1:{server.server_address[1]}", token="t")
         err = io.StringIO()
-        slept: list[float] = []
         # Recorded, not slept: with the cap gone this test used to sleep 600 s a retry (AA36).
         with patch.object(client_module, "RETRY_AFTER_CAP_SECONDS", 0.2), \
                 patch.object(client_module, "_RETRY_AFTER_NOTED", False), \
-                patch("urllib3.util.retry.time.sleep", side_effect=slept.append), \
+                faked_sleep() as slept, \
                 patch("sys.stderr", err):
             with self.assertRaises(SeafileAPIError):
                 client.list_dir("rid", "/repo/refs/heads")
@@ -99,8 +98,7 @@ class TestARenameIsSentAgainAfterAThrottle(unittest.TestCase):
         for status in (429, 429, 200):
             resp = type("R", (), {"status_code": status, "headers": {"Retry-After": "2"}})()
             answers.append(resp)
-        slept: list[float] = []
-        with patch.object(client.session, "post", side_effect=answers) as post,                 patch.object(client_module.time, "sleep", side_effect=slept.append):
+        with patch.object(client.session, "post", side_effect=answers) as post, faked_sleep() as slept:
             client.rename_entry("rid", "/r/objects/ab/cd.part", "cd")
         self.assertEqual(post.call_count, 3)
         self.assertEqual(slept, [2.0, 2.0])
@@ -180,13 +178,10 @@ class TestADeleteIsSentAgainAfterAThrottle(unittest.TestCase):
 
     def test_a_429_is_waited_out_and_the_delete_goes_through(self):
         client = self._client([429, 429, 200])
-        slept: list[float] = []
-
-        def sleep(seconds: float) -> None:          # a faked sleep must still let the shared wait run out, or the next request spins on it
-            slept.append(seconds)
+        def run_out(seconds: float) -> None:          # a faked sleep must still let the shared wait run out, or the next request spins on it
             client_module._COOLDOWN_UNTIL -= seconds
 
-        with patch.object(client_module.time, "sleep", side_effect=sleep):
+        with faked_sleep(run_out) as slept:
             client.delete_entry("rid", "/r/objects/ab/cd")          # raises when it was not deleted
         self.assertEqual(_DeleteThrottle.hits, 3)
         self.assertEqual(len(slept), 2)

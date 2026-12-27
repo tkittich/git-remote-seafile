@@ -11,6 +11,7 @@ import unittest.mock
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import test_snapshot_payload as payload  # noqa: E402
+from tests.cooldown import faked_sleep
 
 snap = payload.snap
 
@@ -730,9 +731,8 @@ class RestoreTests(_Fixture):
                 return True
 
         item = {"size": 3, "sha256": payload._sha(b"abc")}
-        slept = []
         with unittest.mock.patch.object(snap.payload_restore, "_DOWNLOAD_WAITS", (0.0, 2.0, 10.0, 30.0)), \
-                unittest.mock.patch.object(snap.payload_restore.time, "sleep", slept.append):
+                faked_sleep() as slept:
             why = snap._download_verified(Client(), "r", "/o", self.case / "out", item, self.case)
         self.assertIsNone(why)
         self.assertEqual(slept, [2.0, 10.0])

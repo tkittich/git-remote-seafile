@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Callable
 from unittest.mock import MagicMock
 
-from tests.cooldown import no_wait_left_over
+from tests.cooldown import faked_sleep, no_wait_left_over
 from git_remote_seafile.client import SeafileAPIError, SeafileClient
 
 OBJECT = bytes(range(256)) * 4        # 1024 bytes
@@ -90,14 +90,12 @@ class LastChunkWaitTests(_Fixture):
 
     def run_verdict(self, held: int, total: int, *, last: bool, listing: "list | None" = None,
                     observed: "float | None" = None) -> "tuple[str, list[float]]":
-        from unittest.mock import patch
-
         offset = total - 10 if last else 0
         self.client.uploaded_bytes = MagicMock(return_value=held)  # type: ignore[method-assign]
         self.client.list_dir = MagicMock(return_value=listing or [])  # type: ignore[method-assign]
-        with patch("git_remote_seafile.client.time.sleep") as slept:
+        with faked_sleep() as slept:
             verdict = self.client._chunk_verdict("repo1", "/d", "f", offset, 10, total, observed_bytes_per_second=observed)
-        return verdict, [call.args[0] for call in slept.call_args_list]
+        return verdict, slept
 
     def test_a_small_upload_whose_count_is_neither_stored_nor_absent_waits_as_it_always_did(self):
         total = 1 << 20

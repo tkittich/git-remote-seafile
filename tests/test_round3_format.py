@@ -16,6 +16,7 @@ from e2e_harness import SeafileStub  # noqa: E402
 
 from git_remote_seafile import lists2, gc2, repolog  # noqa: E402
 from git_remote_seafile.client import SeafileClient  # noqa: E402
+from tests.cooldown import faked_sleep
 
 REPO = "/repo"
 
@@ -579,11 +580,10 @@ class ATrottleIsWaitedOutByEveryThread(unittest.TestCase):
         import time
         from unittest.mock import patch
         from git_remote_seafile import client as client_mod
-        slept: "list[float]" = []
         with patch.object(client_mod, "_COOLDOWN_UNTIL", 0.0):
             client_mod._start_cooldown(1000.0)                                 # a server that asks for a long wait: capped
             self.assertLessEqual(client_mod._COOLDOWN_UNTIL - time.monotonic(), client_mod.RETRY_AFTER_CAP_SECONDS + 0.5)
-            with patch.object(client_mod.time, "sleep", lambda s: slept.append(s) or setattr(client_mod, "_COOLDOWN_UNTIL", 0.0)):
+            with faked_sleep(lambda _seconds: setattr(client_mod, "_COOLDOWN_UNTIL", 0.0)) as slept:
                 threads = [threading.Thread(target=client_mod._wait_cooldown) for _ in range(3)]
                 for t in threads:
                     t.start()

@@ -28,7 +28,7 @@ git-remote-seafile upgrade seafile://<library> --all
 
 This section is only for 0.9 and earlier: from 0.10 or 0.11 go straight to 0.12 (never from 0.11 back to 0.10). Older versions go to **0.10.25** first, because the upgrade to 0.12 is supported and tested from 0.10 and 0.11 only:
 
-1. **Install 0.10.25 on every machine** that uses the repository, the way you installed it before:
+1. **Install 0.10.25 on one machine** that uses the repository, the way you installed it before:
 
    ```bash
    uv tool install --force git+https://github.com/tkittich/git-remote-seafile.git@v0.10.25
@@ -36,10 +36,10 @@ This section is only for 0.9 and earlier: from 0.10 or 0.11 go straight to 0.12 
    git-remote-seafile version                                     # must say 0.10.25
    ```
 
-2. **Check:** `git fetch` in a clone, and `git-remote-seafile doctor seafile://<library>/<path>`. Repositories are not converted in this step.
-3. Go on with [Coming from 0.10](#coming-from-010).
+2. **Check, on that machine:** `git fetch` in a clone, and `git-remote-seafile doctor seafile://<library>/<path>`; put right what it names. Repositories are not converted in this step.
+3. Go on with [Coming from 0.10](#coming-from-010). The other machines go straight to 0.12 there.
 
-Do not leave a machine behind: some versions before 0.10 do not notice that a repository was upgraded, and see it as empty (0.1 and 0.2, [below](#release-by-release)).
+**Every machine must be on 0.12 before you run `upgrade`.** Do not leave one behind: some versions before 0.10 do not notice that a repository was upgraded, and see it as empty (0.1 and 0.2, [below](#release-by-release)).
 
 ## Coming from 0.10
 

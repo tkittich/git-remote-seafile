@@ -15,7 +15,7 @@ from urllib.parse import quote
 
 import requests
 
-from tests.cooldown import no_wait_left_over
+from tests.cooldown import faked_sleep, no_wait_left_over
 from git_remote_seafile.client import (
     ListedButUnreadableError,
     SeafileAPIError,
@@ -632,10 +632,10 @@ class TestClientAPI(unittest.TestCase):
         session = MagicMock()
         session.post.return_value = stored(1)
         self.client._transfer_session = MagicMock(return_value=session)
-        with patch("git_remote_seafile.client.time.sleep") as slept:
+        with faked_sleep() as slept:
             self.client.upload_file("repo1", "/seafile", "f", b"x", replace=True)
         self.assertEqual(self.client.session.get.call_count, 3)
-        self.assertEqual(slept.call_count, 2)
+        self.assertEqual(slept, [1.0, 1.0])
         session.post.assert_called_once()
 
     def test_a_throttled_upload_post_is_waited_out_and_sent_again_even_with_one_attempt(self):
