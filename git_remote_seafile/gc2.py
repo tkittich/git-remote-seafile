@@ -126,10 +126,11 @@ def _unread_before(client: SeafileClient, repo_id: str, base: str, state: repolo
     return guard
 
 
-def _listed_names(client: SeafileClient, repo_id: str, base: str, head: repolog.Head, known: "dict[str, list[str]] | None" = None) -> "tuple[repolog.Head, dict[str, list[str]] | None]":
-    """``(head, {list file: its names})`` of every retired list *head* names, or ``None`` for the names when one cannot be read and hash-checked.  The head is a newer one when another cleanup
+def _listed_names(client: SeafileClient, repo_id: str, base: str, head: repolog.Head, known: "dict[str, list[str]] | None" = None) -> "tuple[repolog.Head, dict[str, list[str]] | str]":
+    """``(head, {list file: its names})`` of every retired list *head* names, or in place of the names why one cannot be read and hash-checked, with what to do.  The head is a newer one when another cleanup
     forgot a list meanwhile (``repolog.settled``).  *known*: lists read before (a name is used once, so what it held then it holds now)."""
     out: dict[str, list[str]] = dict(known or {})
+    why: "dict[str, str]" = {}
 
     def unreadable(state: repolog.State) -> "set[str]":
         bad: "set[str]" = set()
@@ -137,12 +138,14 @@ def _listed_names(client: SeafileClient, repo_id: str, base: str, head: repolog.
             if item.name not in out:
                 try:
                     out[item.name] = lists2.read_list(client, repo_id, base, item.name, item.sha256)
-                except Exception:      # an unreadable list proves nothing about what it named: the whole run forgets and sweeps nothing
+                except Exception as exc:      # an unreadable list proves nothing about what it named: the whole run forgets and sweeps nothing
                     bad.add(item.name)
+                    why[item.name] = str(exc) if isinstance(exc, repolog.NewerFormat) else (
+                        f"{exc}. Run 'git-remote-seafile repair <url>' from a clone that has the history: it sets the list aside" if isinstance(exc, lists2.DamagedList) else f"{str(exc).removesuffix(repolog.AGAIN)}. Run gc again")
         return bad
 
     head, bad = repolog.settled(client, repo_id, base, head, unreadable)
-    return head, None if bad else {item.name: out[item.name] for item in head.state.retired}
+    return head, why[min(bad)] if bad else {item.name: out[item.name] for item in head.state.retired}
 
 
 def _recheck(client: SeafileClient, repo_id: str, base: str, observed: repolog.Head, work: "Iterable[repolog.Retired]" = ()) -> Callable[[], None]:
@@ -184,8 +187,8 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
         return
     fence2.require_nothing_waiting(client, repo_id, base, head.state)
     head, lists = _listed_names(client, repo_id, base, head)
-    if lists is None:
-        report.note("a retired list could not be read, so nothing was forgotten or swept in this run")
+    if isinstance(lists, str):
+        report.note(f"a retired list could not be read, so nothing was forgotten or swept in this run: {lists}")
         return
     clocks = _Clocks.read(client, now)
     times = _entry_times(client, repo_id, base, {r.since for r in head.state.retired})
@@ -217,8 +220,8 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
             report.note(str(exc))
             return
         marked, lists = _listed_names(client, repo_id, base, marked, lists)          # with the lists made since the first read: what one of them holds is not deleted by another
-        if lists is None:
-            report.note("a retired list made meanwhile could not be read, so nothing was deleted in this run")
+        if isinstance(lists, str):
+            report.note(f"a retired list made meanwhile could not be read, so nothing was deleted in this run: {lists}")
             return
         state = marked.state
     work = [r for r in state.retired if r.kind == "deleting" and (folders or not any(n.endswith("/") for n in lists[r.name]))]
@@ -375,8 +378,8 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
         return
     fence2.require_nothing_waiting(client, repo_id, base, head.state)
     head, known = _listed_names(client, repo_id, base, head)
-    if known is None:
-        report.note("a retired list could not be read, so nothing was forgotten or swept in this run")
+    if isinstance(known, str):
+        report.note(f"a retired list could not be read, so nothing was forgotten or swept in this run: {known}")
         return
     _sweep_lost_entries(client, repo_id, base, head.top, report, before=_recheck(client, repo_id, base, head))          # needs no floor and no clock: a copy of a lost race is never read
     clocks = _Clocks.read(client, now)
@@ -410,11 +413,11 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
     named = {p.name for p in head.state.packs}
     named |= {n[:-5] + ".idx" for n in named}
     retired_names: set[str] = set()
-    guard = _unread_before(client, repo_id, base, head.state) if lists is not None else 0
+    guard = _unread_before(client, repo_id, base, head.state) if not isinstance(lists, str) else 0
     if guard:          # a leak, never a loss, but never silent: it stays for as long as the damaged list is kept (round 9, Opus)
         report.wait(f"uploads that started before entry {guard} are never swept: lists that repair set aside named files nobody can read now")
-    if lists is None:          # the head changed when the floor rose, and a list of the new one could not be read: that proves nothing (review C2 of the second reviewer)
-        report.note("a retired list could not be read after the floor was raised, so nothing was swept in this run")
+    if isinstance(lists, str):          # the head changed when the floor rose, and a list of the new one could not be read: that proves nothing (review C2 of the second reviewer)
+        report.note(f"a retired list could not be read after the floor was raised, so nothing was swept in this run: {lists}")
         return
     for names in lists.values():
         retired_names |= set(names)          # whole repository paths: `payload/objects/ab/<sha>` is not `payload2/ab/<sha>` (round 12, P2-1: class P)

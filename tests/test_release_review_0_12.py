@@ -328,7 +328,7 @@ class SweepAfterTheFloorRoseTests(Base):
 
         def flaky(*args, **kw):
             calls.append(1)
-            return (args[3], None) if len(calls) >= 2 else real(*args, **kw)
+            return (args[3], "HTTP 503") if len(calls) >= 2 else real(*args, **kw)
 
         from unittest.mock import patch
         with patch.object(gc2, "_listed_names", flaky):
@@ -336,7 +336,7 @@ class SweepAfterTheFloorRoseTests(Base):
             gc2.sweep(self.client, self.rid, REPO, report, now=now)
         self.assertEqual(report.swept, 0)
         self.assertIn(f"{REPO}/objects/pack2/{orphan}", self.files)
-        self.assertTrue(any("could not be read after the floor" in n for n in report.notes or []), report.notes)
+        self.assertTrue(any("could not be read after the floor was raised, so nothing was swept in this run: HTTP 503" in n for n in report.notes or []), report.notes)
 
 
 class SurvivingMutationTests(Base):

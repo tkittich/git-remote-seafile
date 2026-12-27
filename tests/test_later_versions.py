@@ -309,6 +309,11 @@ class ARepositoryCompressedAnotherWay(_ARepository):
             first = self.head().state.retired[0]
             self.add(retired=[{"name": name, "sha256": hashlib.sha256(data).hexdigest(), "kind": first.kind, "since": first.since}])
             self.says_newer("doctor", "repair")
+            done = run_helper(["gc", test_gc2.URL], self.src, self.env, check=False)
+            said = done.stdout + done.stderr
+            self.assertRegex(said, f"a retired list could not be read, so nothing was forgotten or swept in this run: the list file {name} is .*: upgrade git-remote-seafile", "W558")
+            self.assertNotIn("git-remote-seafile repair", said)
+            self.assertIn(f"{test_gc2.REPO}/lists2/{name}", self.files)
 
     def test_a_retired_list_of_a_later_kind_says_that_an_upgrade_may_help(self):
         first = self.head().state.retired[0]

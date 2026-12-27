@@ -81,7 +81,7 @@ M = [
     # D1a and D1b: a vault's payload, read-only
     # 0.12 release reviews (Opus, Gemini): the data-loss findings and the guards a mutation removed unnoticed
     ('git_remote_seafile/repolog.py', '        if started_from is not None:\n            check_not_rolled_back(', '        if False:\n            check_not_rolled_back(', 'tests.test_release_review_0_12.RestoreUnderPushTests.test_rollback_refuses_even_when_no_pack_is_missing'),
-    ('git_remote_seafile/gc2.py', '    if lists is None:          # the head changed when the floor rose', '    if False:          # the head changed when the floor rose', 'tests.test_release_review_0_12.SweepAfterTheFloorRoseTests', 'error_ok'),
+    ('git_remote_seafile/gc2.py', '    if isinstance(lists, str):          # the head changed when the floor rose', '    if False:          # the head changed when the floor rose', 'tests.test_release_review_0_12.SweepAfterTheFloorRoseTests', 'error_ok'),
     ('git_remote_seafile/repolog.py', 'if name not in old and match and int(match.group(1)) < parent.floor:', 'if False:', 'tests.test_release_review_0_12.FloorGateTests'),
     ('git_remote_seafile/gc2.py', 'if parent.refs != state.refs or parent.broken != state.broken:', 'if False:', 'tests.test_release_review_0_12.FullGcVersusZeroPackPush'),
     ('git_remote_seafile/push2.py', 'if any(u.local for u in applied) and not _tips_still_reachable(self.exclude, base):', 'if self.packs and not _tips_still_reachable(self.exclude, base):', 'tests.test_release_review_0_12.NoPackPushRace'),
@@ -963,6 +963,7 @@ M = [
     ('git_remote_seafile/snapshot/payload_gc_run.py', 'map(shown, paths[:3])', 'paths[:3]', 'tests.test_snapshot_payload.KeptBranchTests.test_what_is_said_of_each_kind_of_branch'),
     ('git_remote_seafile/snapshot/payload_gc_run.py', '(wanted or {}).get(ref) == oid', 'False', 'tests.test_snapshot_payload.KeptBranchTests.test_the_report_after_a_push_names_a_branch_the_remote_has_as_the_remotes'),
     ('git_remote_seafile/snapshot/payload_gc_run.py', 'for name in gone - gone_unused if payload2.parse_name(name)[0] not in held_hashes}', 'for name in gone - gone_unused}', 'tests.test_snapshot_payload.KeptBranchTests.test_a_file_only_another_branch_needs_is_named_with_it_and_uploaded_from_any_folder'),
+    ('git_remote_seafile/gc2.py', 'str(exc) if isinstance(exc, repolog.NewerFormat) else (', '"" if isinstance(exc, repolog.NewerFormat) else (', 'tests.test_later_versions.ARepositoryCompressedAnotherWay.test_a_list_file_and_repair_does_not_say_all_is_well'),
 ]
 
 def main() -> None:

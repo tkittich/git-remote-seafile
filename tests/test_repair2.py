@@ -606,7 +606,7 @@ class Repair2Tests(unittest.TestCase):
         for item in self.head().state.retired:
             del self.files[f"{REPO}/lists2/{item.name}"]
         stopped = gc2.gc(self.client, self.rid, REPO)
-        self.assertTrue(any("a retired list could not be read" in note for note in stopped.notes), stopped.notes)
+        self.assertRegex("".join(stopped.notes), "a retired list could not be read, .*is missing or is not the one the log records.*git-remote-seafile repair <url>")
         kept = dict(self.files)
         said = repair2.repair(self.client, self.rid, REPO, dry_run=True)
         self.assertIn("retired list(s) cannot be read", said)
