@@ -190,8 +190,10 @@ class ForgetIsNotGuessing(Gc2Case):
 
         for answer in (fails_the_look, not_found):
             with self.subTest(answer=answer.__name__), patch.object(SeafileClient, "list_dir_checked", answer):
-                gc2.forget(self.client, self.rid, REPO, gc2.Report(), now=self.later())
+                report = gc2.Report()
+                gc2.forget(self.client, self.rid, REPO, report, now=self.later())
                 self.assertTrue(self.head().state.retired, "what cannot be seen to be gone is counted as there")
+                self.assertTrue([n for n in report.notes or [] if "/objects/pack could not be listed" in n and "the list stays" in n], report.notes)
 
     def test_a_library_put_back_between_two_folders_stops_before_the_next_delete(self):
         from unittest.mock import patch
@@ -239,8 +241,11 @@ class ForgetIsNotGuessing(Gc2Case):
         listed = lists2.write_seen(self.client, self.rid, REPO, self.head().top + 1, {"refs/heads/main": "a" * 40})
         retired = lists2.write_list(self.client, self.rid, REPO, "replaced", self.head().top + 1, [f"lists2/{listed.name}"])
         repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, seen=listed, retired=s.retired + (repolog.Retired(retired[0], retired[1], "replaced", 1),)), started_from=None)
-        gc2.forget(self.client, self.rid, REPO, gc2.Report(), now=self.entry_time(self.head().seq) + 40 * DAY)
+        report = gc2.Report()
+        gc2.forget(self.client, self.rid, REPO, report, now=self.entry_time(self.head().seq) + 40 * DAY)
         self.assertIn(f"{REPO}/lists2/{listed.name}", self.files)
+        self.assertIn(f"lists2/{listed.name} is named by the log again: left alone", report.notes or [])
+        self.assertNotIn(retired[0], {r.name for r in self.head().state.retired}, "a name left alone on purpose keeps its list for ever")
 
     def test_a_name_held_by_two_retired_lists_is_waited_for_and_is_not_a_failure(self):
         """Round 12, P2-7: a pack retired by the upgrade and again by a take-in was a *note* (gc exit 1) until the second list was a month old."""
@@ -292,7 +297,8 @@ class ForgetTests(Gc2Case):
         report = gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 31 * DAY, folders=False)
         self.assertTrue([p for p in self.files if "/refs.pre2-" in p], "the renamed ref folder was left")
         self.assertTrue(self.old_files(), "and so was everything the same list names: nothing is half done")
-        self.assertTrue(any("only the library's owner" in text for text in report.waiting or []), report.waiting)
+        self.assertEqual([text.split(" name a folder")[0] for text in report.waiting or [] if "only the library's owner" in text], ["1 retired list(s)"])
+        self.assertNotIn("deleting", {r.kind for r in self.head().state.retired}, "a list left for the owner was marked for deleting")
         self.assertFalse(report.notes, "waiting for the owner is not a problem: the exit code stays 0")
         gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 32 * DAY)             # the owner's gc
         self.assertEqual(self.old_files(), [])
@@ -348,8 +354,10 @@ class ForgetTests(Gc2Case):
                                  retired=(repolog.Retired(name, digest, "removed", 0),), taken_in=state.taken_in)
 
         repolog.commit(self.client, self.rid, REPO, swap, started_from=None)
-        gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 31 * DAY)
+        report = gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 31 * DAY)
         self.assertIn(f"{REPO}/objects/pack2/{live}", self.files)
+        self.assertIn(f"objects/pack2/{live} is named by the log again: left alone", report.notes or [])
+        self.assertEqual(self.head().state.retired, (), "a name left alone on purpose keeps its list for ever")
         self.clone_ok()
 
     def test_a_damaged_list_is_never_forgotten(self):
@@ -412,6 +420,22 @@ class SweepTests(Gc2Case):
             self.assertIn(f"{REPO}/objects/pack2/{pack}", self.files)
         self.assertGreaterEqual(self.head().state.floor, 0)
         self.clone_ok()
+        seq = self.head().seq
+        gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 5 * DAY)
+        self.assertEqual(self.head().seq, seq, "a gc that raises nothing wrote an entry")
+
+    def test_the_floor_waits_for_the_clock_of_the_machine_that_wrote_the_entry(self):
+        orphan = "pack-" + "ab" * 20 + "-0-deadbeef.pack"
+        self.client.upload_file(self.rid, f"{REPO}/objects/pack2", orphan, b"orphan", replace=False)
+        for _ in range(3):          # an entry above 0, or the floor would be 0 either way
+            repolog.commit(self.client, self.rid, REPO, lambda state: state, started_from=None)
+        when = self.entry_time(self.head().seq) + 100 * DAY
+        from unittest.mock import patch
+        with patch.object(repolog, "entry_at", return_value=when - DAY):          # that machine says a day ago
+            report = gc2.gc(self.client, self.rid, REPO, now=when)
+        self.assertEqual((report.swept, self.head().state.floor), (0, 0))
+        self.assertIn(f"{REPO}/objects/pack2/{orphan}", self.files)
+        self.assertTrue([w for w in report.waiting or [] if "this machine's clock does not" in w], report.waiting)
 
     def test_what_a_live_retired_list_names_is_not_swept_and_its_twin_that_nothing_names_is(self):
         """Round 12, P5-14 (E1, E2): the sweep compared bare names with whole paths, so the fix of P2-1 in ``gc2.sweep`` had no test.  A pack, a large-file upload and a list file a retired list names
@@ -814,6 +838,20 @@ class FullTests(unittest.TestCase):
         self.assertEqual(report.moved, 0)
         self.assertTrue(any("cannot be read to the end" in note for note in report.notes), report.notes)
         self.assertEqual(self.head().seq, before, "no entry was written")
+
+    def test_live_packs_that_would_not_hold_everything_move_nothing(self):
+        """The proof is a second walk, over a repository that holds only the new packs: whatever it misses stops the run before an upload."""
+        from unittest.mock import patch
+        before, files = self.head().seq, set(self.files)
+        real = upgrade2.Walk.incomplete
+
+        def incomplete(walk, refs):
+            return {"refs/heads/main"} if "proof" in str(walk.bare) else real(walk, refs)
+
+        with patch.object(upgrade2.Walk, "incomplete", incomplete):
+            report = gc2.gc(self.client, self.rid, REPO, full_run=True)
+        self.assertEqual((report.moved, self.head().seq, set(self.files)), (0, before, files))
+        self.assertTrue([n for n in report.notes or [] if "nothing was moved (the ref that needs it: refs/heads/main;" in n], report.notes)
 
     def test_when_every_object_is_reached_nothing_changes(self):
         gc2.gc(self.client, self.rid, REPO, full_run=True)

@@ -175,6 +175,7 @@ class SetAsideByAnOldCleanup(UpgradeCase):
         self.assertIn(moved[0], [p.name for p in state.packs])
         self.assertIn(f"{REPO}/objects/pack2/{moved[0]}", self.files)
         self.assertIn("objects/aside", done.stdout)
+        self.assertIn("the cleanup of an older version had set aside are taken back", done.stdout + done.stderr)
         clone = self.work / f"clone-{self.tag}"
         run_git(["clone", "-q", URL, str(clone)], self.work, self.env)
         self.assertEqual(self.sha("HEAD", clone), self.sha("main"))
@@ -374,7 +375,8 @@ class CaseTwinsOfOneSource(UpgradeCase):
 
 class RerunTests(UpgradeCase):
     def test_a_failure_after_the_refs_moved_is_finished_by_running_it_again(self):
-        say = lambda text: None  # noqa: E731
+        said: "list[str]" = []
+        say = said.append
         real = upgrade2._copy_packs
         calls = []
 
@@ -391,6 +393,7 @@ class RerunTests(UpgradeCase):
             self.assertTrue([n for n in self.stub.files[self.rid] if "/refs.pre2-" in n], "the refs were moved")
             self.assertIn("Upgraded", upgrade2.upgrade(self.client, self.rid, REPO, say=say))
         self.assertEqual(self.head().state.refs["refs/heads/main"], self.sha("main"))
+        self.assertEqual([line for line in said if "backup copy" in line and "Warning" in line], [])
 
     def test_a_failed_copy_of_large_files_is_finished_by_running_it_again_and_copies_only_what_is_missing(self):
         import hashlib
@@ -454,6 +457,29 @@ class TakeInTests(UpgradeCase):
         self.assertEqual(self.head().state.refs["refs/heads/late-from-old-client"], side)
         run_git(["push", "origin", "main"], self.src, self.env)
         self.assertEqual(self.head().state.refs["refs/heads/main"], self.sha("main"))
+
+    def test_what_an_older_version_writes_while_it_is_taken_in_is_not_retired_unread(self):
+        """The folder goes to the retired list as a whole: a ref that changed after it was read would go with it."""
+        self.upgrade()
+        self.files[f"{REPO}/refs/heads/late"] = self.sha("side").encode() + b"\n"
+        real, seq = repolog.commit, self.head().seq
+
+        def commit(*args, **kw):
+            late = next(k for k in self.files if "/refs.pre2-" in k and k.endswith("/heads/late"))
+            self.files[late] = self.sha("main").encode() + b"\n"
+            return real(*args, **kw)
+
+        with patch.object(repolog, "commit", commit), self.assertRaises(upgrade2.UpgradeError) as caught:
+            upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None)
+        self.assertIn("changed during upgrade. The old refs are kept", str(caught.exception))
+        self.assertEqual(self.head().seq, seq, "nothing was written")
+
+    def test_a_value_that_is_the_branch_already_gets_no_side_name(self):
+        self.upgrade()
+        self.files[f"{REPO}/refs/heads/main"] = self.sha("main").encode() + b"\n"
+        text = upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None)
+        self.assertIn("Taken in: 0 value(s) an older version wrote, kept as nothing new. The log is at entry", text)
+        self.assertEqual([n for n in self.head().state.refs if "from-old-client" in n], [])
 
     def test_a_take_in_that_has_no_room_for_the_packs_it_would_copy_does_not_start(self):
         self.upgrade()
@@ -1137,6 +1163,9 @@ class TheRecordOfTheLastCleanupComesAlong(UpgradeCase):
         import json
         self._vault_with([b"aaaa"], [b"aaaa"])
         self.files[f"{REPO}/payload/gc-seen.json"] = json.dumps({"refs/heads/main": self.sha("main"), "not a ref": "x"}).encode()
+        for not_a_record in (b"[1]", b"{", b'{"refs/heads/main": 5}'):
+            with patch.object(upgrade2, "read_listed_text", return_value=not_a_record.decode()):
+                self.assertEqual(upgrade2._old_cleanup_record(self.client, self.rid, REPO), ({}, True))
         self.upgrade()
         self.assertIsNone(self.head().state.seen)
         self.assertTrue([r for r in self.head().state.retired if r.kind == "damaged"])

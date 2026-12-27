@@ -232,6 +232,7 @@ class WhatACommandDecidesFromIsNotItsOwnWording(unittest.TestCase):
     def test_what_an_older_version_wrote_is_a_warning_and_a_fault_is_a_failure(self):
         good, said = self.verify(doctor2.Finding("FAIL", "take it in", doctor2.STRAYS))
         self.assertTrue(good, said)
+        self.assertIn("take it in", said)
         self.assertFalse(self.verify(doctor2.Finding("FAIL", "an older version wrote into this repository"))[0])
 
 

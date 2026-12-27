@@ -3088,6 +3088,8 @@ class SymlinkVerificationTests(unittest.TestCase):
         repo = self._repo_with({"data.txt": b"unrelated bytes\n"}, {"a": "target"})
         with unittest.mock.patch.object(os, "readlink", return_value="target"):
             self.assertEqual(snap.verify_restore(repo, "main"), [])
+        with unittest.mock.patch.object(os, "readlink", return_value="somewhere else"):
+            self.assertEqual(snap.verify_restore(repo, "main"), ["a"])
 
     def test_a_link_absent_from_the_working_tree_is_reported(self):
         # The Windows text-file case, and the one legitimate mismatch: the

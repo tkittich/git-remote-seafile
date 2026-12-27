@@ -360,6 +360,7 @@ class ALargeFileAnUpgradeCopiedIsStillThere(test_upgrade2.UpgradeCase):
 
 class ACleanupDropsOnlyWhatItStillKnowsToBeGone(test_gc2.Gc2Case):
     def forget_with_the_library_put_back_before_the_drop(self, *, accepted: bool, put_back: bool = True) -> None:
+        report = gc2.Report()
         kept: "dict[str, bytes]" = {}
         entries: "list[int]" = []
         real_commit = repolog.commit
@@ -380,7 +381,8 @@ class ACleanupDropsOnlyWhatItStillKnowsToBeGone(test_gc2.Gc2Case):
         when = self.entry_time()
         with patch.object(repolog, "commit", commit):
             with contextlib.suppress(fence2.WorkWaiting):          # the older files being back is also an older version's work to take in
-                gc2.forget(self.client, self.rid, test_gc2.REPO, gc2.Report(), now=when + 40 * DAY)
+                gc2.forget(self.client, self.rid, test_gc2.REPO, report, now=when + 40 * DAY)
+                self.assertTrue([n for n in report.notes or [] if "no retired list was forgotten; run gc again" in n], report.notes)
 
     def assert_every_old_file_is_still_named(self) -> None:
         self.assertTrue(self.old_files(), "the library was put back, so the old files are there")

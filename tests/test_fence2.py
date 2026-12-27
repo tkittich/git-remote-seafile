@@ -435,8 +435,28 @@ class AnObsoleteLockFileThatDoesNotDownloadStopsNoPush(FenceCase):
     def test_the_upgrade_wait_looks_again_after_one_read_that_cannot_tell(self):
         looks = [ListedButUnreadableError("x is listed but could not be read"), True]
         with patch.object(fence2, "old_locks", return_value=fence2.OldLocks()), patch.object(fence2, "take_lock_file", side_effect=looks) as take:
-            upgrade2._wait_for_old_clients(self.client, self.rid, REPO, lambda _m: None, sleep=lambda _s: None)
+            said: "list[str]" = []
+            upgrade2._wait_for_old_clients(self.client, self.rid, REPO, said.append, sleep=lambda _s: None)
         self.assertEqual(take.call_count, 2)
+        self.assertEqual(said, ["x is listed but could not be read. Looking again (at most 15 minutes)..."])
+
+    def test_the_upgrade_wait_says_once_what_it_waits_for_and_ends_after_a_lease(self):
+        unreadable = ListedButUnreadableError("x is listed but could not be read")
+        for look, first, last in ((unreadable, "x is listed but could not be read. Looking again", "x is listed but could not be read"),
+                                  (None, "Waiting for an older version that is using the repository", "held the repository's lock for longer than a lease can last")):
+            said: "list[str]" = []
+            clock = [1000.0]
+            locks = fence2.OldLocks() if look else fence2.OldLocks(wait=5.0)
+
+            def sleep(seconds: float, clock=clock) -> None:
+                clock[0] += seconds
+
+            with self.subTest(first), patch.object(fence2, "old_locks", return_value=locks), patch.object(fence2, "take_lock_file", side_effect=look), \
+                    patch.object(upgrade2.time, "time", lambda clock=clock: clock[0]), self.assertRaises(upgrade2.UpgradeError) as caught:
+                upgrade2._wait_for_old_clients(self.client, self.rid, REPO, said.append, sleep=sleep)
+            self.assertIn(last, str(caught.exception))
+            self.assertEqual([line[:len(first)] for line in said], [first])
+            self.assertGreater(clock[0], 1000 + upgrade2.LEASE_CAP)
 
 
 if __name__ == "__main__":

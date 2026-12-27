@@ -61,7 +61,8 @@ class PinsStopFreeing(_Old):
             return real(hk, run)
 
         with unittest.mock.patch.object(overlay_gc, "_settle_witness", pin_then_witness):
-            self.sf("free")
+            _code, out, err = self.sf("free")
+        self.assertIn("0.11 pins are listed (late): this run's tombstones go back", out + err)
         self.assertGreaterEqual(len(calls), 2, "the run must have reached its second witness")
         self.assertIn(h, self.objects())
 

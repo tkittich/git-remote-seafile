@@ -33,7 +33,7 @@ class _Left(_Cli):
 
 
 class TheNumberedCopies(_Left):
-    def collect(self, keep: "set[str]") -> None:
+    def collect(self, keep: "set[str]", *, whole: bool = True) -> "list[str]":
         from git_remote_seafile.blob import overlay_gc as gc
         from git_remote_seafile.blob import overlay_hk as hk
         h = hk.Housekeeper(self.store, "m1", local_now=self.now)
@@ -41,7 +41,43 @@ class TheNumberedCopies(_Left):
         report.keep = frozenset(keep)
         if not any(p.endswith("/0a1b2c3d.json") for p in self.stub.files[self.rid]):
             h.writer.write_named("gc/runs", "0a1b2c3d.json", b"{}")           # the run's witness
-        self.assertTrue(gc._collect_copies(h, report, gc.Outcome(), gc._inventory(h, None), lambda: False))
+        out = gc.Outcome()
+        self.assertEqual(gc._collect_copies(h, report, out, gc._inventory(h, None), lambda: False), whole)
+        return out.notes
+
+    def test_a_copy_too_large_to_check_is_left_and_said(self):
+        from git_remote_seafile.blob import overlay_gc as gc
+        only, beside = hashlib.sha256(b"theta").hexdigest(), hashlib.sha256(b"alpha").hexdigest()
+        self.seed(self.key(only) + " (1)", b"theta")
+        with patch.object(gc, "COPY_READ_LIMIT", 4):
+            notes = self.collect({only}, whole=False)
+            self.assertTrue([n for n in notes if "may be the only copy of an object in use and is too large to check here" in n], notes)
+            self.assertIn(self.key(only) + " (1)", self.stub.files[self.rid])
+            del self.stub.files[self.rid][self.key(only) + " (1)"]
+            self.seed(self.key(beside) + " (1)", b"other")          # another file id: only reading the one beside it could prove the copy spare
+            self.collect({beside})
+            self.assertEqual([self.stub.files[self.rid][p] for p in self.dups()], [b"other"])
+        with patch.object(gc, "COPY_READ_LIMIT", 5):          # exactly the limit is read
+            self.collect({beside})
+            self.assertEqual(self.dups(), [])
+            self.seed(self.key(only) + " (1)", b"theta")
+            self.collect({only})
+        self.assertEqual(self.stub.files[self.rid][self.key(only)], b"theta")
+
+    def test_a_copy_set_aside_alone_gets_the_name_back_only_when_it_is_proved_and_nothing_else_holds_it(self):
+        from git_remote_seafile.blob import overlay_gc as gc
+        sha = hashlib.sha256(b"theta").hexdigest()
+        alone, tomb = self.key(sha) + ".dup-0a1b2c3d-1", self.key(sha) + ".gc-1a2b3c4d00"
+        for label, data, limit, beside, back in (("whole", b"theta", 5, False, True), ("too large to check", b"theta", 4, False, False), ("other bytes", b"thetb", 5, False, False),
+                                                 ("a tombstone holds it too", b"theta", 5, True, False)):
+            with self.subTest(label), patch.object(gc, "COPY_READ_LIMIT", limit):
+                for p in (alone, tomb, self.key(sha)):
+                    self.stub.files[self.rid].pop(p, None)
+                self.seed(alone, data)
+                if beside:
+                    self.seed(tomb, data)
+                self.collect({sha})
+                self.assertEqual((self.key(sha) in self.stub.files[self.rid], alone in self.stub.files[self.rid]), (back, not back))
 
     def dups(self) -> "list[str]":
         return [p for p in self.stub.files[self.rid] if ".dup-" in p]
@@ -117,7 +153,7 @@ class TheNumberedCopies(_Left):
     def test_a_kept_name_is_never_given_to_a_copy_with_other_bytes(self):
         sha = hashlib.sha256(b"theta").hexdigest()
         self.seed(self.key(sha) + " (1)", b"not theta")
-        self.collect({sha})
+        self.assertIn("1 numbered copy(ies) in blobs/ remain", " ".join(self.collect({sha})))
         self.assertNotIn(self.key(sha), self.stub.files[self.rid])
         self.assertIn(self.key(sha) + " (1)", self.stub.files[self.rid])
 

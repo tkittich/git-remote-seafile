@@ -44,6 +44,7 @@ class BranchesArePointedAtCommits(E2ETestCase):
         before = run_git(["ls-remote", "origin"], self.src, self.env).stdout
         done = run_git(["push", "--atomic", "origin", "main", "main:refs/notes/x"], self.src, self.env, check=False)
         self.assertNotEqual(done.returncode, 0)
+        self.assertRegex(done.stderr, r"main -> main \(atomic push failed: another ref of this push was refused; no ref was updated\)")
         self.assertEqual(run_git(["ls-remote", "origin"], self.src, self.env).stdout, before, "no ref moved")
 
 

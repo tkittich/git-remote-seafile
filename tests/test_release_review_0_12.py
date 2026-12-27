@@ -424,7 +424,8 @@ class TakeInTests(test_gc2.Gc2Case):
         def racing(*args, **kw):
             if not nested["done"]:
                 nested["done"] = True
-                upgrade2._take_in(self.client, self.rid, test_gc2.REPO, say=lambda t: None, sleep=lambda s: None, allow_low_disk=True)
+                first = upgrade2._take_in(self.client, self.rid, test_gc2.REPO, say=lambda t: None, sleep=lambda s: None, allow_low_disk=True)
+                self.assertIn(" Warning: 1 of them are missing objects and recorded as broken.", first)
             return real(*args, **kw)
 
         with mock.patch.object(repolog, "commit", racing):
@@ -457,8 +458,11 @@ class TakeInPayloadTests(test_gc2.Gc2Case):
         self.client.mkdir_p(self.rid, f"{test_gc2.REPO}/payload/objects/{sha[:2]}")
         self.client.upload_file(self.rid, f"{test_gc2.REPO}/payload/objects/{sha[:2]}", sha, b"12345", replace=False)
         text = upgrade2._take_in(self.client, self.rid, test_gc2.REPO, say=lambda t: None, sleep=lambda s: None, allow_low_disk=True)
-        self.assertNotIn("recorded as lost", text)
+        self.assertNotIn("Warning", text)
         state = self.head().state
+        from git_remote_seafile import lists2
+        taken = [r for r in state.retired if r.kind == "removed" and r.since == self.head().seq]
+        self.assertIn(f"payload/objects/{sha[:2]}/{sha}", [n for r in taken for n in lists2.read_list(self.client, self.rid, test_gc2.REPO, r.name, r.sha256)], "the old copy is kept for ever")
         names = payload2.read_listing(self.client, self.rid, test_gc2.REPO, state.indexes).names
         self.assertEqual(list(names), [sha])
         self.assertNotEqual(names[sha][0], sha, "a fresh name, not the old one")

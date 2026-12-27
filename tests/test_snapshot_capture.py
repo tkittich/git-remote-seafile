@@ -193,6 +193,43 @@ class ResumedRestoreTests(_Fixture):
         self.assertNotIn("Developer Mode", said)
         self.assertIn("Developer Mode", restore_names.links_as_text_advice(windows=True, links_work_here=False))
 
+    def test_a_continued_restore_that_got_everything_says_nothing_else(self):
+        into = self._failed_restore()
+        rc, out, err, _ = self.restore("partial", "--branch", "snapshot")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("is complete", out)
+        for alarm in ("Warning", "Note:", "partial downloads", "fsck", "recorded as lost", "None"):
+            self.assertNotIn(alarm, out + err)
+        self.assertEqual((into / "big.bin").read_bytes(), (self.src / "big.bin").read_bytes())
+
+    def test_a_restore_is_not_continued_with_another_snapshot(self):
+        into = self._failed_restore()
+        rc, out, err, _ = self.restore("partial", "--ref", "HEAD~1")
+        self.assertNotEqual(rc, 0, out + err)
+        self.assertIn("'HEAD~1' is not that commit there", err)
+        self.assertFalse((into / "big.bin").exists())
+
+    def test_a_continued_restore_whose_repository_fails_its_check_stops(self):
+        self._failed_restore()
+        real = snap.gitrun.git
+
+        def git(repo, tree, args, **kw):
+            return subprocess.CompletedProcess(args, 1, "missing blob", "") if args[0] == "fsck" else real(repo, tree, args, **kw)
+
+        with unittest.mock.patch.object(snap.gitrun, "git", git):
+            rc, out, err, _ = self.restore("partial", "--verify")
+        self.assertNotEqual(rc, 0, out + err)
+        self.assertIn("git fsck failed", err)
+
+    def test_what_is_in_the_way_is_named(self):
+        here = self.src.parent / "in-the-way"
+        (here / "folder").mkdir(parents=True)
+        (here / "mine.bin").write_bytes(b"x")
+        way = snap.payload_restore._what_is_in_the_way
+        self.assertEqual(way(here / "folder", {}, "folder"), "a folder")
+        self.assertIn("a file with other content", way(here / "mine.bin", {}, "mine.bin"))
+        self.assertEqual(way(here / "mine.bin", {here: {"MINE.bin", "other"}}, "mine.bin"), "this filesystem treats the name as the same as MINE.bin")
+
     def test_a_continued_restore_that_cannot_compare_does_not_call_itself_complete(self):
         self._failed_restore()
         real = snap.payload_restore.in_restored

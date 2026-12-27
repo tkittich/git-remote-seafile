@@ -258,10 +258,12 @@ class TestRemoteHelper(unittest.TestCase):
         )
 
         out = io.StringIO()
-        with patch("sys.stdout", out):
+        with patch("sys.stdout", out), patch.object(h, "_warn_if_tracked_refs_may_be_hidden") as warn, patch("git_remote_seafile.helper.write_advertised_refs") as record:
             h.cmd_list()
 
         output = out.getvalue()
+        names = ["refs/heads/feature", "refs/heads/main", "refs/tags/v1.0"]
+        self.assertEqual((sorted(warn.call_args.args[0]), sorted(record.call_args.args[2])), (names, names), "what a later fetch compares with is what git was told")
         self.assertIn(f"{sha_main} refs/heads/main", output)
         self.assertIn(f"{sha_feat} refs/heads/feature", output)
         self.assertIn(f"{sha_tag} refs/tags/v1.0", output)
@@ -334,6 +336,9 @@ class TestRemoteHelper(unittest.TestCase):
         self.assertIn(f"{valid_sha} refs/heads/main", out.getvalue())
         self.assertNotIn("corrupt", out.getvalue())
         self.assertIn("Warning: ignoring invalid SHA", err.getvalue())
+        with patch("sys.stdout", out), patch("sys.stderr", err), patch("git_remote_seafile.helper.read_advertised_refs", return_value=["refs/heads/main", "refs/heads/corrupt"]), \
+                self.assertRaisesRegex(SeafileAPIError, "the ref refs/heads/corrupt is listed but its content could not be read"):
+            h.cmd_list()          # this clone fetched it before: a fetch --prune would delete it here
 
     def test_a_strict_listing_stops_at_a_ref_that_holds_no_object_id(self):
         """A caller that deletes from what it fetches must not be shown half a repository:
@@ -433,6 +438,7 @@ class TestRemoteHelper(unittest.TestCase):
 
         output = out.getvalue()
         self.assertIn("error refs/heads/main refusing to push from a shallow repository", output)
+        self.assertTrue(output.endswith("\n\n"), "git waits for the empty line that ends the answers")
         self.assertIn("git fetch --unshallow", output)
         h.client.upload_file.assert_not_called()
 
@@ -506,6 +512,7 @@ class TestRemoteHelper(unittest.TestCase):
                 h.cmd_push([":refs/heads/x"])
             self.assertIn("error refs/heads/x", out.getvalue())
             self.assertIn("could not read the --force-with-lease value", out.getvalue())
+            self.assertTrue(out.getvalue().endswith("\n\n"), "git waits for the empty line that ends the answers")
             h.client.delete_entry.assert_not_called()
 
     def test_force_if_includes_is_accepted(self):
@@ -1333,8 +1340,9 @@ class TestInstalledPackState(unittest.TestCase):
                 if install_side_effect is not None:
                     install.side_effect = install_side_effect
                 with patch("sys.stdout", new_callable=io.StringIO):
-                    with patch("sys.stderr", new_callable=io.StringIO):
+                    with patch("sys.stderr", new_callable=io.StringIO) as err:
                         h.cmd_fetch(spec if spec is not None else ["refs/heads/main"])
+        self.said = err.getvalue()
         return install
 
     def _state(self, local_git):
@@ -1447,6 +1455,7 @@ class TestInstalledPackState(unittest.TestCase):
                     install = self._fetch(local_git, self._client(), spec=[sha])
 
             install.assert_called_once()
+            self.assertIn("Warning: packfiles recorded as already fetched do not provide every requested object", self.said)
 
     def test_a_healthy_object_store_still_honours_the_recorded_list(self):
         """The retry is a fallback, not the new default: when the objects are

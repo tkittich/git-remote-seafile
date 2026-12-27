@@ -435,6 +435,8 @@ class TheGuards(_Auto):
             ov.Store.candidates_in_use = real                                # type: ignore[method-assign]
         self.assertEqual(report.deleted, [])
         self.assertTrue(report.disagreement)
+        self.assertTrue([n for n in report.notes if "a disagreement in its own bookkeeping (1 object(s), e.g. ffffffffffff)" in n], report.notes)
+        self.assertTrue([n for n in report.notes if n.startswith("this run frees nothing: the run's own check")], report.notes)
         self.assertEqual(len(self.tombstones_of(h)), 1)
 
     def test_a_run_has_a_space_date(self):

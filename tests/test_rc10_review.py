@@ -34,6 +34,11 @@ class _Gone(io.StringIO):
 
 
 class AClosedStderr(unittest.TestCase):
+    def test_a_progress_line_goes_to_stderr(self):
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            upgrade2.main_say("Copying the packfiles...")
+        self.assertEqual(err.getvalue(), "Copying the packfiles...\n")
+
     def test_a_progress_line_to_a_closed_pipe_does_not_end_the_command(self):
         for code in (errno.EPIPE, errno.EINVAL):
             with contextlib.redirect_stderr(_Gone(code)):

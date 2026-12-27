@@ -2168,8 +2168,10 @@ class PayloadRetentionTests(_PayloadFixture):
         rid, repo = client.get_repo_id("testlib"), self.base[: -len("/payload")]
         listed = payload2.write_index(client, rid, repo, 50, [name])
         self._log(lambda state: repolog.State(**{**state.__dict__, "indexes": state.indexes + (listed,)}))
-        self.forget(31)
+        notes = self.forget(31).notes or []
         self.assertIn(orphan, self.server_files(), "a name an index lists is never deleted")
+        self.assertTrue([n for n in notes if n.endswith(f"{name} is left alone: it is named by an index, or the indexes could not be read")], notes)
+        self.assertFalse([r for r in self.head().state.retired if r.kind == "deleting"], "a name left alone on purpose keeps its list for ever")
 
     def test_a_server_whose_date_header_runs_ahead_of_its_listed_times_deletes_nothing_early(self):
         """Class E: the month is read from the server's listed time on the entry's file; "now" must be in the same clock domain.  A node whose
@@ -4348,6 +4350,7 @@ class ARetiredListThatIsNotThere(_PayloadFixture):
             rc, out, err = self.snapshot()
         self.assertNotEqual(rc, 0, out + err)
         self.assertIn("nothing was pushed or recorded as lost", out + err)
+        self.assertRegex(out + err, r"Warning: the retired list \S+ could not be read \(HTTP 503\)")
         self.assertEqual(self.head().state.lost, ())
 
 if __name__ == "__main__":

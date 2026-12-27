@@ -112,6 +112,14 @@ class ReadBackProofTests(StoreCase):
                 self.store.put(self.source)
         self.assertIn("was not repaired: not enough free space", str(caught.exception))
 
+    def test_a_damaged_object_that_was_not_repaired_is_never_counted_as_stored(self):
+        self.store.put(self.source)
+        self.stub.files[self.rid][f"{ROOT}/blobs/{SHA[:2]}/{SHA}"] = DATA[:100]
+        for outcome, says in (("changed", "changed while it was being read; nothing was replaced"), ("failed:the server said no", "was not repaired: the server said no")):
+            with self.subTest(outcome), patch("git_remote_seafile.snapshot.payload_repair.repair_object", return_value=outcome), self.assertRaises(store.StoreError) as caught:
+                self.store.put(self.source)
+            self.assertIn(says, str(caught.exception))
+
     def test_a_repair_another_writer_made_first_is_not_reported_as_an_upload(self):
         self.store.put(self.source)
         self.stub.files[self.rid][f"{ROOT}/blobs/{SHA[:2]}/{SHA}"] = DATA[:100]
@@ -264,6 +272,24 @@ class FetchTests(StoreCase):
         out = self.work / "restored.bin"
         self.store.get_to(self.ref(), out)
         self.assertEqual(out.read_bytes(), DATA, "the damaged copy was dropped and the object fetched again")
+
+    def test_get_writes_nothing_when_what_was_just_fetched_is_not_the_object(self):
+        self.store.put(self.source)
+        wrong = self.work / "wrong.bin"
+        wrong.write_bytes(DATA[::-1])
+        out = self.work / "restored.bin"
+        with patch.object(self.store, "get", return_value=(wrong, False)) as get, self.assertRaises(store.StoreError) as caught:
+            self.store.get_to(self.ref(), out)
+        self.assertIn("is not the object", str(caught.exception))
+        self.assertEqual((get.call_count, out.exists()), (1, False))
+        self.assertTrue(wrong.exists(), "it is no cached copy: not this function's to delete")
+
+    def test_cat_keeps_a_whole_cached_copy(self):
+        import io
+        self.store.put(self.source)
+        self.store.get(self.ref())
+        self.store.cat(self.ref(), io.BytesIO())
+        self.assertIsNotNone(self.store.cache.lookup(self.ref()))
 
     def test_cat_does_not_write_a_damaged_cached_copy(self):
         self._flip_a_byte_in_the_cache()

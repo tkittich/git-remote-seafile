@@ -80,7 +80,11 @@ class TestLogin(_Fixture):
         self.assertNotIn(SECRET_PASSWORD, self.config.read_text(encoding="utf-8"))
         self.assertNotIn(SECRET_PASSWORD, out + err)
         self.assertNotIn("tok123", out + err)
+        self.assertNotIn("the file held", err, "there was no other account to speak of")
         self.assertIn("(the password is not)", out)
+        self.assertIn("Next: git-remote-seafile doctor", out)
+        if os.name != "nt":
+            self.assertEqual(self.config.stat().st_mode & 0o777, 0o600, "others can read the token")
         url = post.call_args.args[0]
         self.assertEqual(url, "https://seafile.example.com/api2/auth-token/")
         self.assertEqual(post.call_args.kwargs["data"]["password"], SECRET_PASSWORD)
@@ -181,6 +185,10 @@ class TestLogin(_Fixture):
             obtain_token("https://s.example", "u", "p", ask=input,
                          post=MagicMock(return_value=_resp(404)))
         self.assertIn("has no Seafile API", str(ctx.exception))
+        for answer in (_resp(500), _resp(200, {"token": ""}), _resp(200, {"token": 5}), _resp(200, {})):
+            with self.subTest(answer.status_code), self.assertRaises(LoginError) as ctx:
+                obtain_token("https://s.example", "u", "p", ask=input, post=MagicMock(return_value=answer))
+            self.assertNotIn("has no Seafile API", str(ctx.exception))
 
     def test_ctrl_c_at_a_prompt_cancels_and_saves_nothing(self):
         def interrupt(prompt):
@@ -244,6 +252,10 @@ class TestLoginStoreCredential(_Fixture):
         found = gitcred.fill("https://s.example", "me@example.com").found
         self.assertEqual(found.token, "tok123")
         self.assertNotIn("tok123", out + err)
+        self.assertIn("Logged in to https://s.example as me@example.com; the token is in git's credential store as", out)
+        self.assertIn("a scheduled job that runs without your desktop session may not reach it", out)
+        self.assertIn("Next: git-remote-seafile doctor", out)
+        self.assertNotIn("None", out + err)
         self.assertEqual(home, Path(self._tmp.name))
 
     def test_no_helper_leaves_the_existing_token_and_fails(self):

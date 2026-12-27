@@ -136,6 +136,14 @@ class TheExpiredPendingFiles(_Auto):
         self.assertEqual(len(report.pending_deleted), 1)
         self.assertEqual(self.pending_names(), [])
 
+    def test_a_pending_file_stays_while_one_of_its_objects_is_due(self):
+        """The rule itself: over whole runs the renames and the time budget hide it."""
+        self.dead_put()
+        self.stub.clock += 100 + hk.ov.DRIFT + hk.GRACE + 10
+        for due, left in (({"c" * 64}, 1), ({"d" * 64}, 0)):
+            gc._delete_expired_pending(self.hk, self.writer.read_store(), gc.Outcome(), int(self.stub.clock), due, lambda: False)
+            self.assertEqual(len(self.pending_names()), left, due)
+
     def test_a_pending_file_stays_while_an_object_it_names_is_still_waiting_to_be_quarantined(self):
         """Round 24 (Opus): a dead put of more objects than the runs of one grace can quarantine; deleting its pending file first left the rest named by nothing and never freed."""
         import hashlib
@@ -278,6 +286,19 @@ class TheHeldReadChecksAgain(_Auto):
             return real(folder, name, data)
 
         self.hk.writer.write_named = wrapped                              # type: ignore[method-assign]
+
+    def test_the_wait_of_a_whole_layers_delete_counts_until_it_is_undone(self):
+        self.stub.faults["keep_days"] = 15
+        first = self.work / "l.txt"
+        first.write_bytes(b"a layer")
+        layer = self.writer.put([op.FileSpec("l.txt", first, 1)]).layer
+        self.put_and_delete()
+        o = self.other()
+        gone = o.write_record("delete", {"v": 1, "kind": "delete", "nonce": "8" * 16, "seq": o.read_store().next_seq(), "wait": 30 * 86400, "machine": "m2", "path": None, "layer": layer.id})
+        self.due_time()
+        self.assertTrue(self.hk.free().blocked)
+        o.write_record("undo", {"v": 1, "kind": "undo", "nonce": "9" * 16, "seq": o.read_store().next_seq(), "machine": "m2", "cancels": gone.id, "paths": "all", "expires": int(self.stub.clock) + 90 * 86400})
+        self.assertFalse(self.hk.free().blocked, "a delete taken back still asks for its wait")
 
     def test_a_longer_wait_that_lands_after_the_first_read_blocks_the_free(self):
         self.stub.faults["keep_days"] = 15

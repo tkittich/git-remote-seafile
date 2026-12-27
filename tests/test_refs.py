@@ -7,8 +7,11 @@ regression is caught in milliseconds rather than via a subprocess.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import unittest
 
+from git_remote_seafile.client import SeafileAPIError
 from git_remote_seafile.refs import REF_NAMESPACES, iter_refs, is_valid_ref_name
 
 
@@ -71,6 +74,15 @@ class TestIterRefs(unittest.TestCase):
         tree = {"/git-repo/refs/heads": {"main": "file:aaa", "broken": "file:"}}
         got = dict(iter_refs(FakeClient(tree), "rid", "/git-repo", "refs/heads"))
         self.assertEqual(set(got), {"refs/heads/main"})
+        for workers in (1, 8):          # read one after another, and side by side
+            with self.subTest(workers=workers):
+                unreadable: "list[str]" = []
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    list(iter_refs(FakeClient(tree), "rid", "/git-repo", "refs/heads", unreadable=unreadable, max_workers=workers))
+                self.assertEqual(unreadable, ["refs/heads/broken"], "a fetch --prune would delete it here")
+                self.assertIn("Warning: the ref refs/heads/broken is listed but its content could not be read", err.getvalue())
+                with self.assertRaisesRegex(SeafileAPIError, "refs/heads/broken is listed but its content could not be read"):
+                    list(iter_refs(FakeClient(tree), "rid", "/git-repo", "refs/heads", strict=True, max_workers=workers))
 
     def test_missing_namespace_yields_nothing(self):
         got = list(iter_refs(FakeClient({}), "rid", "/git-repo", "refs/heads"))
@@ -239,9 +251,10 @@ class TestOversizedRefFiles(unittest.TestCase):
         import io
 
         buf = io.StringIO()
+        unreadable: "list[str]" = []
         with contextlib.redirect_stderr(buf):
-            got = list(iter_refs(self._Client(self.TREE), "rid", "/r", "refs/heads"))
-        self.assertEqual(got, [])
+            got = list(iter_refs(self._Client(self.TREE), "rid", "/r", "refs/heads", unreadable=unreadable))
+        self.assertEqual((got, unreadable), ([], ["refs/heads/huge"]))
         self.assertIn("refs/heads/huge", buf.getvalue())
 
     def test_strict_raises(self):

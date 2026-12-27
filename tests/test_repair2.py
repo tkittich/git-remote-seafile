@@ -68,6 +68,7 @@ class Repair2Tests(unittest.TestCase):
         outside.mkdir()
         done = self.repair(cwd=outside)
         self.assertIn("Repaired 1 ref(s)", done.stdout)
+        self.assertIn("Took the missing objects of 1 ref(s) from retired packfiles the log still keeps.", done.stdout + done.stderr)
         self.assertNotIn(lost, {p.name for p in self.head().state.packs})
         dst = self.work / f"clone-{self.tag}"
         run_git(["clone", URL, str(dst)], self.work, self.env)

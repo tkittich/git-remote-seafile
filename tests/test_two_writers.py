@@ -109,8 +109,9 @@ class _Two(unittest.TestCase):
         """What git would read from the helper for this push: its lines for the listing and the pushes, in this process (git itself takes a second or two each time)."""
         said = "".join(f"option cas {lease}\n" for lease in leases) + ("option atomic true\n" if atomic else "") + "list for-push\n" + "".join(f"push {spec}\n" for spec in specs) + "\n"
         out = io.StringIO()
-        with self.inside(self.src), patch("sys.stdin", io.StringIO(said)), contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+        with self.inside(self.src), patch("sys.stdin", io.StringIO(said)), contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()) as err:
             RemoteHelper("origin", URL).run()
+        self.err = err.getvalue()
         return out.getvalue().partition("\n\n")[2]
 
 
@@ -215,6 +216,7 @@ class AForcedPushReplacesWhatGitListed(_Two):
 
             with self.subTest(cut), patch.object(push2, "_already_there", look):
                 self.assertEqual(self.already_there(cut=cut, then="mine"), "ok refs/heads/t\n\n")
+                self.assertIn("Warning: what is pushed was there already; it could not be checked again", self.err)
                 self.assertEqual(remote2.load_seen(self.src / ".git", self.rid, "/two"), judged[0])
             patch.stopall()
 
@@ -222,6 +224,7 @@ class AForcedPushReplacesWhatGitListed(_Two):
         said = self.already_there(put_back=True)
         self.assertTrue(said.startswith("error refs/heads/t "), said)
         self.assertIn("put back to an earlier state", said)
+        self.assertEqual(said.count("refs/heads/t"), 1, "one answer for each ref")
 
     def test_what_somebody_else_does_to_it_next_is_no_error(self):
         """The value was there and was replaced by the next writer: "push again" would take that away."""

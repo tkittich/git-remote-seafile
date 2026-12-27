@@ -39,6 +39,7 @@ class TheWarningsAboutWhatIsNotListed(unittest.TestCase):
         with mock.patch("git_remote_seafile.helper.remote_tracking_refs", return_value=["refs/remotes/origin/main"]), mock.patch("sys.stderr", io.StringIO()) as err:
             RemoteHelper._warn_if_made_anew(h)
         self.assertIn("this push creates the repository anew", err.getvalue())
+        self.assertIn("holds packfiles could not be checked (HTTP 503)", err.getvalue())
 
 
 class AnUpgradeNobodyVerified(unittest.TestCase):

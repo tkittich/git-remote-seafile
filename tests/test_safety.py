@@ -211,6 +211,8 @@ class TestSafetyGuardrails(unittest.TestCase):
         # Non-matching paths
         self.assertFalse(is_path_ignored("src/main.py", rules))
         self.assertFalse(is_path_ignored("unignored/code", rules))
+        self.assertFalse(is_path_ignored("src/main.py", ["/", "//"]), "a rule that names nothing covers nothing")
+        self.assertTrue(is_path_ignored("a[1]/x", ["a[1]"]), "a folder whose name reads as a pattern covers what is in it")
 
     def test_library_root_pollution_blocked(self):
         client = MagicMock()
@@ -533,6 +535,7 @@ class TestSafetyGuardrails(unittest.TestCase):
         err_output = err.getvalue()
 
         self.assertIn("error refs/heads/main safety check failed", output)
+        self.assertTrue(output.endswith("\n\n"), "git waits for the empty line that ends the answers")
         self.assertIn("Error: [git-remote-seafile PRE-FLIGHT SAFETY BLOCK]", err_output)          # round 12, P1-11: the banner opens with a level word
         self.assertIn("Cannot use the library root '/'", err_output)
         # Verify RemoteLock was never instantiated

@@ -239,6 +239,10 @@ class RoomForTheCopies(Unhappy):
         need = upgrade2.room_needed(self.client, self.rid, REPO, False)
         self.assertIn(f"The upgrades copy {need:,} bytes inside the library in all.", said)
         self.assertGreater(need, backup.total(backup.tree(self.client, self.rid, REPO, (".git-lock.d",))))
+        copies = sum(len(v) for p, v in self.files.items() if p.startswith(f"{REPO}/objects/pack/"))
+        self.assertEqual(upgrade2.room_needed(self.client, self.rid, REPO, True), copies)
+        self.files[f"{REPO}/payload/objects/ab/{'ab' * 32}"] = b"12345"
+        self.assertEqual(upgrade2.room_needed(self.client, self.rid, REPO, True), copies + 5)
 
     def test_a_run_again_is_not_asked_for_a_copy_it_will_not_make(self):
         with patch.object(upgrade2, "_copy_packs", side_effect=upgrade2.UpgradeError("the server refused to copy the packs")), self.assertRaises(upgrade2.UpgradeError):
@@ -285,6 +289,11 @@ class SetAsidePacks(Unhappy):
                 self.files[f"{REPO}/objects/aside/{old.rsplit('/', 1)[-1]}"] = self.files.pop(old)
         with patch.object(upgrade2, "scratch_shortfall", return_value="too little room"):
             self.assertIn("Ready to upgrade", self.go(allow_low_disk=True, check_only=True))
+        asked: "list[int]" = []
+        with patch.object(upgrade2, "scratch_shortfall", side_effect=lambda needed: asked.append(needed) or ("too little room" if len(asked) > 1 else None)), \
+                self.assertRaises(upgrade2.UpgradeError) as caught:
+            self.go(check_only=True)
+        self.assertIn("not started: too little room", str(caught.exception))
 
 
 class TwoMachinesAtAStore(unittest.TestCase):
@@ -404,6 +413,19 @@ class TheSingleLockFile(Unhappy):
         # the end misses an unprotected rename.
         upgrade2._wait_for_old_clients(self.client, self.rid, REPO, self.said.append, sleep=self.fail)
         self.assertEqual(self.files.get(self.lock), fence2.LOCK_BODY)
+
+    def test_a_live_one_is_waited_for_when_what_an_older_version_wrote_is_taken_in(self):
+        self.go()
+        self.files[f"{REPO}/refs/heads/late"] = next(v for k, v in self.files.items() if "/refs.pre2-" in k and "/heads/" in k)
+        self.files[self.lock] = self.held()
+        waited: "list[bool]" = []
+
+        def sleep(_seconds):
+            waited.append(f"{REPO}/refs/heads/late" in self.files)
+            self.files.pop(self.lock, None)          # the old push ends and releases it
+
+        upgrade2.upgrade(self.client, self.rid, REPO, say=self.said.append, sleep=sleep)
+        self.assertEqual(waited, [True], "the old refs were moved while an older version was pushing")
 
     def test_a_live_one_is_waited_for(self):
         self.files[self.lock] = self.held()

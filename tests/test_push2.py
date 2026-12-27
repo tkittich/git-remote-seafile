@@ -315,7 +315,8 @@ class RefusalAndRaceTests(PushCase):
     def test_an_atomic_push_with_one_ref_that_moved_meanwhile_writes_none(self):
         done = self._main_moves_while_this_push_uploads("--atomic")
         self.assertNotEqual(done.returncode, 0)
-        self.assertIn("atomic push failed", done.stderr)
+        self.assertRegex(done.stderr, r"feat -> feat \(atomic push failed: refs/heads/main was refused \(")
+        self.assertRegex(done.stderr, r"main -> main \((?!atomic)", "the ref that was refused gives its own reason")
         self.assertNotIn("refs/heads/feat", self.head().state.refs, "the other ref was not written")
 
     def test_without_atomic_the_other_ref_still_lands(self):

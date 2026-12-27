@@ -57,6 +57,23 @@ class _Slice2(_WithAStore):
         return [n for n in self.names_in(h) if recover.TOMBSTONE.match(n)]
 
 
+class ARefusedDelete(_Slice2):
+    def test_is_said_and_free_is_not_done(self):
+        h = self.put_and_delete()
+        self.due_time()
+        report = self.hk.free()
+        self.assertEqual((report.deleted, report.refused_deletes, report.unfinished), ([], 1, {h}))
+        self.assertIn("a delete was refused and its files stay for the next run: HTTP 403", report.notes)
+
+    def test_a_delete_that_was_accepted_and_did_nothing_is_not_done_either(self):
+        self.allow_deletes()
+        h = self.put_and_delete()
+        self.due_time()
+        self.stub.faults["delete_keeps_copy"] = ".gc-"
+        report = self.hk.free()
+        self.assertEqual((report.deleted, report.unfinished, len(self.tombstones_of(h))), ([], {h}, 1))
+
+
 class TheOneRun(_Slice2):
     def test_a_due_object_is_renamed_to_a_tombstone_and_nothing_is_deleted(self):
         h = self.put_and_delete()
@@ -247,7 +264,8 @@ class TheDeadRun(_Slice2):
         self.assertFalse(report.dead)
         self.assertTrue(any(p.endswith(".done") for p in report.wrote), "the run ends normally")
         self.assertEqual(self.names_in(h), [h], "its tombstone is back under its own name")
-        self.assertTrue(any("renamed its tombstones back" in n for n in report.notes), report.notes)
+        self.assertTrue(any("renamed its tombstones back (1 of 1 found)" in n for n in report.notes), report.notes)
+        self.assertEqual(report.unfinished, {h}, "`free` is not done: the object is due again")
         self.assertEqual(report.tombstoned, [])
 
     def test_a_network_error_after_the_first_rename_is_still_a_dead_run(self):
@@ -286,6 +304,7 @@ class AnObjectThatCannotBeRenamedBackIsCountedByItsHash(_Slice2):
         self.hk.client.rename_entry_result = named_again_and_stuck      # type: ignore[method-assign]
         report = self.hk.free()
         self.assertEqual(report.unrescued, [h], report.notes)
+        self.assertTrue([n for n in report.notes if n.startswith("1 object(s) a reading names could not be brought back this run")], report.notes)
 
 
 class OneFolderThatCannotBeToldDoesNotEndTheInventory(_Slice2):

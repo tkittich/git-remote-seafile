@@ -94,6 +94,7 @@ class AStoreThat011MayWriteIsNeverFreedFrom(_WithAStore):
         self.assertEqual((rep.tombstoned, rep.deleted), ([], []))
         self.assertTrue(rep.blocked)
         self.assertIn("sfblob upgrade", rep.blocked_why)
+        self.assertIn(rep.blocked_why, rep.notes)
         self.assertEqual({k for k in self.files() if "/blobs/" in k}, before)
 
     def test_a_locked_store_refuses_the_0_11_commands_of_this_version_but_lets_a_pin_go(self):

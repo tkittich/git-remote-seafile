@@ -56,6 +56,8 @@ class TestPushThroughABodyLimit(E2ETestCase):
         remembered = run_git(["config", "--local", "--get", "remote.origin.seafilegcmaxpackmib"],
                              src, self.env).stdout.strip()
         self.assertTrue(1 <= int(remembered) < 10, remembered)
+        self.assertIn(f"remote.origin.seafilegcmaxpackmib is now {remembered} in this repository", proc.stderr)
+        self.assertIn("(HTTP 413); building smaller packs", proc.stderr)
         # Only that remote's key: the repository-wide one is the user's, and other remotes read it.
         repo_wide = run_git(["config", "--local", "--get", "seafile.gcmaxpackmib"], src, self.env, check=False)
         self.assertEqual(repo_wide.returncode, 1, repo_wide.stdout)

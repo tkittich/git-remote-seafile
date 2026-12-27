@@ -304,9 +304,11 @@ class CatAndGetToTests(StoreCase):
     def test_cat_streams_the_verified_bytes_and_leaves_no_cache_file(self):
         put = self.store.put(self.source)
         out = io.BytesIO()
+        left = {p.name for p in pathlib.Path(tempfile.gettempdir()).glob(f"sfblob-cat-{put.ref.hex[:12]}.*")}
         self.assertEqual(self.store.cat(put.ref, out), len(DATA))
         self.assertEqual(out.getvalue(), DATA)
         self.assertEqual(self.cache.objects(), [])
+        self.assertEqual({p.name for p in pathlib.Path(tempfile.gettempdir()).glob(f"sfblob-cat-{put.ref.hex[:12]}.*")} - left, set(), "the copy it read was left behind")
 
     def test_cat_writes_nothing_when_the_object_does_not_verify(self):
         put = self.store.put(self.source)
