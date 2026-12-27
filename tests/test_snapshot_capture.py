@@ -232,9 +232,9 @@ class ResumedRestoreTests(_Fixture):
 
     def test_a_continued_restore_that_cannot_compare_does_not_call_itself_complete(self):
         self._failed_restore()
-        real = snap.payload_restore.in_restored
+        real = snap.gitrun.git
         with unittest.mock.patch.object(
-            snap.payload_restore, "in_restored", lambda into, *args: None if "diff" in args else real(into, *args)
+            snap.gitrun, "git", lambda repo, tree, args, **k: subprocess.CompletedProcess(args, 128, "", "fatal: injected") if "diff" in args else real(repo, tree, args, **k)
         ):
             rc, out, err, _ = self.restore("partial")
         self.assertEqual(rc, 3, out + err)          # "cannot tell" is not "all there" (round 11b, B1)
