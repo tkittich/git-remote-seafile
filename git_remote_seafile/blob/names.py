@@ -15,13 +15,14 @@ from __future__ import annotations
 
 import json
 import os
-import stat
 import re
 import tempfile
 import unicodedata
 from collections.abc import Callable, Mapping
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import Literal
+
+from ..git_util import leads_elsewhere
 
 Flavor = Literal["windows", "posix"]
 
@@ -230,6 +231,12 @@ def make_root(folder: str, name: str, registry: "Roots") -> Path:
     return write_marker(folder, name)
 
 
+def fold(name: str) -> str:
+    """The key under which two names are one on a volume that ignores case: NFC, lower case.  Not ``str.casefold``, which also makes the sharp s ``ss``: Windows keeps
+    ``stra\u00dfe`` and ``strasse`` apart, and a folder holding both could not be stored (W581; ROADMAP Y1 is the same mistake in the snapshot tool)."""
+    return "".join(c.lower() for c in unicodedata.normalize("NFC", name))          # letter by letter: lower() of a whole word turns a last capital sigma into another letter
+
+
 # ---- a path's name -----------------------------------------------------------------------------------------------------------------------------------
 def _under(path: PurePath, base: PurePath, flavor: Flavor) -> "list[str] | None":
     """The parts of *path* below *base*, or ``None`` when it is not below it (a Windows comparison ignores case, as the volume does)."""
@@ -237,7 +244,7 @@ def _under(path: PurePath, base: PurePath, flavor: Flavor) -> "list[str] | None"
     if len(pp) < len(bp):
         return None
     if flavor == "windows":
-        same = [a.casefold() for a in pp[: len(bp)]] == [b.casefold() for b in bp]
+        same = [fold(a) for a in pp[: len(bp)]] == [fold(b) for b in bp]
     else:
         same = pp[: len(bp)] == bp
     return pp[len(bp):] if same else None
@@ -434,10 +441,14 @@ def ensure_contained(dest: str, target: str) -> None:
         raise NamesError(f"{target} resolves outside the destination {dest}")
 
 
+#: Reparse tags of entries without content of their own: an app alias, a Unix socket, and WSL's pipe, character and block device.
+_NOT_A_FILE = frozenset((0x8000001B, 0x80000023, 0x80000024, 0x80000025, 0x80000026))
+
+
 def is_link_or_junction(path: Path) -> bool:
-    """A symbolic link, or a Windows junction (a reparse-point folder, which ``is_symlink`` does not report)."""
+    """A symbolic link, a Windows junction (which ``is_symlink`` does not report), or a Windows entry that is no file at all (a socket, a pipe, a device, an app alias)."""
     try:
         st = os.lstat(path)
     except OSError:
         return False
-    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)
+    return leads_elsewhere(st) or getattr(st, "st_reparse_tag", 0) in _NOT_A_FILE

@@ -156,7 +156,7 @@ class WhatIsDownloadedAgain(unittest.TestCase):
         refused = SeafileAPIError(MISLEADING, http_status=403)
         self.assertEqual(self.tries(refused, refused), 2)
         busy = SeafileAPIError("busy", http_status=503)
-        self.assertEqual(self.tries(busy, refused), 4, "a busy server is waited for before the next copy")
+        self.assertEqual(self.tries(busy, refused), 2 * len(payload_restore._DOWNLOAD_WAITS), "every copy is asked in every round (W575)")
 
 
 class WhatTheLibraryCheckSays(unittest.TestCase):

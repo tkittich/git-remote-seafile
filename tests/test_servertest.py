@@ -156,7 +156,7 @@ class AServerThatOverwrites(unittest.TestCase):
             servertest.write_once_problem(None, "rid", "/repo")          # type: ignore[arg-type]
 
     def test_upgrade_does_not_start_on_it(self):
-        with patch.object(servertest, "write_once_problem", return_value="the server overwrote a file"):
+        with patch.object(servertest, "write_once_problem", return_value="the server overwrote a file"), patch.object(SeafileClient, "hidden_history_risk", return_value=None):
             with self.assertRaises(upgrade2.UpgradeError) as ctx:
                 # describe() decides the repository needs upgrading; only the order matters: the test is before anything is written
                 with patch.object(upgrade2, "describe", return_value=("old", ["old format"])):

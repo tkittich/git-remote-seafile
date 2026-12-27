@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 from typing import TypedDict
@@ -329,6 +330,10 @@ def remember_settings(
                 f"rc={proc.returncode})\n{proc.stderr.strip()}"
             )
 
+    # What a run adds is written before what it takes away, over all the keys: a run that is stopped in between leaves a vault that
+    # remembers more than before, never less.  A list rewritten by clearing it first lost its excludes to a kill, and the next bare
+    # run uploaded what they had kept off the server, for good (W573).
+    removals: "list[tuple[str, ...]]" = []
     for key, values, path_key in settings:
         if key in suppressed:
             continue
@@ -337,18 +342,25 @@ def remember_settings(
             continue
         if not values:
             # `--unset-all` exits 5 when the key is absent; that is not an error.
-            run(key, "--unset-all", key, ok_rc=(0, 5))
+            removals.append((key, "--unset-all", key))
         elif len(values) == 1 and len(stored) <= 1:
             # A single value over a single (or absent) key: a plain set replaces
             # it.  This is the common shape, and one call instead of two.
             run(key, key, values[0])
         else:
             # Either several values now, or a multi-valued key being rewritten
-            # -- git refuses to overwrite multiple values with one, so the old
-            # values are cleared first or they would linger.
-            run(key, "--unset-all", key, ok_rc=(0, 5))
+            # -- git refuses to overwrite multiple values with one.
             for value in values:
-                run(key, "--add", key, value)
+                if value not in stored:
+                    run(key, "--add", key, value)
+            removals += [(key, "--unset-all", key, f"^{_as_pattern(old)}$") for old in dict.fromkeys(stored) if old not in values]
+    for key, *args in removals:
+        run(key, *args, ok_rc=(0, 5))
+
+
+def _as_pattern(value: str) -> str:
+    """*value* as the extended regular expression that ``git config`` matches values with, meaning itself."""
+    return re.sub(r"[][\\.*^$+?{}()|]", r"\\\g<0>", value)
 
 
 def source_seafile_remote(source: Path) -> str | None:

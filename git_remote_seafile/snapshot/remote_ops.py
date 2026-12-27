@@ -10,6 +10,7 @@ from pathlib import Path
 from . import common
 from . import gitrun
 from . import branches
+from . import payload_guards
 
 
 def source_remote_urls(source: Path) -> list[tuple[str, str]]:
@@ -340,7 +341,7 @@ def push_snapshot(
                         f"remote moved to {tip[:12]}; re-parenting the snapshot "
                         f"and retrying"
                     )
-                    rebased = branches.commit_tree(git_dir, work_tree, tree, tip, message)
+                    rebased = branches.commit_tree(git_dir, work_tree, tree, tip, payload_guards.with_tool_trailer(message))
                     branches.set_branch(git_dir, work_tree, branch, rebased, current)
                     current, base = rebased, tip
                     why = "moved"

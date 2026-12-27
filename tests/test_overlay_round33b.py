@@ -123,7 +123,7 @@ class ATimeTheSystemCannotSet(_Cli):
         real = os.utime
 
         def refuse_a_stored_time(path, *args, **kwargs):
-            if "ns" in kwargs and str(path).endswith("a.txt"):
+            if "ns" in kwargs and os.path.basename(path).startswith(".sfblob-part-"):
                 raise OverflowError
             return real(path, *args, **kwargs)
 

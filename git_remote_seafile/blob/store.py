@@ -206,6 +206,10 @@ def place_new(temp: Path, target: Path, *, atomic_only: bool = False) -> bool:
         except OSError as exc:
             # Once the handle closes the name may already belong to someone else.
             raise OSError(exc.errno, f"copy failed ({exc}). Check {target} for a partial copy") from exc
+        try:
+            shutil.copystat(temp, target)
+        except OSError:
+            pass          # such a volume may keep neither times nor modes
     try:
         temp.unlink()
     except OSError:
@@ -557,6 +561,8 @@ class Store:
         self.check_root(create=False)          # an unmarked folder says so, not "no object starts with"
         names = [str(e.get("name", "")) for e in self._list(f"{self.root}/{self.OBJECTS}/{refs.fanout(ref)}")
                  if e.get("type") != "dir"]      # a folder named like an object is not one
+        if not any(n.startswith(ref.hex) and len(n) == 64 for n in names):
+            names = [n[:64] for n in names]          # only a copy that was set aside (``<sha>.gc-<run>``): the object can be brought back, so it is named (W579)
         try:
             return refs.resolve(ref, names)
         except refs.RefError as exc:
@@ -849,7 +855,10 @@ class Store:
                 if not self.client.download_file_to(self.repo_id, self.blob_path(full), part, progress_callback=progress,
                                                  max_bytes=size, resume_from=held):
                     part.unlink(missing_ok=True)
-                    raise NotInStore(f"{full} is not in the store")
+                    if self.stat(full) is None:
+                        raise NotInStore(f"{full} is not in the store")
+                    last, wrong = 'the server lists it and answered "not found" for its bytes', False          # one such answer is not absence (W586)
+                    continue
                 if part.stat().st_size != size:
                     last = f"size {part.stat().st_size}, the store says {size}"
                     part.unlink(missing_ok=True)
@@ -931,8 +940,11 @@ class Store:
         return admitted
 
     def get_to(self, ref: refs.Ref, destination: Path,
-               progress: "Callable[[int, int], None] | None" = None, size: "int | None" = None) -> Path:
+               progress: "Callable[[int, int], None] | None" = None, size: "int | None" = None,
+               finish: "Callable[[Path], None] | None" = None) -> Path:
         """Copy the verified object to *destination*, which must not exist (R4: ``get`` never overwrites).
+
+        *finish* sets what else belongs to the file (its time, its execute bit) before it gets its name: a run that is killed never leaves a file that looks restored without them (W576).
 
         A copy out of the cache is hashed as it is written: the cache trusts a file whose size and sealed time are unchanged, and a byte flipped in place changes neither (round 12, F3: ``get``
         printed "proved" over wrong bytes).  A damaged cached copy is dropped and fetched again, once."""
@@ -958,6 +970,8 @@ class Store:
                     except OSError:
                         pass
                 if digest.hexdigest() == wanted:
+                    if finish is not None:
+                        finish(stage)
                     if not place_new(stage, destination):
                         raise DestinationExists(f"{destination} already exists; get does not overwrite")
                     return destination

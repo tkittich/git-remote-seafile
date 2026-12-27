@@ -23,8 +23,8 @@ KEEP_SECONDS = {"replaced": 1 * DAY, "removed": 30 * DAY}
 #: Uploads that started below a log number older than this are swept when nothing names them (3.6.6).
 FLOOR_AGE = 90 * DAY
 
-#: What a list may make this tool delete: the old layout's packs and ref folders, and replaced packs of format 2.  Nothing else, whatever a list says.
-_DELETABLE = re.compile(r"(?:objects/pack/pack-[0-9a-f-]+\.(?:pack|idx)|objects/pack2/pack-[0-9a-z._-]+\.(?:pack|idx)|refs\.pre2-[0-9a-f]+/|payload2/[0-9a-f]{2}/[0-9a-f]{64}(?:-\d+-[0-9a-f]{8}|\.gc-[0-9a-f]{16})?|lists2/(?:removed|replaced|retired|damaged|deleting|seen)-\d+-[0-9a-f]{8}|payload/objects/[0-9a-f]{2}/[0-9a-f]{64}(?:\.gc-[0-9a-f]{16})?|lists2/index-\d+-[0-9a-f]{8})")
+#: What a list may make this tool delete: the old layout's packs (whatever stem an earlier version gave them: ``pack-tail-``, ``pack-gc<run>-``, ``pack-repair-``; W572) and ref folders, and replaced packs of format 2.  Nothing else, whatever a list says.
+_DELETABLE = re.compile(r"(?:objects/pack/pack-[0-9a-z._-]+\.(?:pack|idx)|objects/pack2/pack-[0-9a-z._-]+\.(?:pack|idx)|refs\.pre2-[0-9a-f]+/|payload2/[0-9a-f]{2}/[0-9a-f]{64}(?:-\d+-[0-9a-f]{8}|\.gc-[0-9a-f]{16})?|lists2/(?:removed|replaced|retired|damaged|deleting|seen)-\d+-[0-9a-f]{8}|payload/objects/[0-9a-f]{2}/[0-9a-f]{64}(?:\.gc-[0-9a-f]{16})?|lists2/index-\d+-[0-9a-f]{8})")
 _START = re.compile(r"-(\d+)-[0-9a-f]{8}\.(?:pack|idx)$")
 
 

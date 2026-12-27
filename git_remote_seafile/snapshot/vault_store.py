@@ -7,6 +7,7 @@ import time
 import unicodedata
 from pathlib import Path
 
+from .. import git_util
 from . import common
 from . import gitrun
 
@@ -472,7 +473,7 @@ def folder_with_case_pair(source: Path, excludes: "list[str] | tuple[str, ...]" 
                 return rel.rstrip("/") or ".", names[key], name
             if is_dir:
                 try:     # a junction is not followed, as git does not follow it
-                    if getattr(os.lstat(payload_restore.extended_path(Path(dirpath, name))), "st_file_attributes", 0) & 0x400:
+                    if git_util.leads_elsewhere(os.lstat(payload_restore.extended_path(Path(dirpath, name)))):
                         continue
                 except OSError:
                     continue

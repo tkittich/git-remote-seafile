@@ -9,6 +9,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
+from .. import git_util
 from . import common
 from . import gitrun
 from . import prewrite
@@ -74,9 +75,7 @@ def _files_of_repository(
                 continue  # left out on purpose: do not open it, and do not fail on it (gemini-S1-2)
             try:
                 is_link = os.path.islink(payload_restore.extended_path(Path(full)))
-                is_reparse = bool(
-                    getattr(os.lstat(payload_restore.extended_path(Path(full))), "st_file_attributes", 0) & 0x400
-                )
+                is_reparse = git_util.leads_elsewhere(os.lstat(payload_restore.extended_path(Path(full))))
             except OSError:
                 # Not "vanished": a path the stat cannot reach (past 260 characters without
                 # long-path support) read so dropped the folder and everything under it with
@@ -240,9 +239,7 @@ def _junction_filter(work_tree: Path) -> Any:
         if directory not in cache:
             try:
                 st = os.lstat(payload_restore.extended_path(work_tree / directory))
-                cache[directory] = bool(
-                    getattr(st, "st_file_attributes", 0) & 0x400 and not stat.S_ISLNK(st.st_mode)
-                )
+                cache[directory] = git_util.leads_elsewhere(st) and not stat.S_ISLNK(st.st_mode)
             except OSError:
                 cache[directory] = False
         return cache[directory]

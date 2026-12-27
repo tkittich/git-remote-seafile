@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, TypeGuard
 
 from .client import CHUNKED_UPLOAD_MIN_BYTES, UPLOAD_RESTARTS, HashingReader, SeafileAPIError, SeafileClient, UploadCorruptedError
+from .listing import entries_of
 
 #: An upload lands under ``<oid>.part-<token>`` and is renamed onto ``<oid>``.
 PART_SUFFIX = ".part-"
@@ -408,11 +409,12 @@ class LFSTransferAgent:
             last_bytes = throttle.last_bytes
 
             if not download_ok:
-                self._send_json({
-                    "event": "complete",
-                    "oid": oid,
-                    "error": {"code": 404, "message": f"Object {oid} not found on Seafile"},
-                })
+                # Only the folder's listing says that an object is not there; "not found" is also what a proxy or a server that is starting answers (W586).
+                folder, _, name = file_path.rpartition("/")
+                listed = any(e.get("name") == name and e.get("type") != "dir" for e in entries_of(self.client, self.repo_id, folder or "/"))
+                message = (f"Object {oid} is on Seafile, but its bytes could not be read: run the command again" if listed
+                           else f"Object {oid} not found on Seafile")
+                self._send_json({"event": "complete", "oid": oid, "error": {"code": 503 if listed else 404, "message": message}})
                 return
 
             size = temp_dest.stat().st_size if temp_dest.is_file() else 0

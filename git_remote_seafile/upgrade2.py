@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from . import backup, fence2, freshcopy, git_util, lists2, payload2, repolog, still
-from .client import MAX_TEXT_FILE_BYTES, ListedButUnreadableError, SeafileAPIError, SeafileClient, read_listed_text
+from .client import MAX_TEXT_FILE_BYTES, HiddenFromMember, ListedButUnreadableError, SeafileAPIError, SeafileClient, read_listed_text
 from .diagnose import find_conflict_copies
 from .listing import entries_of, file_of, file_sizes, folder_is_there, judged, listed_size
 from .scratch import fetch_and_verify_pack_pair, init_scratch, scratch_needed, scratch_shortfall
@@ -834,6 +834,21 @@ def _survey(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[st
     return _Survey(walk, seen_refs, seen_side, aside, aside_idx, warnings, backup_bytes, old_payload)
 
 
+def _require_whole_view(client: SeafileClient, repo_id: str, *, say: Callable[[str], None], confirm: "Callable[[str], bool] | None", check_only: bool) -> None:
+    """An upgrade moves the old folders away whole, names in the log what it could list, and gives the rest to ``gc``: a branch hidden from this account by a folder
+    permission would be deleted a month later, its commits with it, and nobody would be told (W583).  The person who owns the library sees all of it, so where there is
+    one the upgrade is theirs to run; where there is none (a group's library) or the server does not say, the person decides."""
+    risk = client.hidden_history_risk(repo_id, "branches", lost_raises=True)
+    if risk is None:
+        return
+    if isinstance(risk, HiddenFromMember):
+        raise UpgradeError(f"not started: {risk}. An upgrade takes over only the branches it can see, and a hidden one would be lost: run it as the library's owner")
+    warning = f"{risk}. An upgrade takes over only the branches it can see, and a hidden one would be lost: make sure that no folder in this library has a permission of its own"
+    say(f"Warning: {warning}.")
+    if not check_only and confirm is not None and not confirm("Go on, with no folder hidden from this account?"):
+        raise UpgradeError("not started: nothing was changed")
+
+
 def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callable[[str], None],
             sleep: Callable[[float], None] = time.sleep, allow_low_disk: bool = False, confirm: "Callable[[str], bool] | None" = None,
             no_backup: bool = False, check_only: bool = False) -> str:
@@ -846,6 +861,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
     if state == "empty":
         require_folder(client, repo_id, base)          # "nothing there" is also what a folder that does not exist looks like
         return lines[0]
+    _require_whole_view(client, repo_id, say=say, confirm=confirm, check_only=check_only)
     if state == "strays":
         if check_only:
             _take_in_preflight(client, repo_id, base, allow_low_disk)          # everything the take-in refuses before its ticket, said by the dry run too (round 8, R5-3b)

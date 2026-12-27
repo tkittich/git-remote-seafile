@@ -454,6 +454,10 @@ class _Session(requests.Session):
             return super().send(request, **kwargs)
 
 
+class HiddenFromMember(str):
+    """:meth:`SeafileClient.hidden_history_risk` for a library that a named person owns: that person sees all of it and can run the command."""
+
+
 class _ScopedSession(_Session):
     """A session whose ``Authorization`` header never leaves the Seafile server's URL.
 
@@ -490,6 +494,23 @@ class _ScopedSession(_Session):
                 f"{type(ex).__name__} during {str(method).upper()} {urlsplit(str(url)).path}: "
                 f"{_scrub_transfer_error(ex, str(url))}"
             ) from None
+
+    def resolve_redirects(self, *args: Any, **kwargs: Any) -> Any:
+        if kwargs.get("yield_requests"):          # a caller that reads the redirect itself (``allow_redirects=False``): requests only prepares ``Response.next``, which nobody here uses
+            return iter(())
+        return super().resolve_redirects(*args, **kwargs)
+
+    def rebuild_method(self, prepared_request: Any, response: Any) -> None:
+        """A redirect turns a write into a GET, whose 200 (a sign-in page) read as "done" though nothing was written (W585): it is an error instead."""
+        asked = prepared_request.method
+        super().rebuild_method(prepared_request, response)
+        if prepared_request.method != asked:
+            from urllib.parse import urlsplit
+            to = urlsplit(str(prepared_request.url or ""))
+            raise SeafileAPIError(
+                f"the server answered {asked} {urlsplit(str(response.url or '')).path} with a redirect to {to.scheme}://{to.hostname}{to.path} "
+                f"(HTTP {response.status_code}), so nothing was written: check the server's address (http or https), or whether the sign-in has expired",
+                http_status=response.status_code)
 
     def rebuild_auth(self, prepared_request: Any, response: Any) -> None:
         super().rebuild_auth(prepared_request, response)
@@ -1017,9 +1038,9 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
             return ("the server did not say which account owns this library, and on Seafile "
                     f"Professional a folder permission can hide {noun} from an account that is not "
                     "the owner")
-        return (f"this account ({email}) is not the library's owner ({owner}), and on Seafile "
-                f"Professional a folder permission can hide {noun} from it (an 'invisible' folder "
-                "is left out of its listing)")
+        return HiddenFromMember(f"this account ({email}) is not the library's owner ({owner}), and on Seafile "
+                                f"Professional a folder permission can hide {noun} from it (an 'invisible' folder "
+                                "is left out of its listing)")
 
     def get_repo_id(self, name_or_id: str) -> str:
         """Resolve a library name or id to its repo UUID.

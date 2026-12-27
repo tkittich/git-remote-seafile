@@ -50,7 +50,7 @@ For anyone on 0.10. 0.12 changes how a repository is stored, so **every machine 
 
 ### How to upgrade
 
-1. **Nothing to prepare for the way back:** `upgrade` copies the repository's folder inside the library before it changes anything ([Taking an upgrade back](#taking-an-upgrade-back)). Have about **twice the repository's size** free in the quota: once for that copy, and once for the converted files, because the old ones stay a month. With too little, `upgrade` says so and changes nothing.
+1. **On Seafile Professional, run `upgrade` as the library's owner.** **Nothing to prepare for the way back:** it copies the repository's folder inside the library before it changes anything ([Taking an upgrade back](#taking-an-upgrade-back)). Have about **twice the repository's size** free in the quota: once for that copy, and once for the converted files, because the old ones stay a month. With too little, `upgrade` says so and changes nothing.
 2. **Stop scheduled jobs** (snapshot and gc tasks) on every machine that uses the repository.
 3. **Install 0.12 on every machine**, the way you installed it before:
 
@@ -103,7 +103,7 @@ A script that passes a removed name stops with exit code 2 and a message saying 
 - **`--no-embedded-repos`** and **`--allow-gitlinks`**: a nested repository's files are always captured; leave one out with `--exclude`.
 - **Switching safety checks off:** `--allow-shared-remote`, `--allow-non-owner`, `--payload-allow-non-owner`, `--payload-no-vault`, `--allow-low-disk` of `gc` and `repair`, and `SEAFILE_SKIP_SAFETY_CHECKS`. `--allow-synced` stays.
 - **Settings:** `seafile.locktimeout`, `locklease`, `locksettle`, `gcmaxmib` and `autogc` do nothing now.
-- **On Seafile Professional**, `payload gc --payload-delete` runs only as the library's owner, and not at all on a library a group owns. `gc` and `gc --full` run for other accounts too, and leave the deletes of whole folders to the owner.
+- **On Seafile Professional**, `upgrade` runs only as the library's owner, who sees every folder: a branch in a folder hidden from another account would not be taken over. On a library a group owns it warns and asks; make sure first that no folder in it has a permission of its own. `payload gc --payload-delete` runs only as the library's owner, and not at all on a library a group owns. `gc` and `gc --full` run for other accounts too, and leave the deletes of whole folders to the owner.
 
 ### What else behaves differently
 

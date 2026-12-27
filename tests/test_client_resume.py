@@ -341,14 +341,14 @@ class RestoreRetryTests(unittest.TestCase):
 
     def test_a_dropped_transfer_is_continued_where_it_stopped(self):
         client = self.client([self.fail_after(OBJECT[:400]), self.append(OBJECT[400:])])
-        why = self.restore._download_verified(client, "rid", "/o/x", self.dest, self.item, self.scratch)
+        why = self.restore._download_verified(client, "rid", ["/o/x"], self.dest, self.item, self.scratch)
         self.assertIsNone(why)
         self.assertEqual(self.resumed, [0, 400])
         self.assertEqual(self.dest.read_bytes(), OBJECT)
 
-    def test_a_partial_that_hashes_wrong_is_deleted_and_the_next_attempt_starts_from_byte_zero(self):
+    def test_a_copy_that_hashes_wrong_is_deleted_and_the_next_copy_starts_from_byte_zero(self):
         client = self.client([self.append(b"\x00" * len(OBJECT)), self.append(OBJECT)])
-        why = self.restore._download_verified(client, "rid", "/o/x", self.dest, self.item, self.scratch)
+        why = self.restore._download_verified(client, "rid", ["/o/x", "/o/y"], self.dest, self.item, self.scratch)
         self.assertIsNone(why)
         self.assertEqual(self.resumed, [0, 0])
         self.assertEqual(self.dest.read_bytes(), OBJECT)
@@ -356,7 +356,7 @@ class RestoreRetryTests(unittest.TestCase):
     def test_a_resumed_download_that_hashes_wrong_is_not_resumed_again(self):
         bad = b"\x01" * (len(OBJECT) - 400)
         client = self.client([self.fail_after(OBJECT[:400]), self.append(bad), self.append(OBJECT)])
-        why = self.restore._download_verified(client, "rid", "/o/x", self.dest, self.item, self.scratch)
+        why = self.restore._download_verified(client, "rid", ["/o/x"], self.dest, self.item, self.scratch)
         self.assertIsNone(why)
         self.assertEqual(self.resumed, [0, 400, 0])
         self.assertEqual(self.dest.read_bytes(), OBJECT)
@@ -367,7 +367,7 @@ class RestoreRetryTests(unittest.TestCase):
         client = self.client([self.append(OBJECT)])
         with patch.object(self.restore.blob_store, "place_new", side_effect=PermissionError("WinError 32")), \
                 patch.object(self.restore.time, "sleep"):
-            why = self.restore._download_verified(client, "rid", "/o/x", self.dest, self.item, self.scratch)
+            why = self.restore._download_verified(client, "rid", ["/o/x"], self.dest, self.item, self.scratch)
         self.assertIn("could not place", why or "")
         self.assertTrue((self.scratch / f"{self.item['sha256']}.{__import__('os').getpid()}.part").exists())
 
@@ -385,7 +385,7 @@ class RestoreRetryTests(unittest.TestCase):
 
         with patch.object(self.restore.blob_store, "place_new", side_effect=flaky), patch.object(self.restore.time, "sleep"), \
                 patch.object(self.restore, "_retries_a_held_placement", return_value=True):
-            why = self.restore._download_verified(client, "rid", "/o/x", self.dest, self.item, self.scratch)
+            why = self.restore._download_verified(client, "rid", ["/o/x"], self.dest, self.item, self.scratch)
         self.assertIsNone(why)
         self.assertEqual(self.dest.read_bytes(), OBJECT)
 

@@ -9,6 +9,7 @@ import time
 import zlib
 from pathlib import Path
 
+from .. import git_util
 from . import common
 from . import gitrun
 
@@ -174,7 +175,7 @@ def _walk_sizes(
         if d == ".git":
             return False
         try:
-            return not (getattr(os.lstat(payload_restore.extended_path(Path(dirpath, d))), "st_file_attributes", 0) & 0x400)
+            return not git_util.leads_elsewhere(os.lstat(payload_restore.extended_path(Path(dirpath, d))))
         except OSError:
             # Vanished between the listing and the stat: nothing to walk.
             return False

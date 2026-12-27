@@ -16,7 +16,9 @@ blob/cli_put.py:cmd_put | Note | p.note | {} is
 blob/cli_put.py:cmd_put | Warning | p.note | the layer is stored, but
 blob/cli_put.py:cmd_put | Warning | p.note | the store view is incomplete,
 blob/cli_put.py:cmd_put | Warning | p.note | {} | x2
-blob/cli_read.py:_fetch | Note | p.note | {}:
+blob/cli_read.py:_finisher.finish | Note | p.note | {}: it could not be
+blob/cli_read.py:_finisher.finish | Note | p.note | {}: its stored time is
+blob/cli_read.py:_or_rescued | Note | p.note | {}:
 blob/cli_read.py:_view_warning | Warning | p.note | a layer of this store
 blob/cli_read.py:_view_warning | Warning | p.note | the store view is incomplete.
 blob/cli_read.py:_view_warning | Warning | p.note | this store holds records written
@@ -25,7 +27,6 @@ blob/cli_read.py:cmd_get | Note | p.note | some folder times were not
 blob/cli_read.py:cmd_get | Note | p.note | the empty folder {}/ is
 blob/cli_read.py:cmd_get | Note | p.note | the server did not say | x2
 blob/cli_read.py:cmd_get | Note | p.note | {} written by {} {}
-blob/cli_read.py:cmd_get | Note | p.note | {}: its stored time is
 blob/cli_setup.py:_forget_pins | Note | p.note | the pin {} is kept, | x2
 blob/cli_setup.py:_forget_pins | Note | p.note | the pin {} is kept: | x2
 blob/cli_setup.py:_keep_a_way_back | Note | p.note | the copy an earlier run
@@ -104,6 +105,7 @@ cli.py:_doctor_history | Warning | stdout | {}
 cli.py:_doctor_history | [ok] | stdout | the library now keeps {}
 cli.py:_doctor_history | [ok] | stdout | {}
 cli.py:_doctor_lfs | Warning | stdout | Git LFS in this repository
+cli.py:_doctor_lfs | Warning | stdout | Git LFS runs its agent
 cli.py:_doctor_lfs | Warning | stdout | where Git LFS sends large
 cli.py:_doctor_old_format | Warning | stdout | cannot tell whether this repository
 cli.py:_doctor_old_format | Warning | stdout | {}
@@ -250,6 +252,7 @@ lfs_setup.py:run_lfs_setup | Warning | stdout | a remote with a seafile://
 lfs_setup.py:run_lfs_setup | Warning | stdout | git-remote-seafile is not on your
 lfs_setup.py:run_lfs_setup | Warning | stdout | lfs.standalonetransferagent is 'seafile' here, which
 lfs_setup.py:run_lfs_setup | Warning | stdout | nothing is sent to Seafile
+lfs_setup.py:run_lfs_setup | Warning | stdout | the address was written so
 lfs_setup.py:run_lfs_setup | Warning | stdout | {}
 login.py:_store_in_git | Error | stderr | git's credential store did not
 login.py:_store_in_git | Error | stderr | the config file {} could
@@ -371,7 +374,7 @@ snapshot/payload_guards.py:synced_payload_library_note | Warning | value | the l
 snapshot/payload_guards.py:warn_if_newer_tool | Warning | stderr | the snapshot this run builds
 snapshot/payload_manifest.py:build_manifest | Note | stdout | {} file(s) are on a
 snapshot/payload_manifest.py:build_manifest | Note | stdout | {} file(s) were hashed again | x2
-snapshot/payload_manifest.py:build_manifest.hash_one | Note | stdout | {} was deleted while the
+snapshot/payload_manifest.py:build_manifest | Note | stdout | {} was deleted while the
 snapshot/payload_manifest.py:fs_clock_probe | Note | note | the source is on a
 snapshot/payload_manifest.py:say_reserved_by_git | Warning | stdout | {} file(s) are under a
 snapshot/payload_manifest.py:say_reserved_folder_files | Warning | stdout | {} file(s) are in {},
@@ -423,6 +426,7 @@ snapshot/vault_store.py:note_case_rule_unapplied | Note | stderr | A real run se
 snapshot/vault_store.py:say_if_modes_are_lost | Warning | stderr | the volume the vault is
 still.py:line | Note | value | still working: {}.
 upgrade2.py:_add_what_reads | Note | say | {}. It is left where
+upgrade2.py:_require_whole_view | Warning | say | {}.
 upgrade2.py:_take_in | Warning | value | {} large file(s) they need
 upgrade2.py:_take_in | Warning | value | {} of them are missing
 upgrade2.py:_taken_packs | Note | say | the retired list {} cannot

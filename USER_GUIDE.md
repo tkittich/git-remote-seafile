@@ -697,7 +697,7 @@ git-remote-seafile gc seafile://code/myproject --full
 - **Plain `gc`** forgets what is old enough, sweeps uploads that no push ever named, and merges small packs once there are `seafile.gcthreshold` (default 20) of them. Nothing a branch or tag reaches is ever removed.
 - **Every delete takes two steps.** The log first gets an entry that no longer names the file, and that entry is read back as yours. Only then is the file deleted. A delete that is late or sent twice costs nothing, because no entry names the file and no name is used twice. If the log cannot be read and hash-checked, nothing is deleted in that run.
 - **How long things are kept.** A pack that a merge replaced: 1 day. A file `upgrade` set aside, and a large file `payload gc --payload-delete` took out of use: 30 days. Uploads that no entry names: 90 days. The temporary of a killed large-file upload: 7 days. A pack that failed its check is never deleted by `gc`; `repair` and you decide.
-- **`--full`** does not merge small packs. It moves the objects that no branch or tag reaches (rolled-back work) into a pack that is kept for a month and then deleted; what is still reachable stays where it is. The refs it protects are all in the log, so a folder permission cannot hide one; what a permission can do on Seafile Professional is make a read fail, and `gc --full` stops on any pack it cannot read whole and checked against the log's hash (it never decides from a shorter listing). Run it as the library's owner all the same: the owner is the one account that sees every folder.
+- **`--full`** does not merge small packs. It moves the objects that no branch or tag reaches (rolled-back work) into a pack that is kept for a month and then deleted; what is still reachable stays where it is. The refs it protects are all in the log, so a folder permission cannot hide one (this is why `upgrade`, which writes them there, must be run by an account that sees every folder); what a permission can do on Seafile Professional is make a read fail, and `gc --full` stops on any pack it cannot read whole and checked against the log's hash (it never decides from a shorter listing). Run it as the library's owner all the same: the owner is the one account that sees every folder.
 - **Scratch space.** Merging downloads the small packs into the temporary directory and writes the merged pack beside them: about twice their size must be free there. `gc` checks first and stops before downloading when it is not. Point `TMPDIR` (Linux/macOS) or `TEMP`/`TMP` (Windows) at a volume with room.
 - **Exit codes.** `0` on success and on "nothing to do"; `1` when something failed, so a scheduled job can gate on it.
 - **Large files kept by the snapshot tool** are cleaned by `git seafile-snapshot payload gc` (section 15), which keeps its own two-step design.
@@ -762,9 +762,9 @@ By hand, in your local repository:
 # 1. Enable custom transfer agent
 git config lfs.customtransfer.seafile.path git-remote-seafile
 git config lfs.customtransfer.seafile.args "lfs-transfer seafile://code/myproject"
-#    A URL with a space ("My Library") must be quoted inside the value, because
-#    git-lfs splits it on whitespace: 'lfs-transfer "seafile://My Library/proj"'.
-#    lfs-setup does this for you; lfs-transfer refuses a URL that arrives split.
+#    git-lfs hands the value to a shell: write a space as %20, and signs such as
+#    $ & ( ) ' as %24 %26 %28 %29 %27 (seafile://My%20Library/proj).
+#    lfs-setup does this for you.
 git config lfs.customtransfer.seafile.direction both
 git config lfs.standalonetransferagent seafile
 

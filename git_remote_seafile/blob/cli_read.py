@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePath
 from typing import Any
@@ -59,6 +61,30 @@ def _resolve(m: Machine, entry: "dict[str, Any]", view: "dict[str, Any]", typed:
     raise Refusal("not-found", f"{typed} is not in the store" + (f" as it was at {at}" if at else ""), f"sfblob ls {_quote(typed.rstrip('/').rstrip(chr(92)))}   (searches the names for it; `sfblob ls` lists what is stored)")
 
 
+def _one_entry(a: str, b: str) -> bool:
+    """Whether two paths are one entry of one folder.  A link is not followed: the link is the entry."""
+    try:
+        return names.fold(os.path.basename(a)) == names.fold(os.path.basename(b)) and os.path.samefile(os.path.dirname(a), os.path.dirname(b)) and os.path.samestat(os.lstat(a), os.lstat(b))
+    except OSError:
+        return False
+
+
+def require_not_another_file(m: Machine, tgt: _Target) -> None:
+    """For a command that replaces or hides: a word that names a file in the current folder and, only because that one is not stored, was taken for a stored name
+    means one file to the person and another to the store.  ``get x --overwrite`` replaced the ``x`` under home, ``delete x`` hid it (W580)."""
+    typed = os.path.join(m.cwd(), tgt.typed.rstrip("/\\"))
+    if tgt.route != "name" or tgt.top or not os.path.lexists(typed):
+        return
+    try:
+        own = names.own_base(tgt.name, flavor=m.flavor, home=m.realpath(m.home), roots=m.roots.load())
+    except NamesError:
+        own = None
+    if own is not None and _one_entry(typed, str(own[0].joinpath(*own[1]))):
+        return          # the stored name's own place: a link there now, or a name whose case changed
+    where = f"type its full path: {_quote(str(own[0].joinpath(*own[1])))}" if own is not None else "run it in a folder that has nothing of that name"
+    raise Refusal("two-files", f"{tgt.typed} here is not in the store, and the store has another file or folder of that name ({tgt.name}); nothing was changed", f"for the stored one, {where}")
+
+
 def _restore_rel(stored: str, name: str, contents: bool) -> "list[str]":
     if name == "":
         return stored.split("/")
@@ -89,26 +115,36 @@ def _destination(m: Machine, entry: "dict[str, Any]", tgt: "_Target", args: argp
     return str(base_dir), names.restore_path([*rest, *suffix], str(base_dir), flavor)
 
 
-def _fetch(store: Store, p: Printer, stored: str, h: str, tpath: Path, overwrite: bool, size: "int | None" = None) -> None:
+def _or_rescued(store: Store, p: Printer, what: str, h: str, size: "int | None", read: "Callable[[], object]") -> None:
+    """*read* the object *h*; when it is not there, or is there and damaged, bring it back from the copies set aside or the library's trash and read it again.  **Every
+    reader of an object goes through this**: ``cat``, ``-o -`` and ``get sha256:`` did not, and said "not in the store" of a file ``get`` restores (W579)."""
+    try:
+        read()
+    except (NotInStore, ReadBackMismatch) as exc:          # not there, or read and not the object; a disk that is full here says nothing about it
+        damaged = isinstance(exc, ReadBackMismatch)
+        if not recover.rescue(store, h, size, damaged=damaged):
+            raise
+        p.note(f"Note: {what}: " + ("the stored file was damaged; a whole copy that had been set aside took its place" if damaged else "the object had been set aside to be freed; it was brought back"))
+        read()
+
+
+def _fetch(store: Store, p: Printer, stored: str, h: str, tpath: Path, overwrite: bool, size: "int | None" = None, finish: "Callable[[Path], None] | None" = None) -> None:
     """Download and prove *h* into *tpath*.  An existing file is replaced **only after** the new one is proved (``--overwrite`` used to unlink first and lose the file when the download failed)."""
     ref = refs.full(f"sha256:{h}")
     dest = tpath
     if overwrite and (tpath.exists() or tpath.is_symlink()):
         dest = tpath.with_name(f".sfblob-new-{os.urandom(6).hex()}")
-    try:
+
+    def read() -> None:
         try:
-            try:
-                store.get_to(ref, dest, size=size)
-            except StoreError as exc:
-                if size is None or isinstance(exc, (StoreTransportError, NotInStore)):
-                    raise
-                store.get_to(ref, dest)                     # the layer's size may be wrong: ask the server's, the bytes are hashed either way
-        except (NotInStore, ReadBackMismatch) as exc:          # not there, or read and not the object; a disk that is full here says nothing about it
-            damaged = isinstance(exc, ReadBackMismatch)
-            if not recover.rescue(store, h, size, damaged=damaged):
+            store.get_to(ref, dest, size=size, finish=finish)
+        except StoreError as exc:
+            if size is None or isinstance(exc, (StoreTransportError, NotInStore)):
                 raise
-            p.note(f"Note: {stored}: " + ("the stored file was damaged; a whole copy that had been set aside took its place" if damaged else "the object had been set aside to be freed; it was brought back"))
-            store.get_to(ref, dest)
+            store.get_to(ref, dest, finish=finish)                     # the layer's size may be wrong: ask the server's, the bytes are hashed either way
+
+    try:
+        _or_rescued(store, p, stored, h, size, read)
         if dest != tpath:
             os.replace(dest, tpath)
     finally:
@@ -167,7 +203,7 @@ class _FolderTimes:
         if os.path.normcase(_plain(str(target))) == os.path.normcase(_plain(str(Path(root)))):
             return
         target, root = Path(_plain(str(target))), _plain(str(root))
-        key = str(target).casefold()
+        key = names.fold(str(target))
         if self._root.setdefault(key, stored) != stored:          # two stored folders, one target on this volume: neither time
             mtime_ns = 0
         self._want[key] = (str(target), root, mtime_ns)
@@ -204,7 +240,7 @@ def _get_by_hash(m: Machine, p: Printer, args: argparse.Namespace, store: Store)
             raise Refusal("name", str(exc), "a reference is sha256: and 6 to 64 hex characters") from None
         target = out / f"sha256-{ref.hex[:12]}" if out.is_dir() else out
         if not args.dry_run:
-            store.get_to(ref, target)
+            _or_rescued(store, p, str(ref), ref.hex, None, functools.partial(store.get_to, ref, target))
         p.line(f"{'would restore' if args.dry_run else 'restored'} {ref} to {target}")
         written.append(str(target))
     p.result({"restored": written, "dry_run": bool(args.dry_run)})
@@ -233,9 +269,32 @@ def _get_to_stdout(m: Machine, p: Printer, args: argparse.Namespace, sess: Any) 
         ref = refs.full(f"sha256:{view[tgt.name][0]}")
     if not args.dry_run:
         p.out.flush()
-        store.cat(ref, still.OnTheScreen(stream) if p.out.isatty() else stream)
+        _or_rescued(store, p, typed, ref.hex, None, lambda: store.cat(ref, still.OnTheScreen(stream) if p.out.isatty() else stream))
         stream.flush()
     return 0
+
+
+def _finisher(p: Printer, stored: str, mtime_ns: int, runnable: bool) -> "Callable[[Path], None]":
+    """Gives a restored file its stored time and its execute bit.  A volume that refuses either keeps the file, and it is said."""
+    def finish(path: Path) -> None:
+        try:
+            os.utime(path, ns=(mtime_ns, mtime_ns))
+        except (OSError, OverflowError, ValueError):                                          # a record may carry any integer
+            p.note(f"Note: {stored}: its stored time is not one this system can set; the file is restored with the time of now")
+        if runnable:
+            try:
+                path.chmod(with_execute_bits(path.stat().st_mode))
+            except OSError as exc:
+                p.note(f"Note: {stored}: it could not be made runnable here ({exc})")
+    return finish
+
+
+def _one_file(a: str, b: Path) -> bool:
+    """Whether two names are one file here.  Asked of the volume for names that only full Unicode folding makes equal (``stra\u00dfe``, ``strasse``): Windows keeps them apart, another may not."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
 
 
 def cmd_cat(m: Machine, p: Printer, args: argparse.Namespace) -> int:
@@ -265,11 +324,13 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     transport = False
     problems: "list[str]" = []
     results: "list[dict[str, Any]]" = []
-    folded: "dict[str, tuple[str, str]]" = {}          # case-folded destination -> (stored name, destination)
-    same_spelling: "set[str]" = set()
+    folded: "dict[str, list[tuple[str, str]]]" = {}          # case-folded destination -> every (stored name, destination) under it
     folds: "dict[str, bool]" = {}                                              # per destination folder: its volume decides whether two names are one
     times = _FolderTimes()
     plans = [(typed, _resolve(m, entry, known, typed, args.at)) for typed in args.paths]           # every typed word is resolved before anything is written
+    if args.overwrite and not args.output:
+        for _typed, tgt in plans:
+            require_not_another_file(m, tgt)
     place: "placement.Placement | None" = None
     apart_count: "dict[str, int]" = {}
     me = placement.account(store)                                                            # who wrote what is worked out for every get: -o DIR chooses the place, never the execute bit
@@ -334,18 +395,18 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 p.line("would " + line)
                 continue
             key = str(tpath).casefold()                                               # the volume is asked only when two stored names differ in nothing but case
-            clash = key in folded and folded[key][0] != stored
-            if clash:
+            clash = ""
+            others = [x for x in folded.get(key, []) if x[0] != stored]
+            if others:
                 if dest_root not in folds:
                     folds[dest_root] = _folds_case(m, None if args.dry_run else dest_root)
-                clash = folds[dest_root] or str(tpath) in same_spelling
+                clash = next((name for name, other in others if other == str(tpath) or (folds[dest_root] if names.fold(other) == names.fold(str(tpath)) else _one_file(other, tpath))), "")
             if clash:
-                problems.append(f"{stored}: would replace {folded[key][0]} (the names differ only by case and this volume does not tell them apart): -o DIR puts it elsewhere")
+                problems.append(f"{stored}: would replace {clash} (the names differ only by case and this volume does not tell them apart): -o DIR puts it elsewhere")
                 failed += 1
                 results.append({"path": stored, "to": str(tpath), "status": "case clash"})
                 continue
-            folded[key] = (stored, str(tpath))
-            same_spelling.add(str(tpath))
+            folded.setdefault(key, []).append((stored, str(tpath)))
             if tpath.exists() or tpath.is_symlink():
                 if tpath.is_file() and not tpath.is_symlink() and _sha256(tpath) == h and not args.overwrite:
                     skipped += 1
@@ -368,14 +429,9 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 times.making(dest_root, tpath.parent)
                 names.make_dirs_under(dest_root, tpath.parent)
                 names.ensure_contained(dest_root, str(tpath.parent))
-                _fetch(store, p, stored, h, tpath, bool(args.overwrite), size=size)
+                runnable = bool(executable and flavor == "posix" and place is not None and stored not in place.foreign)          # another account's file is never made runnable by a get
+                _fetch(store, p, stored, h, tpath, bool(args.overwrite), size=size, finish=_finisher(p, stored, mtime_ns, runnable))
                 names.ensure_contained(dest_root, str(tpath))                               # re-checked after the download, not only before
-                try:
-                    os.utime(tpath, ns=(mtime_ns, mtime_ns))
-                except (OverflowError, ValueError):                                          # a record may carry any integer
-                    p.note(f"Note: {stored}: its stored time is not one this system can set; the file is restored with the time of now")
-                if executable and flavor == "posix" and place is not None and stored not in place.foreign:          # another account's file is never made runnable by a get
-                    tpath.chmod(with_execute_bits(tpath.stat().st_mode))
             except (SeafileConnectionError, StoreTransportError) as exc:
                 problems.append(f"{stored}: the connection failed: {exc}")
                 failed += 1

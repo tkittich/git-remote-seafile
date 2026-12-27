@@ -108,8 +108,8 @@ def _excluded(patterns: "list[str]", rel: str, stored: str, matched: "set[str]")
     for pattern in patterns:                                             # every one is tried: a pattern is judged by whether it did anything
         forward = pattern.strip().replace("\\", "/")
         if forward.startswith("/"):
-            top_only = unicodedata.normalize("NFC", forward.strip("/")).casefold()
-            below = unicodedata.normalize("NFC", rel).casefold()
+            top_only = names.fold(forward.strip("/"))
+            below = names.fold(rel)
             # Keep the existing folded literal match. Only the path below the put root
             # participates in a typed anchored glob, never its stored prefix.
             glob = any(ch in top_only for ch in "*?[")
@@ -210,7 +210,7 @@ def _volume_folds_case(m: Any, sources: "list[Path | None] | None" = None) -> bo
 def _left_out_hidden(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan", fold: bool) -> "list[str]":
     """A stored file a folder put hides because it *left it out*, not because it is gone: the person still has it, so it is said by name whatever share of the folder it is (W167)."""
     def key(path: str) -> str:
-        return _nfc(path).casefold() if fold else _nfc(path)
+        return names.fold(path) if fold else _nfc(path)
 
     mine = {key(sp.path) for sp in plan.specs}
     complete = [key(c) for c in plan.complete]
@@ -334,13 +334,12 @@ def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: 
     seen: "dict[str, str]" = {}
     fold = m.flavor == "windows"
     for s in plan.specs:
-        key = unicodedata.normalize("NFC", s.path)
-        key = key.casefold() if fold else key
+        key = names.fold(s.path) if fold else _nfc(s.path)
         if key in seen and seen[key] != s.path:
             raise Refusal("name-clash", f"{seen[key]} and {s.path} would have one stored name", "rename one of them; nothing was uploaded")
         seen[key] = s.path
     for f in plan.folders:
-        key = _nfc(f).casefold() if fold else _nfc(f)
+        key = names.fold(f) if fold else _nfc(f)
         if key in seen and seen[key] != f:
             raise Refusal("name-clash", f"{seen[key]} and {f} would have one stored name", "rename one of them; nothing was uploaded")
         seen[key] = f

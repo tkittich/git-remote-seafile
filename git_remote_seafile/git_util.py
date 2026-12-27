@@ -746,6 +746,14 @@ def has_promisor_remote() -> bool:
     return False
 
 
+def leads_elsewhere(st: "os.stat_result") -> bool:
+    """Whether what ``os.lstat`` answered is a symbolic link or a Windows junction: a name for something at another place.
+
+    Not every reparse point is one.  Windows marks a file whose content is deduplicated, compressed or in a cloud folder the same way, and only
+    the tag's name-surrogate bit says that the entry stands for another name; taken for links, such files and folders were left out (W578)."""
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400 and getattr(st, "st_reparse_tag", 0) & 0x20000000)
+
+
 def objects_may_be_incomplete() -> bool:
     """True when holding a commit does not imply holding its trees and blobs.
 
@@ -777,6 +785,14 @@ def objects_may_be_incomplete() -> bool:
         return has_promisor_remote()
     except Exception:
         return True
+
+
+def tips_lack_history(shas: "list[str]") -> bool:
+    """True only when git walked from *shas* and said that something is missing: a walk that took too long, or could not start, proves nothing."""
+    try:
+        return run_git(["rev-list", "--objects", "--quiet", "--stdin"], input_bytes=("\n".join(dict.fromkeys(shas)) + "\n").encode("ascii"))[2] != 0
+    except GitError:
+        return False
 
 
 def tips_are_locally_complete(shas: list[str] | str) -> bool:

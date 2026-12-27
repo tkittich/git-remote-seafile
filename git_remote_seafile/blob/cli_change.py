@@ -12,7 +12,7 @@ from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Sessio
                               require_write, session_of)
 from .cli_common import (EXIT_PARTIAL, Machine, Printer, _ask, _candidates, _quote, _show_wait, _size, _what)
 from .cli_put import (_is_place)
-from .cli_read import _resolve, paths_under
+from .cli_read import _resolve, paths_under, require_not_another_file
 
 if TYPE_CHECKING:
     from .overlay_put import OverlayWriter
@@ -24,6 +24,7 @@ def _delete_paths(m: Machine, entry: dict[str, Any], view: dict[str, Any], folde
     paths: "list[str]" = []
     for typed in requested:
         tgt = _resolve(m, entry, known, typed)
+        require_not_another_file(m, tgt)
         if tgt.name == "" or _is_place(tgt.name):
             raise Refusal("whole-place", f"{typed} is the top of a place: name what to delete", "sfblob ls   (lists what is stored)")
         if not paths_under(view, tgt.name):

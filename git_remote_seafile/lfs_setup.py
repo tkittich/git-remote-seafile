@@ -19,6 +19,7 @@ from .url import mask_url
 _URL_KEY = re.compile(r"^remote\.(.+)\.(url|pushurl)$")
 USAGE = "git-remote-seafile lfs-setup [<seafile://url>]"
 AGENT = "lfs.customtransfer.seafile"
+_SHELL_READS = re.compile(r"[\x00-\x7f](?<![A-Za-z0-9%+,\-./:@_~\[\]])")
 #: The LFS address given to the seafile:// remotes of a repository that has others too.  Git LFS can select an agent for one remote only by that remote's LFS address
 #: (``lfs.<url>.standalonetransferagent``), and it has no usable one for a seafile:// URL: it makes ``https://seafile///<library>...`` of it, so the key the guide advised, with the
 #: server's own address, never matched and pushes failed (measured with git-lfs 3.8.1).  With an agent selected the address is never asked for anything; ``.invalid`` never resolves (RFC 2606).
@@ -56,14 +57,26 @@ def _set(key: str, value: str) -> bool:
 
 
 def agent_args(url: str) -> str:
-    """The ``args`` value that hands git-lfs *url* as one argument.
+    """The ``args`` value that hands the agent *url* as one argument.
 
-    git-lfs splits ``lfs.customtransfer.<name>.args`` on whitespace and honours double
-    quotes (measured with git-lfs 3.8.1: ``lfs-transfer seafile://lib/a b`` reached the
-    agent as three arguments, ``lfs-transfer "seafile://lib/a b"`` as two).  A library
-    name with a space -- "My Library" -- was cut at the space (triage T24).
+    git-lfs runs the agent through a shell (measured with git-lfs 3.8.1), so a space cut the address in two, ``$`` was
+    expanded, also inside double quotes, and ``&``, ``(`` or ``'`` ended the command: large files went to another folder, or no push
+    worked (T24, W584).  Every character a shell reads is therefore written as ``%XX``, which the address may hold anywhere in its path.
     """
-    return f'lfs-transfer "{url}"' if any(c.isspace() for c in url) else f"lfs-transfer {url}"
+    return f"lfs-transfer {_shell_safe(url)}"
+
+
+def _shell_safe(url: str) -> str:
+    """*url* with every ASCII character but letters, digits and ``%+,-./:@_~[]`` percent-encoded.  Doing it twice changes nothing, so two spellings of one address compare equal by it.
+    Brackets hold an IPv6 address, where they must stay; a shell leaves them alone when no file matches, and none has such a name."""
+    return _SHELL_READS.sub(lambda m: f"%{ord(m[0]):02X}", url)
+
+
+def what_the_shell_changes(args: str) -> "str | None":
+    """The address in an ``args`` value of an earlier version (or set by hand) that does not reach the agent as it is written, or ``None``."""
+    url = url_from_args(args)
+    quoted = args.rstrip().endswith('"')
+    return url if re.search(r"[$`]" if quoted else r"[$`&;'()<>|*?#{}!\"\s]", url) else None
 
 
 def url_from_args(args: str) -> str:
@@ -109,9 +122,15 @@ def stale_lfs_destination() -> tuple[str, list[str]] | None:
         return None
     configured = url_from_args(args)
     remotes = sorted({url for _n, url in repository_remotes() if url.lower().startswith("seafile://")})
-    if not remotes or configured.rstrip("/") in {r.rstrip("/") for r in remotes}:
+    if not remotes or _shell_safe(configured).rstrip("/") in {_shell_safe(r).rstrip("/") for r in remotes}:
         return None
     return configured, remotes
+
+
+def broken_lfs_address() -> "str | None":
+    """The address this repository's LFS agent is given in a form the shell changes (see :func:`what_the_shell_changes`)."""
+    args, code = _git("config", "--local", "--get", f"{AGENT}.args")
+    return what_the_shell_changes(args) if code == 0 and args.startswith("lfs-transfer ") else None
 
 
 def run_lfs_setup(rest: list[str]) -> int:
@@ -151,8 +170,7 @@ def run_lfs_setup(rest: list[str]) -> int:
         return report.finish()
 
     if '"' in url:
-        # Quoting is how a space survives git-lfs's splitting; a quote inside the URL
-        # would end it early, so it is refused rather than written broken.
+        # No Seafile name holds one, and a value that ends with one is read as a quoted value of an earlier version.
         return report.usage(Usage(f"the URL {mask_url(url)} contains a double quote, which git-lfs "
                                   "cannot be handed intact."))
 
@@ -187,7 +205,10 @@ def run_lfs_setup(rest: list[str]) -> int:
         return report.finish()
 
     old = url_from_args(previous)
-    if previous and old != url:
+    if previous and what_the_shell_changes(previous):
+        report.warn(f"the address was written so that the shell Git LFS uses changed it: large files pushed before now may be missing from {mask_url(url)}, "
+                    "or be in a folder with a shorter name. Run 'git lfs push --all <remote>' in a clone that has them")
+    elif previous and _shell_safe(old) != _shell_safe(url):
         report.note(f"the LFS destination was {mask_url(old)}; it is now {mask_url(url)}.")
     report.say(
         f"Git LFS in this repository now stores large files in {mask_url(url)}."

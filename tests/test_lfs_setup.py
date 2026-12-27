@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from git_remote_seafile.lfs_setup import run_lfs_setup, stale_lfs_destination  # noqa: E402
+from git_remote_seafile.lfs_setup import broken_lfs_address, run_lfs_setup, stale_lfs_destination  # noqa: E402
 
 
 def git(repo, *args):
@@ -104,18 +104,33 @@ class TestLfsSetup(_Repo):
         self.assertEqual(self.cfg("lfs.customtransfer.seafile.direction"), "download")
         self.assertIn("Note: keeping lfs.customtransfer.seafile.direction = download", out)
 
-    def test_a_library_name_with_a_space_is_quoted_so_git_lfs_keeps_it_whole(self):
-        """Triage T24, measured with git-lfs 3.8.1: unquoted, ``seafile://My Library/proj``
-        reached the agent as ``seafile://My`` and ``Library/proj``; quoted, as one argument."""
+    def test_a_library_name_with_a_space_reaches_the_agent_whole(self):
+        """Triage T24, measured with git-lfs 3.8.1: ``seafile://My Library/proj`` as it is
+        reached the agent as ``seafile://My`` and ``Library/proj``."""
         git(self.repo, "remote", "add", "origin", "seafile://My Library/proj")
         rc, out, err = self.setup_lfs()
         self.assertEqual(rc, 0, err)
         self.assertEqual(self.cfg("lfs.customtransfer.seafile.args"),
-                         'lfs-transfer "seafile://My Library/proj"')
-        self.assertIsNone(stale_lfs_destination(), "the quoted value must read back as the remote")
+                         'lfs-transfer seafile://My%20Library/proj')
+        self.assertIsNone(stale_lfs_destination(), "the encoded value must read back as the remote")
         rc, out, err = self.setup_lfs()
         self.assertEqual(rc, 0, err)
         self.assertIn("nothing to change", out)
+
+    def test_an_address_the_shell_changes_is_told_and_rewritten(self):
+        """W584: git-lfs starts the agent through a shell, which expanded the ``$`` an earlier version wrote as it is."""
+        git(self.repo, "remote", "add", "origin", "seafile://code/new$zz")
+        rc, _out, err = self.setup_lfs()
+        self.assertEqual((rc, "Warning" in err), (0, False), err)
+        self.assertIsNone(broken_lfs_address())
+        git(self.repo, "config", "lfs.customtransfer.seafile.args", "lfs-transfer seafile://code/new$zz")
+        self.assertEqual(broken_lfs_address(), "seafile://code/new$zz")
+        self.assertIsNone(stale_lfs_destination())
+        rc, out, err = self.setup_lfs()
+        self.assertEqual(rc, 0, err)
+        self.assertIn("git lfs push --all", out + err)
+        self.assertEqual(self.cfg("lfs.customtransfer.seafile.args"), "lfs-transfer seafile://code/new%24zz")
+        self.assertIsNone(broken_lfs_address())
 
     def test_a_url_with_a_double_quote_is_refused(self):
         rc, _out, err = self.setup_lfs('seafile://code/a"b')

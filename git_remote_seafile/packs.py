@@ -98,6 +98,14 @@ def _read_pack_state(path: Path) -> dict:
     return data
 
 
+def packs_held(pack_dir: Path) -> "set[str]":
+    """The names of the packs in a clone's ``objects/pack`` that git can read: each with its index.
+
+    An install puts the pack in place first and its index second.  One that stopped between the two leaves a pack git ignores;
+    counted as held it was never downloaded again, and every later fetch of the clone failed (W570)."""
+    return {p.name for p in pack_dir.glob("pack-*.pack") if p.with_suffix(".idx").is_file()} if pack_dir.is_dir() else set()
+
+
 def load_installed_packs(git_dir: Path | None, repo_id: str, repo_path: str) -> dict[str, int]:
     """Remote packs this clone has already fetched, as ``{pack name: size}``.
 

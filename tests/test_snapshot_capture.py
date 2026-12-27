@@ -773,7 +773,7 @@ class RestoreTests(_Fixture):
         item = {"size": 3, "sha256": payload._sha(b"abc")}
         with unittest.mock.patch.object(snap.payload_restore, "_DOWNLOAD_WAITS", (0.0, 2.0, 10.0, 30.0)), \
                 faked_sleep() as slept:
-            why = snap._download_verified(Client(), "r", "/o", self.case / "out", item, self.case)
+            why = snap._download_verified(Client(), "r", ["/o"], self.case / "out", item, self.case)
         self.assertIsNone(why)
         self.assertEqual(slept, [2.0, 10.0])
 
@@ -782,7 +782,7 @@ class RestoreTests(_Fixture):
                 raise OSError(28, "No space left on device")
 
         with self.assertRaises(snap.SnapshotError) as ctx:
-            snap._download_verified(Full(), "r", "/o", self.case / "out2", item, self.case)
+            snap._download_verified(Full(), "r", ["/o"], self.case / "out2", item, self.case)
         self.assertIn("disk is full", str(ctx.exception))
 
 

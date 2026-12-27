@@ -1324,6 +1324,7 @@ class PushRaceTests(_SnapshotFixture):
             rc, out, err = self.snapshot("--remote", str(self.remote))
         self.assertEqual(rc, 0, err)
         self.assertIn("re-parenting the snapshot and retrying", out)
+        self.assertIn(f"{snap.payload_guards.TOOL_TRAILER}: ", _git(self.remote, "log", "-1", "--format=%B", BRANCH).stdout, "the new commit names the tool like every other (W582)")
 
         self.assertEqual(
             _git(self.remote, "rev-list", "--count", BRANCH).stdout.strip(), "3"
@@ -7427,11 +7428,11 @@ class LinkAndPlacementTests(unittest.TestCase):
         with _tf.TemporaryDirectory() as td:
             scratch, dest = pathlib.Path(td), pathlib.Path(td) / "out.bin"
             with unittest.mock.patch.object(snap.payload_restore.blob_store, "place_new", side_effect=PermissionError(13, "refused")):
-                why = snap._download_verified(Client(), "rid", "/p", dest, item, scratch)
+                why = snap._download_verified(Client(), "rid", ["/p"], dest, item, scratch)
             self.assertIn("could not place", why)
             self.assertEqual(len(downloads), 1)
             downloads.clear()
-            self.assertIsNone(snap._download_verified(Client(), "rid", "/p", dest, item, scratch))
+            self.assertIsNone(snap._download_verified(Client(), "rid", ["/p"], dest, item, scratch))
             self.assertEqual(dest.read_bytes(), data)
 
 

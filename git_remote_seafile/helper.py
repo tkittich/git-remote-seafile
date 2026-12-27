@@ -26,6 +26,7 @@ from .packs import (
     is_valid_pack_name,
     ListedPackVanishedError,
     load_installed_packs,
+    packs_held,
     record_installed_packs,
 )
 from .refs import (
@@ -57,6 +58,7 @@ from .git_util import (
     get_git_config,
     sweep_stale_scratch,
     tips_are_locally_complete,
+    tips_lack_history,
 )
 
 
@@ -959,6 +961,11 @@ class RemoteHelper:
             return False
         return len(existing) == len(set(shas))
 
+    def _served(self, shas: list[str]) -> bool:
+        """Whether *shas* are here with everything they reach; of a clone that is incomplete on purpose (shallow, partial) only that they are here.
+        A history too long to walk in the time a git command gets counts as whole: "cannot tell" must not download every pack again."""
+        return self._objects_present(shas) and (objects_may_be_incomplete() or not tips_lack_history(shas))
+
     def _remote_packs(self) -> "tuple[str, dict[str, dict[str, Any]], dict[str, str]]":
         """``(folder, {name: listing entry}, {name: recorded sha256})`` of the packs to fetch: the log's list in format 2, the folder's listing otherwise."""
         if self._log is None and not self._log_read:
@@ -1038,7 +1045,7 @@ class RemoteHelper:
 
             git_dir = get_git_dir(common=True)
             local_pack_dir = git_dir / "objects" / "pack"
-            local_packs = {p.name for p in local_pack_dir.glob("pack-*.pack")} if local_pack_dir.is_dir() else set()
+            local_packs = packs_held(local_pack_dir)
             # What this clone has already fetched from this destination.  The
             # local-name check below is not enough on its own: a local `git gc`
             # repacks and renames, so the names stop matching while the objects
@@ -1065,7 +1072,9 @@ class RemoteHelper:
                     self._log = remote2.read_log(self)
                 _folder, entries_by_name, pack_hashes = self._remote_packs()
                 pack_files = [name for name in entries_by_name if name.endswith(".pack")]
-                local_packs = {p.name for p in local_pack_dir.glob("pack-*.pack")} if local_pack_dir.is_dir() else set()
+                local_packs = packs_held(local_pack_dir)
+
+            skipped_by_record: set[str] = set()
 
             def download_missing(already_fetched: dict[str, int]) -> dict[str, int | None]:
                 """Install every remote pack this clone does not already hold.
@@ -1088,6 +1097,7 @@ class RemoteHelper:
                     if pack_name in local_packs:
                         continue  # already downloaded, still under its own name
                     if pack_name in already_fetched:
+                        skipped_by_record.add(pack_name)
                         continue  # already downloaded; a local repack renamed it
 
                     idx_name = pack_name.removesuffix(".pack") + ".idx"
@@ -1150,9 +1160,11 @@ class RemoteHelper:
             # then suppress exactly the download that is needed, and git would
             # die with "did not send all necessary objects" and nothing in the
             # output to explain it.  So ask the object store directly, and when
-            # the tips git asked for are not all present, discard the hint and
-            # go round once more.
-            if requested_shas and installed and not self._objects_present(requested_shas):
+            # the tips git asked for are not there *with their history*, discard
+            # the hint and go round once more.  The tips alone are no answer: the
+            # newest pack was just downloaded and holds them, while what they are
+            # built on is in a pack the record skipped (W571).
+            if requested_shas and skipped_by_record and not self._served(requested_shas):
                 sys.stderr.write(
                     "Warning: packfiles recorded as already fetched do not provide "
                     "every requested object -- a local repack or prune drops objects "

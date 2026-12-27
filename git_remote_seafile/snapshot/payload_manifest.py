@@ -728,6 +728,7 @@ def build_manifest(
     cancel = threading.Event()
     lock = threading.Lock()
     todo: list[str] = []
+    gone: list[str] = []          # not there when they were to be read
     renumbered = 0
     for rel in order:
         size_now, mtime_now, _mode, ino_now, *rest = candidates[rel]
@@ -764,7 +765,8 @@ def build_manifest(
         except common.SnapshotError:
             if prewrite.lstat_says(source / rel) != "gone":
                 raise
-            print(f"Note: {rel} was deleted while the run read the tree; it is not in this snapshot", flush=True)
+            with lock:
+                gone.append(rel)
             return
         entry: dict[str, int | str] = {
             "size": size, "mtime_ns": mtime_ns, "ino": ino, "sha256": digest, "at": started,
@@ -789,6 +791,15 @@ def build_manifest(
     hashing.run_hashing(
         todo, {rel: candidates[rel][0] for rel in todo}, hash_one, meter, cancel, quiet=quiet
     )
+    # A program that saves by deleting and writing again makes a file absent for a moment.  Staging leaves every candidate to this pass, so one
+    # that is back would be in neither place, and the snapshot would lack a file the source has (W574).
+    back = sorted(rel for rel in gone if prewrite.lstat_says(source / rel) != "gone")
+    if back:
+        if checkpoint is not None:
+            checkpoint({**cache, **fresh})
+        raise common.SnapshotError(f"{len(back)} large file(s) were being replaced while the run read the tree (first: {back[0]}); no snapshot was made: run again")
+    for rel in sorted(gone):
+        print(f"Note: {rel} was deleted while the run read the tree; it is not in this snapshot", flush=True)
     for rel in (r for r in order if r in fresh):
         size, mtime_ns, mode, _ino, *_rest = candidates[rel]
         entries.append(
