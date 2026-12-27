@@ -1018,6 +1018,9 @@ M = [
     ('git_remote_seafile/snapshot/payload_guards.py', '    if config.returncode not in (0, 1):', '    if False:', 'tests.test_snapshot_payload.PayloadRetentionTests.test_a_history_whose_settings_git_cannot_read_decides_no_delete'),
     ('git_remote_seafile/snapshot/payload_restore.py', '        if not dest.is_file():       # a placement', '        if False:       # a placement', 'tests.test_snapshot_payload.PayloadRetentionTests.test_a_large_file_that_is_not_in_place_after_its_download_fails_the_restore'),
     ('git_remote_seafile/helper.py', '        if not (missing and isinstance(risk, str) and risk):', '        if True:', 'tests.test_swallowed_errors.TheWarningsAboutWhatIsNotListed.test_a_ref_that_may_only_be_hidden_is_named_with_what_not_to_do'),
+    ('git_remote_seafile/blob/cli_put.py', '            raise Refusal("name-clash", f"{seen[key]} and {s.path} would', '            Refusal("name-clash", f"{seen[key]} and {s.path} would', 'tests.test_guards_with_a_second_check.TwoFilesOneStoredName.test_two_spellings_of_one_name_are_refused_and_nothing_is_uploaded'),
+    ('git_remote_seafile/snapshot/cli.py', '        payload_cli.refuse_flagless_payload_vault(git_dir, source, branch, payload_min)\n', '', 'tests.test_guards_with_a_second_check.APayloadVaultWithoutItsFlag.test_the_run_is_refused_before_the_code_repository_is_pushed'),
+    ('git_remote_seafile/blob/store.py', '                if names & _GIT_ENTRIES:\n                    raise', '                if False:\n                    raise', 'tests.test_guards_with_a_second_check.AStoreBesideAVault.test_a_store_under_the_view_folder_of_a_vault_is_refused'),
 ]
 
 def main() -> None:
