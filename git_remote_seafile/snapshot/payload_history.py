@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .. import git_util
+from ..report import shown
 from . import common
 from . import gitrun
 from . import payload_manifest
@@ -61,9 +62,9 @@ def lost_paths_line(paths: "tuple[str, ...]") -> str:
     """The sentence ``payload gc --payload-keep`` prints about *paths* (empty when there are none)."""
     if not paths:
         return "no payload path is held only by the older snapshots"
-    shown = ", ".join(paths[:5]) + (f" (+{len(paths) - 5} more)" if len(paths) > 5 else "")
+    first = ", ".join(map(shown, paths[:5])) + (f" (+{len(paths) - 5} more)" if len(paths) > 5 else "")
     return (f"{len(paths)} payload path(s) are in no kept snapshot, so their last stored version "
-            f"goes with the older ones: {shown}.  A file deleted long ago is among them, and so "
+            f"goes with the older ones: {first}.  A file deleted long ago is among them, and so "
             "is one that --payload-skip-changing has left out of every snapshot since")
 
 

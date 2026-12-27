@@ -140,11 +140,14 @@ class Trial(sweep.World):
 
     def meanwhile(self, event: "Callable[[], Any]", judged: bool) -> Any:
         """Another command, whole, in the middle of the one that is going on.  *judged*: after a put-back that one may be excused, and this one is not, if it found the repository sound (what it
-        does about damage it found is for ``judge_now``)."""
-        sound = judged and not self.judged_apart()
+        does about damage it found is for ``judge_now``: there, only a file that was good before is its doing)."""
+        before = self.judged_apart() if judged else []
         other = event()
-        if sound and other is not None:
-            self.bad += [f"{text} (after {other.name} of {other.who})" for text in self.judged_apart()]
+        if judged and other is not None:
+            found = self.judged_apart()
+            if before:
+                found = [text for text in found if text.endswith(" is gone or damaged") and text not in before and not any("the log cannot be read" in b for b in before)]
+            self.bad += [f"{text} (after {other.name} of {other.who})" for text in found]
         return other
 
     def take_again(self) -> None:

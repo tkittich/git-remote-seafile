@@ -91,21 +91,13 @@ class WhatATrialNotices(unittest.TestCase):
         self.assertIn("GRS_DIE", self.trial.env, "the command goes on as it was")
 
     def test_another_command_is_blamed_for_what_it_broke_and_not_for_what_it_found(self):
-        name = next(n for n in self.trial.files if "/objects/pack2/" in n and n.endswith(".pack"))
-        data = self.trial.files[name]
-
-        def breaks():
-            self.trial.files.pop(name, None)
-            return random_machines.Play("b", "gc", None, "", None, False)
-
-        def mends():
-            self.trial.files[name] = data[:-1]          # broken in another way than it was found
-            return random_machines.Play("b", "repair", None, "", None, False)
-        self.trial.meanwhile(breaks, True)
-        self.assertIn("(after gc of b)", "".join(self.trial.bad))
-        self.trial.bad.clear()
-        self.trial.meanwhile(mends, True)
-        self.assertEqual(self.trial.bad, [])
+        gone, recorded = "p.pack is gone or damaged", "refs/heads/main is recorded as broken and nothing was damaged"
+        for before, after, blamed in (([], [recorded], [recorded]), ([gone], [recorded], []), ([gone], [gone], []), ([gone], [gone, "q.pack is gone or damaged"], ["q.pack is gone or damaged"]),
+                                      (["the log cannot be read: x"], [gone], [])):
+            with self.subTest(before=before, after=after), mock.patch.object(self.trial, "judged_apart", side_effect=[before, after]):
+                self.trial.bad.clear()
+                self.trial.meanwhile(lambda: random_machines.Play("b", "gc", None, "", None, False), True)
+                self.assertEqual(self.trial.bad, [f"{text} (after gc of b)" for text in blamed])
 
     def test_a_command_that_is_killed_leaves_no_answer(self):
         self.trial.env["GRS_DIE"] = f"{self.trial.base / 'count'}|1|before|one"
@@ -124,9 +116,12 @@ class WhatPayloadGcAdvises(unittest.TestCase):
             del self.trial.files[name]
 
     def test_an_unchanged_folder_brings_its_file_back(self):
+        folder = self.trial.work / "a" / "tree"
+        before = {p.name: p.read_bytes() for p in folder.iterdir()}
         play = self.trial.run_it("m", "payload gc", lambda: (sweep.PGC.run(self.trial), None), "")
         self.assertEqual(play.done.returncode, 3, play.done.stdout + play.done.stderr)
         self.assertEqual((self.trial.follow(play, False).returncode, self.trial.bad), (0, []), self.trial.log)
+        self.assertEqual({p.name: p.read_bytes() for p in folder.iterdir()}, before, "the folder is the one that lost its file")
 
     def test_advice_that_brings_nothing_back_is_noticed(self):
         with mock.patch.object(self.trial, "snapshot", lambda who, changed=True: (subprocess.CompletedProcess([], 0, "", ""), None)):

@@ -4515,8 +4515,48 @@ class KeptBranchTests(_PayloadFixture):
         (self.src / "back.bin").write_bytes(big3)
         rc, out, err = self.snapshot()
         self.assertEqual(rc, 0, out + err)
-        self.report(0)
+        self.assertNotIn("Warning", self.report(0), "the name that is gone is listed still, and another copy is there")
         self.check_restores(big3, kept)
+
+    def test_the_advice_says_when_a_folder_that_holds_the_file_does_not_help(self):
+        big3, kept = self.diverge(source_still_has_it=False)
+        self.lose(big3)
+        (self.src / "back.bin").write_bytes(big3)
+        rc, out, err = self.run_tool(self.src, "--vault", self.vault, "--remote", self.remote, "--payload-min-size", "50000")
+        self.assertEqual(rc, 0, out + err)
+        said = self.report(3)
+        self.assertIn(f"{kept} (big3.bin). ", said)
+        self.assertIn("if they count as large files there (--payload-min-size)", said)
+
+    def test_a_file_put_back_on_the_server_counts_and_that_is_said_only_while_it_is_listed(self):
+        self.assertEqual(self.snapshot()[0], 0)
+        files = self.stub.files[next(iter(self.stub.files))]
+        held = {p: data for p, data in files.items() if p.startswith(f"{self.objects}/") and _sha(self.big1) in p}
+        self.lose(self.big1)
+        from git_remote_seafile import payload2
+        self.assertIn(f"may still hold 1 of them, under {self.objects}: put back there under the same name", self.report(3))
+        files.update(held)
+        self.report(0)
+        self.lose(self.big1)
+        with unittest.mock.patch.object(payload2, "read_listing", return_value=payload2.Listing({})):
+            self.assertNotIn("put back there", self.report(3))
+
+    def test_what_is_said_of_each_kind_of_branch(self):
+        say = snap.payload_gc_run._needed_by
+        grows = "a new snapshot of a branch is whole"
+        a, b = "a" * 64, "b" * 64
+        self.assertIn(grows, say({"snapshot": {a: ["x"]}, "tag v1": {a: ["x"]}}, {a}))
+        for name in ("tag v1", "snapshot-kept-0123456789ab", "snapshot-kept-0123456789ab in the vault"):
+            self.assertNotIn(grows, say({name: {a: ["x"]}, "snapshot": {b: ["y"]}}, {a}), name)
+        self.assertIn("snapshot (x\\x1b[2J, y). ", say({"snapshot": {a: ["y", "x\x1b[2J"]}}, {a}), "both paths of one file, and no control characters")
+
+    def test_the_report_after_a_push_names_a_branch_the_remote_has_as_the_remotes(self):
+        self.assertEqual(self.snapshot()[0], 0)
+        self.lose(self.big1)
+        said = io.StringIO()
+        with unittest.mock.patch.dict(os.environ, self.env), contextlib.redirect_stdout(said):
+            snap.payload_gc_run.payload_gc(self.remote, self.vault, delete=False, from_vault=True)
+        self.assertRegex(said.getvalue(), r"needs 1 of them: snapshot \(")
 
     def test_a_branch_nobody_needs_can_be_deleted_where_it_is_named(self):
         big3, kept = self.diverge(source_still_has_it=False)

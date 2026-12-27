@@ -528,6 +528,24 @@ class VersionTests(Base):
             self.fail(f"the entry stands, and the command failed: {exc}")
         self.assertEqual(won.seq, 1)
 
+    def test_an_entry_that_follows_one_a_newer_version_replaced_is_not_told_as_done(self):
+        """The library was put back to entry 0 and a newer version wrote entry 1 before our entry 2 landed: ours is under its number and follows nothing."""
+        first = self.commit("refs/heads/main", A)
+        self.commit("refs/heads/side", B)
+        real = repolog.append
+
+        def append(client, rid, repo, parent, state):
+            won = real(client, rid, repo, parent, state)
+            self.put_entry(1, first.digest, read=2, write=2, newfield=1)
+            return won
+        with patch.object(repolog, "append", append):
+            try:
+                self.commit("refs/heads/other", C)
+            except repolog.LogError as exc:
+                self.assertIsInstance(exc, repolog.OutcomeUnknown)
+            else:
+                self.fail("told as done")
+
     def test_an_entry_a_newer_version_wrote_over_is_not_called_unwritten(self):
         try:
             self.written_on(over_ours=True)

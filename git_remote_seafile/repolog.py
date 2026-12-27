@@ -1033,7 +1033,7 @@ def _still_there_after(client: SeafileClient, repo_id: str, repo_path: str, won:
         try:
             now = read_head(client, repo_id, repo_path)
         except NewerFormat as exc:          # a newer version wrote after it: this entry was written all the same, and whether it still stands can be asked without reading that one
-            if not _stands(client, repo_id, repo_path, won):
+            if not _stands(client, repo_id, repo_path, won, built_on):
                 raise OutcomeUnknown(f"log entry {seq} was written, and whether it still counts is not known, because a newer version has written since: {exc}") from None
         else:
             check_not_rolled_back(client, repo_id, repo_path, now, (won.seq, won.digest))
@@ -1067,10 +1067,11 @@ def _still_there_after(client: SeafileClient, repo_id: str, repo_path: str, won:
                              "run 'git-remote-seafile repair <url>' from a clone that has the history, then run the command again")
 
 
-def _stands(client: SeafileClient, repo_id: str, repo_path: str, won: "Head") -> bool:
-    """Whether the log holds the entry *won* under its number."""
+def _stands(client: SeafileClient, repo_id: str, repo_path: str, won: "Head", built_on: "Head | None") -> bool:
+    """Whether the log holds the entry *won* under its number, and below it the one it follows: a library put back in between and written on by somebody else leaves *won* following nothing."""
+    reader = _Reader(client, repo_id, repo_path)
     try:
-        return _Reader(client, repo_id, repo_path).entry(won.seq)[0] == won.digest
+        return all(reader.entry(head.seq)[0] == head.digest for head in (won, built_on) if head is not None and head.seq >= 0)
     except (_Void, LogError):
         return False
 
