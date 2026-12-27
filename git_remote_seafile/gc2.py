@@ -90,7 +90,8 @@ class Report:
     def note(self, text: str) -> None:
         if self.notes is None:
             self.notes = []
-        self.notes.append(text)
+        if text not in self.notes:          # two parts of one run can meet the same thing
+            self.notes.append(text)
 
 
 def _entry_times(client: SeafileClient, repo_id: str, base: str, numbers: "set[int]") -> "dict[int, float]":
@@ -140,8 +141,7 @@ def _listed_names(client: SeafileClient, repo_id: str, base: str, head: repolog.
                     out[item.name] = lists2.read_list(client, repo_id, base, item.name, item.sha256)
                 except Exception as exc:      # an unreadable list proves nothing about what it named: the whole run forgets and sweeps nothing
                     bad.add(item.name)
-                    why[item.name] = str(exc) if isinstance(exc, repolog.NewerFormat) else (
-                        f"{exc}. Run 'git-remote-seafile repair <url>' from a clone that has the history: it sets the list aside" if isinstance(exc, lists2.DamagedList) else f"{str(exc).removesuffix(repolog.AGAIN)}. Run gc again")
+                    why[item.name] = lists2.way_on(exc, "run gc again")
         return bad
 
     head, bad = repolog.settled(client, repo_id, base, head, unreadable)

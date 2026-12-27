@@ -910,7 +910,7 @@ M = [
     ('git_remote_seafile/blob/format_v1.py', '    if other := later.compression(data):', '    if other := "":', 'tests.test_later_versions.AStoreCompressedAnotherWay.test_repair_leaves_it_and_a_put_refuses'),
     ('git_remote_seafile/repolog.py', '    if other := later.compression(data):', '    if other := "":', 'tests.test_later_versions.ARepositoryCompressedAnotherWay.test_a_log_entry'),
     ('git_remote_seafile/lists2.py', '    if other := later.compression(data):', '    if other := "":', 'tests.test_later_versions.ARepositoryCompressedAnotherWay.test_a_list_file_and_repair_does_not_say_all_is_well'),
-    ('git_remote_seafile/repair2.py', '        lists2.refuse_later(listed.name, data)          #', '        #', 'tests.test_later_versions.ARepositoryCompressedAnotherWay.test_a_list_file_and_repair_does_not_say_all_is_well'),
+    ('git_remote_seafile/repair2.py', '            lists2.require_a_list(listed.name, data)          #', '            pass          #', 'tests.test_later_versions.ARepositoryCompressedAnotherWay.test_a_list_file_and_repair_does_not_say_all_is_well'),
     ('git_remote_seafile/blob/overlay_gc.py', '            if batch_put.is_a_puts_folder(e) and', '            if e.get("type") == "dir" and', 'tests.test_later_versions.AStoreCompressedAnotherWay.test_free_leaves_a_folder_in_staging_that_no_put_made'),
     ('git_remote_seafile/blob/batch_put.py', '[0-9a-f]{64}(?: \\([1-9][0-9]*\\))?")', '[0-9a-f]{64}")', 'tests.test_later_versions.AStoreCompressedAnotherWay.test_free_leaves_a_folder_in_staging_that_no_put_made'),
     ('git_remote_seafile/blob/cli_status.py', 'A newer version may have made it: upgrade git-remote-seafile here and look again. ', '', 'tests.test_overlay_cli_status.TheStatus.test_a_name_this_version_does_not_know_is_left_alone_by_repair'),
@@ -963,7 +963,11 @@ M = [
     ('git_remote_seafile/snapshot/payload_gc_run.py', 'map(shown, paths[:3])', 'paths[:3]', 'tests.test_snapshot_payload.KeptBranchTests.test_what_is_said_of_each_kind_of_branch'),
     ('git_remote_seafile/snapshot/payload_gc_run.py', '(wanted or {}).get(ref) == oid', 'False', 'tests.test_snapshot_payload.KeptBranchTests.test_the_report_after_a_push_names_a_branch_the_remote_has_as_the_remotes'),
     ('git_remote_seafile/snapshot/payload_gc_run.py', 'for name in gone - gone_unused if payload2.parse_name(name)[0] not in held_hashes}', 'for name in gone - gone_unused}', 'tests.test_snapshot_payload.KeptBranchTests.test_a_file_only_another_branch_needs_is_named_with_it_and_uploaded_from_any_folder'),
-    ('git_remote_seafile/gc2.py', 'str(exc) if isinstance(exc, repolog.NewerFormat) else (', '"" if isinstance(exc, repolog.NewerFormat) else (', 'tests.test_later_versions.ARepositoryCompressedAnotherWay.test_a_list_file_and_repair_does_not_say_all_is_well'),
+    ('git_remote_seafile/gc2.py', 'lists2.way_on(exc, "run gc again")', '""', 'tests.test_later_versions.ARepositoryCompressedAnotherWay.test_a_list_file_and_repair_does_not_say_all_is_well'),
+    ('git_remote_seafile/upgrade2.py', '    _large_files_listed(client, repo_id, base, head.state.indexes, "not started")', '    pass', 'tests.test_later_versions.AnOldPushWaitsWhileAnIndexIsDamaged.test_the_take_in_names_the_way_out_and_it_works'),
+    ('git_remote_seafile/upgrade2.py', '    except (lists2.DamagedList, ListedButUnreadableError) as exc:', '    except lists2.DamagedList as exc:', 'tests.test_later_versions.AnOldPushWaitsWhileAnIndexIsDamaged.test_the_take_in_names_the_way_out_and_it_works'),
+    ('git_remote_seafile/lists2.py', '(f". {EVERY_TIME}" if isinstance(exc, ListedButUnreadableError) else "")', '""', 'tests.test_later_versions.AnOldPushWaitsWhileAnIndexIsDamaged.test_the_take_in_names_the_way_out_and_it_works'),
+    ('git_remote_seafile/repair2.py', '        except lists2.DamagedList:\n            raise _NotTheList from None', '        except lists2.DamagedList:\n            pass', 'tests.test_later_versions.AnOldPushWaitsWhileAnIndexIsDamaged.test_the_take_in_names_the_way_out_and_it_works'),
 ]
 
 def main() -> None:

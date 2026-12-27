@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import bz2
+import dataclasses
 import contextlib
 import gzip
 import hashlib
@@ -156,6 +157,54 @@ class AnOlderClientPushedALaterManifest(test_upgrade2.UpgradeCase):
                 done = self.push()
                 self.assertEqual(done.returncode, 0, done.stderr)
                 self.assertEqual(run_helper(["gc", test_upgrade2.URL], self.src, self.env, check=False).returncode, 0)
+
+
+class AnOldPushWaitsWhileAnIndexIsDamaged(test_upgrade2.UpgradeCase):
+    def test_the_take_in_names_the_way_out_and_it_works(self):
+        """W559: it locked older versions out, copied, and ended in "the list file ... is missing", with no word of what to do; every push is refused until it is taken in."""
+        self.upgrade()
+        self.stub.dirs.setdefault(self.rid, set()).add(f"{test_upgrade2.REPO}/lists2")
+        name = f"{SHA}-1-deadbeef"
+        self.client.mkdir_p(self.rid, f"{test_upgrade2.REPO}/{payload2.FOLDER}/{SHA[:2]}")
+        self.client.upload_file(self.rid, f"{test_upgrade2.REPO}/{payload2.FOLDER}/{SHA[:2]}", name, b"large", replace=False)
+        listed = payload2.write_index(self.client, self.rid, test_upgrade2.REPO, 1, [name])
+        repolog.commit(self.client, self.rid, test_upgrade2.REPO, lambda state: dataclasses.replace(state, indexes=(listed,)), started_from=None)
+        run_git(["checkout", "-q", "-b", "late"], self.src, self.env)
+        test_upgrade2.commit_file(self.src, "late.txt", "late\n", "later", self.env)
+        test_upgrade2.format1.push(self.client, self.rid, test_upgrade2.REPO, self.src, self.env, ["refs/heads/late"])
+        path = f"{test_upgrade2.REPO}/lists2/{listed.name}"
+        whole = self.files[path]
+        for damage in (b"junk", None):
+            if damage is None:
+                del self.files[path]
+            else:
+                self.files[path] = damage
+            self.stub.touch(self.rid, f"{test_upgrade2.REPO}/lists2")
+            before = dict(self.files)
+            for flags in ((), ("--dry-run",)):
+                said = run_helper(["upgrade", test_upgrade2.URL, "--yes", *flags], self.src, self.env, check=False)
+                self.assertNotEqual(said.returncode, 0)
+                self.assertRegex(said.stdout + said.stderr, "not started: the list file index-1-.*Run 'git-remote-seafile repair \\S+' from a clone that has the history, then run the upgrade again")
+            self.assertEqual(dict(self.files), before, "not started")
+        self.files[path] = whole
+        self.stub.touch(self.rid, path)
+        self.stub.faults["raw_404_on"] = listed.name
+        for command in (["upgrade", test_upgrade2.URL, "--yes"], ["upgrade", test_upgrade2.URL, "--dry-run"]):
+            said = run_helper(command, self.src, self.env, check=False)
+            self.assertRegex(said.stdout + said.stderr, "not started: .* is listed but could not be read. Run the upgrade again. If it says this every time, try from another computer", "one the server names and never gives")
+        self.stub.faults.pop("raw_404_on")
+        odd = b'{ "format": 2, "names": [] }'          # in a spelling no writer uses, under its right hash: ``repair`` called it whole
+        self.files[path] = odd
+        self.stub.touch(self.rid, path)
+        repolog.commit(self.client, self.rid, test_upgrade2.REPO,
+                       lambda state: dataclasses.replace(state, indexes=(dataclasses.replace(listed, sha256=hashlib.sha256(odd).hexdigest()),)), started_from=None)
+        self.assertIn("repair", self.upgrade(check=False).stderr)
+        done = run_helper(["repair", test_upgrade2.URL], self.src, self.env, check=False)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertNotIn("nothing to repair", (done.stdout + done.stderr).lower())
+        done = self.upgrade(check=False)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.head().state.refs["refs/heads/late-from-old-client"], self.sha("late"))
 
 
 class EveryCommandAsksTheMarker(test_overlay_cli._Cli):

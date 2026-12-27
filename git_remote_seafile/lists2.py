@@ -13,7 +13,7 @@ import os
 from typing import Any
 
 from . import later, repolog
-from .client import SeafileAPIError, SeafileClient, UploadCorruptedError
+from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient, UploadCorruptedError
 from .listing import judged
 from .git_util import HEX_SHA_RE
 from .refs import is_valid_ref_name
@@ -130,12 +130,18 @@ def read_body(client: SeafileClient, repo_id: str, repo_path: str, name: str, sh
     return _body_of(name, data)
 
 
-def refuse_later(name: str, data: bytes) -> None:
-    """``NewerFormat`` when *data* is a list of a later version; whatever else is wrong with it is not asked here."""
-    try:
-        _body_of(name, data)
-    except DamagedList:
-        pass
+def require_a_list(name: str, data: bytes) -> None:
+    """``DamagedList`` when no reader accepts *data*, whatever its hash; ``NewerFormat`` when it is a list of a later version."""
+    _body_of(name, data)
+
+
+def way_on(exc: Exception, again: str) -> str:
+    """What stopped the reading of a list file and what helps against that: another version, ``repair``, or *again* ("run gc again")."""
+    if isinstance(exc, repolog.NewerFormat):          # says to upgrade
+        return str(exc)
+    if isinstance(exc, DamagedList):
+        return f"{exc}. Run 'git-remote-seafile repair <url>' from a clone that has the history, then {again}"
+    return f"{str(exc).removesuffix(repolog.AGAIN)}. {again[0].upper()}{again[1:]}" + (f". {EVERY_TIME}" if isinstance(exc, ListedButUnreadableError) else "")
 
 
 def _body_of(name: str, data: bytes) -> "dict[str, Any]":

@@ -1038,7 +1038,16 @@ def _take_in_preflight(client: SeafileClient, repo_id: str, base: str, allow_low
     stuck = fence2.old_locks(client, repo_id, base).problem
     if stuck:
         raise UpgradeError(f"not started: {stuck}")
+    _large_files_listed(client, repo_id, base, head.state.indexes, "not started")          # read again after the walk, as it is then
     return head, surveyed
+
+
+def _large_files_listed(client: SeafileClient, repo_id: str, base: str, indexes: "tuple[repolog.Listed, ...]", so_far: str) -> "set[str]":
+    """The hashes the large-file *indexes* list.  One that is damaged, gone or never given is said with the way out (*so_far*: what was done until now): the take-in ended in its bare name."""
+    try:
+        return payload2.read_listing(client, repo_id, base, indexes).hashes() if indexes else set()
+    except (lists2.DamagedList, ListedButUnreadableError) as exc:
+        raise UpgradeError(f"{so_far}: {lists2.way_on(exc, 'run the upgrade again')}") from exc
 
 
 def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[str], None], sleep: Callable[[float], None],
@@ -1124,7 +1133,7 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
                 if (original, sha) in broken_pairs:
                     broken_names.add(final)
             since = tuple(i for i in state.indexes if i not in head.state.indexes) if lost else ()
-            missing[:] = sorted(set(lost) - payload2.read_listing(client, repo_id, base, since).hashes())          # uploaded by another machine since this run looked: listed, so not lost (W516)
+            missing[:] = sorted(set(lost) - _large_files_listed(client, repo_id, base, since, "nothing was taken in"))          # uploaded by another machine since this run looked: listed, so not lost (W516)
             refs.update(chosen)
             placed.clear()
             placed.update(chosen)
@@ -1230,7 +1239,7 @@ def _take_in_old_payload(client: SeafileClient, repo_id: str, base: str, head: r
         found = _old_objects(client, repo_id, base)
     except SeafileAPIError as exc:          # a listing that fails is not an empty folder: it would record every large file the history needs as lost
         raise UpgradeError(f"{old_root} could not be listed ({exc}); nothing was recorded as lost: run the command again") from exc
-    held = payload2.read_listing(client, repo_id, base, head.state.indexes).hashes() if head.state.indexes else set()
+    held = _large_files_listed(client, repo_id, base, head.state.indexes, "nothing was taken in")
     wanted = {sha for sha in needed if sha not in held}
     if not wanted:
         return (), (), [], []
