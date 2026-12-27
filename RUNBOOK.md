@@ -47,7 +47,7 @@ No lock exists, so there is nothing to release. `lock-status` and `unlock` were 
 
 **An `upgrade` that stopped part way.** Run the same command again: it continues from where it stopped. Until it finishes, older versions may already be locked out, so finish it rather than leaving it. With `--all`, one repository that fails does not stop the others; the run names it at the end.
 
-**Going back after an `upgrade`.** The folder as it was is at `<name>.pre-0.12` in the same library; the steps are in [UPGRADING.md](UPGRADING.md#taking-an-upgrade-back). What was pushed after the upgrade is not in that copy.
+**Going back after an `upgrade`.** The folder as it was is at `<name>.pre-0.12` in the same library (with a number, `.pre-0.12-2`, when an earlier run was stopped: only a copy that holds `UPGRADE-BACKUP.txt` is complete); the steps are in [UPGRADING.md](UPGRADING.md#taking-an-upgrade-back). What was pushed after the upgrade is not in that copy.
 
 **`the upgrade copies N bytes inside the library and the quota has M free`** — nothing was locked or changed. Free quota (or delete an earlier `.pre-0.12` copy you no longer need), or use `--no-backup` and accept that only the library's history can take the upgrade back.
 

@@ -25,7 +25,7 @@ It is for people who keep **their own files** (photos, datasets, documents, back
 
 ## 1. Set it up
 
-Log in once (the same login as the other tools: `git-remote-seafile login`, or the Seafile desktop client's account). Then name a store, a **folder** on a library that you use for this and nothing else:
+Log in once (the same login as the other tools: `git-remote-seafile login`, or the Seafile desktop client's account). Set the library's history to **at least 14 days** (30 is a good choice): with less, `free` refuses to give space back ([section 4](#4-delete-undo-and-getting-space-back)). Then name a store, a **folder** on a library that you use for this and nothing else:
 
 ```
 sfblob init seafile://<library>/<folder>
@@ -69,12 +69,14 @@ You never type a hash or a library path. A file's name is made from where it is 
 ## 4. Delete, undo, and getting space back
 
 ```
-sfblob delete photos/2019            # hidden now; asks first; --yes to skip the question (it reads the store again and says `deleted` only when the path is hidden; if not, `NOT deleted` and exit 1; if the store cannot be read back to prove it either way, `NOT confirmed` and exit 1)
+sfblob delete photos/2019            # hidden now; asks first; --yes to skip the question
 sfblob undo photos/2019              # brings it back, until the date `delete` printed
 sfblob config                        # the setting of the store
 sfblob config wait 14d               # how long a delete can be undone (default 7d, at least 2h)
 sfblob free                          # frees the space of deletes whose wait is over (see below)
 ```
+
+After a delete the tool reads the store again. `deleted` means the file is hidden. `NOT deleted` (exit 1): it is still shown, so delete it again. `NOT confirmed` (exit 1): the store could not be read back; run `sfblob ls` and delete again if the file is still there.
 
 `delete` frees nothing at once. The files vanish from `ls`, and for the **wait** (7 days by default) `undo` brings them back.
 
@@ -100,12 +102,14 @@ sfblob status                 # every store of this machine: how it is and what 
 sfblob status --verify        # is every stored object listed at its size? (names and sizes only, no bytes read)
 sfblob status --verify --deep # re-reads the bytes from the server and hashes them
 sfblob status --verify --deep --subset 3/30   # a big store: only the 3rd of 30 parts (by hash), so day K of N covers every object once
-sfblob status --repair        # records a damaged or gone layer as lost (below), removes records that cannot be read, never one that is well formed but of a later version, and dismisses puts that were killed after they landed too late with one empty layer, so `free` can go on (refused for a copied store); --yes skips the questions
+sfblob status --repair        # only when `status` or an error tells you to (below); asks first, --yes skips the questions
 ```
 
 Plain `--verify` compares the listing with the records: it finds an object that is missing or has another size. It does **not** read any bytes, so an object damaged without a change of size passes it; only `--deep` finds that.
 
 `status` never stops on several stores. It prints the next command to type when something needs doing. After the library was restored to an older state on purpose (a Seafile "restore"), `status --accept-revert` tells this machine to forget the layers it had seen.
+
+**`status --repair`** does three things, and asks first: it records a damaged or gone layer as lost, it removes records that cannot be read (never one of a later version), and it stops counting puts that were killed and landed too late, so that `free` can go on. It refuses on a store that was copied.
 
 **A lost or damaged layer.** Each put is one record, a *layer*. When one is damaged, or one that later puts are built on is gone, look in the library's history and
 trash first: put back as it was, the layer is read again. Otherwise `sfblob status --repair` asks once, records the layer as lost (and deletes a damaged file), and the
@@ -143,7 +147,7 @@ sfblob upgrade --record blobs.txt   # names files from a 0.11 record file (repea
 sfblob ls migrated
 ```
 
-For each pin there is a folder `migrated/<pin>/`, and the objects no pin holds go to `migrated/_unpinned/`, so nothing you stored becomes garbage because of the migration. Names come from a record file you point to, else from this machine's put log, else they are `sha256-<12 hex>`. 0.11 kept neither times nor the executable bit: every migrated file has the time of the migration and is not executable. Pins that name an object the store does not hold (0.11 allowed it) are listed. **It frees nothing and changes no object or pin. It does close the store to 0.11 writers:** when everything is named, `upgrade` locks the store, and from then on a 0.11 client can read it (`get`, `ls`, `verify`) but `put`, `pin` and `unpin` are refused. Stop 0.11 machines writing to it first. This cannot be skipped: 0.11 files are referred to from outside the store (your record files), so **nothing is ever freed from a store 0.11 may still write to**. **While the store has a pin, `free` frees nothing**: a pin keeps files for 0.11 clients that the new commands cannot weigh. When no 0.11 machine uses the store, pause all other writers and run `sfblob upgrade --forget-pins`. The names made by `upgrade` keep the files. Before removing each eligible pin the command writes a small temporary pending record. The listing must show that record and confirm the names, pin files and any missing objects. A delayed replica can stop the check. A second temporary record lets the command check the result of removal. Both records expire normally. Keep other writers stopped until the command finishes because the last check and removal are separate requests. An ordinary second upgrade without `--forget-pins` writes nothing unless a pin changed, and a file you deleted from `migrated/` comes back if a pin still names it.
+For each pin there is a folder `migrated/<pin>/`, and the objects no pin holds go to `migrated/_unpinned/`, so nothing you stored becomes garbage because of the migration. Names come from a record file you point to, else from this machine's put log, else they are `sha256-<12 hex>`. 0.11 kept neither times nor the executable bit: every migrated file has the time of the migration and is not executable. Pins that name an object the store does not hold (0.11 allowed it) are listed. **It frees nothing and changes no object or pin. It does close the store to 0.11 writers:** when everything is named, `upgrade` locks the store, and from then on a 0.11 client can read it (`get`, `ls`, `verify`) but `put`, `pin` and `unpin` are refused. Stop 0.11 machines writing to it first. This cannot be skipped: 0.11 files are referred to from outside the store (your record files), so **nothing is ever freed from a store 0.11 may still write to**. **While the store has a pin, `free` frees nothing**: a pin keeps files for 0.11 clients that the new commands cannot weigh. When no 0.11 machine uses the store any more, stop everything else that writes to it, run `sfblob upgrade --forget-pins`, and wait until it ends. The names `upgrade` made keep the files. An ordinary second upgrade without `--forget-pins` writes nothing unless a pin changed, and a file you deleted from `migrated/` comes back if a pin still names it.
 
 ## Files that have not changed
 
@@ -184,7 +188,7 @@ Two kinds, in the places your operating system keeps them, under a folder called
 
 `SFBLOB_STORE=NAME` picks the store where `--store` is not typed; `SFBLOB_CACHE=DIR` moves the folder of fetched objects alone.
 
-`GIT_REMOTE_SEAFILE_HOME=DIR` puts both under `DIR` (as `config/` and `cache/`); `GIT_REMOTE_SEAFILE_CONFIG_DIR` and `GIT_REMOTE_SEAFILE_CACHE_DIR` move one kind. Your login is not here: it is `SEAFILE_TOKEN`, else `~/.git-seafile.json`, else the Seafile desktop client's account. The store's own setting (`wait`) is not on the machine at all: it is a record in the library. A machine that used an earlier 0.12 build has its config copied once from the old `sfblob` folder (the old folder is left as it was).
+`GIT_REMOTE_SEAFILE_HOME=DIR` puts both under `DIR` (as `config/` and `cache/`); `GIT_REMOTE_SEAFILE_CONFIG_DIR` and `GIT_REMOTE_SEAFILE_CACHE_DIR` move one kind. Your login is not here: it is `SEAFILE_TOKEN`, else `~/.git-seafile.json`, else the Seafile desktop client's account, else git's credential store, where `git-remote-seafile login` puts it (asked before the desktop client on a machine where you ran `login`). The store's own setting (`wait`) is not on the machine at all: it is a record in the library. A machine that used an earlier 0.12 build has its config copied once from the old `sfblob` folder (the old folder is left as it was).
 
 ## 8. Scripts
 

@@ -65,7 +65,7 @@ git seafile-snapshot
 # From elsewhere, naming the tree. The vault defaults to '<source>-vault'.
 git seafile-snapshot C:/code/myproject
 
-# What that would do, without writing anything
+# What that would do: pushes nothing (it creates the vault if there is none yet)
 git seafile-snapshot C:/code/myproject --dry-run
 
 # The same, said explicitly
@@ -117,7 +117,7 @@ Defaults are resolved most-specific-first:
 | `restore` | Restore a snapshot instead of taking one; requires `--remote` and `--into` ([section 4](#4-restoring-and-verifying)). |
 | `--into <dir>` | Destination directory for `restore`. |
 | `--ref <rev>` | Which snapshot to restore: a branch, a tag, a commit or a revision such as `snapshot~3`. Default: the vault branch tip. Only meaningful with `restore` and `drill` — passing it without one is an error, not a no-op. |
-| `--only <path>` | With `restore`, restore only this file or folder (repeatable). The path is relative to the snapshot's root, written with `/`, and matched literally and by whole components: `raw` does not select `deep/x/raw`, and there are no wildcards. A value that matches nothing is refused before anything is written, with the snapshot's own spelling suggested for a near miss. Only the files named are written and only their payload objects downloaded; the git history still arrives whole. The proof covers the selection. Git normally keeps the other paths in the index as skip-worktree entries. If the volume cannot hold a name, even outside the selection, restore warns and exits 3. Git stages the omitted paths for deletion. Restore detaches HEAD to protect the original branch. Do not commit in that clone. Restore on a volume that supports those names. |
+| `--only <path>` | With `restore`, restore only this file or folder (repeatable). The path is relative to the snapshot's root, written with `/`, and matched literally and by whole components: `raw` does not select `deep/x/raw`, and there are no wildcards. A value that matches nothing is refused before anything is written, with the snapshot's own spelling suggested for a near miss. Only the files named are written and only their payload objects downloaded; the git history still arrives whole. The proof covers the selection. **Do not commit in the restored folder:** the paths left out would be missing from the commit. If the volume cannot hold a name, even outside the selection, restore warns and exits 3: restore on a volume that supports those names. |
 | `--verify` | With `restore`, also run `git fsck` over the clone. |
 
 **Scheduled runs: exit codes and `--json`.** `0` is done (a warning may have been printed), `1` failed (`Error:` on stderr), `2` the command line was wrong, and `3` — by default for a `restore` or `drill` that left a file or name out, or a `payload gc` that finds objects the newest snapshot needs missing; with `--exit-warnings` also for any run that printed a `Warning:`. With `--json` stdout is exactly one JSON line (`status` is `ok`, `warnings` or `failed`), so a job can alert with `jq -e '.status == "ok"'` and attach `.warnings` or `.error` to the notification. A payload object is proven present by its listed size only, so a same-size damaged object is reused until `payload verify` or a restore finds it: add `payload verify 20` to the scheduled recipe (a random sample each night finds damage within days) and `payload verify all` now and then. Run `status` nightly (it reads local state only) and `drill` now and then (monthly, not nightly: it downloads the vault once) so the first restore is not the day you need it. The full automation contract — including the three-valued `result.status.pushed` and what an AI agent may run without asking — is assembled in [AUTOMATION.md](AUTOMATION.md). Details: SNAPSHOT.md, *Exit codes and `--json`* and *Restore drill*.
@@ -143,14 +143,14 @@ This is deliberate. A snapshot is a backup, and the one failure that cannot be f
 - **`build`, `dist` and `venv` are decided one directory at a time.** A directory of that name is left out only where git has nothing to commit under it (everything inside is ignored), or, in a tree that is not a git repository, where a project file (`package.json`, `pyproject.toml`, `Makefile`, `Cargo.toml` and the like) sits beside it. Any other is **captured**, and the run says so: `Note: --default-excludes keeps 'src/build' for this run ... Pass --exclude 'src/build' to leave it out anyway.` An explicit `--exclude` is always honoured. `node_modules`, `__pycache__`, `*.pyc` and virtualenvs (found by `pyvenv.cfg`) stay excluded by name, except where the source's own repository, or a repository embedded directly in it, tracks a file inside. A `build`, `dist` or `venv` inside an embedded repository (a nested git repository that is not a submodule) is captured too, because the outer repository cannot say what the nested one tracks.
 - **Nothing is left out unseen.** The vault remembers that you chose `--default-excludes`, not what it expanded to, so the directories are worked out again on every run (a `build/` that later gains source stops being left out), and every run that leaves something out lists it, one line per directory or glob with its file count:
 
-On macOS, a default directory below a folder with accented or other non-ASCII letters may not be recognised, and is then captured: more is stored, nothing is left out.
-
 ```
 excluded: 4112 path(s) left out:
   *.pyc  (40 file(s))
   node_modules  (4071 file(s))
   pkg/dist  (1 file(s))
 ```
+
+On macOS, a default directory below a folder with accented or other non-ASCII letters may not be recognised, and is then captured: more is stored, nothing is left out.
 
 A vault made by an earlier version remembered the expanded patterns (`build`, `dist`...) as ordinary excludes and keeps applying them; run once with `--no-default-excludes`, then with `--default-excludes`, to switch it to the per-directory rule.
 
@@ -220,6 +220,8 @@ which hashes the bytes as they lie on disk. That is the only one of Git's three 
 > [!NOTE]
 > **A symlink restored onto Windows without `core.symlinks` is written as a text file, and the restore says so.** Git checks a `120000` entry out as a plain text file whose contents are the target path. That is a platform that cannot represent the entry, the same class as a name Windows cannot hold: the restore prints a `Warning:` listing each such link (exit 3 under `--exit-warnings`), restores and verifies everything else, and ends with `(N link(s) written as text)`. It does this only when git itself reports `core.symlinks=false` and the file holds exactly the link's target; any other difference is still a mismatch and stops the run. The blobs are intact: enabling `core.symlinks` (Developer Mode, or an elevated process) and restoring again reproduces the links. Symlinks are verified by reading the link itself, never by `hash-object`, which on POSIX would follow the link and hash its target.
 
+**To go on working on a new machine**, `git clone` the project itself, then copy in from the restored folder the files git ignores or that were never committed. The restored folder's own `.git` is the vault's (its history is the snapshots), so `git push` and `git log` there are not the project's.
+
 ## 5. What the tool refuses to do
 
 - **It will not stage a tree the vault's volume cannot hold.** Before the first byte is staged the tool estimates the new object storage (tree size scaled by the sampled compressibility, minus what the vault already holds) and refuses when that exceeds the free space less 1 GiB; `--allow-low-disk` overrides. A 130 GiB tree on a volume with 60 GiB free is refused with the numbers rather than filling the disk; narrow the tree with `--exclude` or point `--vault` at a bigger volume.
@@ -247,10 +249,10 @@ Measured on real pushes, not estimated (`SNAPSHOT.md` §8):
 | :--- | :--- |
 | A 486 KB tree with one 4 KB and one 10 KB file changed | 31 KB |
 | Nothing changed | **0 KB — and no commit** |
-| A 1-byte edit to an 8 MB file | +8202 KB, until `git-remote-seafile gc` |
+| A 1-byte edit to an 8 MB file | +8202 KB, until `git-remote-seafile gc` merges it (it does once there are 20 small packs) |
 | A 32 MB file snapshotted three times | remote grows 33 → 65 → 97 MB |
 
-The last row is the one to watch: a large file that changes daily adds its own size to the Seafile library every day. Run `git-remote-seafile gc <url>` ([User Guide §10](USER_GUIDE.md#10-cleaning-up-git-remote-seafile-gc)), or a full `gc`, on the *vault's* remote periodically — or keep large build artefacts out with `--default-excludes` ([section 2.1](#21-what-is-not-excluded-by-default)).
+The last row is the one to watch: a large file that changes daily adds its own size to the Seafile library every day. Run `git-remote-seafile gc <url>` ([User Guide §10](USER_GUIDE.md#10-cleaning-up-git-remote-seafile-gc)) on the *vault's* remote periodically — or keep large build artefacts out with `--default-excludes` ([section 2.1](#21-what-is-not-excluded-by-default)).
 
 ## 8. Keeping the vault small
 
@@ -420,7 +422,8 @@ Four things to settle first:
 
 - **Credentials the job can see.** The scheduler runs as a user, often with a smaller environment than
   your shell. The Seafile desktop client's account is found automatically for that same user;
-  otherwise run `git-remote-seafile login` as that user (it writes `~/.git-seafile.json`) or set
+  otherwise run `git-remote-seafile login --store file` as that user (it writes `~/.git-seafile.json`; without
+  `--store file` the token goes to git's credential store, which a job may not be able to read), or set
   `SEAFILE_SERVER` and `SEAFILE_TOKEN` in the job.
 - **A way to hear about trouble.** Run with `--exit-warnings`: the exit code is `0` for a clean run,
   `1` for a failure and `3` for a run that completed but printed a `Warning:`. Every scheduler below
@@ -437,8 +440,8 @@ Four things to settle first:
   an Intel Mac), which cron and launchd do not search: put `PATH=/opt/homebrew/bin:/usr/bin:/bin` on a line
   of its own at the top of the crontab, or under `EnvironmentVariables` in a launchd job.
 
-Once a week is also a good moment for `git seafile-snapshot drill`, which restores the newest
-snapshot into a temporary directory, checks it byte for byte and deletes it ([section 4](#4-restoring-and-verifying)).
+Once a month is a good moment for `git seafile-snapshot drill`, which downloads the vault once, restores the newest
+snapshot into a temporary directory, checks it byte for byte and deletes it.
 
 ### Linux and macOS: cron
 

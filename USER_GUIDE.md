@@ -95,7 +95,7 @@ With `git-remote-seafile`, your local repository operates completely free of clo
 
 If you currently have a project inside a Seafile-synced directory, follow these steps to migrate it safely:
 
-1. **Pause or finish sync**: In the Seafile desktop client, ensure the library is done syncing, or right-click the library and select **Disable auto sync**.
+1. **Pause or finish sync**: In the Seafile desktop client, ensure the library is done syncing, or right-click the library and select **Disable auto sync**. On your other computers, let the sync finish too and commit what is not committed: step 7 removes the synced folder there.
 2. **Move the project folder out**: Move the entire project folder to an unsynced location:
    - **Windows (PowerShell)**:
      ```powershell
@@ -124,9 +124,11 @@ If you currently have a project inside a Seafile-synced directory, follow these 
    ```
 6. **Push your branches**:
    ```bash
-   git push -u origin main
+   git push -u origin --all
+   git push origin --tags
    ```
-7. **Re-enable sync**: In your Seafile desktop client, re-enable auto sync. Your active working files and `.git/` folder are now completely isolated from sync interference!
+   Stashes and files git ignores (`.env`) are not in a push: they are only in the folder you moved.
+7. **Re-enable sync**, only after the push succeeded: turning sync on again deletes the project's old folder from the library **and from your other synced computers**. On those, `git clone` the project outside the synced folder. In your Seafile desktop client, re-enable auto sync. Your active working files and `.git/` folder are now completely isolated from sync interference!
 
 ### 2.3 Two Supported Architecture Workflows
 
@@ -286,13 +288,11 @@ git pull
 pip install -e .
 ```
 
-What may change for you in each release (newest first) is in **[UPGRADING.md](UPGRADING.md)**; the repository format changed in 0.12 and needs that one `upgrade` per repository. `upgrade` first copies the folder inside the library, which is the way back ([UPGRADING.md](UPGRADING.md#taking-an-upgrade-back)). With several repositories in one library, `upgrade seafile://<library> --all` does them all ([UPGRADING.md](UPGRADING.md#upgrading-a-whole-library)). The two facts below are about running a fleet, so they stay here.
-
-Two compatibility facts are worth knowing before upgrading a fleet:
+What may change for you in each release (newest first) is in **[UPGRADING.md](UPGRADING.md)**; the repository format changed in 0.12 and needs that one `upgrade` per repository. `upgrade` first copies the folder inside the library, which is the way back ([UPGRADING.md](UPGRADING.md#taking-an-upgrade-back)). With several repositories in one library, `upgrade seafile://<library> --all` does them all ([UPGRADING.md](UPGRADING.md#upgrading-a-whole-library)). 
 
 - **Older lock protocols are gone.** Since 0.12 there is no lock at all (section 12). After `upgrade` two files are left for older versions only, a ticket in `.git-lock.d/` and a `.git-lock.json`: they are what keeps those versions out, so do not delete them. A push of this version writes them again if they go missing.
 
-After `upgrade`, an older version refuses the repository (the fence: a marker file and a ticket it cannot get past) and none of them can damage it; update every machine first, then upgrade once.
+After `upgrade`, an older version refuses the repository (the fence: a marker file and a ticket it cannot get past), and none from 0.5 on can damage it. Its message blames the server and not the version; update every machine first, then upgrade once.
 
 ---
 
@@ -311,7 +311,7 @@ No manual configuration or token entry is required!
 ### Method B: Configuration File (`~/.git-seafile.json`)
 Ideal for headless servers, secondary machines, or CI runners:
 
-**The easy way:** run `git-remote-seafile login`. It asks for the server, your username and password (and a two-factor code if the server wants one), gets a token from the server's own token endpoint and writes this file with owner-only permissions. The password is read from the terminal, sent once and never stored; plain `http://` servers other than localhost are refused, since the password would travel readable. The file holds one account, so logging in to a second server replaces the first (with a note). By hand:
+**The easy way:** run `git-remote-seafile login`. It asks for the server, your username and password (and a two-factor code if the server wants one), gets a token from the server's own token endpoint and keeps it in git's credential store ([Method D](#method-d-gits-credential-store-no-token-in-a-file)), or in this file, with owner-only permissions, when git has no lasting store. `--store file` always writes this file: use that for a scheduled job. The password is read from the terminal, sent once and never stored; plain `http://` servers other than localhost are refused, since the password would travel readable. The file holds one account, so logging in to a second server replaces the first (with a note). By hand:
 Create `~/.git-seafile.json` in your user home directory:
 ```json
 {
@@ -376,7 +376,7 @@ Checks everything a first push depends on, in order, and stops at the first fail
 ```bash
 git-remote-seafile doctor seafile://code/myproject
 ```
-It reports the login, **how the URL was interpreted** (server, library, path), the safety guards, a write-and-delete probe inside the repository path, and a walk of that path for **Seafile conflict copies** (a copy under `refs/` stops `gc` for good; the check lists them and fails until they are resolved, [RUNBOOK §4](RUNBOOK.md)). With no URL it checks only the login.
+It reports the login, **how the URL was interpreted** (server, library, path), the safety guards, a write-and-delete probe inside the repository path, and a walk of that path for **Seafile conflict copies** (in a repository not yet upgraded, a copy under `refs/` stops `upgrade`; the check lists them and fails until they are resolved, [RUNBOOK §4](RUNBOOK.md)). With no URL it checks only the login.
 
 ```bash
 git-remote-seafile doctor seafile://code/myproject --create-library
@@ -697,7 +697,7 @@ git-remote-seafile gc seafile://code/myproject --full
 - **Plain `gc`** forgets what is old enough, sweeps uploads that no push ever named, and merges small packs once there are `seafile.gcthreshold` (default 20) of them. Nothing a branch or tag reaches is ever removed.
 - **Every delete takes two steps.** The log first gets an entry that no longer names the file, and that entry is read back as yours. Only then is the file deleted. A delete that is late or sent twice costs nothing, because no entry names the file and no name is used twice. If the log cannot be read and hash-checked, nothing is deleted in that run.
 - **How long things are kept.** A pack that a merge replaced: 1 day. A file `upgrade` set aside, and a large file `payload gc --payload-delete` took out of use: 30 days. Uploads that no entry names: 90 days. The temporary of a killed large-file upload: 7 days. A pack that failed its check is never deleted by `gc`; `repair` and you decide.
-- **`--full`** also moves the objects that no branch or tag reaches (rolled-back work) into a pack that is kept for a month and then deleted; what is still reachable stays where it is. The refs it protects are all in the log, so a folder permission cannot hide one; what a permission can do on Seafile Professional is make a read fail, and `gc --full` stops on any pack it cannot read whole and checked against the log's hash (it never decides from a shorter listing). Run it as the library's owner all the same: the owner is the one account that sees every folder (to be measured on a Pro server before release).
+- **`--full`** does not merge small packs. It moves the objects that no branch or tag reaches (rolled-back work) into a pack that is kept for a month and then deleted; what is still reachable stays where it is. The refs it protects are all in the log, so a folder permission cannot hide one; what a permission can do on Seafile Professional is make a read fail, and `gc --full` stops on any pack it cannot read whole and checked against the log's hash (it never decides from a shorter listing). Run it as the library's owner all the same: the owner is the one account that sees every folder.
 - **Scratch space.** Merging downloads the small packs into the temporary directory and writes the merged pack beside them: about twice their size must be free there. `gc` checks first and stops before downloading when it is not. Point `TMPDIR` (Linux/macOS) or `TEMP`/`TMP` (Windows) at a volume with room.
 - **Exit codes.** `0` on success and on "nothing to do"; `1` when something failed, so a scheduled job can gate on it.
 - **Large files kept by the snapshot tool** are cleaned by `git seafile-snapshot payload gc` (section 15), which keeps its own two-step design.
@@ -828,7 +828,7 @@ For teams, or CI runners that push at the same time, there is no lock and nothin
 
 - **A crashed push leaves nothing to wait for.** Its uploads are named by no entry, so they are not part of the repository; `gc` sweeps them later.
 - **A slow push does not block another one.** They may take turns, but nobody holds anything.
-- **A stale clone is told so.** `git push` of a branch that moved says `stale info` as with any remote; `--force-with-lease` works.
+- **A stale clone is told so.** `git push` of a branch that moved is refused with `fetch first` or `non-fast-forward`, as with any remote. `--force-with-lease` works, and says `stale info` when the branch is not where you last saw it.
 - **Several accounts** on one library work the same way. A reader with read-only access can clone and fetch; a push needs write permission.
 - **The log never goes back unseen.** Each clone remembers the newest entry it has seen (`.git/seafile-log-seen.json`). If the repository is later at an earlier entry (a folder restored from a backup or from the library's history), the clone refuses with "put back to an earlier state". If that was on purpose: `git-remote-seafile doctor <url> --accept-rollback`.
 
@@ -948,7 +948,7 @@ These are the places where the tool, Git, or Seafile stops short. None is hidden
 | :--- | :--- | :--- |
 | **Encrypted libraries are refused.** | The helper stops with a clear message; the server serves their files only after a password the helper cannot supply. | Use an unencrypted library. For at-rest encryption, encrypt the volume or use a tool built for it. |
 | **Validated against both editions of 13.0.** The real-server suite runs in CI against CE and Pro 13.0.29 containers and passed by hand before that (CE 13.0.28 before it): round trip, SHA-1 and SHA-256, concurrency, large files, Pro folder permissions. Clustered or object-store backends and releases before 13.0 are *expected* to work on the documented `/api2` surface but are not tested. | A problem on another deployment is not unexpected, just unreported. | Run `git-remote-seafile doctor <url>` first; report what it prints. |
-| **On Pro, a folder permission inside a repository is not seen through.** A folder set *invisible* for an account is left out of that account's listing of its parent, and listing it answers 403 (measured on Pro 13.0.29). | `gc --full` and `--payload-delete` decide what to keep from the refs they can list, so on Pro both refuse for an account that does not own the library. Plain `gc` deletes nothing a branch reaches, and refs live in the log, not in folders, so a push or fetch is not affected. | Put folder permissions on folders that are not the repository's, or run `gc --full` as the owner. |
+| **On Pro, a folder permission inside a repository is not seen through.** A folder set *invisible* for an account is left out of that account's listing of its parent, and listing it answers 403 (measured on Pro 13.0.29). | `payload gc --payload-delete` refuses for an account that does not own the library. `gc` and `gc --full` run, and leave the deletes of whole folders to the owner. Refs live in the log, not in folders, so a push or fetch is not affected. | Put folder permissions on folders that are not the repository's, and run cleanups as the owner. |
 | **The first push to an empty remote decides the object format.** With no refs there is nothing to infer SHA-256 from. | A SHA-256 repository works, but the format is only visible once a ref exists. | None; it is correct after the first push. |
 | **A deleted or renamed library is noticed late.** The library id is cached for the process, so the failure appears at the point of use with the server's error. | A confusing 404 rather than "library not found". | Re-run; the cache is per process. |
 
