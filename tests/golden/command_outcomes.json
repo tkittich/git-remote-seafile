@@ -220,7 +220,7 @@
   "args": "lfs-transfer seafile://testlib/a b",
   "order": "e1",
   "rc": 1,
-  "stderr": "Error: lfs-transfer was given more than one URL (seafile://testlib/a b); a space in the URL was probably split by git-lfs. Run 'git-remote-seafile lfs-setup' again, which quotes it\n",
+  "stderr": "Error: lfs-transfer was given more than one URL (seafile://testlib/a b); a space in the URL was probably split by git-lfs. Run 'git-remote-seafile lfs-setup' again, which writes it so that it stays whole\n",
   "stdout": ""
  },
  "test_lfs_transfer_with_no_url": {
