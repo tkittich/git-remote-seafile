@@ -2,7 +2,7 @@
 
 What may change for you from one release to the next, newest first. Apart from the one `upgrade` step of 0.12 (below), there is no migration step and no state stored outside your libraries and the small local caches of `sfblob`: reinstall (see [User Guide section 5](USER_GUIDE.md#upgrading--version-compatibility)) and run `git-remote-seafile doctor`. Every entry says the same two things, what is stored and what is renamed, and then the behaviours that may surface on a workflow that already works. The full list of changes is in [CHANGELOG.md](CHANGELOG.md); running a mixed fleet of versions is covered in the [User Guide](USER_GUIDE.md#upgrading--version-compatibility).
 
-**Start here if you are moving to 0.12:** [Coming from 0.10](#coming-from-010) or [Coming from 0.11](#coming-from-011). **On 0.9 or earlier?** Go to 0.10.25 first: [Coming from 0.9 or earlier](#coming-from-09-or-earlier). **Several repositories in one library?** Read [Upgrading a whole library](#upgrading-a-whole-library) first: one command does them all. The release-by-release notes are [further down](#release-by-release).
+**Start here if you are moving to 0.12:** [Coming from 0.10](#coming-from-010) or [Coming from 0.11](#coming-from-011). Both go straight to 0.12. **On 0.9 or earlier?** Go to 0.10.25 first: [Coming from 0.9 or earlier](#coming-from-09-or-earlier). **Several repositories in one library?** Read [Upgrading a whole library](#upgrading-a-whole-library) first: one command does them all. The release-by-release notes are [further down](#release-by-release).
 
 ## Upgrading a whole library
 
@@ -26,7 +26,7 @@ git-remote-seafile upgrade seafile://<library> --all
 
 ## Coming from 0.9 or earlier
 
-The upgrade to 0.12 is supported and tested from 0.10 and 0.11 only. Go to **0.10.25** first:
+This section is only for 0.9 and earlier: from 0.10 or 0.11 go straight to 0.12 (never from 0.11 back to 0.10). Older versions go to **0.10.25** first, because the upgrade to 0.12 is supported and tested from 0.10 and 0.11 only:
 
 1. **Install 0.10.25 on every machine** that uses the repository, the way you installed it before:
 
@@ -110,7 +110,7 @@ A script that passes a removed name stops with exit code 2 and a message saying 
 
 ## Coming from 0.11
 
-For anyone on 0.11.x. **0.11 does not have the fix of 0.10.9:** pushing a branch or tag named like a folder of others (`feature` while `feature/login` exists) deletes all of them and reports success. Until a machine is on 0.12, do not push such a name from it.
+For anyone on 0.11.x; go straight to 0.12. **0.11 does not have the fix of 0.10.9:** pushing a branch or tag named like a folder of others (`feature` while `feature/login` exists) deletes all of them and reports success. Until a machine is on 0.12, do not push such a name from it.
 
 ### How to upgrade
 
