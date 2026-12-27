@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 import pathlib
 import random
@@ -133,6 +134,22 @@ class Validation(unittest.TestCase):
         with self.assertRaises(bf.TooNew):
             bf.validate(dict(DELETE, needs=["packs"]), "delete")
         bf.validate(dict(DELETE, extra_optional_field=1), "delete")                              # an unknown optional field is ignored
+
+
+class WhyAFileIsRefused(unittest.TestCase):
+    """Each check of ``decode`` alone: with one of them gone, a later one refuses for another reason or none does."""
+    def test_each_reason_is_said(self):
+        path, _data, rid = bf.encode("delete", DELETE)
+        body = bf.canon(DELETE)
+        layer_path, layer, _ = bf.encode("layer", LAYER)
+        spaced = json.dumps(DELETE).encode("ascii")
+        spaced_path = path.replace(rid, hashlib.sha256(spaced).hexdigest())
+        for why, where, data in (("not a path of this format", "deletes/nothing", body), ("not in canonical form", spaced_path, spaced),
+                                 ("does not hash to the id", path, bf.canon(dict(DELETE, wait=DELETE["wait"] + 1))),
+                                 ("not exactly one complete gzip member", layer_path, layer + layer), ("not exactly one complete gzip member", layer_path, layer + b"x"),
+                                 ("not exactly one complete gzip member", layer_path, layer[:-4])):
+            with self.subTest(why, size=len(data)), self.assertRaisesRegex(bf.FormatError, why):
+                bf.decode(where, data)
 
 
 class Fuzz(unittest.TestCase):
