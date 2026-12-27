@@ -157,8 +157,14 @@ for _ in range(2):                                                              
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_bytes(os.urandom(64))
     sf(A, "put", "docs/last.txt")
-rep = hk.Housekeeper(open_store(address), "drill", local_now=time.time).free()
-print("final explicit run:", "decided" if rep.decided else rep.refused, "| tombstoned", len(rep.tombstoned), "| deleted", len(rep.deleted), "| notes", rep.notes)
+for attempt in range(5):                                                        # a run past its budget (3 s here, 120 s in use) may leave what it set aside, says so, and the next run deletes it: on a busy machine that takes a second run
+    rep = hk.Housekeeper(open_store(address), "drill", local_now=time.time).free()
+    print("final explicit run:", "decided" if rep.decided else rep.refused, "| tombstoned", len(rep.tombstoned), "| adopted", len(rep.adopted), "| deleted", len(rep.deleted), "| notes", rep.notes)
+    left = [n for n in blob_names() if ".gc-" in n]
+    if not left:
+        break
+    check(f"run {attempt + 1} left {len(left)} set aside and said why", any("time budget" in n for n in rep.notes), rep.notes)
+    time.sleep(3)
 verify_view(ROUNDS)
 names = blob_names()
 tombs = [n for n in names if ".gc-" in n]
