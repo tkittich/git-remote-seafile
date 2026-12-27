@@ -694,7 +694,7 @@ def _list_where_it_is(client: SeafileClient, rid: str, base: str, sha: str, size
     from git_remote_seafile import payload2, repolog
     from . import payload_restore
     repo = repo_of(base)
-    head = repolog.writer_head(client, rid, repo)
+    head = _api(lambda: repolog.writer_head(client, rid, repo), "reading the repository's log")
     floor = 0 if head is None else head.state.floor
     # never a name an index lists or a cleanup retired: a retired one is on its way to being deleted
     taken: set[str] = set(_session(client, rid, base).names_for(sha))

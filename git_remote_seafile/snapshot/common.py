@@ -26,3 +26,11 @@ class SnapshotError(RuntimeError):
     def __init__(self, *args: object, http_status: "int | None" = None) -> None:
         super().__init__(*args)
         self.http_status = http_status
+
+
+def package_errors() -> "tuple[type[Exception], ...]":
+    """What the tool and the package raise with words for a person.  Anything else is a bug, and its traceback is wanted."""
+    import requests
+
+    from .. import client_base, fence2, repolog, upgrade2
+    return (SnapshotError, client_base.SeafileAPIError, client_base.SeafileAuthError, repolog.LogError, upgrade2.UpgradeError, fence2.WorkWaiting, requests.RequestException)

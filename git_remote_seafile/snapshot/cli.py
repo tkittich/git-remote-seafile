@@ -74,6 +74,7 @@ def main(argv: list[str] | None = None) -> int:
 
 def run_command(args: argparse.Namespace) -> int:
     payload_cli.END_OF_RUN_NOTES.clear()
+    runreport.RUN_FACTS.pop("pushed", None)          # of this run, not of an earlier one in the same process
     stage.MATCHED.clear()
     # Set when the push landed but a check *behind* it failed: the run exits
     # non-zero without unwinding past the remember block.
@@ -553,20 +554,15 @@ def run_command(args: argparse.Namespace) -> int:
             print("Error: the snapshot was taken, but something else in this run failed (see the warnings above)", file=sys.stderr, flush=True)
         return 1 if late_failure else 0
 
-    except common.SnapshotError as exc:
-        print(f"Error: {with_url(str(exc), address)}", file=sys.stderr)
-        return 1
-    except _package_errors() as exc:          # from a call nobody turned into a SnapshotError: what the server or the log refused is said, and never a traceback (W552)
-        print(f"Error: {with_url(str(exc) or type(exc).__name__, address)}", file=sys.stderr)
-        return 1
+    except common.package_errors() as exc:          # from a call nobody turned into a SnapshotError: what the server or the log refused is said, and never a traceback (W552)
+        return _failed(exc, address)
 
 
-def _package_errors() -> "tuple[type[Exception], ...]":
-    """What the package raises with words for a person.  Anything else is a bug, and its traceback is wanted."""
-    import requests
-
-    from .. import client_base, fence2, repolog, upgrade2
-    return (client_base.SeafileAPIError, client_base.SeafileAuthError, repolog.LogError, upgrade2.UpgradeError, fence2.WorkWaiting, requests.RequestException)
+def _failed(exc: Exception, address: str) -> int:
+    """Say *exc* as the end of the run, and what holds all the same: a snapshot that was pushed before it must not look like one that failed."""
+    stored = " (The snapshot itself was pushed before this; the settings of this run may not have been remembered.)" if runreport.RUN_FACTS.get("pushed") else ""
+    print(f"Error: {with_url(str(exc) or type(exc).__name__, address)}{stored}", file=sys.stderr)
+    return 1
 
 
 if __name__ == "__main__":

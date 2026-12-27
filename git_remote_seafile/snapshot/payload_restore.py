@@ -96,9 +96,10 @@ def candidate_paths(client: SeafileClient, rid: str, base: str, sha: str) -> "li
     from git_remote_seafile import payload2
     run = payload_upload._session(client, rid, base)
     repo = payload_upload.repo_of(base)
-    paths = [payload2.object_path(repo, name) for name in run.names_for(sha)]
+    live = run.names_for(sha)
+    paths = [payload2.object_path(repo, name) for name in live]
     # Then a copy a cleanup took out of use (kept a month), and the old layout's place: a restore takes whatever still holds the bytes.
-    paths += [payload2.object_path(repo, name) for name in run.retired_names_for(sha) if name not in run.names_for(sha)]
+    paths += [payload2.object_path(repo, name) for name in payload_upload._api(lambda: run.retired_names_for(sha), "reading what cleanups took out of use") if name not in live]
     paths.append(f"{base}/objects/{sha[:2]}/{sha}")
     return paths
 

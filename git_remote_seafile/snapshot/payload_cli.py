@@ -640,9 +640,16 @@ def maybe_report_payload_gc(
     never cost a snapshot.  It deletes nothing and writes nothing but the time
     it ran, on this machine.
     """
+    try:
+        return _report_if_due(git_dir, vault, remote, time.time() if now is None else now)
+    except (common.SnapshotError, OSError) as exc:          # the vault's own configuration, or a git that did not start
+        print(f"payload report skipped: {with_url(str(exc), remote)}", flush=True)
+        return False
+
+
+def _report_if_due(git_dir: Path, vault: Path, remote: str, current: float) -> bool:
     from . import run_settings
     stamp = run_settings._read_config_key(git_dir, _REPORT_KEY)
-    current = time.time() if now is None else now
     if not stamp:
         # The first run of a vault has just done the heavy part (hashing and
         # uploading everything), and what a report would say is what that run

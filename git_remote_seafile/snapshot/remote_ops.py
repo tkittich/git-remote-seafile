@@ -219,7 +219,7 @@ def push_kept_branches(git_dir: Path, work_tree: Path, remote: str, branch: str)
             if proc.returncode != 0:
                 sys.stdout.write(proc.stdout or "")
                 raise common.SnapshotError(f"git push exited {proc.returncode}")
-        except common.SnapshotError as exc:
+        except common.package_errors() as exc:
             print(f"Warning: the set-aside branch {name} was not sent ({with_url(str(exc), remote)}); it is only in this vault, and the next run tries again", file=sys.stderr, flush=True)
             ok = False
             continue

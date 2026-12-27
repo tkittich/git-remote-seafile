@@ -4445,6 +4445,56 @@ class KeptBranchTests(_PayloadFixture):
         self.assertIn(f"Warning: the set-aside branch {kept} was not sent", err.getvalue())
         self.assertTrue(_git(work, "rev-parse", kept).strip(), "it stays in the vault")
 
+    def test_a_server_that_fails_while_one_is_sent_does_not_end_the_run(self):
+        """W553: what the package raised there ended the run as "failed", though the snapshot was stored: nothing said so, and its settings were not remembered."""
+        _big3, kept = self.diverge(source_still_has_it=True)
+        _git(self.vault_b, "config", "--unset-all", "seafilesnapshot.keptpushed")
+        real = snap.payload_upload.verify_payload_before_push
+
+        def fails(git_dir: object, work: object, remote: str, on_remote: object, tip: str, manifest: object) -> object:
+            if tip == _git(self.vault_b, "rev-parse", kept).strip():
+                raise SeafileAPIError("listing the log failed: 503")
+            return real(git_dir, work, remote, on_remote, tip, manifest)
+
+        (self.case / "src-b" / "b4.txt").write_bytes(b"b4\n")
+        with unittest.mock.patch.object(snap.payload_upload, "verify_payload_before_push", fails):
+            rc, out, err = self.run_tool(self.case / "src-b", "--vault", self.vault_b, "--remote", self.remote, "--payload-min-size", "1000", "--exclude", "*.none")
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn(f"Warning: the set-aside branch {kept} was not sent", err)
+        self.assertIn("the snapshot was taken, but something else in this run failed", err)
+        self.assertIn("*.none", _git(self.vault_b, "config", "--get-all", "snapshot.exclude"))
+
+    def test_a_failure_after_the_push_says_the_snapshot_went(self):
+        for error in (snap.SnapshotError("the configuration is locked"), SeafileAPIError("503")):
+            with self.subTest(type(error).__name__), unittest.mock.patch.object(snap.run_settings, "remember_settings", side_effect=error):
+                (self.src / "a3.txt").write_bytes(str(error).encode())
+                rc, out, err = self.snapshot()
+                self.assertEqual(rc, 1, out + err)
+                self.assertIn(f"Error: {error} (The snapshot itself was pushed before this", err)
+        with unittest.mock.patch.object(snap.payload_gc_run, "payload_command", side_effect=SeafileAPIError("503")):
+            rc, out, err = self.snapshot()
+        self.assertNotIn("was pushed", err, "of this run, not of the one before it")
+
+    def test_the_report_after_the_push_never_fails_the_run(self):
+        said = io.StringIO()
+        with unittest.mock.patch.object(snap.run_settings, "_read_config_key", side_effect=OSError("git did not start")), contextlib.redirect_stdout(said):
+            self.assertFalse(snap.payload_cli.maybe_report_payload_gc(self.case, self.case, self.remote))
+        self.assertIn("payload report skipped: git did not start", said.getvalue())
+
+    def test_what_payload_gc_says_of_a_missing_file_works_in_an_unchanged_folder(self):
+        """W554: it said that the newest snapshot needs files the server does not have, and nothing of what to do."""
+        self.assertEqual(self.snapshot()[0], 0)
+        files = self.stub.files[next(iter(self.stub.files))]
+        for path in [p for p in files if p.startswith(f"{self.objects}/") and _sha(self.big1) in p]:
+            del files[path]
+        rc, out, err = self.run_tool("payload", "gc", "--remote", self.remote)
+        self.assertEqual(rc, 3, out + err)
+        self.assertIn("Take a new snapshot on the machine that has the files: it uploads them again", out)
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        rc, out, err = self.run_tool("payload", "gc", "--remote", self.remote)
+        self.assertEqual(rc, 0, out + err)
+
     def test_a_branch_whose_check_after_the_push_failed_is_checked_again(self):
         _big3, _kept = self.diverge(source_still_has_it=True)
         work = self.vault_b

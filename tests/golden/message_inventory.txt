@@ -308,8 +308,9 @@ snapshot/branches.py:reconcile_with_remote | Notice | payload_cli.END_OF_RUN_NOT
 snapshot/branches.py:reconcile_with_remote | Notice | stdout | this machine and the remote
 snapshot/branches.py:warn_if_foreign_chain | Note | stdout | this vault is new, so
 snapshot/branches.py:warn_if_foreign_chain | Warning | stdout | this vault is new, so
+snapshot/cli.py:_failed | Error | stderr | {}{}
 snapshot/cli.py:run_command | Error | stderr | the snapshot was taken, but
-snapshot/cli.py:run_command | Error | stderr | {} | x3
+snapshot/cli.py:run_command | Error | stderr | {}
 snapshot/cli.py:run_command | Note | stderr | {} was removed in 0.12
 snapshot/cli.py:run_command | Note | stdout | {} link(s) point at a
 snapshot/cli.py:run_command | Warning | stderr | 

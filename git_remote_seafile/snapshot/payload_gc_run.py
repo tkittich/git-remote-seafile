@@ -575,7 +575,8 @@ def payload_gc(
               f"the snapshots that need them cannot be restored")
     needed_now = missing and missing & set(_hashes_in_history(None if from_vault else remote, vault, keep=1, want_lost=False, newest=True, wanted=state.refs).hashes)
     if needed_now:
-        print(f"Warning: the newest snapshot of a branch needs {len(needed_now)} of them")
+        print(f"Warning: the newest snapshot of a branch needs {len(needed_now)} of them. "
+              "Take a new snapshot on the machine that has the files: it uploads them again")
     print(payload_guards.verification_note(client, rid, base))
     note = payload_guards.lost_note(client, rid, base)
     if note:
@@ -637,7 +638,7 @@ def payload_gc(
         ) from None
     except repolog.OutcomeUnknown as exc:
         raise common.SnapshotError(f"{exc}; nothing is deleted until a later `gc` reads which") from None
-    except (repolog.LogError, fence2.WorkWaiting) as exc:          # a newer repository, a floor that rose, a log put back: the cleanup stops and says so (round 10, R10-7)
+    except (repolog.LogError, fence2.WorkWaiting, SeafileAPIError) as exc:          # the server failed before the entry was sent (after it: OutcomeUnknown, above); a newer repository, a floor that rose, a log put back: the cleanup stops and says so (round 10, R10-7)
         raise common.SnapshotError(f"{exc}; nothing was taken out of use") from None
     print(f"took {len(unused)} unused object(s), {total(unused)}, out of use; `gc` deletes them a month later "
           f"(quota is released then, disk after the library's history expires and the server's GC runs)")

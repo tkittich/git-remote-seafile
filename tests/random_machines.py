@@ -81,6 +81,10 @@ class Stopped(Exception):
     """The trial cannot go on: the violation that stopped it is in the list already."""
 
 
+def _live(state: Any) -> "set[str]":
+    return {f"objects/pack2/{p.name}" for p in state.packs} | {f"lists2/{i.name}" for i in state.indexes}
+
+
 def _key(name: str) -> str:
     return "push" if name.split()[0] in ("push", "branch", "delete") else name
 
@@ -103,6 +107,8 @@ class Trial(sweep.World):
         self.waiting: "dict[str, float]" = {}          # retired list -> until when it and what it names must stay
         self.unsure: "set[str]" = set()
         self.live: "set[str] | None" = None          # what the log named at the last judgment
+        self.pushed: "dict[str, int]" = {}          # ref -> as ``deleted``, for pushes
+        self.pushing: "list[str]" = []          # the branches of the pushes that are going on
         self.gone: "set[str]" = set()          # branches whose delete was told ok and that nobody has pushed since
         self.trees: "dict[str, dict[str, bytes]]" = {}          # snapshot -> the files it was taken of
 
@@ -133,7 +139,10 @@ class Trial(sweep.World):
             self.cli("repair", URL, who=folder)
         elif self.may_lose and "Take a new snapshot once the files are back" in said:          # the library was put back to before a file was stored that no source has any more: said once, rightly
             return True
-        elif self.profile == "git" and re.search(r"fetch first|non-fast-forward|stale info|moved since|was deleted since|remote rejected", said):
+        elif "Take a new snapshot on the machine that has the files" in said:
+            for machine in ("a", "b"):
+                self.snapshot(machine)
+        elif self.profile == "git" and re.search(r"fetch first|non-fast-forward|stale info|moved since|was deleted since", said):
             fetched = self.git(who, "fetch", "origin", check=False)
             if "--accept-rollback" in str(fetched.stderr):
                 self.cli("doctor", URL, "--accept-rollback", who=folder)
@@ -209,21 +218,26 @@ class Trial(sweep.World):
         self.env["GRS_DIE"] = f"{count}|{at}|{how}|{every}"
         backs, deleted = self.backs, dict(self.deleted)
         self.running.append(name)
+        self.pushing = [n.split()[1] for n in self.running if n.startswith("branch")]
         pushes = name.split()[1] if name.startswith("branch") else ""
         self.gone.discard(pushes)
+        self.pushed[pushes] = self.pushed.get(pushes, 0) + 1
+        pushed = self.pushed.get(deletes)
         self.forget(deletes)
         try:
             done, claim = act()
         finally:
             self.running.pop()
+            self.pushing = [n.split()[1] for n in self.running if n.startswith("branch")]
             self.env.pop("GRS_DIE")
             if outer is not None:
                 self.env["GRS_DIE"] = outer
         self.forget(deletes)          # again: a library put back meanwhile brought the promise back, and the delete went on
         self.gone.discard(pushes)
+        self.pushed[pushes] += 1
         requests = count.read_bytes() if count.exists() else b""
         kill = kill and len(requests) >= at          # else it had ended before its moment came
-        if deletes and done.returncode == 0 and backs == self.backs and deleted.get(deletes, 0) + 2 == self.deleted[deletes]:
+        if deletes and done.returncode == 0 and backs == self.backs and self.pushed.get(deletes) == pushed and deletes not in self.pushing:
             self.gone.add(deletes)
         if done.returncode == 0 and not kill:
             self.lengths[key] = (len(requests), max(1, requests.find(b"W") + 1 or len(requests) // 2))
@@ -268,7 +282,7 @@ class Trial(sweep.World):
         self.stub.listing_cache.clear()
         self.told = copy.deepcopy(told)
         self.backs += 1
-        self.may_lose, self.waiting, self.live, self.gone = _ALL_LARGE, {}, None, set()
+        self.may_lose, self.waiting, self.live, self.gone = _ALL_LARGE, {}, _live(self.head().state), set()
         self.log.append(f"  the library is put back to before step {k}")
 
     def step(self) -> None:
@@ -295,7 +309,11 @@ class Trial(sweep.World):
         def happen() -> None:
             nonlocal fired
             fired += 1
-            other = events.pop(0)()
+            event = events.pop(0)
+            before = sweep.judge(self, self.damaged) if self.backs != backs and name not in _READERS else None
+            other = event()
+            if before is not None and other is not None:          # after a put-back the command that is going on may be excused, and another one that ran whole is not
+                self.bad += [f"{text} (after {other.name} of {other.who})" for text in sweep.judge(self, self.damaged) if text not in before]
             if other is not None:
                 met.append(other)
             arm()
@@ -344,7 +362,7 @@ class Trial(sweep.World):
     def waits(self, state: Any, put_back_meanwhile: bool) -> "list[str]":
         """What was taken out of use is there until its day or month is over, and its list stays in the log as long: somebody may still be reading it, and it is the way back from a mistake."""
         now, bad, kinds = time.time() + self.days * sweep.DAY, [], {r.name: r.kind for r in state.retired}
-        live = {f"objects/pack2/{p.name}" for p in state.packs} | {f"lists2/{i.name}" for i in state.indexes}
+        live = _live(state)
         if self.live is not None and not put_back_meanwhile:          # what one command took out of use and deleted at once was in no list that a judgment saw
             bad += [f"{name} was in use a moment ago, and it is deleted already" for name in sorted(self.live - live) if f"{sweep.REPO}/{name}" not in self.files]
         self.live = live
