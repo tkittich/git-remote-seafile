@@ -542,12 +542,12 @@ def run_command(args: argparse.Namespace) -> int:
         # an interrupt during it must not lose the settings this run earned.
         if manifest is not None and remote and not args.dry_run:
             payload_cli.maybe_report_payload_gc(git_dir, vault, remote)
-        if remote and not args.dry_run and not args.no_push:
-            profile.tidy(git_dir, source)
         for note in payload_cli.END_OF_RUN_NOTES:
             if not args.json:           # under --json stdout is already the error stream
                 print(note, flush=True)
             print(note, file=sys.stderr, flush=True)
+        if remote and not args.dry_run and not args.no_push:
+            profile.tidy(git_dir, source)
         if late_failure:
             # The document's ``error`` was null on a run that exited 1 (gemini-4-hydrogen-E5).
             print("Error: the snapshot was taken, but something else in this run failed (see the warnings above)", file=sys.stderr, flush=True)

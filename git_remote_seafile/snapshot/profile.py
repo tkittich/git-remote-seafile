@@ -81,14 +81,26 @@ def auto_incremental_repack(git_dir: Path, work_tree: Path) -> None:
 
 
 def tidy(git_dir: Path, work_tree: Path) -> None:
-    """What git does by itself after a fetch, at the end of a run and for as long as it takes; never fail the snapshot, which is stored."""
-    for args in (["maintenance", "run", "--auto", "--quiet"], ["gc", "--auto", "--quiet"]):          # git before 2.29 has no ``maintenance``
-        done = gitrun.git(git_dir, None, args, cwd=work_tree, check=False, status="tidying the vault", measure_dir=git_dir / "objects", stall_limit=None)
-        if done.returncode == 0:
-            return
-        if "is not a git command" not in done.stderr:
-            break
-    print(f"Note: git could not tidy the vault ({' '.join((done.stderr or '').split())[:300] or f'exit code {done.returncode}'}); the snapshot itself succeeded", file=sys.stderr)
+    """What git does by itself after a fetch, at the end of a run and for as long as it takes; never fail the snapshot, which is stored.
+
+    Under the vault's lock: the tidying removes folders of the object store, and another run writes there (W536, W551).  ``maintenance.auto=false`` is obeyed, as the fetch obeyed it."""
+    from . import lock
+    try:
+        with lock.VaultLock(git_dir):
+            if gitrun.git(git_dir, None, ["config", "--type=bool", "--get", "maintenance.auto"], cwd=work_tree, check=False).stdout.strip() == "false":
+                return
+            for args in (["maintenance", "run", "--auto", "--quiet"], ["gc", "--auto", "--quiet"]):          # git before 2.29 has no ``maintenance``
+                done = gitrun.git(git_dir, None, args, cwd=work_tree, check=False, status="tidying the vault", measure_dir=git_dir / "objects", stall_limit=None)
+                if done.returncode == 0:
+                    return
+                if "is not a git command" not in done.stderr:
+                    break
+            why = " ".join((done.stderr or "").split())[:300] or f"exit code {done.returncode}"
+    except common.SnapshotError as exc:          # another run holds the vault, and tidies it at its own end
+        why = str(exc).partition("\n")[0]
+    except KeyboardInterrupt:
+        why = "it was interrupted"
+    print(f"Note: the vault was not tidied this time ({why}); the snapshot itself succeeded", file=sys.stderr, flush=True)
 
 
 # -- Large-payload profile --------------------------------------------------------

@@ -541,7 +541,7 @@ def _how_to_go_on(remote: str, into: Path, exc: Exception) -> str:
                 f"was put back to an earlier state. What was restored is kept. When the repository is at that address again, run the same command again to continue with {sha[:12]}; if it has a new "
                 "address, restore from there into a new folder.")
     if unread:
-        return f"{again} The repository's log cannot be read to its end now, which may be why these files were not found: {unread}"
+        return f"{again} The repository's log cannot be read to its end now, which may be why these files were not found. Restoring that one log entry from the library's history may be all it takes. {unread}"
     if found in ("gone", "empty"):
         return (f"The library no longer holds the snapshot this folder is a restore of ({sha[:12]}): it was put back to an earlier state, or the branch or tag was deleted or rewritten. "
                 "Running the same command again cannot get the rest, unless the library is put forward again; what was restored is kept. "

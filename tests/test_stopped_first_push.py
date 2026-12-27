@@ -9,8 +9,10 @@ import contextlib
 import io
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -20,7 +22,7 @@ import failure_sweep  # noqa: E402
 import two_writer_sweep as sweep  # noqa: E402
 from e2e_harness import run_git  # noqa: E402
 from git_remote_seafile import remote2, repair2, repolog, upgrade2  # noqa: E402
-from git_remote_seafile.snapshot import branches, gitrun, profile  # noqa: E402
+from git_remote_seafile.snapshot import branches, gitrun, lock, profile  # noqa: E402
 
 PACKAGE = pathlib.Path(__file__).resolve().parent.parent / "git_remote_seafile"
 SAID = "a first push or snapshot is still running on another machine, or was stopped before it was finished"
@@ -138,18 +140,51 @@ class WhatTheSnapshotToolAsksGit(unittest.TestCase):
         self.assertEqual([("ls-remote" in cmd, flag) for cmd, flag in asked], [(False, None), (True, "1")])
         self.assertIn("maintenance.auto=false", asked[0][0])          # W545: the watchdog killed a run whose fetch was only tidying
 
-    def test_the_vault_is_tidied_without_a_limit_and_a_failure_is_a_note(self):
-        asked = []
+    def tidied(self, answer):
+        """What ``tidy`` asks git (without the question for the setting), with *answer* for each, and what it says."""
+        asked, said = [], io.StringIO()
+        vault = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, vault, ignore_errors=True)
 
         def run(cmd, **kwargs):
+            if "config" in cmd:
+                return subprocess.CompletedProcess(cmd, 0 if self.setting else 1, self.setting, "")
             asked.append((cmd[2:], kwargs["stall_limit"]))
-            return subprocess.CompletedProcess(cmd, 1, "", "git: 'maintenance' is not a git command. See 'git --help'." if "maintenance" in cmd else "the disk is full")
+            self.assertIsNotNone(lock.VaultLock(vault).holder(), "without the lock another run writes where this removes")
+            return answer(cmd)
 
-        said = io.StringIO()
         with mock.patch.object(gitrun, "_run", run), contextlib.redirect_stderr(said):
-            profile.tidy(pathlib.Path("v"), pathlib.Path("."))
-        self.assertEqual(asked, [(["maintenance", "run", "--auto", "--quiet"], None), (["gc", "--auto", "--quiet"], None)])
-        self.assertIn("Note: git could not tidy the vault (the disk is full)", said.getvalue())
+            profile.tidy(vault, pathlib.Path("."))
+        self.assertIsNone(lock.VaultLock(vault).holder())
+        return asked, said.getvalue()
+
+    setting = ""
+    BOTH = [(["maintenance", "run", "--auto", "--quiet"], None), (["gc", "--auto", "--quiet"], None)]
+
+    def test_the_vault_is_tidied_under_its_lock_without_a_limit_and_a_failure_is_a_note(self):
+        asked, said = self.tidied(lambda cmd: subprocess.CompletedProcess(cmd, 1, "", "git: 'maintenance' is not a git command. See 'git --help'." if "maintenance" in cmd else "the disk is full"))
+        self.assertEqual(asked, self.BOTH)
+        self.assertIn("Note: the vault was not tidied this time (the disk is full); the snapshot itself succeeded", said)
+
+    def test_an_interrupt_while_tidying_does_not_fail_a_snapshot_that_is_stored(self):
+        def stopped(cmd):
+            raise KeyboardInterrupt
+
+        asked, said = self.tidied(stopped)
+        self.assertEqual(asked, self.BOTH[:1])
+        self.assertIn("(it was interrupted); the snapshot itself succeeded", said)
+
+    def test_a_vault_that_is_not_to_be_tidied_is_left_alone(self):
+        self.setting = "false\n"
+        self.assertEqual(self.tidied(lambda cmd: self.fail("asked")), ([], ""))
+
+    def test_a_vault_another_run_holds_is_left_to_it(self):
+        vault = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, vault, ignore_errors=True)
+        said = io.StringIO()
+        with lock.VaultLock(vault), contextlib.redirect_stderr(said), mock.patch.object(gitrun, "_run", side_effect=AssertionError("asked")):
+            profile.tidy(vault, pathlib.Path("."))
+        self.assertIn("Note: the vault was not tidied this time", said.getvalue())
 
 
 class WhatRepairSaysWithoutALog(unittest.TestCase):
