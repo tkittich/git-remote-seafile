@@ -100,10 +100,10 @@ class TheFanOutFolderIsProvedToo(_Base):
         for k in [k for k in self.stub.files[self.rid] if k.endswith("/" + digest)]:
             self.stub.files[self.rid].pop(k)                           # housekeeping freed it
         self.stub.lagging_replica(snap, lambda p, a: p == f"{root}/blobs/{shard}")
-        try:
-            r = self.writer().put([spec])
-        except StoreError:
-            return                                                     # refused: nothing was decided from the replica
+        with self.assertRaises(StoreError):                            # refused: nothing was decided from the replica
+            self.writer().put([spec])
+        self.stub.lag.clear()
+        r = self.writer().put([spec])
         self.assertTrue(r.stored, r.why)
         self.assertTrue(any(k.endswith("/" + digest) for k in self.stub.files[self.rid]), "stored, and no copy of the object exists")
 

@@ -589,12 +589,9 @@ class TestClientAPI(unittest.TestCase):
         """gemini-4-hydrogen-C1: the netloc comparison ignores the scheme; the token went in the clear."""
         with patch.dict("os.environ", {"SEAFILE_SERVER": "http://seafile.example.com",
                                        "SEAFILE_TOKEN": "tok"}):
-            try:
-                c = SeafileClient(server_url="https://seafile.example.com")
-            except SeafileAuthError:
-                return      # nothing adopted: the entry named another scheme, so it was not used
-        self.assertEqual(c.server_url, "https://seafile.example.com")
-        self.assertNotEqual(c.token, "tok")
+            with self.assertRaises(SeafileAuthError):          # nothing adopted: the entry named another scheme, so it was not used
+                SeafileClient(server_url="https://seafile.example.com")
+            self.assertEqual(SeafileClient(server_url="http://seafile.example.com").token, "tok")          # the entry itself is good
 
     def test_upload_posts_to_the_upgraded_url(self):
         """The scheme fix has to reach the POST, not just `_adjust_url`.

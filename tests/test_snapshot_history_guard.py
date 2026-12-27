@@ -106,12 +106,8 @@ class TestIncompleteHistory(unittest.TestCase):
         os.chmod(loose, 0o666)
         for data in (b"", b"not an object"):
             loose.write_bytes(data)
-            with self.subTest(data):
-                try:
-                    found = sorted(snap._hashes_in_history(str(remote), self.vault).hashes)
-                except snap.SnapshotError:
-                    continue          # refused: nothing is taken out of use
-                self.assertEqual(found, [SHA])
+            with self.subTest(data), self.assertRaises(snap.SnapshotError):          # refused: nothing is taken out of use
+                snap._hashes_in_history(str(remote), self.vault)
 
     def test_a_vault_that_is_only_behind_the_remote_does_not_say_what_the_newest_snapshot_needs(self):
         """Review of 0.10.24 (R5): retention on another machine may have removed what an old tip needed."""

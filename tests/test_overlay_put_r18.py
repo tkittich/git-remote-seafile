@@ -68,12 +68,11 @@ class OneProvedRoot(_Base):
         root = self.store.root
         w = self.writer()
         self.lag_after_witness(w, snap, lambda p, a: p in (root, f"{root}/blobs", f"{root}/blobs/{digest[:2]}"))
-        try:
-            r = w.put([spec])
-        except StoreError:                                             # refused: nothing was decided from the replica
-            return
-        if r.outcome == "unknown":                                     # the replica never showed the layer: not called stored
-            return
+        r = w.put([spec])
+        self.assertEqual((r.stored, r.outcome), (False, "unknown"), r.why)          # the replica never showed the layer: not called stored
+        self.assertTrue(self.present(digest), "the replica's old listing was believed, and the object was not sent")
+        self.stub.lag.clear()
+        r = self.writer().put([spec])                                  # and it goes through once the replica is gone
         self.assertTrue(r.stored, r.why)
         self.assertTrue(self.present(digest), "stored, and no copy of the object exists")
 
@@ -101,16 +100,16 @@ class OneProvedRoot(_Base):
 
         w2._entries = entries                                          # type: ignore[method-assign]
         self.lag_after_witness(w2, snap, lambda p, a: p == root or p.startswith(f"{root}/deletes"))
-        try:
-            r = w2.put([a])
-        except StoreError:
-            return
-        if r.stored:
-            self.stub.lag.clear()
-            honest = self.writer().read_store()
-            layer = next(x for x in honest.valid_layers() if x.id == r.layer.id)
-            self.assertFalse(honest.hiding(layer, "docs/a.txt") and not r.hidden_by, "landed hidden under a delete and the person was not told")
-            self.assertGreater(r.seq, first.seq + 5, "claimed below a delete record made before it")
+        r = w2.put([a])
+        self.assertEqual((r.stored, r.outcome), (False, "unknown"), r.why)
+        self.assertGreater(r.seq, first.seq + 5, "claimed below a delete record made before it")
+        self.stub.lag.clear()
+        r = self.writer().put([a])
+        self.assertTrue(r.stored, r.why)
+        honest = self.writer().read_store()
+        layer = next(x for x in honest.valid_layers() if x.id == r.layer.id)
+        self.assertFalse(honest.hiding(layer, "docs/a.txt") and not r.hidden_by, "landed hidden under a delete and the person was not told")
+        self.assertGreater(r.seq, first.seq + 5, "claimed below a delete record made before it")
 
     def test_no_second_root_listing_in_the_writer_or_the_housekeeper(self):
         """The grep guard: ``freshness._root(`` appears once in each module, in the witness (the housekeeper proves its own run file through it)."""
