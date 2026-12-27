@@ -6,13 +6,14 @@ import json
 import pathlib
 import sys
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
-from git_remote_seafile.blob import cli_read  # noqa: E402
+from git_remote_seafile.blob import cli_put, cli_read, overlay, overlay_ops  # noqa: E402
 from git_remote_seafile.blob.names import NamesError  # noqa: E402
 from git_remote_seafile.blob.store import StoreTransportError  # noqa: E402
 
@@ -118,6 +119,52 @@ class EveryCommandAnswersADocument(_Cli):
         self.assertEqual(set(self.doc("status", "--paths")["paths"]), {"config", "cache", "objects", "credentials"})
         self.machine.libraries = lambda: ["one", "two"]
         self.assertEqual(self.doc("init")["libraries"], ["one", "two"])
+
+    def test_a_put_names_the_links_it_did_not_follow_and_the_roots_it_did_not_enter(self):
+        for name in ("d/a.txt", "d/linked/b.txt", "d/other/c.txt", "d/other/.sfblob"):
+            self.write(name, b"x")
+        self.doc("init", ADDRESS)
+        with patch.object(cli_put, "is_link_or_junction", lambda path: path.name == "linked"), \
+                patch.object(cli_put.names, "parse_marker", return_value="other"):
+            code, out, err = self.sf("put", "d", "--json")
+        said = json.loads(out)
+        self.assertEqual(said["skipped"], ["d/linked"], (code, err))
+        self.assertIn("d/other is its own root +other: put it separately", out + err)
+        self.assertEqual(self.doc("ls", "d")["entries"], ["a.txt"])
+
+    def test_a_setting_that_another_machine_changed_at_the_same_moment_is_not_called_set(self):
+        self.doc("init", ADDRESS)
+        real = overlay_ops.read_back
+
+        class Other:
+            def __init__(self, view):
+                self.view = view
+
+            def setting(self, name):
+                return SimpleNamespace(obj={"value": 99})
+
+        with patch.object(overlay_ops, "read_back", lambda *a: Other(real(*a))):
+            code, out, err = self.sf("config", "wait", "2w")
+        self.assertNotEqual(code, 0)
+        self.assertIn("another setting of wait was written at the same moment and wins", out + err)
+        self.assertNotIn("wait = 2w", out)
+
+    def test_two_references_do_not_go_into_one_file(self):
+        self.doc("init", ADDRESS)
+        code, out, err = self.sf("get", "sha256:" + "a" * 64, "sha256:" + "b" * 64, "-o", str(self.work / "one-file"))
+        self.assertNotEqual(code, 0)
+        self.assertIn("2 references need a folder", out + err)
+
+
+class TheCheckBesideTheTwoRoutes(unittest.TestCase):
+    """What a cleanup is about to free, asked once more: is it in the view, or in the file of an upload that still runs?"""
+
+    def test_an_upload_that_may_still_run_keeps_what_it_names(self):
+        pending = SimpleNamespace(mtime=1000, obj={"ttl": 100, "objects": ["b" * 64]})
+        store = SimpleNamespace(view_entries=lambda: {"a.txt": ("a" * 64, 1)}, pending=[pending])
+        found = lambda now: overlay.Store.candidates_in_use(store, {"a" * 64, "b" * 64, "c" * 64}, now, drift=10)          # noqa: E731
+        self.assertEqual(found(1110), ["a" * 64, "b" * 64])
+        self.assertEqual(found(1111), ["a" * 64])
 
 
 if __name__ == "__main__":
