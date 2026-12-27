@@ -81,7 +81,7 @@ def require_not_another_file(m: Machine, tgt: _Target) -> None:
         own = None
     if own is not None and _one_entry(typed, str(own[0].joinpath(*own[1]))):
         return          # the stored name's own place: a link there now, or a name whose case changed
-    where = f"run the same command in {_quote(str(own[0]))}" if own is not None else "run it in a folder that has nothing of that name"
+    where = f"run the command in {_quote(str(own[0]))}, for {_quote(tgt.typed)} alone" if own is not None else "run it in a folder that has nothing of that name"
     raise Refusal("two-files", f"{tgt.typed} here is not in the store, and the store has another file or folder of that name ({tgt.name}); nothing was changed", f"for the stored one, {where}")
 
 

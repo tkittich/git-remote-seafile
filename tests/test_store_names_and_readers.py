@@ -93,7 +93,7 @@ class ATypedWord(_Store):
                 self.cwd = str(self.home / "work")
                 code, out, err = self.sf(*argv)
                 self.assertNotEqual(code, 0)
-                self.assertIn(f"run the same command in {self.home}", (out + err).replace('"', ""))
+                self.assertIn(f"run the command in {self.home}, for notes.txt alone", (out + err).replace('"', ""))
                 self.assertEqual((self.home / "notes.txt").read_bytes(), b"home v2, not stored")
                 self.assertEqual(self.stub.files[self.rid], before)
         self.cwd = str(self.home)          # as advised
@@ -122,7 +122,7 @@ class ATypedWord(_Store):
         self.cwd = str(self.home / "work")
         code, out, err = self.sf("delete", "docs", "--yes")
         self.assertNotEqual(code, 0)
-        self.assertIn("run the same command in", out + err)
+        self.assertIn("docs alone", out + err)
         self.cwd = str(self.home)          # as advised: the full path would follow the link, away from the stored name
         self.ok("delete", "docs", "--yes")
 

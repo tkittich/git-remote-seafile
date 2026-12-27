@@ -108,7 +108,9 @@ class CopiesOfOneObject(unittest.TestCase):
     DATA = bytes(range(100))
 
     def fetch(self, copies: "dict[str, object]", listed: "tuple[str, ...]" = (), room: "int | None" = None, size: int = 100) -> "tuple[object, bytes | None]":
-        """A copy is its bytes, a number (that many good bytes a request, then the link drops), ``(number, bytes)`` (the same of other bytes) or ``None`` (not found)."""
+        """The answer, and what was restored; ``self.sent`` says how many bytes each copy sent.  A copy is its bytes, a number (that many good bytes a request, then the link drops), ``(number, bytes)`` (the same of other bytes) or ``None`` (not found)."""
+
+        self.sent = dict.fromkeys(copies, 0)
 
         class Client:
             def download_file_to(_client, _rid, path, dest, max_bytes=None, resume_from=0):
@@ -121,6 +123,7 @@ class CopiesOfOneObject(unittest.TestCase):
                     raise OSError(errno.ENOSPC, "No space left on device")
                 with open(dest, "ab" if resume_from else "wb") as out:
                     out.write(sent)
+                self.sent[path] += len(sent)
                 if step and resume_from + step < len(data):
                     raise SeafileConnectionError("dropped")
                 if resume_from + len(sent) > max_bytes:
@@ -153,6 +156,25 @@ class CopiesOfOneObject(unittest.TestCase):
         with self.assertRaisesRegex(snap.SnapshotError, "disk is full"):
             self.fetch({"/o/a": self.DATA}, room=50)
 
+    def test_a_page_that_a_proxy_sends_in_its_place_does_not_make_it_damaged(self):
+        """It comes with 200: a copy that was whole was called damaged, with the advice to delete it."""
+        page = b"<html>Sign in</html>"
+        why, _got = self.fetch({"/o/a": page}, listed=("a",))
+        self.assertIsInstance(why, snap.payload_restore.NotFetched)
+        self.assertIsInstance(self.fetch({"/o/a": page, "/o/b": b"z" * 100}, listed=("a", "b"))[0], snap.payload_restore.NotFetched)
+        why, _got = self.fetch({"/o/a": page}, listed=("a",), size=len(page))          # the file itself is that short
+        self.assertNotIsInstance(why, snap.payload_restore.NotFetched)
+        self.assertNotEqual(why, snap.payload_restore._NOT_THERE)
+
+    def test_one_that_failed_and_is_then_not_listed_was_there_a_moment_ago(self):
+        why, _got = self.fetch({"/o/a": (20, b"z" * 200)})
+        self.assertIsInstance(why, snap.payload_restore.NotFetched)
+
+    def test_a_damaged_one_is_read_once_while_another_is_tried_again(self):
+        self.assertEqual(self.fetch({"/o/a": 30, "/o/b": b"z" * 100}, listed=("a", "b")), (None, self.DATA))
+        self.assertEqual(self.sent["/o/b"], 100)
+        self.assertEqual(self.fetch({"/o/a": 60, "/o/b": b"z" * 100}, listed=("a", "b"), room=150), (None, self.DATA))
+
     def test_one_listed_with_another_size_is_damaged_however_its_download_ends(self):
         why, _got = self.fetch({"/o/a": b"z" * 130}, listed=("a",), size=130)
         self.assertNotIsInstance(why, snap.payload_restore.NotFetched)
@@ -165,6 +187,61 @@ class CopiesOfOneObject(unittest.TestCase):
         why, _got = self.fetch({"/o/a": None, "/o/b": b"z" * 100}, listed=("b",))
         self.assertNotIsInstance(why, snap.payload_restore.NotFetched)
         self.assertEqual(self.fetch({"/o/a": None}), (snap.payload_restore._NOT_THERE, None))
+
+
+class AnyOrderOfFailures(unittest.TestCase):
+    """The rule ``payload_upload._recover_retired`` relies on when it records a file as lost, over many orders of drops, refusals, pages and full disks."""
+    CASES = 1500
+
+    def test_never_gives_an_answer_while_a_whole_copy_is_there(self):
+        import random
+        good, waits = bytes(range(40)), unittest.mock.patch.object(snap.payload_restore, "_DOWNLOAD_WAITS", (0, 0, 0, 0))
+        item = {"sha256": hashlib.sha256(good).hexdigest(), "size": 40}
+        for seed in range(self.CASES):
+            rng = random.Random(seed)
+            stored = {f"/o/{n}": rng.choice((good, good, b"z" * 40, good[:25], good + b"x", None)) for n in "abc"[:rng.randint(1, 3)]}
+            room = rng.choice((40, 60, 85, 10_000))
+            settled = rng.random() < 0.8          # else the listing can fail as well
+
+            class Client:
+                def download_file_to(_client, _rid, path, dest, max_bytes=None, resume_from=0, _rng=rng, _stored=stored, _room=room):
+                    kind, data = _rng.choice(("all", "drop", "drop", "404", "403", "503", "page")), _stored[path]
+                    if kind == "404" or data is None:
+                        return False
+                    if kind in ("403", "503"):
+                        raise SeafileAPIError(f"HTTP {kind}", http_status=int(kind))
+                    sent = b"<html>sign in" if kind == "page" else data[resume_from:]
+                    sent = sent[:_rng.randrange(len(sent) + 1)] if kind == "drop" else sent
+                    start = 0 if kind == "page" else resume_from
+                    if sum(p.stat().st_size for p in pathlib.Path(dest).parent.iterdir() if p != pathlib.Path(dest)) + start + len(sent) > _room:
+                        raise OSError(errno.ENOSPC, "No space left on device")
+                    with open(dest, "ab" if start else "wb") as out:
+                        out.write(sent)
+                    if kind == "drop":
+                        raise SeafileConnectionError("dropped")
+                    if start + len(sent) > max_bytes:
+                        raise SeafileAPIError("more than expected")
+                    return True
+
+                def list_dir_checked(_client, _rid, _folder, _rng=rng, _stored=stored, _settled=settled, **_k):
+                    if not _settled and _rng.random() < 0.5:
+                        raise SeafileConnectionError("listing")
+                    return [{"name": p[3:], "type": "file", "size": len(d)} for p, d in _stored.items() if d is not None]
+            with self.subTest(seed=seed), tempfile.TemporaryDirectory() as tmp, waits:
+                dest, wrong = pathlib.Path(tmp) / "out", []
+                try:
+                    why = snap.payload_restore._download_verified(Client(), "r", list(stored), dest, item, pathlib.Path(tmp), wrong)
+                except snap.SnapshotError as exc:
+                    self.assertIn("disk is full", str(exc))
+                    why = snap.payload_restore.NotFetched("")
+                self.assertEqual([p.name for p in pathlib.Path(tmp).iterdir()], ["out"] if why is None else [])
+                if why is None:
+                    self.assertEqual(dest.read_bytes(), good)
+                elif not isinstance(why, snap.payload_restore.NotFetched):
+                    self.assertNotIn(good, stored.values())
+                    self.assertEqual(sorted(wrong), sorted(p for p, d in stored.items() if d is not None))
+                self.assertEqual(len(wrong), len(set(wrong)))
+                self.assertNotIn(good, [stored[p] for p in wrong])
 
 
 class TwoNamesOfOneObject(_PayloadFixture):

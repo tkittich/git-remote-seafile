@@ -122,31 +122,35 @@ class NotFetched(str):
 _NOT_THERE = "object not found on the server"
 
 
-def _settled(client: SeafileClient, rid: str, paths: "list[str]", size: int, wrong: "list[str]") -> "NotFetched | None":
+def _settled(client: SeafileClient, rid: str, unread: "dict[str, NotFetched | None]", size: int, wrong: "list[str]") -> "NotFetched | None":
     """What the folder's listing says of the copies whose bytes did not arrive; ``None`` when it settles every one of them.
 
-    Only a listing says that a file is not there: a proxy, or a server that is starting, also answers "not found" (W586).  A copy
-    listed with another size is damaged, and joins *wrong*: one that is too long is refused by the download every time (W577)."""
+    *unread* holds each of them with what its download said, ``None`` for "not found".  Only a listing says that a file is not there: a
+    proxy, or a server that is starting, also answers "not found" (W586); and a copy that is not listed after its download failed was
+    there a moment ago, so that settles nothing.  A copy listed with another size is damaged, and joins *wrong*: one that is too long is
+    refused by the download every time (W577)."""
     from git_remote_seafile import listing
     from git_remote_seafile.client import SeafileAPIError
-    if not hasattr(client, "list_dir_checked"):
-        return None
-    unread: "NotFetched | None" = None
-    for path in paths:
+    open_: "NotFetched | None" = None
+    for path, said in unread.items():
+        if not hasattr(client, "list_dir_checked"):
+            open_ = said or open_
+            continue
         folder, _, name = path.rpartition("/")
         try:
             entry = next((e for e in listing.entries_of(client, rid, folder or "/") if e.get("name") == name and e.get("type") != "dir"), None)
         except (SeafileAPIError, OSError) as exc:
-            unread = NotFetched(f"whether the server has the object could not be asked ({type(exc).__name__}: {exc})")
+            open_ = said or NotFetched(f"whether the server has the object could not be asked ({type(exc).__name__}: {exc})")
             continue
         if entry is None:
+            open_ = said or open_
             continue
         listed = entry.get("size")
         if isinstance(listed, int) and not isinstance(listed, bool) and listed != size:
             wrong.append(path)
         else:
-            unread = NotFetched("the server lists the object and did not give its bytes: run it again")
-    return unread
+            open_ = said or NotFetched("the server lists the object and did not give its bytes: run it again")
+    return open_
 
 
 class ObjectsNotThere(common.SnapshotError):
@@ -164,12 +168,12 @@ def _download_verified(
     name that git had just restored, which was overwritten and then renamed
     away -- and the restore went on to certify the tree.
 
-    Every name is asked in every round, whatever another one answered: a good copy was never tried while the first
+    Every name is asked in every round until it is known to be damaged, whatever another one answered: a good copy was never tried while the first
     name listed answered a server error (W575).  A download that was cut short is continued in the next round.  Each
     name has a partial file of its own, so that a damaged copy never spoils what a good one has sent.
 
     What is returned for a failure is an answer only when it is not ``NotFetched``: then every copy was read whole
-    from byte 0 and is wrong, or its folder does not list it.  A large file can be recorded as lost on that answer.
+    from byte 0 and has other bytes, or the folder lists it with another size, or neither the server nor the folder has it.  A large file can be recorded as lost on that answer.
     *wrong* receives the names of the damaged copies.
     """
     stem = f"{item['sha256']}.{os.getpid()}"
@@ -184,7 +188,8 @@ def _download_verified(
                 pass          # a held handle: this one file fails, the restore goes on
 
     def read(part: Path, source_path: str) -> "str | None":
-        """One copy, as far as it comes: "" when it is the object, ``None`` for "not found", else what is wrong with it, read from byte 0."""
+        """One copy, as far as it comes: "" when it is the object, ``None`` for "not found", else what is wrong with it, read from byte 0.
+        Fewer bytes than the object has are a failure: a proxy's page comes with 200 too, and only the listing tells it from a file that is short."""
         while True:
             held = part.stat().st_size if part.exists() else 0
             try:
@@ -198,15 +203,14 @@ def _download_verified(
                 raise
             if not got:
                 return None
-            if part.stat().st_size != item["size"]:
-                why = f"size {part.stat().st_size}, manifest says {item['size']}"
-            elif payload_upload._sha256_file(part) != item["sha256"]:
-                why = "SHA-256 does not match the manifest"
-            else:
+            size = part.stat().st_size
+            if size == item["size"] and payload_upload._sha256_file(part) == item["sha256"]:
                 return ""
             part.unlink(missing_ok=True)
+            if not held and size != item["size"]:
+                raise common.SnapshotError(f"size {size}, manifest says {item['size']}")
             if not held:
-                return why
+                return "SHA-256 does not match the manifest"
             # continued from a partial, so nothing is known of the copy yet: read it again from the start
 
     for each in parts:
@@ -214,29 +218,30 @@ def _download_verified(
     part = parts[0]
     last = ""
     verified = passing = False
-    failed: "NotFetched | None" = None
-    unread: "list[str]" = []          # the copies whose bytes did not arrive in the last round
+    unread: "dict[str, NotFetched | None]" = {}          # the copies whose bytes did not arrive in the last round, and what was said
+    damaged: "list[str]" = []          # read whole: not asked again, for nothing new can come of it
     try:
         for wait_seconds in _DOWNLOAD_WAITS:
             if passing:
                 still.pause(wait_seconds, "waiting before a download that failed is tried again")
-            passing, failed, unread, damaged = False, None, [], []
+            passing, unread = False, {}
             for part, source_path in zip(parts, source_paths, strict=False):          # every copy the index names, then the next: a bad one is not the end
+                if source_path in damaged:
+                    continue
                 try:
                     why = read(part, source_path)
                 except Exception as exc:  # noqa: BLE001 - a copy that cannot be fetched is not the end while another is named; a dropped transfer is waited out and continued
                     if getattr(exc, "errno", None) == errno.ENOSPC:
                         raise common.SnapshotError(f"the disk is full while downloading into {scratch.parent.parent}") from None
                     said = str(exc) if isinstance(exc, common.SnapshotError) else f"{type(exc).__name__}: {exc}"
-                    failed = NotFetched(said)
+                    unread[source_path] = NotFetched(said)
                     passing = passing or _may_pass(exc)
-                    unread.append(source_path)
                     continue
                 if why == "":
                     verified = True
                     break
                 if why is None:
-                    unread.append(source_path)
+                    unread[source_path] = None
                 else:
                     last = why
                     damaged.append(source_path)
@@ -265,14 +270,10 @@ def _download_verified(
                 break
         return NotFetched(last)          # fetched and right, but not placed here
     wrong += damaged
-    known = len(wrong)
-    if unread:
-        unsettled = _settled(client, rid, unread, item["size"], wrong)
-        if unsettled is not None or (failed is not None and not hasattr(client, "list_dir_checked")):
-            return failed or unsettled
-        if len(wrong) > known and not last:
-            last = "the server holds it with another size than the manifest says"
-    return last if wrong else _NOT_THERE
+    unsettled = _settled(client, rid, unread, item["size"], wrong)
+    if unsettled is not None:
+        return unsettled
+    return (last or "the server holds it with another size than the manifest says") if wrong else _NOT_THERE
 
 
 #: Set in a restored repository once its git part is verified and its payload is still to come;
