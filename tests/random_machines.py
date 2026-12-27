@@ -33,7 +33,7 @@ sys.path.insert(1, str(pathlib.Path(__file__).resolve().parent.parent))
 import failure_sweep  # noqa: E402
 import two_writer_sweep as sweep  # noqa: E402
 from e2e_harness import init_repo, run_git  # noqa: E402
-from git_remote_seafile import lists2, repolog  # noqa: E402
+from git_remote_seafile import lists2, payload2, repolog  # noqa: E402
 
 URL, MACHINES = sweep.URL, "abm"
 #: Counts the requests of a command over all its processes in one file, a byte each (``W``: one that writes).  A killed process: before the n-th request is sent, or after the server did what it
@@ -129,8 +129,34 @@ class Trial(sweep.World):
         self.git(who, "checkout", "-q", "main")
         return done, (ref, tip)
 
-    def do_as_told(self, who: str, done: Any) -> bool:
-        """What the refusal *done* tells *who* to do before the command is run again; whether it told anything."""
+    def judged_apart(self) -> "list[str]":
+        """``judge`` in the middle of a command: its own clones and restores are not requests of that command, and are not killed with it."""
+        die = self.env.pop("GRS_DIE", None)
+        try:
+            return sweep.judge(self, self.damaged)
+        finally:
+            if die is not None:
+                self.env["GRS_DIE"] = die
+
+    def meanwhile(self, event: "Callable[[], Any]", judged: bool) -> Any:
+        """Another command, whole, in the middle of the one that is going on.  *judged*: after a put-back that one may be excused, and this one is not, if it found the repository sound (what it
+        does about damage it found is for ``judge_now``)."""
+        sound = judged and not self.judged_apart()
+        other = event()
+        if sound and other is not None:
+            self.bad += [f"{text} (after {other.name} of {other.who})" for text in self.judged_apart()]
+        return other
+
+    def take_again(self) -> None:
+        """What ``payload gc`` says of missing files: a snapshot of a folder that holds them as they were uploads them again.  Both folders as they are, and then theirs must be there."""
+        taken = [who for who in "ab" if self.follow(self.run_it(who, "snapshot", lambda who=who: self.snapshot(who, changed=False), "", "  as told "), True).returncode == 0]
+        stored = {hashlib.sha256(data).hexdigest() for name, data in self.files.items() if f"/{payload2.FOLDER}/" in name}
+        for who in taken:
+            if hashlib.sha256((self.work / who / "tree" / "big.bin").read_bytes()).hexdigest() not in stored:
+                self.bad.append(f"a snapshot of {who}'s unchanged folder did not upload its large file again")
+
+    def do_as_told(self, who: str, done: Any, name: str = "") -> bool:
+        """What the refusal *done* of the command *name* tells *who* to do before it is run again; whether it told anything."""
         said = str(done.stdout) + str(done.stderr)
         folder = self.folder(who)
         if "--accept-rollback" in said:
@@ -139,9 +165,8 @@ class Trial(sweep.World):
             self.cli("repair", URL, who=folder)
         elif self.may_lose and "Take a new snapshot once the files are back" in said:          # the library was put back to before a file was stored that no source has any more: said once, rightly
             return True
-        elif "Take a new snapshot on the machine that has the files" in said:
-            for machine in ("a", "b"):
-                self.snapshot(machine)
+        elif name == "payload gc" and "A snapshot of a folder that holds those files as they were uploads them again" in said:
+            self.take_again()
         elif self.profile == "git" and re.search(r"fetch first|non-fast-forward|stale info|moved since|was deleted since", said):
             fetched = self.git(who, "fetch", "origin", check=False)
             if "--accept-rollback" in str(fetched.stderr):
@@ -179,11 +204,12 @@ class Trial(sweep.World):
         first, *rest = name.split()
         return name, lambda: (self.cli(first, URL, *rest, who=who), None), ""
 
-    def snapshot(self, who: str) -> "tuple[Any, tuple[str, str] | None]":
-        self.made += 1
+    def snapshot(self, who: str, changed: bool = True) -> "tuple[Any, tuple[str, str] | None]":
         tree = self.work / who / "tree"
-        (tree / "big.bin").write_bytes(sweep._big(str(self.rng.randint(1, 4))))
-        (tree / f"{who}.txt").write_text(str(self.made), encoding="utf-8")
+        if changed or not (tree / "big.bin").exists():
+            self.made += 1
+            (tree / "big.bin").write_bytes(sweep._big(str(self.rng.randint(1, 4))))
+            (tree / f"{who}.txt").write_text(str(self.made), encoding="utf-8")
         done = sweep._snapshot(who).run(self)
         if done.returncode:
             return done, None
@@ -259,7 +285,7 @@ class Trial(sweep.World):
         """Run a refused command again, now alone, after doing what it says.  It must work, and soon."""
         done, rounds = play.done, 0
         while done.returncode and rounds < 5 and not (play.deletes and "remote ref does not exist" in str(done.stderr)):
-            told = self.do_as_told(play.who, done)
+            told = self.do_as_told(play.who, done, play.name)
             if not told and not (interfered and rounds == 0):
                 self.bad.append(f"{play.name} of {play.who} ran alone and is refused without advice: {(str(done.stdout) + str(done.stderr))[-600:]}")
                 return done
@@ -310,10 +336,7 @@ class Trial(sweep.World):
             nonlocal fired
             fired += 1
             event = events.pop(0)
-            before = sweep.judge(self, self.damaged) if self.backs != backs and name not in _READERS else None
-            other = event()
-            if before is not None and other is not None:          # after a put-back the command that is going on may be excused, and another one that ran whole is not
-                self.bad += [f"{text} (after {other.name} of {other.who})" for text in sweep.judge(self, self.damaged) if text not in before]
+            other = self.meanwhile(event, self.backs != backs and name not in _READERS)
             if other is not None:
                 met.append(other)
             arm()

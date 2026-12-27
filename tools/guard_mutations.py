@@ -728,7 +728,7 @@ M = [
     ('git_remote_seafile/remote2.py', '        repolog.require_nothing_gone(helper.client, helper.repo_id, helper.repo_path, head.state, "nothing is pushed")', '        pass', 'tests.test_restore_between'),
     ('git_remote_seafile/gc2.py', '        repolog.require_nothing_gone(client, repo_id, base, current.state, "nothing more is deleted")', '        pass  #', 'tests.test_restore_between.ACleanupStopsWhenWhatItKeepsIsGone.test_a_named_pack_that_goes_missing_before_the_delete_stops_it'),
     ('git_remote_seafile/gc2.py', '        repolog.require_nothing_gone(client, repo_id, repo_path, head.state, "nothing was cleaned up")', '        pass', 'tests.test_restore_between'),
-    ('git_remote_seafile/repolog.py', '        check_not_rolled_back(client, repo_id, repo_path, read_head(client, repo_id, repo_path), (won.seq, won.digest))', '        pass', 'tests.test_restore_between'),
+    ('git_remote_seafile/repolog.py', '            now = read_head(client, repo_id, repo_path)\n        except NewerFormat', '            now = won\n        except NewerFormat', 'tests.test_restore_between'),
     ('git_remote_seafile/blob/overlay_put.py', '        if absent:\n            result.outcome', '        if False:\n            result.outcome', 'tests.test_overlay_put'),
     ('git_remote_seafile/repolog.py', 'listed = client.list_dir(repo_id, f"{repo_path.rstrip(\'/\')}/objects/pack2", fresh=True)', 'listed = client.list_dir_checked(repo_id, f"{repo_path.rstrip(\'/\')}/objects/pack2", fresh=True) or []', 'tests.test_restore_between.NothingIsBuiltOnWhatIsMissing.test_one_false_not_found_on_the_pack_folder_is_not_lost_data'),
     ('git_remote_seafile/snapshot/remote_ops.py', 'if not isinstance(exc, payload_upload.RecordedLost):', 'if False:', 'tests.test_snapshot_payload.KeptBranchTests.test_a_branch_whose_check_after_the_push_failed_is_checked_again'),
@@ -950,7 +950,13 @@ M = [
     ('git_remote_seafile/snapshot/remote_ops.py', '        except common.package_errors() as exc:\n            print(f"Warning: the set-aside', '        except common.SnapshotError as exc:\n            print(f"Warning: the set-aside', 'tests.test_snapshot_payload.KeptBranchTests.test_a_server_that_fails_while_one_is_sent_does_not_end_the_run'),
     ('git_remote_seafile/snapshot/cli.py', 'if runreport.RUN_FACTS.get("pushed") else ""', 'if False else ""', 'tests.test_snapshot_payload.KeptBranchTests.test_a_failure_after_the_push_says_the_snapshot_went'),
     ('git_remote_seafile/snapshot/cli.py', '    runreport.RUN_FACTS.pop("pushed", None)', '    pass', 'tests.test_snapshot_payload.KeptBranchTests.test_a_failure_after_the_push_says_the_snapshot_went'),
-    ('git_remote_seafile/snapshot/payload_gc_run.py', '"Take a new snapshot on the machine that has the files: it uploads them again")', '"")', 'tests.test_snapshot_payload.KeptBranchTests.test_what_payload_gc_says_of_a_missing_file_works_in_an_unchanged_folder'),
+    ('git_remote_seafile/snapshot/payload_gc_run.py', 'A snapshot of a folder that holds those files as they were uploads them again, whatever its branch; ', '', 'tests.test_snapshot_payload.KeptBranchTests.test_what_payload_gc_says_of_a_missing_file_works_in_an_unchanged_folder'),
+    ('git_remote_seafile/snapshot/payload_gc_run.py', 'of them: {_needed_by(newest.where or {}, needed_now)}. ', 'of them. ', 'tests.test_snapshot_payload.KeptBranchTests.test_a_file_only_another_branch_needs_is_named_with_it_and_uploaded_from_any_folder'),
+    ('git_remote_seafile/snapshot/payload_gc_run.py', 'if oid in kept_of and (ref in named or oid not in on_the_remote):', 'if oid in kept_of:', 'tests.test_snapshot_payload.KeptBranchTests.test_a_branch_nobody_needs_can_be_deleted_where_it_is_named'),
+    ('git_remote_seafile/snapshot/payload_gc_run.py', 'return f"{full} in the vault" if own else full', 'return full', 'tests.test_snapshot_payload.KeptBranchTests.test_a_branch_nobody_needs_can_be_deleted_where_it_is_named'),
+    ('git_remote_seafile/repolog.py', '        except NewerFormat as exc:          # a newer version wrote after it', '        except ZeroDivisionError as exc:          # a newer version wrote after it', 'tests.test_repolog.VersionTests.test_an_entry_a_newer_version_wrote_on_is_written_all_the_same'),
+    ('git_remote_seafile/repolog.py', '            if not _stands(client, repo_id, repo_path, won):', '            if False:', 'tests.test_repolog.VersionTests.test_an_entry_a_newer_version_wrote_over_is_not_called_unwritten'),
+    ('git_remote_seafile/repolog.py', '            check_not_rolled_back(client, repo_id, repo_path, now, (won.seq, won.digest))', '            pass', 'tests.test_repolog.OvertakenByARestore.test_a_plain_put_back_after_the_write_says_so'),
 ]
 
 def main() -> None:

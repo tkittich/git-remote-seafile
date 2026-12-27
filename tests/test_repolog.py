@@ -506,6 +506,37 @@ class VersionTests(Base):
         raw = json.dumps(body, sort_keys=True, separators=(",", ":")).encode("ascii")
         self.files[self.path(seq)] = raw + b"\n" + hashlib.sha256(raw).hexdigest().encode("ascii") + b"\n"
 
+    def written_on(self, *, over_ours: bool):
+        """A commit after which, before it looks again, a newer version writes an entry this version cannot read; *over_ours*: the library is put back first, so that ours is gone."""
+        self.commit("refs/heads/main", A)
+        real = repolog.append
+
+        def append(client, rid, repo, parent, state):
+            won = real(client, rid, repo, parent, state)
+            if over_ours:
+                del self.files[self.path(won.seq)]
+            self.put_entry(won.seq + (0 if over_ours else 1), won.digest, read=2, write=2, newfield=1)
+            return won
+        with patch.object(repolog, "append", append):
+            return self.commit("refs/heads/other", B)
+
+    def test_an_entry_a_newer_version_wrote_on_is_written_all_the_same(self):
+        """W556: the look after the write could not read the newer entry, and the command said that it had changed nothing."""
+        try:
+            won = self.written_on(over_ours=False)
+        except repolog.NewerFormat as exc:
+            self.fail(f"the entry stands, and the command failed: {exc}")
+        self.assertEqual(won.seq, 1)
+
+    def test_an_entry_a_newer_version_wrote_over_is_not_called_unwritten(self):
+        try:
+            self.written_on(over_ours=True)
+        except repolog.LogError as exc:
+            self.assertIsInstance(exc, repolog.OutcomeUnknown)
+            self.assertIn("whether it still counts is not known, because a newer version has written since", str(exc))
+        else:
+            self.fail("told as done")
+
     def test_a_new_entry_says_what_it_needs(self):
         self.commit("refs/heads/main", A)
         body = json.loads(self.files[self.path(0)].split(b"\n")[0])

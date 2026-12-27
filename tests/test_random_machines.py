@@ -83,10 +83,56 @@ class WhatATrialNotices(unittest.TestCase):
         self.trial.run_it("a", "doctor", lambda: (subprocess.CompletedProcess([], 1, "", "Traceback (most recent call last):\n"), None), "")
         self.assertIn("a traceback of doctor", "".join(self.trial.bad))
 
+    def test_judging_in_the_middle_of_a_command_is_not_counted_and_not_killed_with_it(self):
+        count = self.trial.base / "count"
+        self.trial.env["GRS_DIE"] = f"{count}|1|before|all"
+        self.assertEqual(self.trial.judged_apart(), [])
+        self.assertFalse(count.exists())
+        self.assertIn("GRS_DIE", self.trial.env, "the command goes on as it was")
+
+    def test_another_command_is_blamed_for_what_it_broke_and_not_for_what_it_found(self):
+        name = next(n for n in self.trial.files if "/objects/pack2/" in n and n.endswith(".pack"))
+        data = self.trial.files[name]
+
+        def breaks():
+            self.trial.files.pop(name, None)
+            return random_machines.Play("b", "gc", None, "", None, False)
+
+        def mends():
+            self.trial.files[name] = data[:-1]          # broken in another way than it was found
+            return random_machines.Play("b", "repair", None, "", None, False)
+        self.trial.meanwhile(breaks, True)
+        self.assertIn("(after gc of b)", "".join(self.trial.bad))
+        self.trial.bad.clear()
+        self.trial.meanwhile(mends, True)
+        self.assertEqual(self.trial.bad, [])
+
     def test_a_command_that_is_killed_leaves_no_answer(self):
         self.trial.env["GRS_DIE"] = f"{self.trial.base / 'count'}|1|before|one"
         done = self.trial.cli("doctor", random_machines.URL, who="a")
         self.assertEqual((done.returncode, done.stdout), (9, ""))
+
+
+class WhatPayloadGcAdvises(unittest.TestCase):
+    """W554: the advice is followed with the folders as they are, and it must bring the files back."""
+
+    def setUp(self):
+        self.trial = random_machines.Trial(1, "vault")
+        self.addCleanup(self.trial.close)
+        self.trial.begin()
+        for name in [n for n in self.trial.files if f"/{random_machines.payload2.FOLDER}/" in n]:
+            del self.trial.files[name]
+
+    def test_an_unchanged_folder_brings_its_file_back(self):
+        play = self.trial.run_it("m", "payload gc", lambda: (sweep.PGC.run(self.trial), None), "")
+        self.assertEqual(play.done.returncode, 3, play.done.stdout + play.done.stderr)
+        self.assertEqual((self.trial.follow(play, False).returncode, self.trial.bad), (0, []), self.trial.log)
+
+    def test_advice_that_brings_nothing_back_is_noticed(self):
+        with mock.patch.object(self.trial, "snapshot", lambda who, changed=True: (subprocess.CompletedProcess([], 0, "", ""), None)):
+            (self.trial.work / "b" / "tree" / "big.bin").write_bytes(b"b")
+            self.trial.take_again()
+        self.assertIn("a snapshot of a's unchanged folder did not upload its large file again", self.trial.bad)
 
 
 if __name__ == "__main__":

@@ -4481,19 +4481,64 @@ class KeptBranchTests(_PayloadFixture):
             self.assertFalse(snap.payload_cli.maybe_report_payload_gc(self.case, self.case, self.remote))
         self.assertIn("payload report skipped: git did not start", said.getvalue())
 
+    def lose(self, data: bytes) -> None:
+        files = self.stub.files[next(iter(self.stub.files))]
+        gone = [p for p in files if p.startswith(f"{self.objects}/") and _sha(data) in p]
+        self.assertTrue(gone)
+        for path in gone:
+            del files[path]
+
+    def report(self, code: int, *args: object) -> str:
+        rc, out, err = self.run_tool("payload", "gc", "--remote", self.remote, *args)
+        self.assertEqual(rc, code, out + err)
+        return out
+
     def test_what_payload_gc_says_of_a_missing_file_works_in_an_unchanged_folder(self):
         """W554: it said that the newest snapshot needs files the server does not have, and nothing of what to do."""
         self.assertEqual(self.snapshot()[0], 0)
-        files = self.stub.files[next(iter(self.stub.files))]
-        for path in [p for p in files if p.startswith(f"{self.objects}/") and _sha(self.big1) in p]:
-            del files[path]
-        rc, out, err = self.run_tool("payload", "gc", "--remote", self.remote)
-        self.assertEqual(rc, 3, out + err)
-        self.assertIn("Take a new snapshot on the machine that has the files: it uploads them again", out)
+        self.lose(self.big1)
+        said = self.report(3)
+        self.assertIn("A snapshot of a folder that holds those files as they were uploads them again, whatever its branch", said)
+        self.assertRegex(said, r"the newest snapshot of a branch or tag needs 1 of them: snapshot \([^()]+\)\. ")
         rc, out, err = self.snapshot()
         self.assertEqual(rc, 0, out + err)
-        rc, out, err = self.run_tool("payload", "gc", "--remote", self.remote)
+        self.report(0)
+
+    def test_a_file_only_another_branch_needs_is_named_with_it_and_uploaded_from_any_folder(self):
+        """W555: "take a new snapshot" did nothing for a set-aside branch, which never gets one, and ``payload gc`` stayed at exit 3 with the same words."""
+        big3, kept = self.diverge(source_still_has_it=False)
+        self.lose(big3)
+        self.assertIn(f"needs 1 of them: {kept} (big3.bin). ", self.report(3))
+        rc, out, err = self.snapshot()
         self.assertEqual(rc, 0, out + err)
+        self.assertIn(f"{kept} (big3.bin). ", self.report(3), "a folder without the file mends nothing, and it was not said to")
+        (self.src / "back.bin").write_bytes(big3)
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.report(0)
+        self.check_restores(big3, kept)
+
+    def test_a_branch_nobody_needs_can_be_deleted_where_it_is_named(self):
+        big3, kept = self.diverge(source_still_has_it=False)
+        self.lose(big3)
+        self.assertIn(f"needs 1 of them: {kept} (big3.bin). ", self.report(3, "--vault", self.vault_b), "once, though the vault has it too")
+        with unittest.mock.patch.dict(os.environ, self.env):
+            _git(self.vault_b, "push", "-q", self.remote, "--delete", kept)
+        self.report(0)
+        self.assertIn(f"needs 1 of them: {kept} in the vault (big3.bin). ", self.report(3, "--vault", self.vault_b))
+        _git(self.vault_b, "branch", "-q", "-D", kept)
+        self.report(0, "--vault", self.vault_b)
+
+    def test_a_file_that_changed_since_leaves_only_the_old_snapshot_incomplete(self):
+        self.assertEqual(self.snapshot()[0], 0)
+        self.lose(self.big1)
+        name = next(p for p in self.src.rglob("*") if p.is_file() and p.read_bytes() == self.big1)
+        name.write_bytes(os.urandom(len(self.big1)))
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        said = self.report(0)
+        self.assertIn("are NOT on the server", said)
+        self.assertNotIn("the newest snapshot of a branch or tag needs", said)
 
     def test_a_branch_whose_check_after_the_push_failed_is_checked_again(self):
         _big3, _kept = self.diverge(source_still_has_it=True)

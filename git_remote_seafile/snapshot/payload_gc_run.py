@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from .. import fence2
+from .. import fence2, git_util
 from ..client import SeafileAPIError
 from ..listing import entries_of
 from ..refs import is_conflict_copy, is_numbered_copy
@@ -167,6 +167,7 @@ class _History(NamedTuple):
     dropped: list[_LostRef]      #: refs seen by the last --payload-delete that lost history
     expired: int                 #: commits --payload-keep leaves out of the count
     lost_paths: tuple[str, ...] = ()  #: paths only the commits --payload-keep leaves out hold
+    where: "dict[str, dict[str, str]] | None" = None  #: with ``say_where``: each branch and tag, by the name a person knows -> its newest snapshot's objects and their paths
 
 
 def _name_the_refs(repo: Path, remote: str, refs: "list[str]") -> "tuple[str, dict[str, str]]":
@@ -188,7 +189,7 @@ def _name_the_refs(repo: Path, remote: str, refs: "list[str]") -> "tuple[str, di
 def _hashes_in_history(
     remote: str | None, vault: Path | None, keep: int | None = None,
     seen: dict[str, str] | None = None, want_lost: bool = True, newest: bool = False,
-    wanted: "dict[str, str] | None" = None,
+    wanted: "dict[str, str] | None" = None, say_where: bool = False,
 ) -> _History:
     """Every payload object referenced from every ref of *remote* and, when given, of
     the local *vault* (which must be one).  *wanted* is the refs of the log the caller read; ``None`` is a repository in the
@@ -197,7 +198,7 @@ def _hashes_in_history(
     With ``remote=None`` only the vault is read: nothing is downloaded.  ``newest``
     (with ``keep=1``) asks what the newest snapshots need, not what to keep: a vault
     branch that is only behind the remote's is left out, since the remote's retention
-    may rightly have removed what its old tip needed."""
+    may rightly have removed what its old tip needed.  ``say_where`` (with ``keep``) also says which branch or tag needs what."""
     from . import payload_history
     if vault is not None and not (vault / ".git").exists():
         raise common.SnapshotError(
@@ -285,17 +286,16 @@ def _hashes_in_history(
             commits = everything_list
         else:
             # Ids, not names: a name Python cannot encode (the C locale) never goes on a command line.
-            refs = gitrun.git(repo, None, ["for-each-ref", "--format=%(objectname)"], cwd=Path(td)).stdout.split()
+            names = [line.partition(" ") for line in git_util.lines(gitrun.git(repo, None, ["for-each-ref", "--format=%(objectname) %(refname)"], cwd=Path(td)).stdout)]
+            refs = [oid for oid, _, _ in names]
             if newest and remote is not None and vault is not None and tips:
                 mine = gitrun.git(repo, None, ["for-each-ref", "--format=%(objectname)", "refs/remotes/local/"], cwd=Path(td)).stdout.split()
                 theirs = set(tips.values())
                 on_remote = set(gitrun.git(repo, None, ["rev-list", "--stdin"], cwd=Path(td), stdin="".join(f"{oid}\n" for oid in sorted(theirs))).stdout.split())
                 behind = {oid for oid in mine if oid in on_remote and oid not in theirs}
                 refs = [ref for ref in refs if ref not in behind]
-            kept: set[str] = set()
-            for ref in sorted(set(refs)):
-                kept.update(gitrun.git(repo, None, ["rev-list", f"--max-count={keep}", ref],
-                                cwd=Path(td)).stdout.split())
+            kept_of = {ref: gitrun.git(repo, None, ["rev-list", f"--max-count={keep}", ref], cwd=Path(td)).stdout.split() for ref in sorted(set(refs))}
+            kept = {commit for of_ref in kept_of.values() for commit in of_ref}
             commits = sorted(kept)
             everything = set(everything_list)
             # Only a snapshot that has a manifest can become unrestorable: one taken
@@ -307,8 +307,37 @@ def _hashes_in_history(
         if not commits:
             return _History({}, 0, 0, tips, dropped, expired, lost)
         blobs = set(payload_manifest.manifests_in(repo, None, commits, cwd=Path(td)))
-        hashes = {item["sha256"]: item["size"] for item in payload_manifest.manifest_items(repo, None, sorted(blobs), cwd=Path(td), refusal="refusing to decide what is unreferenced")}
-        return _History(hashes, len(commits), len(blobs), tips, dropped, expired, lost)
+        refusal = "refusing to decide what is unreferenced"
+        hashes = {item["sha256"]: item["size"] for item in payload_manifest.manifest_items(repo, None, sorted(blobs), cwd=Path(td), refusal=refusal)}
+        where: "dict[str, dict[str, str]] | None" = None
+        if say_where and keep is not None:
+            where, on_the_remote = {}, {oid for oid, _, ref in names if ref in named}
+            for oid, _, ref in names:
+                if oid in kept_of and (ref in named or oid not in on_the_remote):          # the vault's copy of a branch the remote has says nothing more
+                    held = payload_manifest.manifests_in(repo, None, kept_of[oid], cwd=Path(td))
+                    where[_name_for_a_person(ref, named)] = {
+                        item["sha256"]: item["path"] for item in payload_manifest.manifest_items(repo, None, held, cwd=Path(td), refusal=refusal)}
+        return _History(hashes, len(commits), len(blobs), tips, dropped, expired, lost, where)
+
+
+def _name_for_a_person(ref: str, named: "dict[str, str]") -> str:
+    """*ref* of the scratch repository (or of the vault, read where it lies) as the branch or tag it stands for, and whether it is the vault's own."""
+    full, own = named.get(ref, ref), ref not in named
+    for prefix, kind in (("refs/remotes/local-tags/", "tag "), ("refs/remotes/local/", ""), ("refs/tags/", "tag "), ("refs/heads/", "")):
+        if full.startswith(prefix):
+            full = kind + full[len(prefix):]
+            break
+    return f"{full} in the vault" if own else full
+
+
+def _needed_by(where: "dict[str, dict[str, str]]", missing: "set[str]") -> str:
+    """The branches and tags whose newest snapshot needs one of *missing*, each with the first files it needs."""
+    parts = []
+    for name, held in sorted(where.items()):
+        paths = sorted(path for sha, path in held.items() if sha in missing)
+        if paths:
+            parts.append(f"{name} ({', '.join(paths[:3])}{f' and {len(paths) - 3} more' if len(paths) > 3 else ''})")
+    return ", ".join(parts[:10]) + (f" and {len(parts) - 10} more" if len(parts) > 10 else "")
 
 
 def _refs_the_helper_cannot_see(client: SeafileClient, rid: str, repo_path: str) -> list[str]:
@@ -567,16 +596,18 @@ def payload_gc(
         print(f"{len(gone_unused)} object(s) the index lists are not on the server and no snapshot needs them; --payload-delete drops them from the index")
     if gone_used:
         print(f"Warning: {len(gone_used)} object(s) the index lists are not on the server, and snapshots need them (first: {sorted(gone_used)[0][:20]}...); "
-              "they stay listed, so a restore tries them; run 'git seafile-snapshot payload verify' and take a new snapshot")
+              "they stay listed, so a restore tries them")
     if unnamed:
         print(f"unnamed: {unnamed} upload(s) that no index lists (a killed run's); `gc` sweeps them once they are old enough")
     if missing:
         print(f"Warning: {len(missing)} object(s) named by a manifest are NOT on the server; "
-              f"the snapshots that need them cannot be restored")
-    needed_now = missing and missing & set(_hashes_in_history(None if from_vault else remote, vault, keep=1, want_lost=False, newest=True, wanted=state.refs).hashes)
-    if needed_now:
-        print(f"Warning: the newest snapshot of a branch needs {len(needed_now)} of them. "
-              "Take a new snapshot on the machine that has the files: it uploads them again")
+              f"the snapshots that need them cannot be restored. A snapshot of a folder that holds those files as they were uploads them again, whatever its branch; "
+              f"the library's history or trash may still hold them too, under {repo_path}/{payload2.FOLDER}")
+    newest = _hashes_in_history(None if from_vault else remote, vault, keep=1, want_lost=False, newest=True, wanted=state.refs, say_where=True) if missing else None
+    needed_now = missing & set(newest.hashes) if newest else set()
+    if newest and needed_now:
+        print(f"Warning: the newest snapshot of a branch or tag needs {len(needed_now)} of them: {_needed_by(newest.where or {}, needed_now)}. "
+              "If those files have changed or are gone, a new snapshot of that branch is whole and this one stays incomplete. A branch or tag that nobody needs can be deleted")
     print(payload_guards.verification_note(client, rid, base))
     note = payload_guards.lost_note(client, rid, base)
     if note:

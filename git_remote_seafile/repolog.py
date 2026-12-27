@@ -1030,7 +1030,13 @@ def _still_there_after(client: SeafileClient, repo_id: str, repo_path: str, won:
     leaves an entry naming what is gone, or an entry above a gap in the log; that is said, never passed over as done."""
     seq = won.seq
     try:
-        check_not_rolled_back(client, repo_id, repo_path, read_head(client, repo_id, repo_path), (won.seq, won.digest))
+        try:
+            now = read_head(client, repo_id, repo_path)
+        except NewerFormat as exc:          # a newer version wrote after it: this entry was written all the same, and whether it still stands can be asked without reading that one
+            if not _stands(client, repo_id, repo_path, won):
+                raise OutcomeUnknown(f"log entry {seq} was written, and whether it still counts is not known, because a newer version has written since: {exc}") from None
+        else:
+            check_not_rolled_back(client, repo_id, repo_path, now, (won.seq, won.digest))
         gone = _new_packs_not_there(client, repo_id, repo_path, parent, wanted) or _new_list_not_there(client, repo_id, repo_path, parent, wanted)
     except SeafileAPIError as exc:          # written and read back: a listing that fails now does not undo it
         sys.stderr.write(f"Warning: log entry {seq} was written; what it names could not be checked again ({str(exc).removesuffix(AGAIN)})\n")
@@ -1050,7 +1056,7 @@ def _still_there_after(client: SeafileClient, repo_id: str, repo_path: str, won:
                 raise OutcomeUnknown(f"log entry {seq} was written while the library was being restored, and whether it still counts is not known: run the command again{unsure}") from None
             except LogDamaged as now:
                 exc = now
-            except (LogRolledBack, SeafileAPIError, OSError):
+            except (LogRolledBack, NewerFormat, SeafileAPIError, OSError):
                 pass
         if aside is None:
             raise OutcomeUnknown(f"log entry {seq} was written, but the log does not hold together now (the library was restored while this ran): {exc}{unsure}") from None
@@ -1059,6 +1065,14 @@ def _still_there_after(client: SeafileClient, repo_id: str, repo_path: str, won:
     if gone:
         raise OutcomeUnknown(f"log entry {seq} was written, but {gone}, which it names, was gone right after (the library was restored while this ran): "
                              "run 'git-remote-seafile repair <url>' from a clone that has the history, then run the command again")
+
+
+def _stands(client: SeafileClient, repo_id: str, repo_path: str, won: "Head") -> bool:
+    """Whether the log holds the entry *won* under its number."""
+    try:
+        return _Reader(client, repo_id, repo_path).entry(won.seq)[0] == won.digest
+    except (_Void, LogError):
+        return False
 
 
 def something_named_is_gone(client: SeafileClient, repo_id: str, repo_path: str, state: "State | None" = None) -> "str | None":
