@@ -178,5 +178,31 @@ class PackageRatchets(unittest.TestCase):
         self.assertEqual(got, {"hand-made fake writes in tests": 1, "MagicMock clients in tests": 1})
 
 
+class OptionsOnlyBecomeFewer(unittest.TestCase):
+    """Ease of use is goal 3 of PRINCIPLES.md: few options, and a default that is right for nearly everyone.
+
+    A new option is the maintainer's decision.  Look first for a default, or for something the tool can find out itself."""
+    LIMITS = {"the main command": 11, "sfblob": 32, "git seafile-snapshot": 33}
+
+    @staticmethod
+    def declared(source: str) -> int:
+        """The ``add_argument`` calls that declare an option (a positional argument is none)."""
+        return sum(isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "add_argument"
+                   and any(isinstance(a, ast.Constant) and str(a.value).startswith("-") for a in node.args) for node in ast.walk(ast.parse(source)))
+
+    def test_no_count_rises_and_a_fallen_one_is_written_down(self):
+        from git_remote_seafile import cli
+        package = ROOT / "git_remote_seafile"
+        got = {"the main command": sum(row[0].startswith("--") for *_, rows in cli._COMMANDS for row in rows)}
+        for name, folder in (("sfblob", "blob"), ("git seafile-snapshot", "snapshot")):
+            got[name] = sum(self.declared(path.read_text(encoding="utf-8")) for path in sorted((package / folder).rglob("*.py")))
+        self.assertEqual(got, self.LIMITS, "above a limit: find a default instead of a new option; below it: lower the number in tests/test_ratchets.py")
+        others = [p.name for p in package.glob("*.py") if self.declared(p.read_text(encoding="utf-8"))]
+        self.assertEqual(others, [], "options declared outside the three commands are not counted: count them here")
+
+    def test_the_counter_counts(self):
+        self.assertEqual(self.declared('p.add_argument("-n", "--dry-run")\np.add_argument("file")\np.add_argument("--yes")\n'), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

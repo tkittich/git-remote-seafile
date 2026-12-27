@@ -63,6 +63,7 @@ no runtime dependency except `requests`, no dev dependencies.
   before anything is built, and a reviewer's list is never executed as a to-do list.
 - **Design first, then code:** design, class walk, review, model or measurement, then code, then a combined bug review and next-slice design (`DESIGN_REVIEW_PROMPT.md`, specs tree).
 - **Walk every design against the root classes** (`ROOT_CLASSES.md`, every class) before review; **every find** goes into `EDGE_CASES.md` and `ROOT_CLASSES.md` **the same day**, unasked.
+- **Few commands, few options, a default that is right for nearly everyone** (`PRINCIPLES.md`, goal 3). Before a new option or question, look for a default that makes it needless; where ease and safety conflict, safety wins and the message says what to do.
 - **Fix the cause and its whole class**; **prove deletes**, do not only delete less; **measure before explaining**, verify by execution, and say plainly what was not reproduced.
   Say whether a vault is local or on the server.
 - **Tests:** targeted tests while working; slow modules through `tools/run_tests_parallel.py -j 12` (12 or 24 workers only) in the gates copy at a committed tip; the full gates

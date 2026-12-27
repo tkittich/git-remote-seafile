@@ -122,19 +122,31 @@ class NotFetched(str):
 _NOT_THERE = "object not found on the server"
 
 
-def _not_there(client: SeafileClient, rid: str, paths: "list[str]") -> str:
-    """The answer for an object no name of which could be downloaded.  Only a folder's listing says that a file is not there: a proxy or a
-    server that is starting also answers "not found" (W586)."""
+def _settled(client: SeafileClient, rid: str, paths: "list[str]", size: int, wrong: "list[str]") -> "NotFetched | None":
+    """What the folder's listing says of the copies whose bytes did not arrive; ``None`` when it settles every one of them.
+
+    Only a listing says that a file is not there: a proxy, or a server that is starting, also answers "not found" (W586).  A copy
+    listed with another size is damaged, and joins *wrong*: one that is too long is refused by the download every time (W577)."""
     from git_remote_seafile import listing
     from git_remote_seafile.client import SeafileAPIError
-    try:
-        for path in paths if hasattr(client, "list_dir_checked") else ():
-            folder, _, name = path.rpartition("/")
-            if any(e.get("name") == name and e.get("type") != "dir" for e in listing.entries_of(client, rid, folder or "/")):
-                return NotFetched("the server lists the object and answered \"not found\" for its bytes: run it again")
-    except (SeafileAPIError, OSError) as exc:
-        return NotFetched(f"whether the server has the object could not be asked ({type(exc).__name__}: {exc})")
-    return _NOT_THERE
+    if not hasattr(client, "list_dir_checked"):
+        return None
+    unread: "NotFetched | None" = None
+    for path in paths:
+        folder, _, name = path.rpartition("/")
+        try:
+            entry = next((e for e in listing.entries_of(client, rid, folder or "/") if e.get("name") == name and e.get("type") != "dir"), None)
+        except (SeafileAPIError, OSError) as exc:
+            unread = NotFetched(f"whether the server has the object could not be asked ({type(exc).__name__}: {exc})")
+            continue
+        if entry is None:
+            continue
+        listed = entry.get("size")
+        if isinstance(listed, int) and not isinstance(listed, bool) and listed != size:
+            wrong.append(path)
+        else:
+            unread = NotFetched("the server lists the object and did not give its bytes: run it again")
+    return unread
 
 
 class ObjectsNotThere(common.SnapshotError):
@@ -153,84 +165,85 @@ def _download_verified(
     away -- and the restore went on to certify the tree.
 
     Every name is asked in every round, whatever another one answered: a good copy was never tried while the first
-    name listed answered a server error (W575).  A download that was cut short is continued
-    in the next round.  Each name has a partial file of its own, so that a damaged copy never spoils what a good one has sent.
-    *wrong* receives the names that were read whole and are not the object.
+    name listed answered a server error (W575).  A download that was cut short is continued in the next round.  Each
+    name has a partial file of its own, so that a damaged copy never spoils what a good one has sent.
+
+    What is returned for a failure is an answer only when it is not ``NotFetched``: then every copy was read whole
+    from byte 0 and is wrong, or its folder does not list it.  A large file can be recorded as lost on that answer.
+    *wrong* receives the names of the damaged copies.
     """
     stem = f"{item['sha256']}.{os.getpid()}"
     parts = [scratch / (f"{stem}.{n}.part" if n else f"{stem}.part") for n in range(max(1, len(source_paths)))]
-    part = parts[0]
-    last = ""
-    verified = False
-    absent: "list[str]" = []          # the names the last round's answer was "not found" for
-    for each in parts:
-        each.unlink(missing_ok=True)      # a first attempt starts from nothing; only a retry resumes (RESUME.md D2)
-    failed_transfer = False
-    failed: "NotFetched | None" = None          # some copy could not be asked: then "not found" is not an answer
-    for wait_seconds in _DOWNLOAD_WAITS:
-        if failed_transfer:
-            still.pause(wait_seconds, "waiting before a download that failed is tried again")
-        failed_transfer = False
-        failed = None          # every name is asked again, so only this round's answers count
-        try:
-            # A failed transfer leaves its bytes, and the retry continues them; a partial that hashed wrong was
-            # deleted below, so the next attempt starts from byte 0 and never resumes the same bad bytes.
-            resumed = False          # only a round that continued a partial can have been wrong because of it
-            found = False
-            absent = []
-            for part, source_path in zip(parts, source_paths, strict=False):          # every copy the index names, then the next: a bad one is not the end
-                held = part.stat().st_size if part.exists() else 0
-                resumed = resumed or held > 0
-                try:
-                    got = client.download_file_to(rid, source_path, part, max_bytes=item["size"], resume_from=held)
-                except Exception as exc:  # noqa: BLE001 - a copy that cannot be fetched is not the end while another is named; a dropped transfer is retried and resumed by the next round
-                    if isinstance(exc, common.SnapshotError) or getattr(exc, "errno", None) == errno.ENOSPC:
-                        raise
-                    failed = NotFetched(f"{type(exc).__name__}: {exc}")
-                    failed_transfer = failed_transfer or _may_pass(exc)
-                    continue
-                if not got:
-                    absent.append(source_path)
-                    continue
-                found = True
-                if part.stat().st_size != item["size"]:
-                    last = f"size {part.stat().st_size}, manifest says {item['size']}"
-                elif payload_upload._sha256_file(part) != item["sha256"]:
-                    last = "SHA-256 does not match the manifest"
-                else:
-                    verified = True
-                    break
-                if wrong is not None and not held and source_path not in wrong:
-                    wrong.append(source_path)
-                part.unlink(missing_ok=True)
-            if verified:
-                break
-            if failed_transfer:
-                continue
-            if not found:
-                return failed or _not_there(client, rid, source_paths)
-            if not resumed:
-                # Every copy was read whole from byte 0 and none is right: asking again reads the same bytes (round 11b, Opus B6: four rounds of every
-                # copy, 16 GiB of transfer for a 4 GiB object, with no wait between them).
-                break
-        except common.SnapshotError as exc:
-            last = str(exc)
-            failed = NotFetched(last)
-        except Exception as exc:  # transient network or API error: wait, then continue from where it stopped
-            if getattr(exc, "errno", None) == errno.ENOSPC:
-                part.unlink(missing_ok=True)
-                raise common.SnapshotError(f"the disk is full while downloading into {scratch.parent.parent}") from None
-            last = f"{type(exc).__name__}: {exc}"
-            failed = NotFetched(last)
-            failed_transfer = _may_pass(exc)
-            if not failed_transfer:
-                break                                              # a refusal answers the same every time: it is not asked four times
-    for each in parts:
-        if not (verified and each == part):
+    wrong = [] if wrong is None else wrong
+
+    def remove(paths: "list[Path]") -> None:
+        for path in paths:
             try:
-                each.unlink(missing_ok=True)
+                path.unlink(missing_ok=True)
             except OSError:
                 pass          # a held handle: this one file fails, the restore goes on
+
+    def read(part: Path, source_path: str) -> "str | None":
+        """One copy, as far as it comes: "" when it is the object, ``None`` for "not found", else what is wrong with it, read from byte 0."""
+        while True:
+            held = part.stat().st_size if part.exists() else 0
+            try:
+                got = client.download_file_to(rid, source_path, part, max_bytes=item["size"], resume_from=held)
+            except Exception as exc:
+                others = [each for each in parts if each != part and each.exists()]
+                if getattr(exc, "errno", None) == errno.ENOSPC and others:
+                    remove(others)          # what the other copies sent may be all that is in the way
+                    if not any(each.exists() for each in others):
+                        continue
+                raise
+            if not got:
+                return None
+            if part.stat().st_size != item["size"]:
+                why = f"size {part.stat().st_size}, manifest says {item['size']}"
+            elif payload_upload._sha256_file(part) != item["sha256"]:
+                why = "SHA-256 does not match the manifest"
+            else:
+                return ""
+            part.unlink(missing_ok=True)
+            if not held:
+                return why
+            # continued from a partial, so nothing is known of the copy yet: read it again from the start
+
+    for each in parts:
+        each.unlink(missing_ok=True)      # a first attempt starts from nothing; only a retry resumes (RESUME.md D2)
+    part = parts[0]
+    last = ""
+    verified = passing = False
+    failed: "NotFetched | None" = None
+    unread: "list[str]" = []          # the copies whose bytes did not arrive in the last round
+    try:
+        for wait_seconds in _DOWNLOAD_WAITS:
+            if passing:
+                still.pause(wait_seconds, "waiting before a download that failed is tried again")
+            passing, failed, unread, damaged = False, None, [], []
+            for part, source_path in zip(parts, source_paths, strict=False):          # every copy the index names, then the next: a bad one is not the end
+                try:
+                    why = read(part, source_path)
+                except Exception as exc:  # noqa: BLE001 - a copy that cannot be fetched is not the end while another is named; a dropped transfer is waited out and continued
+                    if getattr(exc, "errno", None) == errno.ENOSPC:
+                        raise common.SnapshotError(f"the disk is full while downloading into {scratch.parent.parent}") from None
+                    said = str(exc) if isinstance(exc, common.SnapshotError) else f"{type(exc).__name__}: {exc}"
+                    failed = NotFetched(said)
+                    passing = passing or _may_pass(exc)
+                    unread.append(source_path)
+                    continue
+                if why == "":
+                    verified = True
+                    break
+                if why is None:
+                    unread.append(source_path)
+                else:
+                    last = why
+                    damaged.append(source_path)
+            if verified or not passing:
+                break          # a refusal, and a copy that was read whole, answer the same every time (round 11b, Opus B6: four rounds of a 4 GiB object)
+    finally:
+        remove([each for each in parts if not (verified and each == part)])
     if verified:
         # Placing the file is not the transfer: a name this volume refuses or a read-only folder fails
         # the same way every time, and trying again re-downloads the whole object (fable-S3-6).
@@ -251,9 +264,15 @@ def _download_verified(
                 last = f"could not place the downloaded file: {type(exc).__name__}: {exc}"
                 break
         return NotFetched(last)          # fetched and right, but not placed here
-    if failed is None and absent and isinstance(unasked := _not_there(client, rid, absent), NotFetched):
-        return unasked          # one copy is damaged, and one that is listed was not read: it may be whole, so the object is not lost
-    return failed or last
+    wrong += damaged
+    known = len(wrong)
+    if unread:
+        unsettled = _settled(client, rid, unread, item["size"], wrong)
+        if unsettled is not None or (failed is not None and not hasattr(client, "list_dir_checked")):
+            return failed or unsettled
+        if len(wrong) > known and not last:
+            last = "the server holds it with another size than the manifest says"
+    return last if wrong else _NOT_THERE
 
 
 #: Set in a restored repository once its git part is verified and its payload is still to come;

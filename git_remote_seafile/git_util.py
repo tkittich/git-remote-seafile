@@ -788,7 +788,7 @@ def objects_may_be_incomplete() -> bool:
 
 
 def tips_lack_history(shas: "list[str]") -> bool:
-    """True only when git walked from *shas* and said that something is missing: a walk that took too long, or could not start, proves nothing."""
+    """True when git walked from *shas* and ended with an error, which is what a missing object gives.  A walk that took too long, or could not start, proves nothing."""
     try:
         return run_git(["rev-list", "--objects", "--quiet", "--stdin"], input_bytes=("\n".join(dict.fromkeys(shas)) + "\n").encode("ascii"))[2] != 0
     except GitError:

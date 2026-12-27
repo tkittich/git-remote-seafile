@@ -90,13 +90,16 @@ class ATypedWord(_Store):
         before = dict(self.stub.files[self.rid])
         for argv in (("get", "notes.txt", "--overwrite"), ("delete", "notes.txt", "--yes")):
             with self.subTest(argv):
+                self.cwd = str(self.home / "work")
                 code, out, err = self.sf(*argv)
                 self.assertNotEqual(code, 0)
-                self.assertIn(str(self.home / "notes.txt"), out + err)
+                self.assertIn(f"run the same command in {self.home}", (out + err).replace('"', ""))
                 self.assertEqual((self.home / "notes.txt").read_bytes(), b"home v2, not stored")
                 self.assertEqual(self.stub.files[self.rid], before)
-        self.ok("get", str(self.home / "notes.txt"), "--overwrite")
+        self.cwd = str(self.home)          # as advised
+        self.ok("get", "notes.txt", "--overwrite")
         self.assertEqual((self.home / "notes.txt").read_bytes(), b"home v1")
+        self.cwd = str(self.home / "work")
         (self.home / "work/notes.txt").unlink()          # nothing of that name here: the stored name can only mean one thing
         self.ok("delete", "notes.txt", "--yes")
 
@@ -115,6 +118,12 @@ class ATypedWord(_Store):
             (self.home / "docs").symlink_to(self.elsewhere / "docs", target_is_directory=True)
         except OSError:
             self.skipTest("this account may not make links")
+        self.write("work/docs/b.txt", b"b")
+        self.cwd = str(self.home / "work")
+        code, out, err = self.sf("delete", "docs", "--yes")
+        self.assertNotEqual(code, 0)
+        self.assertIn("run the same command in", out + err)
+        self.cwd = str(self.home)          # as advised: the full path would follow the link, away from the stored name
         self.ok("delete", "docs", "--yes")
 
     def test_two_entries_are_one_only_in_one_folder_and_under_one_name(self):

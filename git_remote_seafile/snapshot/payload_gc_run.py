@@ -384,16 +384,6 @@ def _why_no_log(client: SeafileClient, rid: str, repo_path: str, remote: str) ->
     return "another machine made this repository, or finished its upgrade, while this ran. Run the command again"
 
 
-def _listed_size(client: SeafileClient, rid: str, path: str) -> "int | None":
-    """The size the server lists for the file at *path*, -1 when it lists no such file; ``None`` when that could not be asked, or no size came with it."""
-    folder, _, name = path.rpartition("/")
-    try:
-        found = next((e.get("size") for e in entries_of(client, rid, folder or "/") if e.get("name") == name and e.get("type") != "dir"), -1)
-    except (SeafileAPIError, OSError):
-        return None
-    return found if isinstance(found, int) and not isinstance(found, bool) else None
-
-
 def payload_verify(
     remote: str, vault: Path | None, *, count: str, allow_low_disk: bool = False
 ) -> int:
@@ -433,12 +423,7 @@ def payload_verify(
             )
             (Path(td) / sha).unlink(missing_ok=True)
             if why is not None:
-                unsure = isinstance(why, payload_restore.NotFetched)
-                if unsure:          # a copy that is longer than it may be is not downloaded: the size the server lists says that it is damaged
-                    listed = {path: _listed_size(client, rid, path) for path in paths if path not in wrong}
-                    wrong += [path for path, size in listed.items() if size not in (None, -1, sizes[sha])]
-                    unsure = any(size in (None, sizes[sha]) for size in listed.values())
-                kind = unread if unsure else bad if wrong else missing
+                kind = unread if isinstance(why, payload_restore.NotFetched) else bad if wrong else missing
                 kind.append(f"{sha}: {why}" + "".join(f"\n    damaged: {path}" for path in wrong))
             checked += sizes[sha]
             now = time.monotonic()
@@ -451,7 +436,7 @@ def payload_verify(
     for found, what, advice in (
         (bad, "are damaged", "If the source still has these files, delete the files named here in the web interface, then take a new snapshot: it uploads them again."),
         (missing, "are not on the server", "If the source still has these files, take a new snapshot: it uploads them again."),
-        (unread, "could not be read, which says nothing about them", "Run it again."),
+        (unread, "have a copy that could not be read, which says nothing about it", "Run it again."),
     ):
         if found:
             more = f"\n  ... and {len(found) - 20} more" if len(found) > 20 else ""

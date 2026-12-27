@@ -1,6 +1,7 @@
 """A snapshot or a restore that is stopped, or meets a file or a server that is not there for a moment (release review 1: W573 to W577, W586)."""
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import pathlib
@@ -106,17 +107,18 @@ class CopiesOfOneObject(unittest.TestCase):
     """``_download_verified`` alone: what each stored copy sends, and what comes of it."""
     DATA = bytes(range(100))
 
-    def fetch(self, copies: "dict[str, object]", listed: "tuple[str, ...]" = ()) -> "tuple[object, bytes | None]":
-        """A copy is its bytes, a number (that many bytes a request, then the link drops) or ``None`` (not found)."""
-        data = self.DATA
+    def fetch(self, copies: "dict[str, object]", listed: "tuple[str, ...]" = (), room: "int | None" = None, size: int = 100) -> "tuple[object, bytes | None]":
+        """A copy is its bytes, a number (that many good bytes a request, then the link drops), ``(number, bytes)`` (the same of other bytes) or ``None`` (not found)."""
 
         class Client:
-            def download_file_to(self, _rid, path, dest, max_bytes=None, resume_from=0):
+            def download_file_to(_client, _rid, path, dest, max_bytes=None, resume_from=0):
                 copy = copies[path]
                 if copy is None:
                     return False
-                step = copy if isinstance(copy, int) else None
+                step, data = (copy, self.DATA) if isinstance(copy, int) else copy if isinstance(copy, tuple) else (None, b"")
                 sent = data[resume_from:resume_from + step] if step else copy[resume_from:]
+                if room is not None and sum(p.stat().st_size for p in pathlib.Path(dest).parent.iterdir()) + len(sent) > room:
+                    raise OSError(errno.ENOSPC, "No space left on device")
                 with open(dest, "ab" if resume_from else "wb") as out:
                     out.write(sent)
                 if step and resume_from + step < len(data):
@@ -126,10 +128,10 @@ class CopiesOfOneObject(unittest.TestCase):
                 return True
 
             def list_dir_checked(self, _rid, _folder, **_k):
-                return [{"name": n, "type": "file", "size": 100} for n in listed]
+                return [{"name": n, "type": "file", "size": size} for n in listed]
         with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(snap.payload_restore, "_DOWNLOAD_WAITS", (0, 0, 0, 0)):
             dest = pathlib.Path(tmp) / "out"
-            why = snap.payload_restore._download_verified(Client(), "r", list(copies), dest, {"sha256": hashlib.sha256(data).hexdigest(), "size": 100}, pathlib.Path(tmp))
+            why = snap.payload_restore._download_verified(Client(), "r", list(copies), dest, {"sha256": hashlib.sha256(self.DATA).hexdigest(), "size": 100}, pathlib.Path(tmp))
             got = dest.read_bytes() if dest.exists() else None
             self.assertEqual([p.name for p in pathlib.Path(tmp).iterdir()], ["out"] if got else [])
         return why, got
@@ -138,6 +140,24 @@ class CopiesOfOneObject(unittest.TestCase):
         for first, second in ((40, b"z" * 100), (b"z" * 130, self.DATA), (b"z" * 100, 40), (40, None), (None, 40)):
             with self.subTest((first, second)):
                 self.assertEqual(self.fetch({"/o/a": first, "/o/b": second}), (None, self.DATA))
+
+    def test_a_continued_download_that_comes_out_wrong_is_read_again_from_the_start(self):
+        """The link drops three times and the last request ends a partial that is wrong: "damaged" was the answer, on which a file can be recorded as lost."""
+        why, _got = self.fetch({"/o/a": (30, b"z" * 100)}, listed=("a",))
+        self.assertIsInstance(why, snap.payload_restore.NotFetched)
+        why, _got = self.fetch({"/o/a": (60, b"z" * 100)}, listed=("a",))          # every time it is read again it drops again: nothing is known of it
+        self.assertIsInstance(why, snap.payload_restore.NotFetched)
+
+    def test_a_full_disk_first_costs_the_other_copies_partials(self):
+        self.assertEqual(self.fetch({"/o/a": 60, "/o/b": self.DATA}, room=150), (None, self.DATA))
+        with self.assertRaisesRegex(snap.SnapshotError, "disk is full"):
+            self.fetch({"/o/a": self.DATA}, room=50)
+
+    def test_one_listed_with_another_size_is_damaged_however_its_download_ends(self):
+        why, _got = self.fetch({"/o/a": b"z" * 130}, listed=("a",), size=130)
+        self.assertNotIsInstance(why, snap.payload_restore.NotFetched)
+        self.assertIn("another size", why)
+        self.assertIsInstance(self.fetch({"/o/a": b"z" * 130}, listed=("a",))[0], snap.payload_restore.NotFetched)
 
     def test_one_that_is_listed_and_not_read_keeps_the_object_from_being_called_damaged_or_gone(self):
         why, _got = self.fetch({"/o/a": None, "/o/b": b"z" * 100}, listed=("a", "b"))
