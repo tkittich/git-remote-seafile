@@ -34,7 +34,7 @@ from git_remote_seafile import repolog  # noqa: E402
 from git_remote_seafile.client import SeafileClient  # noqa: E402
 
 #: the last release of each line
-OLD = {"0.10": "v0.10.23", "0.11": "dd80fa7"}
+OLD = {"0.10": "a8222d01", "0.11": "dd80fa7"}
 SECONDS = 600
 MIN_LARGE = "100000"
 OVERLAY = "git_remote_seafile.blob.overlay_cli"

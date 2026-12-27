@@ -1,7 +1,8 @@
 """Upgrades along every path, on a throwaway Seafile server.
 
-``python tools/upgrade_matrix.py``                 every released version, then the paths
-``python tools/upgrade_matrix.py releases``        a repository made by each tag in turn, upgraded by this tree
+``python tools/upgrade_matrix.py``                 every release of 0.10 and 0.11, then the paths
+``python tools/upgrade_matrix.py releases``        a repository made by each of those in turn, upgraded by this tree
+``python tools/upgrade_matrix.py every``           all of it, with the releases before 0.10 too: people are asked to go to the last 0.10 first (UPGRADING.md)
 ``python tools/upgrade_matrix.py releases v0.1.0``  one or a few
 ``python tools/upgrade_matrix.py paths``           a used-by-many-versions repository, an upgrade killed at every writing request and run again, the way back, ``--no-backup``
 
@@ -40,8 +41,8 @@ LOCK_FILE_ONLY = ("v0.1.", "v0.2.")
 #: releases that delete the lock file as clutter when they try to push; the ticket still refuses them
 DELETES_LOCK_FILE = ("v0.7.", "v0.8.")
 WORKERS = 4
-#: releases that were published without a tag
-UNTAGGED = {"0.11.0": "7899121", "0.11.1": "544e562", "0.11.2": "9e93bab"}
+#: releases that were published without a tag, or whose tag a clone may not have fetched
+UNTAGGED = {"0.11.0": "7899121", "0.11.1": "544e562", "0.11.2": "9e93bab", "v0.10.25": "a8222d01"}
 BRANCHES = ("feature/login", "release/1.0", "งาน/ทดสอบ")
 _print = threading.Lock()
 #: set by ``main`` from what the server says it is
@@ -71,7 +72,21 @@ sys.exit(importlib.import_module(os.environ.get("GRS_DIE_MODULE", "git_remote_se
 
 def releases() -> "list[str]":
     tags = subprocess.run(["git", "-C", str(ROOT), "tag", "--sort=v:refname"], capture_output=True, text=True, check=True).stdout.split()
-    return sorted([*tags, *UNTAGGED], key=lambda t: [int(n) for n in re.findall(r"\d+", t)])
+    return released([*tags, *UNTAGGED])
+
+
+def released(tags: "list[str]") -> "list[str]":
+    """The releases before 0.12 among *tags*, oldest first: a candidate of 0.12 or a tag of another kind is no old version."""
+    return sorted({t for t in tags if re.fullmatch(r"v?0\.\d+\.\d+", t) and _numbers(t)[1] < 12}, key=_numbers)
+
+
+def supported(tags: "list[str]") -> "list[str]":
+    """The releases 0.12 is upgraded from."""
+    return [t for t in tags if _numbers(t)[1] >= 10]
+
+
+def _numbers(tag: str) -> "list[int]":
+    return [int(n) for n in re.findall(r"\d+", tag)]
 
 
 def cannot_start_on_pro(tag: str) -> bool:
@@ -309,7 +324,7 @@ class Case(drill.Drill):
         first = self.old
         src = self.source("src")
         first.git(src, "remote", "add", "origin", url)
-        for tag in runnable(["v0.1.0", "v0.3.3", "v0.6.4", "v0.9.27", "v0.10.23", "0.11.3"]):
+        for tag in runnable(["v0.1.0", "v0.3.3", "v0.6.4", "v0.9.27", "v0.10.25", "0.11.3"]):
             program = self.program(tag)
             name = "".join(c for c in tag if c.isalnum())
             self.commit(program, src, f"{name}.txt", f"written with {tag}\n".encode(), tag)
@@ -459,11 +474,13 @@ def main(argv: "list[str] | None" = None) -> int:
     ON_PRO = "seafile-pro" in requests.get(f"{server}/api2/server-info/", timeout=60).json()["features"]
     cases: "list[tuple[str, str, str]]" = []
     if "releases" in what:
-        cases += [(tag, tag, "release") for tag in runnable(args[1:] or releases())]
-    if "paths" in what:
-        cases += [("v0.10.23", "many versions", "many_versions"), ("v0.10.23", "killed upgrade", "killed_upgrade"), ("0.11.3", "killed upgrade of 0.11", "killed_upgrade"),
-                  ("0.11.3", "killed store upgrade", "killed_store"), ("v0.10.23", "way back", "way_back"),
-                  ("v0.10.23", "no backup", "no_backup")]
+        cases += [(tag, tag, "release") for tag in runnable(args[1:] or supported(releases()))]
+    if "every" in what:
+        cases += [(tag, tag, "release") for tag in runnable(releases())]
+    if "paths" in what or "every" in what:
+        cases += [("v0.10.25", "many versions", "many_versions"), ("v0.10.25", "killed upgrade", "killed_upgrade"), ("0.11.3", "killed upgrade of 0.11", "killed_upgrade"),
+                  ("0.11.3", "killed store upgrade", "killed_store"), ("v0.10.25", "way back", "way_back"),
+                  ("v0.10.25", "no backup", "no_backup")]
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         results = list(pool.map(lambda c: run_case(c[0], c[1], c[2], server, token), cases))
     failed = [f for _name, fs in results for f in fs]

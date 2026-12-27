@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -92,6 +93,17 @@ class TheSplit(unittest.TestCase):
         workers = int(re.search(r"^WORKERS = (\d+)$", (_ROOT / "tools" / "upgrade_matrix.py").read_text(encoding="utf-8"), re.M)[1])
         self.assertEqual(sum(workers if steps == [drills.MATRIX] else 1 for _server, steps in plan), 12)
         self.assertEqual(drills.command(drills.MATRIX)[1:], ["tools/upgrade_matrix.py"])
+
+
+class UpgradeMatrixReleases(unittest.TestCase):
+    def test_only_old_releases_are_upgraded_from(self) -> None:
+        """The candidates of 0.12 and a review's tag were taken for old versions once such tags were there."""
+        sys.path.insert(0, str(_ROOT / "tools"))
+        import upgrade_matrix
+        tags = ["v0.10.25", "0.12.0rc12", "archive/review-x-r12", "0.11.3", "v0.9.27", "v0.10.2", "0.12.0", "v0.10.25"]
+        old = upgrade_matrix.released(tags)
+        self.assertEqual(old, ["v0.9.27", "v0.10.2", "v0.10.25", "0.11.3"])
+        self.assertEqual(upgrade_matrix.supported(old), ["v0.10.2", "v0.10.25", "0.11.3"])
 
 
 if __name__ == "__main__":
