@@ -259,7 +259,10 @@ class WhatThePackageRefusesInsideACommand(_PayloadFixture):
         for error in (SeafileAPIError("log entry 6 is listed and was not read: run the command again"), repolog.LogDamaged("log entry 1 is missing"), upgrade2.UpgradeError("not started: a lock"),
                       requests.ConnectionError("the link dropped")):
             with self.subTest(type(error).__name__), unittest.mock.patch.object(snap.payload_gc_run, "payload_command", side_effect=error):
-                rc, out, err = self.run_tool("payload", "gc", "--remote", self.remote)
+                try:
+                    rc, out, err = self.run_tool("payload", "gc", "--remote", self.remote)
+                except type(error) as escaped:
+                    self.fail(f"a traceback: {escaped}")
                 self.assertEqual((rc, err.count(f"Error: {error}"), "Traceback" in err), (1, 1, False), out + err)
         with unittest.mock.patch.object(snap.payload_gc_run, "payload_command", side_effect=KeyError("a bug")), self.assertRaises(KeyError):
             self.run_tool("payload", "gc", "--remote", self.remote)
