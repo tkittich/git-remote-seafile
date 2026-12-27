@@ -447,7 +447,7 @@ class SnapshotGuardTests(_SnapshotFixture):
         real = snap.git
 
         def spy(git_dir, work_tree, args, **kwargs):
-            seen.append((args[0], kwargs.get("status"), kwargs.get("measure_dir")))
+            seen.append((next((a for a in args if a in ("fetch", "update-index")), args[0]), kwargs.get("status"), kwargs.get("measure_dir")))
             return real(git_dir, work_tree, args, **kwargs)
 
         self._nested_repo()

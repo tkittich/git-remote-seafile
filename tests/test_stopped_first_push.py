@@ -9,7 +9,6 @@ import contextlib
 import io
 import pathlib
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -144,7 +143,7 @@ class WhatTheSnapshotToolAsksGit(unittest.TestCase):
         """What ``tidy`` asks git (without the question for the setting), with *answer* for each, and what it says."""
         asked, said = [], io.StringIO()
         vault = pathlib.Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, vault, ignore_errors=True)
+        self.addCleanup(failure_sweep._remove, vault)
 
         def run(cmd, **kwargs):
             if "config" in cmd:
@@ -186,7 +185,7 @@ class WhatTheSnapshotToolAsksGit(unittest.TestCase):
 
     def test_a_vault_another_run_holds_is_left_to_it(self):
         vault = pathlib.Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, vault, ignore_errors=True)
+        self.addCleanup(failure_sweep._remove, vault)
         said = io.StringIO()
         with lock.VaultLock(vault), contextlib.redirect_stderr(said), mock.patch.object(gitrun, "_run", side_effect=AssertionError("asked")):
             profile.tidy(vault, pathlib.Path("."))
