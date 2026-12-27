@@ -903,7 +903,7 @@ class UsersDefaultObjectFormatTests(UpgradeCase):
                 self.assertNotIn("damaged", str(report))
             self.assertIn("nothing to repair", repair2.repair(self.client, self.rid, REPO))
             history = payload_history._scratch_history_repo(tempfile.mkdtemp(dir=self.work), self.src)          # payload gc's, filled from a sha1 repository
-            self.assertEqual(run_git(["rev-parse", "--show-object-format"], history, self.env).stdout.strip(), "sha1")
+            self.assertEqual(run_git(["--git-dir", str(history), "rev-parse", "--show-object-format"], self.work, self.env).stdout.strip(), "sha1")
 
 
 class InFlightTests(UpgradeCase):

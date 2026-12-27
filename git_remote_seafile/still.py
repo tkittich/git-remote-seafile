@@ -171,7 +171,7 @@ def _is_terminal(stream: "TextIO | None") -> bool:
 @contextmanager
 def watching(stderr: "TextIO | None") -> "Iterator[TextIO | None]":
     """Watch the command that runs in this block; gives the stream to use as its stderr.  Nothing at all when *stderr* is no terminal, or when
-    a command runs inside another one's watch (``git-remote-seafile snapshot``): the two took each other's lines for output."""
+    a command runs inside another one's watch (the snapshot tool, run through the helper's own): the two took each other's lines for output."""
     global _watched
     if stderr is None or _watched or not _is_terminal(stderr):
         yield stderr

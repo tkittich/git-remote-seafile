@@ -247,7 +247,7 @@ class TestGitUtilWithRealGit(unittest.TestCase):
             self.assertEqual(s_pack.read_bytes(), pack_bytes)
 
         # Create another bare repo and install packfile into it
-        with tempfile.TemporaryDirectory() as td2:
+        with tempfile.TemporaryDirectory() as td2, patch.dict(os.environ, {"GIT_DIR": td2}):          # by name, as git gives it to a helper: safe.bareRepository=explicit
             bare_dir = Path(td2)
             subprocess.run(["git", "init", "--bare", str(bare_dir)], check=True, capture_output=True)
             orig_cwd2 = os.getcwd()
@@ -289,7 +289,7 @@ class TestGitUtilWithRealGit(unittest.TestCase):
         head = rev_parse("HEAD")
         pack_sha, pack_bytes, idx_bytes = create_packfile(get_objects_to_push(head))
 
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, {"GIT_DIR": td}):
             bare_dir = Path(td)
             subprocess.run(["git", "init", "--bare", str(bare_dir)], check=True, capture_output=True)
             orig_cwd = os.getcwd()
