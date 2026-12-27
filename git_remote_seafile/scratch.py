@@ -13,6 +13,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Callable
 
+from . import git_util
 from .client import SeafileAPIError, SeafileClient
 from .git_util import hash_env, run_git_checked
 from .packs import fetch_pack_artifact
@@ -144,7 +145,7 @@ def fetch_and_verify_pack_pair(
     verified = False
     if idx_file.is_file():
         res = run_git_checked(
-            ["-C", str(bare_repo), "verify-pack", str(idx_file)],
+            [*git_util.inside(bare_repo), "verify-pack", str(idx_file)],
             scratch_env,
             capture_output=True,
             check=False,
@@ -157,7 +158,7 @@ def fetch_and_verify_pack_pair(
         except Exception:
             pass
         run_git_checked(
-            ["-C", str(bare_repo), "index-pack", "-o", str(idx_file), str(pack_file)],
+            [*git_util.inside(bare_repo), "index-pack", "-o", str(idx_file), str(pack_file)],
             scratch_env,
             check=True,
             capture_output=True,

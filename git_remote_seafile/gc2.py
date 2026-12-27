@@ -562,16 +562,16 @@ def merge_small(client: SeafileClient, repo_id: str, repo_path: str, report: Rep
             report.note("a small pack does not hash to its record; not merged: run 'git-remote-seafile repair <url>'")
             return
         assert walk.bare is not None
-        ids = run_git_checked(["-C", str(walk.bare), "cat-file", "--batch-all-objects", "--batch-check=%(objectname)"], walk.env,
+        ids = run_git_checked([*git_util.inside(walk.bare), "cat-file", "--batch-all-objects", "--batch-check=%(objectname)"], walk.env,
                               capture_output=True, text=True).stdout.split()
         out = tmp / "out"
         out.mkdir()
-        cmd = ["-C", str(walk.bare), "pack-objects", str(out / "pack")] + ([f"--max-pack-size={max_pack_bytes}"] if max_pack_bytes else [])
+        cmd = [*git_util.inside(walk.bare), "pack-objects", str(out / "pack")] + ([f"--max-pack-size={max_pack_bytes}"] if max_pack_bytes else [])
         run_git_checked(cmd, walk.env, input="\n".join(sorted(ids)) + "\n", text=True, capture_output=True)
         made = sorted(out.glob("pack-*.pack"))
         counted = 0
         for pack_path in made:
-            shown = run_git_checked(["-C", str(walk.bare), "show-index"], walk.env, input=pack_path.with_suffix(".idx").read_bytes(), capture_output=True)
+            shown = run_git_checked([*git_util.inside(walk.bare), "show-index"], walk.env, input=pack_path.with_suffix(".idx").read_bytes(), capture_output=True)
             counted += len(shown.stdout.splitlines())
         if not made or counted != len(ids):
             report.note(f"the merged pack holds {counted} object(s) and the small packs {len(ids)}; not merged")
@@ -657,11 +657,11 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
             return
         assert walk.bare is not None
         sound = {n: s for n, s in state.refs.items() if n not in state.broken}
-        everything = set(run_git_checked(["-C", str(walk.bare), "cat-file", "--batch-all-objects", "--batch-check=%(objectname)"], walk.env,
+        everything = set(run_git_checked([*git_util.inside(walk.bare), "cat-file", "--batch-all-objects", "--batch-check=%(objectname)"], walk.env,
                                          capture_output=True, text=True).stdout.split())
         # A broken ref keeps whatever of it exists (design 3.6.7): `repair` may need it.
         tips = sorted(t for t in set(state.refs.values()) if t in everything)
-        reach = run_git_checked(["-C", str(walk.bare), "rev-list", "--objects", "--missing=print", "--stdin"], walk.env,
+        reach = run_git_checked([*git_util.inside(walk.bare), "rev-list", "--objects", "--missing=print", "--stdin"], walk.env,
                                 input="\n".join(tips) + "\n", capture_output=True, text=True)
         walked = [line.split()[0] for line in git_util.lines(reach.stdout) if line.strip()]
         if len(tips) < len(set(state.refs.values())) or any(name.startswith("?") for name in walked):          # past a gap, "unused" and "older than the gap" look the same (W365)
@@ -673,12 +673,14 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
             say("Every object in the repository is reached by a branch or tag: nothing to move.")
             return
 
+        bare = walk.bare
+
         def pack_of(ids: "set[str]", name: str) -> "list[Path]":
             out = tmp / name
             out.mkdir()
             if not ids:          # no branch or tag is left: nothing is live
                 return []
-            cmd = ["-C", str(walk.bare), "pack-objects", str(out / "pack")] + ([f"--max-pack-size={max_pack_bytes}"] if max_pack_bytes else [])
+            cmd = [*git_util.inside(bare), "pack-objects", str(out / "pack")] + ([f"--max-pack-size={max_pack_bytes}"] if max_pack_bytes else [])
             run_git_checked(cmd, walk.env, input="\n".join(sorted(ids)) + "\n", text=True, capture_output=True)
             return sorted(out.glob("pack-*.pack"))
 

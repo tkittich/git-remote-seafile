@@ -11,6 +11,7 @@ from typing import Any
 
 from . import gitrun
 from . import vault_store
+from .. import report
 
 
 # -- Modification times of the files git stores (see 70_stage.py) ------------------
@@ -195,10 +196,14 @@ def record_mtimes_in_index(git_dir: Path, work_tree: Path, parent: str | None) -
     times: dict[str, int] = {}
     sizes: dict[str, int] = {}
     early = 0
+    unread: "list[str]" = []
     for path in wanted:
         try:
             info = os.lstat(payload_restore.extended_path(work_tree / path))
-        except OSError:
+        except (FileNotFoundError, NotADirectoryError):          # deleted since it was read
+            continue
+        except OSError as exc:
+            unread.append(f"{path} ({exc.strerror})")
             continue
         stamp = info.st_mtime_ns
         early += stamp < 0
@@ -206,6 +211,8 @@ def record_mtimes_in_index(git_dir: Path, work_tree: Path, parent: str | None) -
             times[path] = stamp
             if stat.S_ISREG(info.st_mode):
                 sizes[path] = info.st_size
+    if unread:
+        print(f"Warning: the time of {len(unread)} file(s) could not be read and is not recorded, for example {report.shown(unread[0])}: a restore gives them the time it wrote them.", file=sys.stderr, flush=True)
     if early:          # a restore gave them the time of the checkout, and nothing said so (W404)
         print(f"Note: {early} file(s) have a time before 1970, which is not recorded: a restore gives them the time it wrote them.", file=sys.stderr, flush=True)
     if not times:

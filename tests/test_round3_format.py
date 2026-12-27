@@ -203,6 +203,7 @@ class ACommitNamesOnlyPacksTheServerHolds(_Log):
         with self.assertRaises(repolog.LogError) as caught:
             repolog.commit(self.client, self.rid, REPO, lambda state: repolog.State(refs={"refs/heads/main": "a" * 40}, packs=(pack,)), started_from=None)
         self.assertIn("pack-aa-0-aaaaaaaa.pack", str(caught.exception))
+        self.assertIsNone(repolog.read_head(self.client, self.rid, REPO), "refused before the write; the look after it comes too late for a reader")
         self.client.mkdir_p(self.rid, f"{REPO}/objects/pack2")
         for ext in (".pack", ".idx"):
             self.client.upload_file(self.rid, f"{REPO}/objects/pack2", f"pack-aa-0-aaaaaaaa{ext}", b"abc", replace=False)

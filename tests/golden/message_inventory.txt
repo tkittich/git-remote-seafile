@@ -343,6 +343,7 @@ snapshot/guards.py:matched_synced_libraries | Warning | stderr | could not check
 snapshot/mtimes.py:_is_another_format | Warning | stderr | the record of file times
 snapshot/mtimes.py:apply_recorded_mtimes | Warning | stderr | the record of file times
 snapshot/mtimes.py:record_mtimes_in_index | Note | stderr | {} file(s) have a time
+snapshot/mtimes.py:record_mtimes_in_index | Warning | stderr | the time of {} file(s)
 snapshot/payload_cli.py:conversion_warning | Notice | value | payload mode is on by
 snapshot/payload_cli.py:publish_payload | Warning | stdout | {} payload file(s) changed while
 snapshot/payload_cli.py:run_payload_step | Note | stdout | the payload hash cache was

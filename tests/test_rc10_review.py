@@ -58,7 +58,7 @@ class WhatAPutLeftOutIsFoundQuickly(unittest.TestCase):
         view = {n: ("a" * 64, 1, 0, False) for n in names}
         plan = cli_put._Plan(complete=["d"], excluded=list(names))
         start = time.perf_counter()
-        said = cli_put._left_out_hidden(view, plan, fold=False, store="")
+        said = cli_put._left_out_hidden(view, plan, fold=False)
         self.assertLess(time.perf_counter() - start, 5.0)          # it was 18 s
         self.assertIn("and 19995 more", said[0])
 

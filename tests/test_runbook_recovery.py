@@ -59,6 +59,9 @@ class RecoverTheReadableHistory(unittest.TestCase):
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn("RUNBOOK section 2", refused.stderr)
 
+        settings = pathlib.Path(self.env["HOME"]) / ".gitconfig"          # git may be told to open a bare repository only by name (W561)
+        settings.write_text("[safe]\n\tbareRepository = explicit\n", encoding="utf-8")
+        self.addCleanup(settings.unlink)
         out = case / "out"
         out.mkdir()
         listing = self.git(out, "ls-remote", URL).stdout
@@ -69,20 +72,20 @@ class RecoverTheReadableHistory(unittest.TestCase):
             if "/t/objects/pack2/" in name and name.endswith(".pack"):
                 (packs / name.rsplit("/", 1)[1]).write_bytes(body)
         for pack in sorted(packs.glob("*.pack")):
-            self.git(out, "-C", "recovered.git", "index-pack", f"objects/pack/{pack.name}")
+            self.git(out, "--git-dir=recovered.git", "index-pack", f"recovered.git/objects/pack/{pack.name}")
         for line in listing.splitlines():
             oid, ref = line.split("\t")
             if ref.startswith("refs/") and not ref.endswith("^{}"):
-                self.git(out, "-C", "recovered.git", "update-ref", "refs/recovered/" + ref[len("refs/"):], oid)
+                self.git(out, "--git-dir=recovered.git", "update-ref", "refs/recovered/" + ref[len("refs/"):], oid)
 
-        said = self.git(out, "-C", "recovered.git", "fsck", "--full", "--no-reflogs").stdout
-        recovered = self.git(out, "-C", "recovered.git", "for-each-ref", "--format=%(refname)").stdout.split()
+        said = self.git(out, "--git-dir=recovered.git", "fsck", "--full", "--no-reflogs").stdout
+        recovered = self.git(out, "--git-dir=recovered.git", "for-each-ref", "--format=%(refname)").stdout.split()
         self.assertIn("refs/recovered/heads/main", recovered)
         self.assertTrue(all(ref.startswith("refs/recovered/") for ref in recovered), recovered)          # it cannot pass for complete
-        self.assertEqual(self.git(out, "-C", "recovered.git", "rev-parse", "refs/recovered/heads/main").stdout.strip(), tips[1])
-        found = said + self.git(out, "-C", "recovered.git", "fsck", "--full", "--no-reflogs", "--unreachable").stdout
+        self.assertEqual(self.git(out, "--git-dir=recovered.git", "rev-parse", "refs/recovered/heads/main").stdout.strip(), tips[1])
+        found = said + self.git(out, "--git-dir=recovered.git", "fsck", "--full", "--no-reflogs", "--unreachable").stdout
         self.assertIn(tips[2], found)          # the push whose entry was damaged is still in the packs
-        self.git(out, "-C", "recovered.git", "push", "-q", "seafile://testlib/new", "refs/recovered/heads/*:refs/heads/*", "refs/recovered/tags/*:refs/tags/*")
+        self.git(out, "--git-dir=recovered.git", "push", "-q", "seafile://testlib/new", "refs/recovered/heads/*:refs/heads/*", "refs/recovered/tags/*:refs/tags/*")
         published = self.git(out, "ls-remote", "seafile://testlib/new").stdout
         for ref in ("refs/heads/main", "refs/tags/v1", "refs/tags/v2"):
             self.assertIn(ref, published)
@@ -96,8 +99,8 @@ class RecoverTheReadableHistory(unittest.TestCase):
 
     def test_the_page_prints_the_commands_the_test_runs(self):
         for command in ("git ls-remote <url> > refs.txt", "git init --bare recovered.git", "--object-format=sha256", "objects/pack2",
-                        "git -C recovered.git index-pack objects/pack/", "git -C recovered.git update-ref refs/recovered/",
-                        "git -C recovered.git fsck --full --no-reflogs", 'git -C recovered.git push <new url> "refs/recovered/heads/*:refs/heads/*" "refs/recovered/tags/*:refs/tags/*"'):
+                        "git --git-dir=recovered.git index-pack recovered.git/objects/pack/", "git --git-dir=recovered.git update-ref refs/recovered/",
+                        "git --git-dir=recovered.git fsck --full --no-reflogs", 'git --git-dir=recovered.git push <new url> "refs/recovered/heads/*:refs/heads/*" "refs/recovered/tags/*:refs/tags/*"'):
             self.assertIn(command, recipe())
 
 

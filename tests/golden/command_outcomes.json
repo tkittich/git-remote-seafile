@@ -144,7 +144,7 @@
   "order": "o2",
   "rc": 1,
   "stderr": "",
-  "stdout": "Warning: the library keeps its full history, so every pack that gc removes stays on the server's disk; run doctor with --set-history 30 (or Library settings -> History Setting in the web UI)\ngc: forgot 0 retired list(s), deleted 0 old file(s), swept 0 unnamed upload(s), merged 0 small packfile(s), moved 0 unreachable object(s) aside. Notes: a retired list could not be read, so nothing was forgotten or swept in this run; a retired list could not be read, so nothing was forgotten or swept in this run.\n"
+  "stdout": "Warning: the library keeps its full history, so every pack that gc removes stays on the server's disk; run doctor with --set-history 30 (or Library settings -> History Setting in the web UI)\ngc: forgot 0 retired list(s), deleted 0 old file(s), swept 0 unnamed upload(s), merged 0 small packfile(s), moved 0 unreachable object(s) aside. Notes: a retired list could not be read, so nothing was forgotten or swept in this run: the list file replaced-<n>-<hex> is missing or is not the one the log records. Run 'git-remote-seafile repair seafile://testlib/rep' from a clone that has the history, then run gc again.\n"
  },
  "test_gc_with_no_url": {
   "args": "gc",

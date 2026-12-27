@@ -35,7 +35,10 @@ def with_store(text: str, store: str) -> str:
     if not store:
         return text
     option = store if re.fullmatch(r"[\w.@+-]+", store) else f'"{store}"'
-    return _ADVISED.sub(lambda m: f"{m.group(1)} --store {option}", text)
+    bare = re.sub(r'"[^"`]*"', lambda m: '"' + "_" * (len(m[0]) - 2) + '"', text)          # a quoted path is data, whatever words it holds
+    for m in reversed(list(_ADVISED.finditer(bare))):
+        text = f"{text[:m.end()]} --store {option}{text[m.end():]}"
+    return text
 
 
 MARKER_HEAD = "# sfblob root v1"

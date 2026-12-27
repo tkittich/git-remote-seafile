@@ -331,7 +331,8 @@ def advice(said: str, typed: Typed, history: str) -> "list[list[Typed | Act | In
         ways.append([Act("rename", *asked.groups())])
     if "the first push makes the repository" in text:
         ways.append([Typed(history, "git", ("push", "origin", "--all") if history == "a" else ("push", URL, "snapshot"))])
-    if "--no-backup goes on without a copy" in text:
+    if "run the upgrade again, or add --no-backup to go on without a copy" in text:
+        ways.append([typed])
         ways.append([typed._replace(args=(*typed.args, "--no-backup"))])
     if "push with 'git seafile-snapshot'" in text:
         ways.append([Act("snapshot", "")])
@@ -695,7 +696,7 @@ class AnOldRepositoryPutBack(_States):
         self.follow("upgrade", LOG, "start", "git-remote-seafile repair", "make an empty folder", "an older version wrote into this repository")
 
     def test_an_upgrade_whose_backup_copy_is_gone(self):
-        self.follow("upgrade", f"/dir/?p={REPO}.pre-0.12", "start", "--no-backup goes on without a copy", nth=3)
+        self.follow("upgrade", f"/dir/?p={REPO}.pre-0.12", "start", "run the upgrade again, or add --no-backup to go on without a copy", nth=3)
 
 
 class AVaultPutBack(_States):

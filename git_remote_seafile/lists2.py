@@ -82,7 +82,7 @@ def retired(lists: "list[tuple[str, str]]", kind: str, seq: int) -> "tuple[repol
 def write_seen(client: SeafileClient, repo_id: str, repo_path: str, start: int, tips: "dict[str, str]") -> repolog.Listed:
     """The ref values a large-file cleanup saw, as a list file of ``<id> <ref>`` lines."""
     lines = [f"{sha} {ref}" for ref, sha in tips.items()]
-    _tips_of("of this cleanup", lines)
+    tips_of("of this cleanup", lines)
     return repolog.Listed(*write_list(client, repo_id, repo_path, "seen", start, lines))
 
 
@@ -90,15 +90,15 @@ def read_seen(client: SeafileClient, repo_id: str, repo_path: str, listed: "repo
     """``{ref: id}`` of the last cleanup, empty if none has recorded one.  A list that cannot be read is an error: it is never read as empty."""
     if listed is None:
         return {}
-    return _tips_of(listed.name, read_list(client, repo_id, repo_path, listed.name, listed.sha256))
+    return tips_of(listed.name, read_list(client, repo_id, repo_path, listed.name, listed.sha256))
 
 
-def _tips_of(name: str, lines: "list[str]") -> "dict[str, str]":
+def tips_of(name: str, lines: "list[str]") -> "dict[str, str]":
     tips: "dict[str, str]" = {}
     for line in lines:
         sha, _, ref = line.partition(" ")
         if not HEX_SHA_RE.fullmatch(sha) or not is_valid_ref_name(ref):
-            raise SeafileAPIError(f"the list file {name} holds a line that is not a commit and a ref")
+            raise DamagedList(f"the list file {name} holds a line that is not a commit and a ref")
         tips[ref] = sha
     return tips
 
@@ -130,9 +130,9 @@ def read_body(client: SeafileClient, repo_id: str, repo_path: str, name: str, sh
     return _body_of(name, data)
 
 
-def require_a_list(name: str, data: bytes) -> None:
+def require_a_list(name: str, data: bytes) -> "dict[str, Any]":
     """``DamagedList`` when no reader accepts *data*, whatever its hash; ``NewerFormat`` when it is a list of a later version."""
-    _body_of(name, data)
+    return _body_of(name, data)
 
 
 def way_on(exc: Exception, again: str) -> str:

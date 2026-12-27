@@ -9,6 +9,7 @@ import os
 import pathlib
 import re
 import shlex
+import shutil
 import sys
 import unittest
 from unittest.mock import patch
@@ -134,6 +135,8 @@ class TheStores(_Cli):
                 ("`sfblob status --paths`", "`sfblob status --paths`"),
                 ("`sfblob init --remove`; sfblob root work F", "`sfblob init --remove`; sfblob root work F"),
                 ("the sfblob status page", "the sfblob status page"),
+                ('`sfblob get "x --paths y" --at ID`', '`sfblob get --store s "x --paths y" --at ID`'),
+                ('`sfblob get "it\'s; sfblob get b"`', '`sfblob get --store s "it\'s; sfblob get b"`'),
         ):
             self.assertEqual(with_store(text, "s"), expected)
             self.assertEqual(with_store(text, ""), text)
@@ -345,6 +348,23 @@ class WhatCannotBeReadIsNotEmpty(_Cli):
                 code, out, err = self.sf(*argv)
             self.assertNotEqual(code, 0, (argv, out, err))
             self.assertIn("was listed a moment ago and is gone", out + err)
+
+    def test_a_record_folder_deleted_right_after_its_parent_was_listed_is_not_an_empty_one(self):
+        """The parent does not list it any more when it is asked again, so only what was seen a moment ago speaks."""
+        files, real = self.stub.files[self.store.repo_id], self.store.client.list_dir_listing
+        shard = next(p for p in files if "/layers/" in p).rpartition("/")[0]
+
+        def listing(repo_id, path="/", **k):
+            found = real(repo_id, path, **k)
+            if path.rstrip("/") == shard.rpartition("/")[0]:
+                for name in [p for p in files if p.startswith(shard + "/")]:
+                    del files[name]
+            return found
+
+        with mock.patch.object(self.store.client, "list_dir_listing", listing):
+            code, out, err = self.sf("ls")
+        self.assertNotEqual(code, 0, (out, err))
+        self.assertIn("was listed a moment ago and is gone", out + err)
 
     def test_a_store_that_was_removed_is_not_an_empty_store(self):
         files = self.stub.files[self.store.repo_id]
@@ -580,12 +600,15 @@ class TheWayToAHiddenFile(_Cli):
 
     def test_the_advice_names_the_store_that_was_typed(self):
         self.ok("init", "seafile://other/store")
-        for name in ("a.txt", "b.txt"):
-            self.write(f"d/{name}", name.encode())
-        self.ok("put", "d", "--store", "lib")
-        (self.home / "d" / "a.txt").unlink()
-        _code, _out, err = self.sf("put", "d", "--store", "lib")
-        self.follow(err, "a.txt")
+        for folder in ("d", "x --paths y", "how to run sfblob put notes"):          # W563: words of a folder's name were read as part of the command
+            with self.subTest(folder):
+                for name in ("a.txt", "b.txt"):
+                    self.write(f"{folder}/{name}", (folder + name).encode())
+                self.ok("put", folder, "--store", "other")          # not the default one: there the advice works without the name too
+                (self.home / folder / "a.txt").unlink()
+                _code, _out, err = self.sf("put", folder, "--store", "other")
+                self.follow(err, "a.txt")
+                shutil.rmtree(self.elsewhere / "back")
 
     def test_the_line_under_a_history_names_the_path_that_was_typed(self):
         self.write("my c/a.txt", b"one")

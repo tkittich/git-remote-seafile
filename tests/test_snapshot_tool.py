@@ -6621,6 +6621,7 @@ class AnUnreadableLockIsNotAnEmptyOne(_SnapshotFixture):
         with unittest.mock.patch.object(pathlib.Path, "read_text", side_effect=PermissionError("denied")):
             from git_remote_seafile.snapshot import lock as lock_mod
             held = lock_mod.VaultLock(self.vault / ".git")
+            self.assertIn("cannot be read", str(held._holder()), "somebody holds it; not nobody")
             self.assertFalse(held._reclaim_if_stale())
         self.assertTrue(lock.exists())
 

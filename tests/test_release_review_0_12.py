@@ -308,6 +308,7 @@ class FloorGateTests(Base):
         """Second reviewer C6: one gate in `commit` for every writer (packs, indexes, retired lists)."""
         repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, floor=5), started_from=None)
         stale = repolog.Retired("removed-1-deadbeef", "0" * 64, "removed", 9)
+        self.client.upload_file(self.rid, f"{REPO}/lists2", stale.name, b"x", replace=False)          # it is there: only the floor speaks against it
         with self.assertRaises(repolog.FloorPassed):
             repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, retired=s.retired + (stale,)), started_from=None)
         fresh = repolog.Retired("removed-5-deadbeef", "0" * 64, "removed", 9)

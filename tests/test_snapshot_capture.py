@@ -764,6 +764,23 @@ class OddSourcesTests(_Fixture):
         report = [("notes", 1), ("clone", 1)]
         self.assertEqual(embedded.not_repositories(self.src, report), [("notes", 1)])
 
+    def test_a_time_that_cannot_be_read_is_said(self):
+        """W564: the file was in the snapshot, its time was not, and nothing said so."""
+        class Os:
+            def __getattr__(self, name):
+                return getattr(os, name)
+
+            def lstat(self, path, *a, **k):
+                if str(path).endswith("a.txt"):
+                    raise PermissionError(13, "Permission denied", str(path))
+                return os.lstat(path, *a, **k)
+        from git_remote_seafile.snapshot import mtimes
+        self.write("a.txt")
+        with unittest.mock.patch.object(mtimes, "os", Os()):
+            code, out, err = self.snapshot("--record-mtimes")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("Warning: the time of 1 file(s) could not be read and is not recorded, for example a.txt (Permission denied)", err)
+
     def test_a_time_before_1970_is_said(self):
         """W404."""
         self.write("old.txt")

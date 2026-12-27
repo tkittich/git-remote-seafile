@@ -506,7 +506,7 @@ class Store:
         try:
             self.client.upload_file(self.repo_id, self.root or "/", MARKER, body, replace=False)
         except SeafileAPIError as exc:
-            raise _failure(f"could not write the store marker: {exc}", exc) from None
+            raise _failure(f"could not make the store in {self.root or '/'}: {exc}", exc) from None
         # Two first puts race: the loser's bytes land as a ``(N)`` copy and the name holds the winner's marker, so
         # the proof is "a valid marker is there", never "my bytes are".  A marker stored
         # one byte long is a CR, which is JSON whitespace and reads fine; anything that does not parse fails here.

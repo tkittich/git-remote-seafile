@@ -48,7 +48,7 @@ _MASKS = (
     (re.compile(r"(HTTP \d+) <!DOCTYPE[^\n]*?(?=\); set it in)"), r"\1 <error page>"),
     (re.compile(r"pack-[0-9a-f]{6,}"), "pack-<hex>"),
     (re.compile(r"\b\d[\d,]* bytes\b"), "<n> bytes"),
-    (re.compile(r"retired-\d+-[0-9a-f]{6,}"), "retired-<n>-<hex>"),
+    (re.compile(r"(retired|replaced)-\d+-[0-9a-f]{6,}"), r"\1-<n>-<hex>"),
     (re.compile(r"127\.0\.0\.1:\d+"), "<stub>"),
 )
 

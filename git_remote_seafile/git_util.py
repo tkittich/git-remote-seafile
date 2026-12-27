@@ -169,6 +169,14 @@ def _communicate(
     return done.stdout, done.stderr, done.returncode
 
 
+def inside(own: "Path | str") -> "list[str]":
+    """The arguments that run git in *own*, a repository this tool made: a bare one or a ``.git`` folder is named as the git folder, and a folder with a ``.git`` in it is only entered.
+
+    With ``safe.bareRepository=explicit`` git refuses a bare repository it is not told of by name, and before 2.45 a ``.git`` folder it is started in as well.  Never for a repository a person
+    pointed at: that setting is their protection against a bare one hidden in somebody else's files."""
+    return ["-C", str(own)] if os.path.lexists(os.path.join(own, ".git")) else ["-C", str(own), "--git-dir=."]
+
+
 def run_git(
     args: list[str],
     input_bytes: bytes | None = None,

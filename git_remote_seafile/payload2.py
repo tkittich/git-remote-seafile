@@ -93,7 +93,7 @@ def lost_in(body: "dict[str, object]") -> "tuple[str, ...]":
     """The hashes an index file records as lost (none when it has no ``lost``).  Anything that is not a list of SHA-256 is an error."""
     found = body.get("lost", [])
     if not isinstance(found, list) or not all(isinstance(h, str) and _HASH.match(h) for h in found):
-        raise SeafileAPIError("an index file's lost list is not a list of SHA-256")
+        raise lists2.DamagedList("an index file's lost list is not a list of SHA-256")
     return tuple(sorted(set(found)))
 
 
@@ -111,12 +111,34 @@ def read_listing(client: SeafileClient, repo_id: str, repo_path: str, indexes: "
     """Read and hash-check every index the head names.  One that cannot be read is an error: reading it as empty would make everything look unlisted."""
     names: dict[str, list[str]] = {}
     for listed in indexes:
-        for name in lists2.read_list(client, repo_id, repo_path, listed.name, listed.sha256):
-            parsed = parse_name(name)
-            if parsed is None:
-                raise SeafileAPIError(f"the index {listed.name} holds {name[:70]!r}, which is not an object name")
-            names.setdefault(parsed[0], []).append(name)
+        for sha, name in _names_in(listed.name, lists2.read_list(client, repo_id, repo_path, listed.name, listed.sha256)):
+            names.setdefault(sha, []).append(name)
     return Listing(names)
+
+
+def _names_in(index: str, names: "list[str]") -> "Iterator[tuple[str, str]]":
+    """``(hash, name)`` of each object name an index holds."""
+    for name in names:
+        parsed = parse_name(name)
+        if parsed is None:
+            raise lists2.DamagedList(f"the index {index} holds {name[:70]!r}, which is not an object name")
+        yield parsed[0], name
+
+
+def require_entries(name: str, body: "dict[str, Any]") -> None:
+    """``DamagedList`` when what the list file *name* holds is not what the readers of its kind take.  Not an index's ``lost``: only the push that made it reads that."""
+    if name.startswith("index-"):
+        for _entry in _names_in(name, body["names"]):
+            pass
+    elif name.startswith("seen-"):
+        lists2.tips_of(name, body["names"])
+
+
+def names_judged(client: SeafileClient, repo_id: str, repo_path: str, item: "repolog.Listed | repolog.Retired") -> "list[str]":
+    """The names in the list file *item*, judged as ``repair`` judges it."""
+    body = lists2.read_body(client, repo_id, repo_path, item.name, item.sha256)
+    require_entries(item.name, body)
+    return list(body["names"])
 
 
 def write_index(client: SeafileClient, repo_id: str, repo_path: str, start: int, names: "list[str]", lost: "tuple[str, ...] | list[str]" = ()) -> repolog.Listed:

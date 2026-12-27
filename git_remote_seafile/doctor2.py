@@ -142,7 +142,7 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[Finding]
         listed: list[repolog.Listed | repolog.Retired] = [*state.retired, *state.indexes, *([state.seen] if state.seen else [])]
         for item in listed:
             try:
-                names = lists2.read_list(client, repo_id, base, item.name, item.sha256)
+                names = payload2.names_judged(client, repo_id, base, item)
                 if isinstance(item, repolog.Retired):
                     retired.update(names)
                 elif isinstance(item, repolog.Listed) and item in state.indexes:

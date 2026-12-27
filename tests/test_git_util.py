@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import re
 import stat
 import subprocess
 import tempfile
@@ -17,6 +18,7 @@ try:  # top-level import under `unittest discover tests` and the parallel runner
 except ImportError:  # run as ``python -m unittest tests.test_git_util``
     from tests._helpers import requires_non_ascii_names
 
+from git_remote_seafile import git_util
 from git_remote_seafile.git_util import (
     tips_are_locally_complete,
     GIT_TIMEOUT,
@@ -1343,6 +1345,29 @@ class TestExecuteBitsObeyTheUmask(unittest.TestCase):
 
         for before, after in ((0o644, 0o755), (0o600, 0o700), (0o640, 0o750), (0o400, 0o500), (0o200, 0o300)):
             self.assertEqual(oct(with_execute_bits(before)), oct(after))
+
+
+
+class OwnRepositoriesAreNamed(unittest.TestCase):
+    """W561: with ``safe.bareRepository=explicit`` git before 2.45 (Ubuntu 24.04 has 2.43) refuses a vault's ``.git`` too, which no test on a newer git can see: so the source is read."""
+
+    ENTERED = re.compile(r'"-C", str\((?:[\w.]*\b(?:bare|bare_repo|git_dir)|[^()]*"\.git")\)')
+
+    def test_no_module_enters_a_git_folder_without_naming_it(self):
+        package = Path(git_util.__file__).parent
+        found = [f"{path.name}: {line.strip()}" for path in sorted(package.rglob("*.py")) for line in path.read_text(encoding="utf-8").splitlines() if self.ENTERED.search(line)]
+        self.assertEqual(found, [], "use git_util.inside")
+
+    def test_every_way_to_write_it_is_seen(self):
+        for line in ('["-C", str(walk.bare), "log"]', '["git", "-C", str(git_dir), "show"]', '["-C", str(vault / ".git")]'):
+            self.assertRegex(line, self.ENTERED)
+        self.assertNotRegex('["git", "-C", str(source), "push"]', self.ENTERED)
+
+    def test_a_bare_repository_is_named_and_a_folder_with_a_repository_in_it_is_not(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / ".git").mkdir()
+            self.assertEqual(git_util.inside(folder), ["-C", folder])
+            self.assertEqual(git_util.inside(Path(folder) / ".git")[2:], ["--git-dir=."])
 
 
 if __name__ == "__main__":

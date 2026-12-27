@@ -115,7 +115,7 @@ class Doctor2Tests(unittest.TestCase):
         self.assertNotIn("all readable", done.stdout)
 
     def test_a_list_of_a_later_version_does_not_say_to_run_doctor_again(self):
-        with patch.object(lists2, "read_list", side_effect=repolog.NewerFormat("upgrade git-remote-seafile to use this repository")):
+        with patch.object(lists2, "read_body", side_effect=repolog.NewerFormat("upgrade git-remote-seafile to use this repository")):
             said = " ".join(text for _level, text in doctor2.check(self.client, self.rid, REPO) or ())
         self.assertIn("upgrade git-remote-seafile", said)
         self.assertNotIn("again", said)

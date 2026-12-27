@@ -877,8 +877,18 @@ class UsersDefaultObjectFormatTests(UpgradeCase):
     """W371: ``init.defaultObjectFormat=sha256`` in the user's settings made every pack of a sha1 repository look damaged."""
 
     def test_upgrade_gc_and_repair_do_not_call_a_sound_pack_damaged(self):
+        self.everything_with("[init]\n\tdefaultObjectFormat = sha256\n")
+
+    def test_they_run_where_git_opens_a_bare_repository_only_by_name(self):
+        """``safe.bareRepository=explicit`` (W561): their scratch repository is a bare one."""
+        try:
+            self.everything_with("[safe]\n\tbareRepository = explicit\n")
+        except RuntimeError as exc:
+            self.fail(str(exc))
+
+    def everything_with(self, settings: str) -> None:
         config = self.work / f"gitconfig-{self.tag}"
-        config.write_text("[init]\n\tdefaultObjectFormat = sha256\n[user]\n\tname = t\n\temail = t@example.invalid\n", encoding="utf-8")
+        config.write_text(settings + "[user]\n\tname = t\n\temail = t@example.invalid\n", encoding="utf-8")
         with patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(config), "GIT_CONFIG_NOSYSTEM": "1"}):
             upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None)
             self.assertEqual((self.head().state.object_format, self.head().state.broken), ("sha1", ()))

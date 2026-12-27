@@ -19,7 +19,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from . import backup, fence2, freshcopy, lists2, payload2, repolog
+from . import backup, fence2, freshcopy, git_util, lists2, payload2, repolog
 from .client import MAX_TEXT_FILE_BYTES, ListedButUnreadableError, SeafileAPIError, SeafileClient, read_listed_text
 from .diagnose import find_conflict_copies
 from .listing import entries_of, file_of, file_sizes, folder_is_there, judged, listed_size
@@ -174,8 +174,10 @@ class _Walk:
         if self.bare is None:
             return sorted(refs)
 
+        bare = self.bare
+
         def walks(shas: list[str]) -> bool:
-            done = run_git_checked(["-C", str(self.bare), "rev-list", "--objects", "--quiet", "--stdin"], self.env,
+            done = run_git_checked([*git_util.inside(bare), "rev-list", "--objects", "--quiet", "--stdin"], self.env,
                                    input="\n".join(shas) + "\n", text=True, capture_output=True, check=False)
             return done.returncode == 0
 
@@ -192,7 +194,7 @@ class _Walk:
         heads = {name: sha for name, sha in sorted(refs.items()) if name.startswith("refs/heads/")}
         if not heads:
             return []
-        done = run_git_checked(["-C", str(self.bare), "cat-file", "--batch-check"], self.env, input="\n".join(sorted(set(heads.values()))) + "\n", text=True, capture_output=True)          # a missing object is answered "<sha> missing", not an exit code
+        done = run_git_checked([*git_util.inside(self.bare), "cat-file", "--batch-check"], self.env, input="\n".join(sorted(set(heads.values()))) + "\n", text=True, capture_output=True)          # a missing object is answered "<sha> missing", not an exit code
         kinds = {words[0]: words[1] for words in (line.split() for line in git_lines(done.stdout)) if len(words) >= 2}
         return [name for name, sha in heads.items() if kinds.get(sha) in ("tree", "blob", "tag")]
 
@@ -201,11 +203,11 @@ class _Walk:
             return False
         # merge-base peels tags. A branch written by an old client may
         # itself hold a tag object whose annotation would disappear.
-        types = run_git_checked(["-C", str(self.bare), "cat-file", "--batch-check=%(objecttype)"], self.env,
+        types = run_git_checked([*git_util.inside(self.bare), "cat-file", "--batch-check=%(objecttype)"], self.env,
                                 input=f"{older}\n{newer}\n", text=True, capture_output=True)
         if git_lines(types.stdout) != ["commit", "commit"]:
             return False
-        done = run_git_checked(["-C", str(self.bare), "merge-base", "--is-ancestor", older, newer], self.env, capture_output=True, check=False)
+        done = run_git_checked([*git_util.inside(self.bare), "merge-base", "--is-ancestor", older, newer], self.env, capture_output=True, check=False)
         return done.returncode == 0
 
 
@@ -411,7 +413,7 @@ def _machines(walk: "_Walk", tips: "list[str]") -> "str | None":
     """For a snapshot vault: which machines took the last snapshots, when, and with which version: the ones to update."""
     if walk.bare is None or not tips:
         return None
-    done = run_git_checked(["-C", str(walk.bare), "log", "--max-count=2000", "--date-order", "--format=%B%x00", "--stdin"],
+    done = run_git_checked([*git_util.inside(walk.bare), "log", "--max-count=2000", "--date-order", "--format=%B%x00", "--stdin"],
                           input="".join(f"{t}\n" for t in tips).encode(), capture_output=True, env=walk.env, check=False)
     seen: "dict[str, str]" = {}
     for message in done.stdout.decode("utf-8", "replace").split("\0"):
@@ -435,7 +437,7 @@ def _copy_and_check(client: SeafileClient, repo_id: str, base: str, source: str,
         try:
             client.copy_entries(repo_id, f"{base}/{source}", todo[i:i + freshcopy.BATCH], into)
         except SeafileAPIError as exc:
-            raise UpgradeError(f"the server refused to copy the {what}s ({exc}); nothing has been lost, run the upgrade again") from exc
+            raise UpgradeError(f"could not copy the {what}s on the server ({exc}); nothing has been lost, run the upgrade again") from exc
     have = _names_with_sizes(client, repo_id, into)
     missing = [n for n, size in wanted.items() if have.get(n) != size]
     if missing:
@@ -504,7 +506,7 @@ def _needed_and_lost(walk: "_Walk", tips: "list[str]", held: "set[str]", unreada
     bare = walk.bare
 
     def run(args: "list[str]", input_bytes: "bytes | None" = None) -> "tuple[bytes, bytes, int]":
-        done = run_git_checked(["-C", str(bare), *args], input=input_bytes, capture_output=True, env=walk.env, check=False)
+        done = run_git_checked([*git_util.inside(bare), *args], input=input_bytes, capture_output=True, env=walk.env, check=False)
         return done.stdout, done.stderr, done.returncode
 
     try:
@@ -926,7 +928,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
                     except _AlreadyUpgraded:
                         return "Another machine finished the upgrade first: nothing more to do here. An unfinished copy may be beside the repository; delete it."
                     raise UpgradeError(f"the backup copy could not be made ({exc}); nothing of the repository was changed; "
-                                       "--no-backup goes on without a copy") from exc
+                                       "run the upgrade again, or add --no-backup to go on without a copy") from exc
             facts.has_backup = bool(copied)
             if copied:
                 say(backup.steps(base, copied))          # said before anything changes, so that it is on the screen whatever happens next
@@ -1209,7 +1211,7 @@ def _needed_by_taken_in(walk: "_Walk", head: repolog.Head, tips: "list[str]", fo
     bare = walk.bare
 
     def run(args: "list[str]", input_bytes: "bytes | None" = None) -> "tuple[bytes, bytes, int]":
-        done = run_git_checked(["-C", str(bare), *args], input=input_bytes, capture_output=True, env=walk.env, check=False)
+        done = run_git_checked([*git_util.inside(bare), *args], input=input_bytes, capture_output=True, env=walk.env, check=False)
         return done.stdout, done.stderr, done.returncode
 
     parents = sorted({v for n, v in head.state.refs.items() if n not in head.state.broken})

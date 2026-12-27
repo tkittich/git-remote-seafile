@@ -146,7 +146,7 @@ def copy(client: SeafileClient, repo_id: str, folder: str, *, skip: "tuple[str, 
         try:
             client.copy_entries(repo_id, folder or "/", names[i:i + _BATCH], target)
         except SeafileAPIError as exc:
-            raise BackupError(f"the server refused to copy {folder or 'the library'} to {target} ({exc})") from exc
+            raise BackupError(f"could not copy {folder or 'the library'} to {target} on the server ({exc})") from exc
     after = tree(client, repo_id, target)
     if after != before:
         missing = sorted(set(before) - set(after))

@@ -193,15 +193,28 @@ class AnOldPushWaitsWhileAnIndexIsDamaged(test_upgrade2.UpgradeCase):
             said = run_helper(command, self.src, self.env, check=False)
             self.assertRegex(said.stdout + said.stderr, "not started: .* is listed but could not be read. Run the upgrade again. If it says this every time, try from another computer", "one the server names and never gives")
         self.stub.faults.pop("raw_404_on")
-        odd = b'{ "format": 2, "names": [] }'          # in a spelling no writer uses, under its right hash: ``repair`` called it whole
-        self.files[path] = odd
-        self.stub.touch(self.rid, path)
-        repolog.commit(self.client, self.rid, test_upgrade2.REPO,
-                       lambda state: dataclasses.replace(state, indexes=(dataclasses.replace(listed, sha256=hashlib.sha256(odd).hexdigest()),)), started_from=None)
-        self.assertIn("repair", self.upgrade(check=False).stderr)
-        done = run_helper(["repair", test_upgrade2.URL], self.src, self.env, check=False)
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertNotIn("nothing to repair", (done.stdout + done.stderr).lower())
+        # under its right hash, in a spelling no writer uses, or with something else than object names in it: ``repair`` called it whole
+        for number, odd in enumerate((b'{ "format": 2, "names": [] }', b'{"format":2,"names":["not-an-object"]}')):
+            with self.subTest(odd):
+                record = dataclasses.replace(listed, name=f"index-1-0000000{number}", sha256=hashlib.sha256(odd).hexdigest())
+                self.files[f"{test_upgrade2.REPO}/lists2/{record.name}"] = odd
+                self.stub.touch(self.rid, f"{test_upgrade2.REPO}/lists2/{record.name}")
+                repolog.commit(self.client, self.rid, test_upgrade2.REPO, lambda state, record=record: dataclasses.replace(state, indexes=(record,)), started_from=None)
+                self.assertIn("repair", self.upgrade(check=False).stderr)
+                looked = run_helper(["doctor", test_upgrade2.URL], self.src, self.env, check=False)
+                self.assertNotEqual(looked.returncode, 0, looked.stdout + looked.stderr)
+                self.assertIn(record.name, looked.stdout + looked.stderr)
+                done = run_helper(["repair", test_upgrade2.URL], self.src, self.env, check=False)
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                self.assertNotIn("nothing to repair", (done.stdout + done.stderr).lower())
+                self.assertNotIn(record, self.head().state.indexes)
+        said = b'{"format":2,"lost":[{"why":"x"}],"names":[]}'          # every reader of an index takes this one: it stays
+        record = dataclasses.replace(listed, name="index-1-00000009", sha256=hashlib.sha256(said).hexdigest())
+        self.files[f"{test_upgrade2.REPO}/lists2/{record.name}"] = said
+        self.stub.touch(self.rid, f"{test_upgrade2.REPO}/lists2/{record.name}")
+        repolog.commit(self.client, self.rid, test_upgrade2.REPO, lambda state: dataclasses.replace(state, indexes=(record,)), started_from=None)
+        run_helper(["repair", test_upgrade2.URL], self.src, self.env, check=False)
+        self.assertIn(record, self.head().state.indexes)
         done = self.upgrade(check=False)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(self.head().state.refs["refs/heads/late-from-old-client"], self.sha("late"))

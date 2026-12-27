@@ -98,23 +98,23 @@ A path that has no log at all (a new, empty path) is an empty repository to a cl
 
 4. Copy every `.pack` file from the download into `recovered.git/objects/pack`, and index each one:
 
-       git -C recovered.git index-pack objects/pack/<name>.pack
+       git --git-dir=recovered.git index-pack recovered.git/objects/pack/<name>.pack
 
    A pack left half-uploaded fails here: move it out and go on. Step 5 refuses an id that is missing. Quote a name with spaces.
 
 5. For each line of `refs.txt` that names a `refs/...` and does not end in `^{}`, set a ref under `refs/recovered/`. For `refs/heads/main`:
 
-       git -C recovered.git update-ref refs/recovered/heads/main <id>
+       git --git-dir=recovered.git update-ref refs/recovered/heads/main <id>
 
 6. Look for what the listing lacks:
 
-       git -C recovered.git fsck --full --no-reflogs
+       git --git-dir=recovered.git fsck --full --no-reflogs
 
-   A `dangling commit` may be the push whose entry was damaged, or something deleted on purpose. Read it (`git -C recovered.git log <id>`) before giving it a name.
+   A `dangling commit` may be the push whose entry was damaged, or something deleted on purpose. Read it (`git --git-dir=recovered.git log <id>`) before giving it a name.
 7. **Ask everyone who uses the repository before publishing.** The listing is the state before the last push: if that push deleted a branch or tag or rewrote one, the old state is back and nothing dangles. Their clones, and the last writer's, are the best record of what was lost. To add a lost push, set its ref with `update-ref` as in step 5.
 8. Push what is right to a **new** path, leave the damaged one as it is, and point every clone at the new address (`git remote set-url`). All branches and tags:
 
-       git -C recovered.git push <new url> "refs/recovered/heads/*:refs/heads/*" "refs/recovered/tags/*:refs/tags/*"
+       git --git-dir=recovered.git push <new url> "refs/recovered/heads/*:refs/heads/*" "refs/recovered/tags/*:refs/tags/*"
 
    Compare `git ls-remote <new url>` with `refs.txt`.
 
@@ -122,7 +122,7 @@ Limits:
 
 - With no readable entry there are no names, only dangling commits.
 - Git LFS files are stored separately (`lfs/`): the push above does not carry them. An ordinary clone holds only the versions it has checked out: collect the rest (`git lfs fetch --all`, or the `lfs/` folder itself) before the old folder is given up, then `git lfs push --all <remote>` from that clone.
-- A snapshot vault with large files (`payload2/`): the push is refused, because the new path has none of them. Keep `recovered.git` and the old folder, and start a new vault at the new path with `git seafile-snapshot` from the source folder. For an older version, `git -C recovered.git show <commit>:.seafile-payload/manifest.json` gives each file's SHA-256, and its name in `payload2/` begins with it.
+- A snapshot vault with large files (`payload2/`): the push is refused, because the new path has none of them. Keep `recovered.git` and the old folder, and start a new vault at the new path with `git seafile-snapshot` from the source folder. For an older version, `git --git-dir=recovered.git show <commit>:.seafile-payload/manifest.json` gives each file's SHA-256, and its name in `payload2/` begins with it.
 
 ---
 

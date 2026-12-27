@@ -67,6 +67,11 @@ class OneFileOfASnapshot(_Repository):
         self.assertEqual(gitrun.read_file(self.git_dir, self.good, payload_upload.PAYLOAD_MANIFEST), GOOD.encode())
         self.assertIsNone(gitrun.read_file(self.git_dir, self.none, payload_upload.PAYLOAD_MANIFEST))
 
+    def test_a_vault_that_names_its_own_folder_as_the_work_tree_still_has_its_manifest(self):
+        """git then lists from ``.git/`` down, finds nothing there and exits 0: read as "it names no large files" (W563)."""
+        subprocess.run(["git", "--git-dir", str(self.git_dir), "config", "core.worktree", str(self.git_dir.parent)], check=True)
+        self.assertEqual(gitrun.read_file(self.git_dir, self.good, payload_upload.PAYLOAD_MANIFEST), GOOD.encode())
+
     def test_what_git_cannot_say_is_an_error(self):
         with self.assertRaises(common.SnapshotError):
             gitrun.read_file(self.git_dir, "f" * 40, "a.txt")

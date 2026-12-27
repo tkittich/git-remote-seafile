@@ -23,19 +23,24 @@ def run(*cmd: str) -> str:
     return subprocess.run([DOCKER, "exec", CONTAINER, "sh", "-c", " ".join(cmd)], capture_output=True, text=True, timeout=300).stdout
 
 
+def seahub(verb: str) -> str:
+    """Its output goes to a file: seahub 14 stays a child of the script and keeps its output open, so a pipe never ends."""
+    return run(f"cd /opt/seafile/seafile-server-latest && ./seahub.sh {verb} > /tmp/seahub-{verb}.txt 2>&1 < /dev/null; tail -2 /tmp/seahub-{verb}.txt").strip()
+
+
 if not CONTAINER.startswith("grs-realserver"):
     sys.exit("refusing: this is for the CI compose containers (grs-realserver-*), not a real server")
 if "THROTTLE_RATES" in run("cat", SETTINGS):
-    print("already unthrottled")
-    sys.exit(0)
-subprocess.run([DOCKER, "exec", "-i", CONTAINER, "sh", "-c", f"cat >> {SETTINGS}"], input=OVERRIDE, text=True, check=True, timeout=60)
+    print("the setting is there already; restarting seahub, in case an earlier run stopped before that")
+else:
+    subprocess.run([DOCKER, "exec", "-i", CONTAINER, "sh", "-c", f"cat >> {SETTINGS}"], input=OVERRIDE, text=True, check=True, timeout=60)
 run(f"sed -i 's/^workers = .*/workers = {WORKERS}/' {GUNICORN}")
-print(run("cd /opt/seafile/seafile-server-latest && ./seahub.sh restart 2>&1 | tail -2").strip())      # (on this image a separate stop then start left it down: restart is what works)
+print(seahub("restart"))      # (on this image a separate stop then start left it down: restart is what works)
 for attempt in range(40):
     time.sleep(5)
     if "pong" in run("curl -s -m 5 http://127.0.0.1/api2/ping/"):
         print("seahub is back, without the request limit")
         sys.exit(0)
     if attempt == 12:
-        print(run("cd /opt/seafile/seafile-server-latest && ./seahub.sh start 2>&1 | tail -2").strip())
+        print(seahub("start"))
 sys.exit("seahub did not come back: docker exec ... ./seahub.sh start")

@@ -568,7 +568,7 @@ def config_said(git_dir: Path, work_tree: "Path | None", args: list[str], *, cwd
 
 def holds(git_dir: Path, rev: str, path: str) -> bool:
     """Whether *rev* holds the file *path*; raises when git cannot say."""
-    listed = _run(["git", "-C", str(git_dir), "ls-tree", "-z", rev, "--", path], stdout=subprocess.PIPE, stderr=subprocess.PIPE)          # empty means no such file; a failure is not that
+    listed = _run(["git", *git_util.inside(git_dir), "ls-tree", "-z", "--full-tree", rev, "--", path], stdout=subprocess.PIPE, stderr=subprocess.PIPE)          # empty means no such file; a failure is not that
     if listed.returncode != 0:
         raise common.SnapshotError(f"could not list '{rev}' in {git_dir} (rc={listed.returncode})\n{listed.stderr.decode('utf-8', errors='replace').strip()}")
     return bool(listed.stdout)
@@ -580,7 +580,7 @@ def _damaged(git_dir: Path, rev: str, path: str, said: str) -> common.SnapshotEr
 
 def answer_in(git_dir: Path, args: "list[str]", input_bytes: "bytes | None" = None) -> "tuple[bytes, bytes, int]":
     """``git_util.run_git`` for the repository *git_dir*: what the shared readers (``payload2``) take, and judge the exit code of."""
-    done = _run(["git", "-C", str(git_dir), *args], input=input_bytes, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    done = _run(["git", *git_util.inside(git_dir), *args], input=input_bytes, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     return done.stdout, done.stderr, done.returncode
 
 
@@ -590,7 +590,7 @@ def read_file(git_dir: Path, rev: str, path: str) -> "bytes | None":
     The one reader of a file of a snapshot: "it has none" and "git failed" lead to different actions, and each of six readers had to remember that for itself."""
     if not holds(git_dir, rev, path):          # asked first: most snapshots have none of what is asked for, and then it is one process
         return None
-    shown = _run(["git", "-C", str(git_dir), "show", f"{rev}:{path}"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    shown = _run(["git", *git_util.inside(git_dir), "show", f"{rev}:{path}"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if shown.returncode != 0:
         raise _damaged(git_dir, rev, path, shown.stderr.decode("utf-8", errors="replace"))
     return shown.stdout

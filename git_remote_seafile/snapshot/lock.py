@@ -310,14 +310,10 @@ class VaultLock:
     def _reclaim_if_stale(self) -> bool:
         holder = self._holder()
         if holder is None:
-            # An empty or unreadable lock file is a run that died between
+            # A lock file with nothing usable in it is a run that died between
             # creating it and writing its identity.  A *live* run's lock is
             # written immediately after creation, so a fresh unparseable lock
             # may be a run mid-write -- require some age before reclaiming.
-            try:
-                self.path.read_text(encoding="utf-8", errors="replace")
-            except OSError:          # a file that exists and cannot be read may be a live run's (another account, a private umask): never judged empty and taken
-                return False
             try:
                 age = time.time() - self.path.stat().st_mtime
             except OSError:

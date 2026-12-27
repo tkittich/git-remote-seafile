@@ -114,6 +114,8 @@ class TheSweep(unittest.TestCase):
                              ("Error: the server did not move refs/ aside as asked (the server refused to rename the folder /a); run the upgrade again", ""),
                              ("Delete the copy when you are satisfied\nError: HTTP 503", ""), ("Error: x. Do not delete the ticket; restore the refs", "restore the refs"),
                              (f"Error: a pack could not be downloaded whole; run repair again. {lists2.EVERY_TIME}", ""),
+                             ("Error: big.bin: object not found. If they are not found again, a cleanup took them: restore into a new folder to get the snapshot the library has now.", ""),
+                             ("Error: x. Restore the library to an earlier state, then restore into a new folder", "Restore the library to an earlier state, then "),
                              ("Error: x. Move that file to another folder", "Move that file to another folder")):
             with self.subTest(said=said):
                 self.assertEqual(failure_sweep.undo_advice(said), wanted)

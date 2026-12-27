@@ -102,7 +102,7 @@ def _whole_list(client: SeafileClient, repo_id: str, base: str, listed: Any) -> 
         if hashlib.sha256(data).hexdigest() != listed.sha256:
             raise _NotTheList
         try:
-            lists2.require_a_list(listed.name, data)          # its hash is right, so it was called whole and the run ended in "nothing to repair", while no reader takes it
+            payload2.require_entries(listed.name, lists2.require_a_list(listed.name, data))          # its hash is right, so it was called whole and the run ended in "nothing to repair", while no reader takes it
         except lists2.DamagedList:
             raise _NotTheList from None
         return True
@@ -351,7 +351,7 @@ def _set_aside_retired(client: SeafileClient, repo_id: str, base: str, head: rep
 def _scratch_objects(walk: Walk) -> "set[str]":
     if walk.bare is None:
         return set()
-    done = run_git_checked(["-C", str(walk.bare), "cat-file", "--batch-all-objects", "--batch-check=%(objectname)"], walk.env, capture_output=True, text=True)
+    done = run_git_checked([*git_util.inside(walk.bare), "cat-file", "--batch-all-objects", "--batch-check=%(objectname)"], walk.env, capture_output=True, text=True)
     return set(done.stdout.split())
 
 
@@ -427,7 +427,7 @@ def _from_retired(client: SeafileClient, repo_id: str, base: str, state: repolog
     for name in incomplete:
         if salvage.incomplete({name: state.refs[name]}):
             continue
-        walked = run_git_checked(["-C", str(salvage.bare), "rev-list", "--objects", state.refs[name]], salvage.env, capture_output=True, text=True)
+        walked = run_git_checked([*git_util.inside(salvage.bare), "rev-list", "--objects", state.refs[name]], salvage.env, capture_output=True, text=True)
         needed |= {line.split()[0] for line in git_util.lines(walked.stdout) if line.strip()}
         fixed.append(name)
     if not fixed or not (needed - have):
@@ -435,7 +435,7 @@ def _from_retired(client: SeafileClient, repo_id: str, base: str, state: repolog
     invalid.update(salvage.not_a_commit({n: state.refs[n] for n in fixed}))
     out = tmp / "from-retired"
     out.mkdir()
-    run_git_checked(["-C", str(salvage.bare), "pack-objects", str(out / "pack")], salvage.env, input="".join(f"{o}\n" for o in sorted(needed - have)), capture_output=True, text=True)
+    run_git_checked([*git_util.inside(salvage.bare), "pack-objects", str(out / "pack")], salvage.env, input="".join(f"{o}\n" for o in sorted(needed - have)), capture_output=True, text=True)
     packs = [push2.upload_pack(client, repo_id, folder, p, p.with_suffix(".idx"), p.name[len("pack-"):-len(".pack")], head.top + 1) for p in sorted(out.glob("pack-*.pack"))]
     say(f"Took the missing objects of {len(fixed)} ref(s) from retired packfiles the log still keeps.")
     return fixed, packs
