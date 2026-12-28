@@ -449,6 +449,9 @@ class PreviewFirstTests(_Fixture):
         """The check was called done, so once its folder could be entered again the file stayed converted for good."""
         from git_remote_seafile.snapshot import vault_store
         self.tree()
+        for path in self.src.iterdir():          # git reads a file again that is as new as its index: half the time that alone found the converted one
+            if path.is_file():
+                os.utime(path, (1_700_000_000, 1_700_000_000))
         with unittest.mock.patch.object(vault_store, "ensure_byte_exact", lambda *a, **k: None):
             self.assertEqual(self.snapshot("--dry-run")[0], 0)
         real = os.lstat
