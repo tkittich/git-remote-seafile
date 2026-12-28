@@ -223,7 +223,7 @@ class ThePutAndGet(_Cli):
             self.skipTest("symlinks need privileges here")
         code, _out, err = self.sf("put", "link.txt")
         self.assertEqual(code, 1)
-        self.assertIn(f"Hint: sfblob put {real}", err)
+        self.assertIn(f"Hint: sfblob put {cli_common._quote(str(real))}", err)
 
     def test_a_symlink_inside_a_folder_is_skipped_and_named(self):
         self.write("d/real.txt", b"r")
