@@ -163,6 +163,36 @@ class AnAddressWithNoRepository(Format2Case):
             self.client.upload_file(self.rid, "/docs", name, b"x", replace=False)
         self.reads("seafile://testlib/docs", "there is no git repository in the folder '/docs' in library 'testlib', which holds a.txt, b.txt, c.txt and 1 more")
 
+    def test_a_folder_that_is_not_found_once_is_not_said_to_be_missing(self):
+        """W632: "there is no folder" and "restore it from the trash", of a folder that is there."""
+        from unittest.mock import MagicMock, patch
+        from git_remote_seafile.helper import RemoteHelper
+        self.client.upload_file(self.rid, "/docs2", "a.txt", b"x", replace=False)
+        helper = MagicMock(client=self.client, repo_id=self.rid, repo_path="/docs2", library_name="testlib", path_defaulted=False)
+        real, left = SeafileClient.list_dir_checked, [1]
+
+        def answer(client, repo_id, path, *a, **k):
+            if path == "/docs2" and left[0]:
+                left[0] -= 1
+                return None
+            return real(client, repo_id, path, *a, **k)
+
+        with patch.object(SeafileClient, "list_dir_checked", answer):
+            self.assertIn("which holds a.txt", RemoteHelper._what_is_there(helper))
+
+    def test_the_branch_a_clone_checks_out_is_not_lost_with_one_not_found(self):
+        import contextlib
+        import io
+        from unittest.mock import patch
+        from _helpers import make_helper
+        self.client.upload_file(self.rid, "/old/refs/heads", "main", b"a" * 40, replace=False)
+        self.client.upload_file(self.rid, "/old", "HEAD", b"ref: refs/heads/main", replace=False)
+        helper = make_helper(client=self.client, repo_id=self.rid, repo_path="/old", library_name="testlib")
+        out = io.StringIO()
+        with patch.object(SeafileClient, "dir_exists", return_value=False), contextlib.redirect_stdout(out):
+            helper._list_old_layout(True)
+        self.assertIn("@refs/heads/main HEAD", out.getvalue())
+
     def test_an_address_that_names_only_the_library_says_which_folder_is_meant(self):
         done = run_git(["ls-remote", "seafile://testlib"], self.work, self.env)
         self.assertIn("there is no folder '/git-repo' in library 'testlib' (the default: seafile://testlib names no folder)", done.stderr)

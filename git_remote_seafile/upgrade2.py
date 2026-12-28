@@ -22,7 +22,7 @@ from typing import Any, Callable, Iterable
 from . import backup, fence2, freshcopy, git_util, lists2, payload2, repolog, still
 from .client import MAX_TEXT_FILE_BYTES, HiddenFromMember, ListedButUnreadableError, SeafileAPIError, SeafileClient, read_listed_text
 from .diagnose import find_conflict_copies
-from .listing import entries_of, file_of, file_sizes, folder_is_there, judged, listed_size, same_file
+from .listing import entries_of, file_of, file_sizes, folder_is_there, hash_of, judged, listed_size, same_file
 from .scratch import fetch_and_verify_pack_pair, init_scratch, scratch_needed, scratch_shortfall
 from .git_util import HEX_SHA_RE, clean_git_env, lines as git_lines, remove_tree, run_git_checked
 from .packs import is_valid_pack_name
@@ -339,7 +339,7 @@ def _wait_for_old_clients(client: SeafileClient, repo_id: str, base: str, say: C
     here are the ones another machine can cause meanwhile.
     """
     folder = f"{base}/{fence2.TICKET_FOLDER}"
-    deadline = time.time() + LEASE_CAP + 60
+    deadline = time.monotonic() + LEASE_CAP + 60
     said = said_unread = False
     while True:
         unread = None
@@ -360,7 +360,7 @@ def _wait_for_old_clients(client: SeafileClient, repo_id: str, base: str, say: C
             if not said_unread:          # the real reason now, not after the whole lease
                 say(f"{exc}. Looking again (at most {LEASE_CAP // 60:.0f} minutes)...")
                 said_unread = said = True
-        if time.time() > deadline:
+        if time.monotonic() > deadline:
             if unread is not None:
                 raise UpgradeError(str(unread)) from unread
             raise UpgradeError(f"an older version has held the repository's lock for longer than a lease can last: stop it on every machine, then upgrade again (its lock is {base}/{fence2.LOCK_FILE} "
@@ -550,13 +550,13 @@ def _whole(client: SeafileClient, repo_id: str, base: str, walk: "_Walk", entry:
     name = str(entry["name"])
     key = (name, str(entry.get("id")))
     if key not in walk.whole:
-        import hashlib
-        digest = hashlib.sha256()
         try:
-            there = client.download_file_to(repo_id, payload2.object_path(base, name), os.devnull, hasher=digest)
+            digest = hash_of(client, repo_id, payload2.object_path(base, name))
         except SeafileAPIError as exc:
             raise UpgradeError(f"payload2/{name[:2]}/{name}, a copy that a stopped upgrade made, could not be read ({exc}); nothing has been lost, run the upgrade again") from exc
-        walk.whole[key] = there and digest.hexdigest() == name[:64]
+        if digest is None:          # listed a moment ago: gone meanwhile is not damaged
+            raise UpgradeError(f"payload2/{name[:2]}/{name}, a copy that a stopped upgrade made, was deleted or moved while it was read; run the upgrade again")
+        walk.whole[key] = digest == name[:64]
     return walk.whole[key]
 
 

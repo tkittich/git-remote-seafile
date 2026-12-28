@@ -113,7 +113,7 @@ _NOTED = "seafile-unmatched-excludes"
 def noted_unmatched(vault: Path) -> "list[str]":
     try:
         return (vault / ".git" / _NOTED).read_text(encoding="utf-8").split("\n")
-    except OSError:
+    except (OSError, UnicodeError):
         return []          # nothing noted yet (or it cannot be read: the pattern is then warned about once more, which is the safe side)
 
 
@@ -737,7 +737,7 @@ def suggest_excludes(
     told = git_dir / _ADVISED
     try:
         before = set(told.read_text(encoding="utf-8").split("\n"))
-    except OSError:
+    except (OSError, UnicodeError):          # damaged, it ended every run in a traceback; unread, the advice is given once more
         before = set()
     label = "Warning" if set(found) - before else "Note"          # said before, and chosen again by running on: not a failed job every night
     if remember and git_dir.is_dir() and before != set(found):

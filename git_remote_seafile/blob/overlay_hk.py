@@ -157,7 +157,7 @@ def last_revert(client: SeafileClient, repo_id: str, since: "int | None" = None)
 def history_allows(days: "int | None", wait_seconds: int) -> "tuple[bool, str]":
     """The history guard: ``-1`` is **full history** and passes; unknown refuses; a finite number must cover ``wait`` plus ``TRASH_FLOOR``."""
     if days is None:
-        return False, "the library's history length is unknown: bytes are not freed until it is known (it is a setting of the library in Seafile's own settings, and only the library's owner can read it: free bytes from the owner's account)"
+        return False, "the library's history length is unknown: bytes are not freed until it is known (it is a setting of the library in Seafile's own settings, and only the library's owner can read it: free bytes from the owner's account, or run it again if this is the owner)"
     if days == -1:
         return True, ""
     need = -(-(wait_seconds + TRASH_FLOOR) // DAY)
@@ -166,11 +166,27 @@ def history_allows(days: "int | None", wait_seconds: int) -> "tuple[bool, str]":
     return True, ""
 
 
+def forward_clock() -> "Callable[[], float]":
+    """This machine's time as of now, that afterwards only goes forward: set back in the middle of a run, the clock gave the run more time than its budget, and after that another run may take it for dead."""
+    last = [time.time(), time.monotonic()]
+    total = last[0]
+
+    def now() -> float:
+        nonlocal total
+        wall, steady = time.time(), time.monotonic()
+        slept = wall - last[0] - (steady - last[1])
+        total += steady - last[1] + (slept if slept > 60 else 0)          # ``monotonic`` stands still while some machines sleep; less than a minute is the difference of two clocks, and would add up
+        last[:] = wall, steady
+        return total
+
+    return now
+
+
 class Housekeeper:
-    def __init__(self, store: Store, machine: str, *, local_now: "Callable[[], float]" = time.time, actor: "str | None" = None,
+    def __init__(self, store: Store, machine: str, *, local_now: "Callable[[], float] | None" = None, actor: "str | None" = None,
                  writer: "OverlayWriter | None" = None) -> None:
         self.store = store
-        self.local_now = local_now
+        self.local_now = local_now = local_now or forward_clock()
         self.writer = writer or OverlayWriter(store, machine, now=local_now, actor=actor)
         self.client = store.client
         self.repo = store.repo_id

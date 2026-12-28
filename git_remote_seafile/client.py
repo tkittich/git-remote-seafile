@@ -53,6 +53,7 @@ from .client_base import (  # noqa: F401  (re-exported: the rest of the package 
     _never_sent,
     SeafileConnectionError,
     ListedButUnreadableError,
+    WrongSizeError,
     WriteRefused,
     _refuse_write,
     SeafilePermanentError,
@@ -780,7 +781,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                 if dt.tzinfo is None:
                     dt = dt.replace(tzinfo=timezone.utc)
                 server_ts = dt.timestamp()
-                offset = server_ts - time.time()
+                offset = server_ts - time.monotonic()          # not this machine's time of day: set right (or wrong) in the middle of a run, it moved "the server's time" with it, and `gc` judges ages by that
                 self._server_time_offsets.append(offset)
                 if len(self._server_time_offsets) > 7:
                     self._server_time_offsets.pop(0)
@@ -805,7 +806,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
         and a queue that came out mis-ordered is otherwise unexplainable.
         """
         if self._server_time_offset is not None:
-            return time.time() + self._server_time_offset
+            return time.monotonic() + self._server_time_offset
         if not self._warned_no_server_time:
             self._warned_no_server_time = True
             sys.stderr.write(
@@ -2208,7 +2209,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                 except Exception:
                     total_size = 0
             if max_bytes is not None and total_size > max_bytes:
-                raise SeafileAPIError(
+                raise WrongSizeError(
                     f"{clean_path} is {total_size} bytes on the server, more than the "
                     f"{max_bytes} expected; not downloading it"
                 )
@@ -2227,7 +2228,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                 for chunk in self._stream_chunks(file_resp, dl_url, 1024 * 1024):
                     if chunk:
                         if cap is not None and transferred + len(chunk) > cap:
-                            raise SeafileAPIError(
+                            raise WrongSizeError(
                                 f"{clean_path} is larger than the {cap} bytes expected; "
                                 "download stopped"
                             )
@@ -2249,7 +2250,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
             # Checked only when the server declared a length (a chunked response
             # has none, and there is then nothing to compare against).
             if total_size and transferred != total_size:
-                raise SeafileAPIError(
+                raise WrongSizeError(
                     f"Truncated download of {clean_path}: got {transferred} of "
                     f"{total_size} bytes"
                 )

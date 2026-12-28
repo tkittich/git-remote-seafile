@@ -47,8 +47,8 @@ def way_back(days: "int | None") -> "tuple[str, str]":
     how = ("as the library's owner, set it in the web interface (the library's History Setting: keep 30 days) or run "
            f"`git-remote-seafile doctor <url> --set-history {RECOMMENDED_HISTORY_DAYS}`")
     if not isinstance(days, int) or isinstance(days, bool):
-        return ("this account cannot read how much history the library keeps (only the owner can), so it cannot be told that there would be a way back; "
-                "ask the library's owner"), ""
+        return ("how much history the library keeps could not be read (only its owner can read it), so it cannot be told that there would be a way back; "
+                "if you are the owner run it again, otherwise ask the library's owner"), ""
     if days == 0:
         return f"the library keeps no history, so there would be no way back: {how}", ""
     if 0 < days < UPGRADE_HISTORY_COMFORT_DAYS:
@@ -59,7 +59,7 @@ def way_back(days: "int | None") -> "tuple[str, str]":
 def history_finding(days: int | None) -> tuple[str, str]:
     """``(level, text)`` for a library's history setting; level is ``ok``, ``warn`` or ``skip`` (it could not be read)."""
     if not isinstance(days, int) or isinstance(days, bool):
-        return "skip", "how long the library keeps its history was not checked: the server does not tell this account (only the library's owner can read it)"
+        return "skip", "how long the library keeps its history could not be read (only the library's owner can read it; if you are the owner, run it again)"
     if days < 0:
         return "warn", (
             "the library keeps its full history, so every pack that gc "

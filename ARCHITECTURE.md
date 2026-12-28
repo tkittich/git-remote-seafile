@@ -42,6 +42,7 @@ Before writing a helper, look for the job here. Each of these exists because doi
 | :--- | :--- | :--- |
 | List a folder of the library | `listing.entries_of` | `client.list_dir` answers the same; never read a failure as an empty folder |
 | Read one file that may not be there | `listing.file_of`, `listing.judged` | a 404 alone does not say "not there" |
+| Hash a file of any size without keeping it | `listing.hash_of` | a "not found" or a body of another size is not "damaged" |
 | Compare two files of the library without reading them | `listing.same_file` | sizes alone are not enough |
 | Read or change what a repository holds | `repolog.read_head`, `repolog.writer_head`, `repolog.commit` | never write below `log/` otherwise |
 | Read or write an index or a retired list | `lists2.read_list`, `lists2.write_lists` | |
@@ -86,8 +87,8 @@ A large file of a repository can be stored more than once: under several names a
 
 A listing or a read that fails is an error. "Not there" is said only when the folder above answers and does not list the name. A file that is listed and cannot be read is a third answer, not one of the other two.
 
-- **Asked through:** `listing.entries_of`, `listing.file_of`, `listing.judged`, `listing.folder_is_there`
-- **Used by:** `backup`, `blob.cli_status`, `blob.overlay_put`, `blob.store`, `cli`, `client_dirs`, `diagnose`, `doctor2`, `fence2`, `gc2`, `helper`, `lfs`, `lists2`, `payload2`, `repair2`, `repolog`, `snapshot.payload_gc_run`, `snapshot.payload_guards`, `snapshot.payload_restore`, `upgrade2`
+- **Asked through:** `listing.entries_of`, `listing.file_of`, `listing.judged`, `listing.hash_of`, `listing.folder_entries`, `listing.folder_is_there`. A read that asks once has its reason in `tests/test_server_reads.py`; a file on this computer, and each use of its clock, in `tests/test_local_reads.py`
+- **Used by:** `backup`, `blob.cli_status`, `blob.overlay_gc`, `blob.overlay_put`, `blob.recover`, `blob.store`, `cli`, `client_dirs`, `diagnose`, `doctor2`, `fence2`, `gc2`, `helper`, `lfs`, `lists2`, `payload2`, `repair2`, `repolog`, `snapshot.payload_gc_run`, `snapshot.payload_guards`, `snapshot.payload_restore`, `upgrade2`
 - **Held by:** `tests/test_failure_sweep.py`, `tests/test_git_failures.py`, `tests/test_store_names_and_readers.py`
 
 ### 3.3 The newest log entry is the state
@@ -307,7 +308,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `blob.opening` | Opening a store, and whether the account's quota has room | cache, store, client, snapshot.payload_guards, units, url |
 | `blob.overlay` | The overlay store's core, as pure functions over a listing | format_v1, settings |
 | `blob.overlay_cli` | The commands of the overlay store | __init__, appdirs, cli_change, cli_common, cli_put, cli_read, cli_setup, cli_status, format_v1, names, overlay_hk, overlay_put, overlay_session, store, client, git_util, report |
-| `blob.overlay_gc` | A freeing run's second half: tombstone, re-read, rescue, and the run's own delete | batch_put, format_v1, freshness, overlay, proof, recover, runs, settings, store, client |
+| `blob.overlay_gc` | A freeing run's second half: tombstone, re-read, rescue, and the run's own delete | batch_put, format_v1, freshness, overlay, proof, recover, runs, settings, store, client, listing |
 | `blob.overlay_hk` | One freeing run of the overlay store: read, verdict, decide, then `overlay_gc.quarantine` | format_v1, freshness, overlay, overlay_gc, overlay_ops, overlay_put, proof, recover, runs, settings, store, client, units |
 | `blob.overlay_migrate` | `sfblob upgrade`: a 0.11 store becomes readable by the overlay commands | gcreport, overlay_put, pins, putlog, record, refs, store, client_base |
 | `blob.overlay_ops` | `delete` and `undo` as operations on an overlay store | freshness, overlay, overlay_put, proof, settings, store, client |
@@ -319,7 +320,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `blob.proof` | The one place that asks again when a listing could not be proved | freshness |
 | `blob.putlog` | A local log of what this machine put, so a lost reference can be found again by its file name | cache |
 | `blob.record` | The record file: `path -> reference` for a folder, one sorted line per entry | refs |
-| `blob.recover` | Bring an object back from the copies that were set aside, or from the library's trash | names, store, client |
+| `blob.recover` | Bring an object back from the copies that were set aside, or from the library's trash | names, store, client, listing |
 | `blob.refs` | References: `sha256:<64 lowercase hex>`, and short forms of at least six hex characters | - |
 | `blob.runs` | The run files of `gc`: a start, an end, and the clock between them | store, client |
 | `blob.settings` | The store's settings in one place: the constants every module used to define for itself, and the one function that says why a `config NAME VALUE` must refuse | - |

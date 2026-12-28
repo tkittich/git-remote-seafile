@@ -631,8 +631,10 @@ def advertised_record_path(remote: str) -> Path | None:
     # (fable-G9.1).  ``commondir`` holds the shared directory, relative to the private one.
     try:
         common = (git_path / "commondir").read_text(encoding="utf-8").strip()
-    except (OSError, UnicodeError):
+    except (FileNotFoundError, NotADirectoryError):
         common = ""
+    except (OSError, UnicodeError) as exc:          # the record would be looked for in another place, and none found there
+        raise GitError(f"{git_path / 'commondir'} cannot be read ({exc})") from None
     if common:
         git_path = (git_path / common).resolve()
     return git_path / ADVERTISED_DIR / _record_name(remote)
@@ -674,7 +676,7 @@ def read_advertised_refs(remote: str, url: str) -> list[str]:
     refspec may be on the command line (a ``git clone --bare`` has none), and ``refs/tags/``
     is never a configured destination.  What the remote *did* advertise is the one fact that
     holds for every shape.  Keyed by the URL, so a remote pointed at another repository is not
-    judged by the old one's record.  Unreadable or foreign files read as no record.
+    judged by the old one's record.  A record that cannot be read, or is not one, is an error: it is not "nothing was advertised".
     """
     path = advertised_record_path(remote)
     if path is None:
@@ -685,7 +687,9 @@ def read_advertised_refs(remote: str, url: str) -> list[str]:
         return []
     except (OSError, UnicodeError) as exc:          # a record that is there and cannot be read is not "nothing was advertised"
         raise GitError(f"the record of what '{remote}' advertised cannot be read ({path}: {exc}); it guards a `fetch --prune`, so delete it only if the remote's branches may go") from None
-    if not lines or lines[0] != f"url {_url_key(url)}":
+    if not lines or not lines[0].startswith("url "):          # emptied by a power cut, say: nothing here writes such a file
+        raise GitError(f"the record of what '{remote}' advertised is damaged ({path}); it guards a `fetch --prune`, so delete it only if the remote's branches may go")
+    if lines[0] != f"url {_url_key(url)}":
         return []
     return [line for line in lines[1:] if line.startswith("refs/")]
 

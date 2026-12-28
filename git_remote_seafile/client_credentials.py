@@ -287,9 +287,11 @@ class _CredentialsMixin(ClientHost):
         for db_path in _client().get_candidate_db_paths("accounts.db"):
             row = None
             with open_live_sqlite_ro(db_path) as con:
-                if con is None:
-                    continue
                 try:
+                    if con is None:
+                        if not os.path.lexists(db_path):
+                            continue
+                        raise LookupError("accounts.db could not be copied")
                     row = self._account_row(con)
                 except LookupError:
                     self._accounts_db_note = f"{db_path} could not be read (the Seafile client may be writing it: try again)"          # W395

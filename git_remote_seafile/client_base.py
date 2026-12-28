@@ -274,6 +274,10 @@ class SeafileConnectionError(SeafileAPIError, requests.RequestException):
     """
 
 
+class WrongSizeError(SeafileAPIError):
+    """The body that came is not of the size it should have: cut short, or longer than the file."""
+
+
 class ListedButUnreadableError(SeafileAPIError):
     """A file its folder lists could not be read (a 404 or an empty body from the file host)."""
 

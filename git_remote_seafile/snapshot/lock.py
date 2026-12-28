@@ -275,11 +275,17 @@ class VaultLock:
             return None
 
     def _from_elsewhere(self) -> bool:
-        """The lock names a machine, and it is not this one.  An older version's lock names none."""
+        """The lock names a machine, and it is not this one, or that cannot be told now."""
+        return self._names_another_machine() is not False
+
+    def _names_another_machine(self) -> "bool | None":
+        """``None``: cannot be told.  An older version's lock names no machine."""
         try:
             parts = self.path.read_text(encoding="utf-8", errors="replace").split()
-        except OSError:
+        except FileNotFoundError:
             return False
+        except OSError:          # held or refused for a moment: whose it is cannot be told, and "this machine's" would let a live run's lock be taken away
+            return None
         mine = machine_token()
         return len(parts) > 3 and mine is not None and not lock_from_here(parts[3], mine)
 
@@ -373,7 +379,7 @@ class VaultLock:
                         if holder
                         else "an unknown run"
                     )
-                    if holder and holder[0] == socket.gethostname() and self._from_elsewhere():
+                    if holder and holder[0] == socket.gethostname() and self._names_another_machine():
                         who += (", on another machine or container with this host name "
                                 "(or this container before it was restarted)")
                     raise common.SnapshotError(

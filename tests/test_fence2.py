@@ -452,11 +452,18 @@ class AnObsoleteLockFileThatDoesNotDownloadStopsNoPush(FenceCase):
                 clock[0] += seconds
 
             with self.subTest(first), patch.object(fence2, "old_locks", return_value=locks), patch.object(fence2, "take_lock_file", side_effect=look), \
-                    patch.object(upgrade2.time, "time", lambda clock=clock: clock[0]), self.assertRaises(upgrade2.UpgradeError) as caught:
+                    patch.object(upgrade2.time, "monotonic", lambda clock=clock: clock[0]), self.assertRaises(upgrade2.UpgradeError) as caught:
                 upgrade2._wait_for_old_clients(self.client, self.rid, REPO, said.append, sleep=sleep)
             self.assertIn(last, str(caught.exception))
             self.assertEqual([line[:len(first)] for line in said], [first])
             self.assertGreater(clock[0], 1000 + upgrade2.LEASE_CAP)
+
+    def test_a_clock_set_forward_does_not_end_the_wait(self):
+        """"An older version has held the lock for longer than a lease can last", after one look."""
+        set_forward = iter([1000.0])
+        with patch.object(fence2, "old_locks", side_effect=[fence2.OldLocks(wait=5.0), fence2.OldLocks()]), patch.object(fence2, "take_lock_file", return_value="t"), \
+                patch.object(upgrade2.time, "time", lambda: next(set_forward, 90000.0)):
+            upgrade2._wait_for_old_clients(self.client, self.rid, REPO, lambda _line: None, sleep=lambda _s: None)
 
 
 if __name__ == "__main__":

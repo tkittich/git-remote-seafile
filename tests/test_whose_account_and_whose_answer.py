@@ -199,7 +199,7 @@ class AnAnswerThatIsNotSeafiles(test_upgrade2.UpgradeCase):
         out, err = io.StringIO(), io.StringIO()
         with patch.object(SeafileClient, "get_history_limit", return_value=None), patch("sys.stdout", out), patch("sys.stderr", err):
             self.assertTrue(cli._doctor_history(MagicMock(client=self.client, repo_id=self.rid), None, CommandReport()))
-        self.assertIn("was not checked", out.getvalue() + err.getvalue())
+        self.assertIn("how long the library keeps its history could not be read", out.getvalue() + err.getvalue())
 
     def test_a_probe_file_that_stays_is_told(self) -> None:
         self.client.mkdir_p(self.rid, "/probe")

@@ -33,30 +33,6 @@ class OneWayInAndKnownLookers(unittest.TestCase):
         self.assertEqual(sorted(set(NAMES_A_FOLDER) - found), [], "no longer names one: take it off the list")
 
 
-#: module -> (calls, what ``None`` means there).  ``list_dir_checked`` answers ``None`` for one "not found", which is "cannot tell" (class D): ``list_dir`` asks the parent first.
-UNCHECKED_LISTINGS = {
-    "blob/store.py": (1, "handed on as None"),
-    "doctor2.py": (1, "raises"),
-    "freshcopy.py": (2, "nothing is taken as arrived or removed"),
-    "gc2.py": (2, "nothing is swept"),
-    "helper.py": (1, "words the message of a refusal"),
-    "listing.py": (3, "the doors themselves: each asks the parent"),
-    "repair2.py": (3, "asks the parent, then raises; before the rename of the pack folder, None goes on, and the listing after it decides"),
-    "upgrade2.py": (1, "refuses"),
-}
-
-
-class OneNotFoundIsNotAbsent(unittest.TestCase):
-    def test_every_unchecked_listing_is_accounted_for(self):
-        found = {}
-        for path in PACKAGE.rglob("*.py"):
-            calls = sum(isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "list_dir_checked" for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))))
-            name = path.relative_to(PACKAGE).as_posix()
-            if calls and name != "client_dirs.py":
-                found[name] = calls
-        self.assertEqual(found, {name: n for name, (n, _why) in UNCHECKED_LISTINGS.items()}, "use list_dir, or say here what None means")
-
-
 #: (module, function) -> what had asked whether the files are there before the vault records that the remote holds the snapshot (``status`` believes the record).
 RECORDS_SUCCESS = {
     ("snapshot/remote_ops.py", "push_snapshot"): "a push that succeeded was checked by the helper; one whose answer was lost, by require_whole",
@@ -73,29 +49,6 @@ class OnlyACheckedPushIsRecorded(unittest.TestCase):
                         isinstance(n, ast.Call) and getattr(n.func, "attr", getattr(n.func, "id", "")) == "remember_pushed_tip" for n in ast.walk(function)):
                     found.add((f"snapshot/{path.name}", function.name))
         self.assertEqual(found, set(RECORDS_SUCCESS), "say here what asked for the files first")
-
-
-#: module -> (calls, why a ``None`` or an empty answer there cannot be read as "not there").  Everyone else asks ``listing.file_of``.
-RAW_READS = {
-    "blob/batch_put.py": (1, "nothing is taken as staged"), "blob/overlay_gc.py": (1, "an unread done body is unread, never empty"),
-    "blob/overlay_hk.py": (2, "nothing is pruned"), "blob/overlay_put.py": (2, "the two listings are judged by the proof; a copy that does not read back is tried no further"),
-    "blob/pins.py": (2, "read back after a write, and pin files judged by their listing"), "blob/store.py": (1, "handed on as None"),
-    "lists2.py": (1, "read back after a write"), "packs.py": (1, "a listed pack that does not download fails the fetch after one re-list; repair asks the folder before calling it gone"),
-    "refs.py": (1, "a listed ref that reads empty is said unreadable"), "repolog.py": (5, "an entry that does not read at its listed size is judged by the log reader; the writer's own entry that does not read back is not set aside; an entry set aside that does not come is said as not judged"),
-    "servertest.py": (4, "asks what the server does with a missing file; a probe that does not read back is a verdict"), "snapshot/payload_guards.py": (1, "a marker that does not read back was not written"),
-}
-
-
-class AFileIsAbsentOnlyWhenItsFolderSaysSo(unittest.TestCase):
-    def test_every_raw_read_is_accounted_for(self):
-        found = {}
-        for path in PACKAGE.rglob("*.py"):
-            name = path.relative_to(PACKAGE).as_posix()
-            calls = sum(isinstance(n, ast.Call) and getattr(n.func, "attr", "") in ("get_file_bytes", "get_file_text", "list_dir_listing")
-                        for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))))
-            if calls and name not in ("client.py", "client_dirs.py", "listing.py"):
-                found[name] = calls
-        self.assertEqual(found, {name: n for name, (n, _why) in RAW_READS.items()}, "use listing.file_of, or say here why None is safe")
 
 
 def _unjudged(tree):

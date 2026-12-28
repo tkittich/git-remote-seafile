@@ -527,6 +527,34 @@ class RerunTests(UpgradeCase):
                     self.assertIn(sha, self.head().state.lost)
                     self.assertEqual("another" in str(self._listed()), others)
 
+    def test_a_copy_a_stopped_run_left_that_is_not_found_once_is_not_lost(self):
+        """W632: one "not found" for a listed file, and the whole file was recorded as lost for good."""
+        good = b"g" * 1400
+        sha = hashlib.sha256(good).hexdigest()
+        self._vault_with([good, b"another"], [good, b"another"])
+        self._stopped_once_everything_is_copied()
+        del self.files[f"{REPO}/payload/objects/{sha[:2]}/{sha}"]
+        before, real = self.stub.snapshot(), SeafileClient.download_file_to
+        for times in (1, 99):
+            left = [times]
+
+            def answer(client, repo_id, path, *a, left=left, **k):
+                if path.endswith(sha) and left[0]:
+                    left[0] -= 1
+                    return False
+                return real(client, repo_id, path, *a, **k)
+
+            with self.subTest(times), patch.object(SeafileClient, "download_file_to", answer):
+                self.stub.reset()
+                self.stub.files[self.rid] = self.files = dict(before["files"][self.rid])
+                if times == 1:
+                    self.assertIn("Upgraded", upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None))
+                    self.assertEqual(self.head().state.lost, ())
+                    self.assertIn(good, self._copies(sha))
+                else:
+                    with self.assertRaisesRegex(upgrade2.UpgradeError, "nothing has been lost, run the upgrade again"):
+                        upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None)
+
     def test_all_that_is_left_of_the_large_files_can_be_what_a_stopped_run_copied(self):
         good = b"g" * 1400
         self._vault_with([good], [good])

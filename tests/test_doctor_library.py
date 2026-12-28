@@ -169,7 +169,7 @@ class TestHistory(unittest.TestCase):
         self.assertIn("keeps no history", history_finding(0)[1])
         state, why = history_finding(None)
         self.assertEqual(state, "skip")
-        self.assertIn("was not checked", why)
+        self.assertIn("could not be read", why)
 
     def test_doctor_reports_the_history_it_reads(self):
         code, out, _ = run_doctor(_Helper(exists=True, history=-1))

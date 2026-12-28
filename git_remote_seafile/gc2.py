@@ -7,8 +7,6 @@ and hash-checked means nothing is forgotten and nothing is swept in that run.  N
 
 from __future__ import annotations
 
-import hashlib
-import os
 import re
 import time
 from dataclasses import dataclass, replace
@@ -16,7 +14,7 @@ from typing import Any, Callable, Iterable
 
 from . import fence2, git_util, lists2, numbering, payload2, repolog
 from .client import SeafileClient
-from .listing import entries_of, same_file
+from .listing import entries_of, hash_of, same_file
 from .client_base import NotAFileError, SeafileAPIError
 
 DAY = 86400.0
@@ -196,8 +194,7 @@ class _LastCopies:
             if any(same_file(own, entry) for entry in listed.values()):
                 return None
             for path, entry in listed.items():
-                digest = hashlib.sha256()
-                if entry is not None and self.client.download_file_to(self.repo_id, path, os.devnull, hasher=digest) and digest.hexdigest() == sha:
+                if entry is not None and hash_of(self.client, self.repo_id, path) == sha:
                     return None
         except (SeafileAPIError, OSError, RuntimeError, ValueError) as exc:          # not looked at is not "may go"
             return f"could not be looked at ({exc}): run gc again"

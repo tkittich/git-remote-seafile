@@ -16,10 +16,13 @@ def ref_is_there(git_dir: Path, branch: str) -> bool:
     """Whether ``refs/heads/<branch>`` exists (loose or packed), whatever git makes of it."""
     if (git_dir / "refs" / "heads" / branch).is_file():
         return True
+    packed = git_dir / "packed-refs"
     try:
-        return any(line.rstrip().endswith(f" refs/heads/{branch}") for line in (git_dir / "packed-refs").read_text(encoding="utf-8").split("\n"))
-    except OSError:
+        return any(line.rstrip().endswith(f" refs/heads/{branch}") for line in packed.read_text(encoding="utf-8", errors="surrogateescape").split("\n"))
+    except FileNotFoundError:
         return False
+    except OSError as exc:          # "no such branch" would start the history again beside the one that is there
+        raise common.SnapshotError(f"{packed} cannot be read ({exc.strerror}), so whether the vault has a branch {branch} cannot be told: run again") from exc
 
 
 def current_tip(git_dir: Path, work_tree: Path, branch: str) -> str | None:

@@ -19,6 +19,7 @@ module exists to prevent (also measured).
 
 from __future__ import annotations
 
+import os
 import shutil
 import sqlite3
 import time
@@ -34,20 +35,36 @@ from .git_util import scratch_folder
 _SIDECAR_SUFFIXES = ("-wal", "-shm", "-journal")
 
 
+#: Each part is a copy the database may have moved on from; the second or third is of one that stood still.
+_COPIES = 3
+
+
+def _as_it_is(src: Path) -> "tuple[int, int, frozenset[str]]":
+    """What tells whether *src* was written to: its size and time, and which files that hold its newest changes are beside it."""
+    found = src.stat()
+    return found.st_size, found.st_mtime_ns, frozenset(s for s in ("-wal", "-journal") if os.path.lexists(src.with_name(src.name + s)))
+
+
 def _copy_with_sidecars(src: Path, dest_dir: Path) -> Path:
-    """Copy *src* and any SQLite sidecar files into *dest_dir*; return the copy."""
+    """Copy *src* and any SQLite sidecar files into *dest_dir*; return the copy.  ``OSError`` when the parts are not of one moment: the main file as it was, without the changes that went
+    into it from the ``-wal`` meanwhile, is an older database that reads without an error (W633)."""
+    before = _as_it_is(src)
     dest = dest_dir / src.name
     shutil.copy2(src, dest)
     for suffix in _SIDECAR_SUFFIXES:
         sidecar = src.with_name(src.name + suffix)
-        if not sidecar.is_file():
+        if not os.path.lexists(sidecar):
             continue
         try:
             shutil.copy2(sidecar, dest_dir / sidecar.name)
         except OSError:
-            # A locked or vanished sidecar is not fatal: the main copy is still
-            # a valid -- if slightly older -- database.
-            pass
+            # ``-shm`` is only an index, made again from the ``-wal``, and Windows locks parts of it.  Without either of the others
+            # the copy is an older database, and a library synced since would be missing from it without a word: not read, the caller asks again.
+            if suffix != "-shm":
+                raise
+    after = _as_it_is(src)
+    if after[:2] != before[:2] or before[2] - after[2]:
+        raise OSError(f"{src.name} was written to while it was copied")
     return dest
 
 
@@ -55,8 +72,9 @@ def _copy_with_sidecars(src: Path, dest_dir: Path) -> Path:
 def open_live_sqlite_ro(db_path: Path) -> Iterator[sqlite3.Connection | None]:
     """Yield a read-only connection to a copy of *db_path*, or ``None``.
 
-    ``None`` means "could not read this candidate" (absent, unreadable, or not
-    a database), which lets callers keep walking their candidate list.  Errors
+    ``None`` means "could not read this candidate" (absent, or still unreadable
+    after a few tries), which lets callers keep walking their candidate list; one
+    that is there and gave ``None`` is said by the caller.  Errors
     raised by the caller's own body propagate normally.
 
     Residual risk: the copy of the main file and its WAL are taken without
@@ -73,7 +91,16 @@ def open_live_sqlite_ro(db_path: Path) -> Iterator[sqlite3.Connection | None]:
 
     with scratch_folder("grs-sqlite-") as tmp:
         try:
-            copy = _copy_with_sidecars(path, tmp)
+            for left in reversed(range(_COPIES)):
+                part = tmp / str(left)
+                part.mkdir()
+                try:
+                    copy = _copy_with_sidecars(path, part)
+                    break
+                except OSError:
+                    if not left:
+                        raise
+                    time.sleep(0.1)
             # quote(): the temp dir lives under the user profile, and a
             # profile path with a space or a '?' in it must not be read as
             # URI syntax.  A failure here yields None either way, but a

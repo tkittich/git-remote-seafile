@@ -305,12 +305,17 @@ def ensure_byte_exact(
 
     attributes = git_dir / "info" / "attributes"
     attributes.parent.mkdir(parents=True, exist_ok=True)
-    existing = attributes.read_text(encoding="utf-8") if attributes.exists() else ""
+    try:
+        existing = attributes.read_bytes()          # as bytes: a person's own rules may be in any encoding, and they are kept
+    except FileNotFoundError:
+        existing = b""
+    except OSError as exc:          # never written over unread
+        raise common.SnapshotError(f"{attributes} cannot be read ({exc.strerror}), and the rules in it are to be kept: make it readable, then run again") from exc
     # Checked on the marker line, not on "-text": a vault created by an earlier
     # version carries only "* -text", and appending is safe because a later line
     # overrides an earlier one within the same attributes file.
-    if BYTE_EXACT_MARKER not in existing:
-        git_util.write_atomic(attributes, (existing + BYTE_EXACT_ATTRIBUTES).encode("utf-8"))          # half of it would hold the marker and not the rules (W629)
+    if BYTE_EXACT_MARKER.encode("utf-8") not in existing:
+        git_util.write_atomic(attributes, existing + BYTE_EXACT_ATTRIBUTES.encode("utf-8"))          # half of it would hold the marker and not the rules (W629)
 
 
 #: Set once a vault's index is known to have been staged byte for byte.

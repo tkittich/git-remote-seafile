@@ -516,7 +516,7 @@ def _is_network_fs(path: Path) -> bool:
     try:
         best, kind = "", ""
         resolved = os.path.realpath(text)
-        for line in Path("/proc/self/mountinfo").read_text(encoding="utf-8").splitlines():
+        for line in Path("/proc/self/mountinfo").read_text(encoding="utf-8", errors="surrogateescape").splitlines():
             head, _sep, tail = line.partition(" - ")
             fields = head.split()
             if len(fields) < 5 or not tail:

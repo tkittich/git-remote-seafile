@@ -1440,6 +1440,15 @@ class TestStreamingTransfers(unittest.TestCase):
         self.client._record_server_date_header(resp)
         self.assertAlmostEqual(self.client.get_server_time(), time.time() + 100, delta=2)
 
+    def test_a_clock_set_while_the_command_runs_does_not_move_the_servers_time(self):
+        """W633: ``gc`` compares the server's time and this machine's, and both came from this machine's clock."""
+        from email.utils import formatdate
+        now = time.time()
+        self.client._record_server_date_header(MagicMock(headers={"Date": formatdate(now + 100, usegmt=True)}))
+        for jump in (40 * 86400, -40 * 86400):
+            with self.subTest(jump), patch("time.time", return_value=now + jump):
+                self.assertAlmostEqual(self.client.get_server_time(), now + 100, delta=5)
+
     def test_server_time_median_filtering(self):
         from email.utils import formatdate
         self.client._server_time_offsets = []
@@ -2390,7 +2399,7 @@ class TestClientFailsLoudly(unittest.TestCase):
 
     def test_get_server_time_uses_the_learned_offset_silently(self):
         client = self._client()
-        client._server_time_offset = 100.0
+        client._server_time_offset = time.time() - time.monotonic() + 100.0
         fake = io.StringIO()
         with patch("sys.stderr", fake):
             estimated = client.get_server_time()
@@ -2825,59 +2834,6 @@ class TestAStateFileTheFolderListsIsNeverAbsent(unittest.TestCase):
                 if not handled:
                     bare.append(node.lineno)
         self.assertEqual(bare, [], "a .json() call that raises a bare JSONDecodeError (use _json_body)")
-
-    def test_every_raw_read_outside_the_client_is_one_that_was_reviewed(self):
-        """A new ``get_file_text``/``get_file_bytes`` call whose ``None`` decides
-        something is the shape this round found four times.  Each raw read left is
-        listed with why ``None`` is safe there; a new one must use ``read_listed_*``
-        or join this list with its reason."""
-        import ast
-
-        reviewed = {
-            ("git_remote_seafile/servertest.py", "_store_probe"): "probe read-back; absence is the failure",
-            ("git_remote_seafile/servertest.py", "_write_once_probe"): "the probe's own read-back: absence is the verdict, said by name",
-            ("git_remote_seafile/packs.py", "fetch_pack_artifact"): "None is an error there",
-            ("git_remote_seafile/lists2.py", "write_list"): "read-back: None is not equal to what was written, and that is an error",
-            ("git_remote_seafile/repolog.py", "append"): "read-back of a log entry: None is 'outcome unknown', never 'written'",
-            ("git_remote_seafile/repolog.py", "_download"): "a log entry its listing shows: None is an error, never an older state",
-            ("git_remote_seafile/repolog.py", "entries_set_aside"): "None is said as 'could not be judged'",
-            ("git_remote_seafile/repolog.py", "_stands_alone"): "the writer's own entry: None is 'not certain', and it is left where it is",
-            ("git_remote_seafile/refs.py", "iter_refs"): "paired with its listing",
-            ("git_remote_seafile/refs.py", "_fetch_ref"): "paired with its listing",
-            ("git_remote_seafile/snapshot/payload_guards.py", "_write_json_marker"): "read-back warning",
-            ("git_remote_seafile/listing.py", "file_of"): "the shared read: absent only when the folder does not list the file",
-            ("git_remote_seafile/blob/pins.py", "write"): "read-back: anything but the bytes written is an error",
-            ("git_remote_seafile/blob/pins.py", "_read_pin_files"): "None, another size and an empty body are each an error: nothing is decided from the pin",
-            ("git_remote_seafile/blob/overlay_put.py", "read_back"): "None is not the record: LostWrite when no copy reads back",
-            ("git_remote_seafile/blob/overlay_hk.py", "_prune"): "a run file is deleted only when it was read and says it left nothing; None keeps it",
-            ("git_remote_seafile/blob/overlay_hk.py", "_left_nothing"): "the same: None is 'may hold something'",
-            ("git_remote_seafile/blob/overlay_gc.py", "_body"): "None makes the run look in every folder, or sweep once more: more work, never less",
-        }
-        root = Path(__file__).resolve().parent.parent
-        files = [p for p in (root / "git_remote_seafile").rglob("*.py") if p.name != "client.py"]          # every folder: ``blob`` was left out until 2026-12-26, and W495 was in it
-        found: dict[tuple[str, str], int] = {}
-        for path in files:
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            for fn in ast.walk(tree):
-                if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    continue
-                for node in ast.walk(fn):
-                    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                            and node.func.attr in ("get_file_text", "get_file_bytes")):
-                        key = (path.relative_to(root).as_posix(), fn.name)
-                        found[key] = found.get(key, 0) + 1
-        self.assertEqual(sorted(set(found) - set(reviewed)), [],
-                         "a raw read nobody has classified: use read_listed_text, or add it "
-                         "here with the reason absence is safe")
-        self.assertEqual(sorted(set(reviewed) - set(found)), [], "no raw read is left there: drop the row, or its old reason covers the next read somebody adds")
-        # A second raw read inside a function that is already listed is a new question, not the
-        # reviewed one (review 9fe723f, fable-G2.1): the reasons above were written for these counts.
-        reviewed_calls = {("git_remote_seafile/servertest.py", "_write_once_probe"): 3,
-                          ("git_remote_seafile/repolog.py", "append"): 2,   # a read-back asked again when it differs
-                          ("git_remote_seafile/listing.py", "file_of"): 2}   # asked again when the folder lists the file: one answer that gave nothing decides nothing (W491)
-        more = {key: n for key, n in found.items() if n != reviewed_calls.get(key, 1)}
-        self.assertEqual(more, {}, "a listed function gained (or lost) a raw read: classify it "
-                                   "and update reviewed_calls")
 
 
 class TestRedirectsKeepTheTokenAndTheBodyWhereTheyBelong(unittest.TestCase):

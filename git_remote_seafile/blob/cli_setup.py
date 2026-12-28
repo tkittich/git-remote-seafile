@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import time
 from pathlib import Path
 from typing import Any
 
@@ -401,7 +400,7 @@ def cmd_free(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     sess.require_write()
     store, writer = sess.store, sess.writer
     store.check_root(create=False)
-    clock = m.now or time.time
+    clock = m.now or hk_mod.forward_clock()
     started = clock()
     runs: "list[dict[str, Any]]" = []
     total_objects = total_bytes = 0

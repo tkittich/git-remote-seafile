@@ -1355,8 +1355,10 @@ class AdvertisedRecordTests(unittest.TestCase):
         path.write_bytes(b"\xff\xfe not text")
         with self.assertRaisesRegex(GitError, "cannot be read"):          # not "nothing was advertised": it guards a fetch --prune
             read_advertised_refs("origin", "u")
-        path.write_bytes(b"")
-        self.assertEqual(read_advertised_refs("origin", "u"), [])
+        for damaged in (b"", b"\0\0\0\0", b"refs/heads/main\n"):
+            path.write_bytes(damaged)
+            with self.assertRaisesRegex(GitError, "is damaged"):          # W633: was "nothing was advertised"
+                read_advertised_refs("origin", "u")
 
     def test_a_write_that_cannot_happen_does_not_raise(self):
         from git_remote_seafile.git_util import write_advertised_refs

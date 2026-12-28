@@ -38,13 +38,14 @@ from collections.abc import Callable, Collection
 from typing import TYPE_CHECKING, Any, NewType
 
 from ..client import SeafileAPIError, _server_writes
+from ..listing import hash_of
 from . import format_v1 as fmt, proof
 from . import batch_put, freshness
 from . import overlay as ov
 from . import recover
 from . import runs as runs_mod
 from .settings import PENDING_MARGIN, SWEEP_EVERY
-from .store import StoreError, _CountingHash
+from .store import StoreError
 
 if TYPE_CHECKING:
     from .overlay_hk import Housekeeper, Report
@@ -545,8 +546,7 @@ def _witnessed_root(hk: "Housekeeper", run: str) -> freshness.Listing:
 
 def _is_the_object(hk: "Housekeeper", path: str, sha: str) -> bool:
     """Whether the file at *path* holds the bytes *sha* names, hashed as they arrive."""
-    seen = _CountingHash()
-    return bool(hk.client.download_file_to(hk.store.repo_id, path, os.devnull, hasher=seen)) and seen.hexdigest() == sha
+    return hash_of(hk.client, hk.store.repo_id, path) == sha
 
 
 #: bytes of one numbered copy the sweep will download to check (about the run's budget at 2 MiB/s)

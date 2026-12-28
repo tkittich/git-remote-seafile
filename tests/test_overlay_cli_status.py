@@ -8,12 +8,15 @@ import re
 import shlex
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
 from git_remote_seafile.blob import cli_status, format_v1 as fmt  # noqa: E402
+from git_remote_seafile.blob.store import Store  # noqa: E402
+from git_remote_seafile.client import SeafileClient  # noqa: E402
 
 
 class TheConfig(_Cli):
@@ -212,6 +215,38 @@ class TheVerify(_Cli):
     def test_a_deep_verify_finds_bytes_that_do_not_hash(self):
         self.stub.files[self.rid][self.blob] = b"alphX"
         code, out, _e = self.sf("status", "--verify", "--deep")
+        self.assertEqual(code, 1)
+        self.assertIn("does not read back right", out)
+
+    def test_a_deep_verify_that_could_not_read_a_file_does_not_call_it_damaged(self):
+        """W632: it said "does not read back right" and to put an earlier version in its place, for a whole file."""
+        with patch.object(SeafileClient, "download_file_to", return_value=False):
+            code, out, _e = self.sf("status", "--verify", "--deep")
+        self.assertEqual(code, 1)
+        self.assertIn("could not be read, so it is not known whether it is whole", out)
+        self.assertNotIn("does not read back right", out)
+        self.assertIn("If every run says so, keep any copy you have", out)
+
+    def test_a_deep_verify_looks_at_no_folder_twice(self):
+        real, asked = SeafileClient.list_dir_checked, []
+
+        def count(client, repo_id, path, *a, **k):
+            asked.append(path)
+            return real(client, repo_id, path, *a, **k)
+
+        with patch.object(SeafileClient, "list_dir_checked", count):
+            self.ok("status", "--verify", "--deep")
+        self.assertEqual(len([p for p in asked if p.rstrip("/") == self.blob.rpartition("/")[0]]), 1, asked)
+
+    def test_a_deep_verify_of_an_object_that_went_meanwhile_says_it_is_not_there(self):
+        real = Store.prove
+
+        def gone(store, ref, **k):
+            self.stub.files[self.rid].pop(self.blob, None)
+            return real(store, ref, **k)
+
+        with patch.object(Store, "prove", gone):
+            code, out, _e = self.sf("status", "--verify", "--deep")
         self.assertEqual(code, 1)
         self.assertIn("does not read back right", out)
 

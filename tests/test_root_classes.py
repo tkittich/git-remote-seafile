@@ -21,8 +21,8 @@ ENFORCED: "dict[str, tuple[tuple[str, ...], str]]" = {
     "A": (("tests/test_delete_inventory.py", "tests/test_proof_boundary.py"), "a new delete is listed; whether its proof holds is review"),
     "B": (("tests/test_write_sites.py", "tests/test_client_contract.py"), "every write says how its outcome is known; a 2xx that names nothing is review"),
     "C": ((), "name collisions: tested per case against the stub's numbered copies"),
-    "D": (("tests/test_git_failures.py", "tests/test_snapshot_git_questions.py", "tests/test_client.py", "tests/test_failure_sweep.py"), "git questions, state-file reads and the swept requests; local files are review"),
-    "E": ((), "clocks: review"),
+    "D": (("tests/test_git_failures.py", "tests/test_snapshot_git_questions.py", "tests/test_server_reads.py", "tests/test_local_reads.py", "tests/test_failure_sweep.py"), "git questions, reads of the server and of local files, and the swept requests; an answer of `exists` or `is_file` is review"),
+    "E": (("tests/test_local_reads.py",), "each use of this machine's clock has a reason; whether the reason is right is review"),
     "F": (("tests/server_contract.py",), "the listed behaviours only; a new assumption is review"),
     "G": (("tests/test_fence2.py", "tools/upgrade_matrix.py"), "old versions; the web interface and sync clients are review"),
     "H": (("tests/test_gates.py", "tests/test_ratchets.py"), "CI legs run the platforms and `splitlines` on git's output is counted; a new platform rule is review"),
@@ -49,7 +49,7 @@ ENFORCED: "dict[str, tuple[tuple[str, ...], str]]" = {
     "AD": (("tests/test_log_gone.py", "tests/test_gc2.py", "tests/test_round13_retention.py"), "marked repositories, pack and payload retirement, fetched tip identity. New derived facts need review"),
 }
 #: classes a person is the only check of.  Only down.
-ONLY_REVIEW = 12
+ONLY_REVIEW = 11
 
 
 class EveryClassSaysWhatStopsIt(unittest.TestCase):

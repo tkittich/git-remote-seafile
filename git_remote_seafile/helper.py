@@ -19,7 +19,7 @@ from .client import (
     SeafilePermanentError,
     MAX_TEXT_FILE_BYTES,
 )
-from .listing import file_of
+from .listing import file_of, folder_entries, folder_is_there_in_parent
 from .packs import (
     check_remote_has_packs,
     fetch_and_install_pack,
@@ -440,7 +440,7 @@ class RemoteHelper:
         where = f"'{self.repo_path}' in library '{self.library_name}'"
         if self.path_defaulted:
             where += f" (the default: {mask_url(self.raw_url)} names no folder)"
-        listed = self.client.list_dir_checked(self.repo_id, self.repo_path, fresh=True)
+        listed = folder_entries(self.client, self.repo_id, self.repo_path)
         if listed is None:
             found = f"there is no folder {where}"
         elif listed:
@@ -511,7 +511,7 @@ class RemoteHelper:
         # A file read under a folder that does not exist is a 403 or a 500 page on Seafile Professional (issue 6), and a path another
         # first pusher is making right now looks like that: the folder is asked for first, and only its absence ("not found") is "no HEAD".
         raw_head = (file_of(self.client, self.repo_id, self._full_path("HEAD"), max_bytes=MAX_TEXT_FILE_BYTES)          # no bytes at all is "no HEAD", as it was
-                    if self.client.dir_exists(self.repo_id, self._full_path("")) else None)
+                    if self.client.dir_exists(self.repo_id, self._full_path("")) or folder_is_there_in_parent(self.client, self.repo_id, self._full_path("")) else None)
         head_content = raw_head.decode("utf-8", errors="replace").strip() if raw_head else None
         self._advertised = dict(self._refs_cache)
 

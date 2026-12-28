@@ -1,4 +1,5 @@
 blob/batch_put.py:upload | Note | writer.notes.append | {} of {} small files
+blob/cache.py:Cache._saved_limit | Warning | stderr | the size limit of the
 blob/cli_change.py:_say_still | Note | p.note | {} made under it earlier
 blob/cli_change.py:_say_undone | Note | p.note | an older delete of {}
 blob/cli_change.py:_say_undone | Warning | p.note | {} is listed again, but

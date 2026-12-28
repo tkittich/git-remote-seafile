@@ -8,11 +8,13 @@ parent named: a cache answered it from before a change (measured, section 10, M6
 
 from __future__ import annotations
 
+import hashlib
+import os
 from collections.abc import Callable, Container, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from .client_base import ListedButUnreadableError
+from .client_base import ListedButUnreadableError, WrongSizeError
 
 if TYPE_CHECKING:
     from .client import SeafileClient
@@ -40,12 +42,17 @@ def entries_of(client: "_DirectoryMixin", repo_id: str, folder: str, *, fresh: b
     **This is what ``client.list_dir`` answers** (class D).  A single 404 is "cannot tell", not "absent": believing one made a held lock wait 0 seconds, and an older version's waiting branch
     read as "nothing to do".  A folder its parent lists is asked for once more (another machine may have made it between the two answers), and then it is an error that says so, never
     "empty".  *fresh* is for the first question; what follows a "not found" is always asked afresh."""
+    return folder_entries(client, repo_id, folder, fresh=fresh) or []
+
+
+def folder_entries(client: "_DirectoryMixin", repo_id: str, folder: str, *, fresh: bool = True) -> "list[dict[str, Any]] | None":
+    """As :func:`entries_of`, for a caller to whom "there is no such folder" is not "it is empty": ``None`` **only** when its parent does not list it."""
     path = "/" + folder.strip("/")
     listed = client.list_dir_checked(repo_id, path, fresh=fresh)
     if listed is None and path != "/":
         parent, _, name = path.rpartition("/")
         if not any(e.get("name") == name for e in entries_of(client, repo_id, parent or "/")):
-            return []
+            return None
         listed = client.list_dir_checked(repo_id, path, fresh=True)
     if listed is None:          # the library's own root is always there
         raise ListedButUnreadableError(f"{path} is listed and could not be read: run the command again")
@@ -103,6 +110,45 @@ def file_of(client: "SeafileClient", repo_id: str, path: str, *, max_bytes: "int
     if data or (data is not None and empty):
         return data
     raise ListedButUnreadableError(f"{path} is listed but could not be read: run the command again")
+
+
+class CountingHash:
+    """A sha256 that also counts the bytes it was given: what a streamed read is judged by."""
+
+    def __init__(self) -> None:
+        self._digest = hashlib.sha256()
+        self.size = 0
+
+    def update(self, block: bytes) -> None:
+        self._digest.update(block)
+        self.size += len(block)
+
+    def hexdigest(self) -> str:
+        return self._digest.hexdigest()
+
+
+def hash_of(client: "SeafileClient", repo_id: str, path: str, *, listed: "int | None" = None) -> "str | None":
+    """The sha256 of the file at *path*, hashed as it arrives and written nowhere: :func:`file_of` for a file of any size.  ``None`` **only** when its folder does not list it.
+
+    What came is the file only at the size its folder lists; anything else (a "not found" for a listed file, a cut body, a proxy's page) is asked for once more and is then
+    :class:`ListedButUnreadableError`.  A large file was called damaged, or lost, on one such answer (W632).  *listed* is the size a caller has just seen in the folder: the first look saves
+    a listing."""
+    folder, _, name = ("/" + path.strip("/")).rpartition("/")
+    why: "WrongSizeError | None" = None
+    for attempt in range(2):
+        size = listed if attempt == 0 else None
+        if size is None:
+            entry = next((e for e in entries_of(client, repo_id, folder or "/") if e.get("name") == name and e.get("type") != "dir"), None)
+            if entry is None:
+                return None
+            size = listed_size(entry)
+        seen = CountingHash()
+        try:
+            if client.download_file_to(repo_id, path, os.devnull, max_bytes=size, hasher=seen) and seen.size == size:
+                return seen.hexdigest()
+        except WrongSizeError as exc:
+            why = exc
+    raise ListedButUnreadableError(f"{path} is listed and could not be read whole{f' ({why})' if why else ''}: run the command again") from why
 
 
 def judged(client: "SeafileClient", repo_id: str, path: str, judge: "Callable[[bytes], T]", bad: "type[Exception] | tuple[type[Exception], ...]", *, max_bytes: "int | None") -> "T | None":

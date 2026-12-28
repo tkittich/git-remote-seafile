@@ -109,17 +109,29 @@ def _unlock(fd: int) -> None:
         fcntl.flock(fd, fcntl.LOCK_UN)
 
 
+_UNREAD_LIMITS: "set[str]" = set()          # said once a run
+
+
 class Cache:
     def __init__(self, root: "Path | None" = None, size_limit: "int | None" = None) -> None:
         self.root = Path(root) if root is not None else default_dir()
         self.size_limit = size_limit if size_limit is not None else self._saved_limit()
 
     def _saved_limit(self) -> "int | None":
+        path = self.root / LIMIT_FILE
+        why = "it holds no number"
         try:
-            text = (self.root / LIMIT_FILE).read_text(encoding="ascii").strip()
-            return int(text) if text.isdigit() else None
-        except (OSError, ValueError):
+            text = path.read_text(encoding="ascii").strip()
+            if text.isdigit():
+                return int(text)
+        except (FileNotFoundError, NotADirectoryError):
             return None
+        except (OSError, ValueError) as exc:
+            why = str(exc)
+        if str(path) not in _UNREAD_LIMITS:
+            _UNREAD_LIMITS.add(str(path))
+            sys.stderr.write(f"Warning: the size limit of the cache, {path}, cannot be read ({why}), so the cache is not kept to it: set the limit again, or delete that file for no limit\n")
+        return None
 
     def set_limit(self, limit: "int | None") -> None:
         """Keep to *limit* bytes from now on (``None`` removes the bound)."""
@@ -281,8 +293,10 @@ class Cache:
         """True when a live fetch of this object holds its lock (so its partial must not be removed)."""
         try:
             fd = os.open(self.partial_dir() / f"{hex_digest}.lock", os.O_RDWR)
-        except OSError:
+        except FileNotFoundError:
             return False
+        except OSError:          # cannot be told: its partial is kept
+            return True
         try:
             try:
                 _try_lock(fd)

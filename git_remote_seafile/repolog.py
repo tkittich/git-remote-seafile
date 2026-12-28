@@ -29,7 +29,7 @@ from typing import Any, Callable, Iterable
 from . import __version__, later, numbering
 from .client import SeafileAPIError, SeafileClient, status_of
 from .git_util import HEX_SHA_RE
-from .listing import entries_of, file_sizes
+from .listing import entries_of, file_of, file_sizes
 from .packs import is_valid_pack_name
 from .refs import is_valid_ref_name
 from .report import shown
@@ -810,11 +810,11 @@ def append(client: SeafileClient, repo_id: str, repo_path: str, parent: "Head | 
         status = status_of(exc)
         refused = status if status is not None and 400 <= status < 500 and status != 429 else None          # an answer that says "no" (read-only share, quota, too large): not a lost answer
     try:
-        stored = client.get_file_bytes(repo_id, entry_path(repo_path, seq), max_bytes=MAX_ENTRY_BYTES)
+        stored = file_of(client, repo_id, entry_path(repo_path, seq), max_bytes=MAX_ENTRY_BYTES)          # "nothing was written" below is never said on one "not found"
         if stored == data + b"\r":
             stored = data          # the server stored one CR too many; `_decode` reads it the same (W368)
         if stored is not None and stored != data:          # ours read back damaged once, or somebody else's: the second read says which
-            first, stored = stored, client.get_file_bytes(repo_id, entry_path(repo_path, seq), max_bytes=MAX_ENTRY_BYTES)
+            first, stored = stored, file_of(client, repo_id, entry_path(repo_path, seq), max_bytes=MAX_ENTRY_BYTES)
             if stored != data and stored != first:
                 raise OutcomeUnknown(_unknown(seq, "two reads of it differ"))
     except (SeafileAPIError, OSError) as exc:

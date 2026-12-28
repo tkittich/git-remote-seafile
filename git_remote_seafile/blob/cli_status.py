@@ -24,7 +24,7 @@ from .metacache import CacheUnusable
 from .overlay_put import OverlayWriter
 from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
                               require_write, session_of)
-from .store import ReadBackMismatch, Store, StoreError, lost_connection
+from .store import NotInStore, ReadBackMismatch, Store, StoreError, lost_connection
 from .cli_common import (EXIT_TRANSPORT, Machine, Printer, _SUBSET, _ask, _quote, _show_wait, _size, _what)
 
 
@@ -154,10 +154,13 @@ def _verify(m: Machine, p: Printer, doc: "dict[str, Any]", deep: bool, subset: "
             if h in said:          # by the hash, not by looking for its letters in the messages (a file's name can hold them)
                 continue
             try:
-                store.prove(refs.full(f"sha256:{h}"), present[h])
+                store.prove(refs.full(f"sha256:{h}"), listed=present.get(h))
             except (StoreError, SeafileAPIError) as exc:
                 if isinstance(exc, ReadBackMismatch) and not dry_run and recover.rescue(store, h, objs[h], damaged=True):
                     rescued += 1          # read whole before it took the name
+                    continue
+                if not isinstance(exc, (ReadBackMismatch, NotInStore)):          # a read that failed says nothing about the file: no advice to put another in its place
+                    problems.append(f"{where[h]} ({h[:12]}) could not be read, so it is not known whether it is whole: {exc}. If every run says so, keep any copy you have, and {_the_earlier(h)}")
                     continue
                 problems.append(f"{where[h]} ({h[:12]}) does not read back right: {exc}. Keep any copy you have, and {_the_earlier(h)}")
     part = f" (part {subset[0]} of {subset[1]})" if subset else ""

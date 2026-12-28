@@ -137,8 +137,8 @@ def default_reader(folder: "PurePath") -> "str | None":
         raise NamesError(f"{path} cannot be read ({exc.strerror}), so the root of {folder} cannot be told", "make it readable, or remove it") from None
 
 
-def write_marker(folder: str, name: str) -> Path:
-    """Write ``folder/.sfblob`` (the folder must exist).  A marker that names the same root is left as it is; one that names another root is refused."""
+def _marker_here(folder: str, name: str) -> "str | None":
+    """The root ``folder/.sfblob`` names, ``None`` without that file.  Refused when it cannot be read or names another root than *name*: never written over."""
     path = Path(folder) / MARKER
     if path.is_dir():
         raise NamesError(f"{path} is a folder where a root marker file belongs", f"rename or remove that folder, then: sfblob root {name} {folder}")
@@ -152,7 +152,13 @@ def write_marker(folder: str, name: str) -> Path:
         raise NamesError(f"{path} cannot be read ({exc.strerror})", f"make it readable, or remove it, then: sfblob root {name} {folder}") from None
     if have is not None and have != name:
         raise NamesError(f"{folder} is already the root {have!r}", f"remove {path} first, or use: sfblob root {have} {folder}")
-    if have is None:
+    return have
+
+
+def write_marker(folder: str, name: str) -> Path:
+    """Write ``folder/.sfblob`` (the folder must exist).  A marker that names the same root is left as it is; one that names another root is refused."""
+    path = Path(folder) / MARKER
+    if _marker_here(folder, name) is None:
         write_atomic(path, marker_text(name).encode("utf-8"))          # cut short by a full disk, it was refused as no marker ever after (W629)
     return path
 
@@ -219,15 +225,7 @@ def make_root(folder: str, name: str, registry: "Roots") -> Path:
     check_root_name(name)
     if not os.path.isdir(folder):
         raise NamesError(f"{folder} is not a folder", f"create it first, or: sfblob root {name} an-existing-folder")
-    marker = Path(folder) / MARKER
-    if marker.is_dir():
-        raise NamesError(f"{marker} is a folder where a root marker file belongs", f"rename or remove that folder, then: sfblob root {name} {folder}")
-    try:
-        have = parse_marker(marker.read_text(encoding="utf-8")) if marker.exists() else None
-    except UnicodeError:
-        raise NamesError(f"{marker} is not a UTF-8 text file", f"remove it, then: sfblob root {name} {folder}") from None
-    if have is not None and have != name:                                       # the folder's own marker first: a refused command leaves the registry as it was
-        raise NamesError(f"{folder} is already the root {have!r}", f"remove {marker} first, or use: sfblob root {have} {folder}")
+    _marker_here(folder, name)                                       # the folder's own marker first: a refused command leaves the registry as it was
     registry.add(name, folder)
     return write_marker(folder, name)
 

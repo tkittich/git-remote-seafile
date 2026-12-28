@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO
 
 from ..git_util import delete_scratch
-from ..listing import entries_of, folder_is_there_in_parent, judged, Listing
+from ..listing import CountingHash, entries_of, folder_is_there_in_parent, hash_of, judged, Listing
 from ..client import UPLOAD_RESTARTS, HashingReader, SeafileAPIError, TransferAborted, UploadCorruptedError, UploadSourceChangedError, _server_reads, status_of
 from . import cache as cache_mod
 from . import refs
@@ -115,21 +115,6 @@ class Put:
     ref: refs.Ref
     size: int
     uploaded: bool          # False: the object was already there at the right size (R5)
-
-
-class _CountingHash:
-    """A sha256 that also counts the bytes it was given: what a streamed read-back is judged by."""
-
-    def __init__(self) -> None:
-        self._digest = hashlib.sha256()
-        self.size = 0
-
-    def update(self, block: bytes) -> None:
-        self._digest.update(block)
-        self.size += len(block)
-
-    def hexdigest(self) -> str:
-        return self._digest.hexdigest()
 
 
 def _sha256_and_size(path: Path) -> "tuple[str, int]":
@@ -745,7 +730,7 @@ class Store:
         message and *then* says what happened to it."""
         # Hashed as it arrives and written nowhere (os.devnull): proving a 50 GiB object needs no 50 GiB of scratch
         # space and no second pass over it.
-        seen = _CountingHash()
+        seen = CountingHash()
         try:
             found = self.client.download_file_to(self.repo_id, where, os.devnull, max_bytes=size, hasher=seen)
         except SeafileAPIError as exc:
@@ -759,17 +744,17 @@ class Store:
         if seen.size != size or seen.hexdigest() != ref.hex:
             raise ReadBackMismatch(f"{what} did not read back as the bytes that were sent; {then}")
 
-    def prove(self, ref: refs.Ref, size: int) -> None:
-        """Download the object and hash it as it arrives, writing nothing (``status --verify --deep``: it must judge the server's bytes, and a large one needs no scratch space)."""
-        seen = _CountingHash()
+    def prove(self, ref: refs.Ref, *, listed: "int | None" = None) -> None:
+        """Download the object and hash it as it arrives, writing nothing (``status --verify --deep``: it must judge the server's bytes, and a large one needs no scratch space).
+        :class:`ReadBackMismatch` is the only answer that says it is damaged, :class:`NotInStore` the only one that says it is not there."""
         try:
-            found = self.client.download_file_to(self.repo_id, self.blob_path(ref), os.devnull, max_bytes=size, hasher=seen)
+            found = hash_of(self.client, self.repo_id, self.blob_path(ref), listed=listed)
         except SeafileAPIError as exc:
             raise _failure(f"could not read {ref}: {exc}", exc) from None
-        if not found:
+        if found is None:
             raise NotInStore(f"{ref} is not in the store")
-        if seen.size != size or seen.hexdigest() != ref.hex:
-            raise ReadBackMismatch(f"the stored bytes are not {ref} ({seen.size} of {size} bytes read)")
+        if found != ref.hex:
+            raise ReadBackMismatch(f"the stored bytes are not {ref}")
 
     # -- get --------------------------------------------------------------------------------------------------------
 
