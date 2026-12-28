@@ -152,7 +152,7 @@ class TheWriterWithACache(_Base):
         w.cache.note_layers({"f" * 64})                                # a layer this machine saw and the library no longer lists (a reverted library)
         with self.assertRaises(StoreError) as ctx:
             w.put([self.file("x.txt", b"x")])
-        self.assertIn("reverted", str(ctx.exception))
+        self.assertIn("are no longer listed: they were deleted", str(ctx.exception))
 
     def test_the_housekeeper_lists_every_folder_itself(self):
         w = self.cached()
@@ -265,7 +265,7 @@ class TheRound22CacheRepairs(_Base):
         extra.put([self.file("g.txt", b"g")])                    # ... and another machine added one: the count is the same as before
         with self.assertRaises(StoreError) as ctx:
             w.put([self.file("x.txt", b"x")])
-        self.assertIn("reverted", str(ctx.exception))
+        self.assertIn("are no longer listed: they were deleted", str(ctx.exception))
         self.assertIsNotNone(r1)
 
     def test_a_lagging_replica_is_not_called_a_revert(self):

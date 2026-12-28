@@ -217,6 +217,9 @@ class WhatTheCleanupReportCounts(_PayloadFixture):
         """W604: it reads only this vault, so another machine's large files were "unused", with the option that deletes them."""
         other = self.case / "other"
         other.mkdir()
+        _git(other, "init", "-q", ".")
+        _git(other, "config", "user.name", "Other")
+        _git(other, "config", "user.email", "other@example.com")
         (other / "theirs.bin").write_bytes(os.urandom(9000))
         self.assertEqual(self.snapshot()[0], 0)
         _git(self.vault, "config", "snapshot.payloadgcreport", "1")
@@ -239,6 +242,9 @@ class StatusOfABranchSetAside(_PayloadFixture):
         self.assertEqual(self.snapshot()[0], 0)
         other = self.case / "other"
         other.mkdir()
+        _git(other, "init", "-q", ".")
+        _git(other, "config", "user.name", "Other")
+        _git(other, "config", "user.email", "other@example.com")
         (other / "small.txt").write_bytes(b"theirs\n")
         self.assertEqual(self.run_tool(other, "--vault", self.case / "ov", "--remote", self.remote, "--payload-min-size", "1000")[0], 0)
         (self.src / "small.txt").write_bytes(b"offline\n")

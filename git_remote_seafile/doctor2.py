@@ -129,13 +129,27 @@ def _stray_findings(client: SeafileClient, repo_id: str, base: str, taken_in: "t
     return [Finding("ok", "nothing an older version wrote is waiting to be taken in")]
 
 
-def _large_file_findings(absent: "dict[str, str]", any_listed: bool) -> "list[Finding]":
-    """*absent*: hash and name of each large file no folder holds."""
+def _large_file_findings(client: SeafileClient, repo_id: str, base: str, state: repolog.State) -> "list[Finding]":
+    """Whether each large file the log lists is in its folder.  Asked only when every list could be read: a name that is gone says nothing of a file that another list may name again.  And
+    asked of the newest entry: a snapshot that stores a file again adds a list and leaves the old one, so when the lists changed meanwhile, the new ones are judged."""
+    try:
+        for _try in range(repolog.SETTLE_TRIES):
+            names = [name for item in state.indexes for name in payload2.names_judged(client, repo_id, base, item)]
+            absent = {sha: name for sha, name in payload2.not_there(client, repo_id, base, names).items() if sha not in state.lost}
+            later = repolog.read_head(client, repo_id, base) if absent else None
+            if later is None or later.state.indexes == state.indexes:
+                break
+            state = later.state
+        else:
+            return [Finding("FAIL", "other machines kept storing large files while they were looked for: run 'git-remote-seafile doctor <url>' again")]
+    except (SeafileAPIError, repolog.LogError) as exc:          # said as what it is, beside what else was found: never "gone", and never "all is there"
+        return [Finding("FAIL", f"it could not be told whether the large files are there ({exc}): run 'git-remote-seafile doctor <url>' again")]
     if absent:
         name = next(iter(absent.values()))
-        return [Finding("FAIL", f"{len(absent)} large file(s) that snapshots name are not on the server (or have no bytes), for example {payload2.FOLDER}/{name[:2]}/{name}: "
-                                "look for them in the library's trash or history, or run 'git seafile-snapshot' where the files still are: it stores again what the newest snapshot needs")]
-    if any_listed:
+        return [Finding("FAIL", f"{len(absent)} large file(s) that the log lists are not on the server (or have no bytes), for example {payload2.FOLDER}/{name[:2]}/{name}: "
+                                "look for them in the library's trash or history, or run 'git seafile-snapshot' where the files still are: it stores again what the newest snapshot needs. "
+                                "If they are gone for good, 'git seafile-snapshot payload gc' says what still needs them (it deletes nothing by itself)")]
+    if names:
         return [Finding("ok", "every large file the log lists is there (names only; 'git seafile-snapshot payload verify all' reads those of the newest snapshot)")]
     return []
 
@@ -158,7 +172,6 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[Finding]
     untold: "dict[str, str]" = {}
     retired: "set[str]" = set()          # what the retired lists of the entry judged here name
     indexed: "set[str]" = set()          # the hashes its large-file indexes hold
-    absent: "dict[str, str]" = {}          # of those, the ones no folder holds: hash and name
 
     def wrong_files(state: repolog.State) -> "set[str]":
         sizes = file_sizes(client.list_dir(repo_id, f"{base}/{remote2.PACK_FOLDER}", fresh=True))
@@ -166,8 +179,6 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[Finding]
         untold.clear()
         retired.clear()
         indexed.clear()
-        absent.clear()
-        live: "dict[str, str]" = {}          # a large file's name, and the index that lists it
         listed: list[repolog.Listed | repolog.Retired] = [*state.retired, *state.indexes, *([state.seen] if state.seen else [])]
         for item in listed:
             try:
@@ -176,13 +187,11 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[Finding]
                     retired.update(names)
                 elif isinstance(item, repolog.Listed) and item in state.indexes:
                     indexed.update(name[:64] for name in names)
-                    live.update(dict.fromkeys(names, item.name))
             except lists2.DamagedList as exc:
                 unreadable[item.name] = f"{item.name} ({type(exc).__name__})"
             except Exception as exc:          # noqa: BLE001 - a request that failed, or a later version's list: said as what it is, never as damage
                 untold[item.name] = str(exc) if isinstance(exc, repolog.NewerFormat) else f"{exc}. Run 'git-remote-seafile doctor <url>' again." + (f" {lists2.EVERY_TIME}" if isinstance(exc, ListedButUnreadableError) else "")
-        absent.update({sha: name for sha, name in payload2.not_there(client, repo_id, base, live).items() if sha not in state.lost})
-        return {p.name for p in state.packs if sizes.get(p.name) != p.size} | set(unreadable) | set(untold) | {live[name] for name in absent.values()}          # by its index: while the newest entry names that one, the file is wanted
+        return {p.name for p in state.packs if sizes.get(p.name) != p.size} | set(unreadable) | set(untold)
 
     try:
         head, wrong = repolog.settled(client, repo_id, base, head, wrong_files)          # all of it is about one entry, and nothing another machine took out of use meanwhile is called damaged
@@ -207,7 +216,6 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[Finding]
                                    "or run 'git-remote-seafile repair <url>' in a clone that has the whole history"))
     else:
         out.append(Finding("ok", "every packfile the log names is there at its size (sizes only; a clone checks the contents)"))
-    out += _large_file_findings(absent, bool(indexed))
     out += _list_findings(unreadable, untold, state)
     if state.broken:
         out.append(Finding("warn", f"{len(state.broken)} ref(s) are recorded as broken (missing objects or invalid branch targets): {', '.join(state.broken[:5])}", BROKEN_REFS))
@@ -215,6 +223,7 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[Finding]
         out.append(Finding("warn", f"{len(state.lost)} large file(s) are recorded as lost"))
     if not unreadable and not untold:          # an unreadable list says nothing about what it named
         out += _late_findings(client, repo_id, base, retired, indexed)
+        out += _large_file_findings(client, repo_id, base, state)
     out += _leftovers(client, repo_id, base)
     out += _stray_findings(client, repo_id, base, state.taken_in)
     return out

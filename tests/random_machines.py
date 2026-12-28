@@ -357,6 +357,8 @@ class Trial(sweep.World):
 
     def judge_now(self, put_back_meanwhile: bool, done: Any, writes: bool = True) -> None:
         found = sweep.judge(self, self.damaged)
+        if found and put_back_meanwhile:
+            self.set_the_late_entry_aside()
         if found and put_back_meanwhile and writes and done.returncode:          # the library was put back under a command, which said it failed: a repair by a machine with the history mends it
             for who in MACHINES:
                 folder = self.folder(who)
@@ -384,6 +386,13 @@ class Trial(sweep.World):
                 if value is None or value != tip and run_git(["-C", str(self.base / "bare"), "merge-base", "--is-ancestor", tip, value], self.base, self.env, check=False).returncode:
                     self.bad.append(f"LOST: {tip[:12]} was pushed to {ref}, was told ok, and is not in it")
                     raise Stopped
+
+    def set_the_late_entry_aside(self) -> None:
+        """What a person does whose log ends in a gap: a command that was stopped had written its entry into a library put back under it, and every command names the one file to rename."""
+        said = self.cli("doctor", URL, who=self.folder("m"))
+        if asked := re.search(r"rename (\S+) to (\S+) \(nothing is deleted", str(said.stdout) + str(said.stderr)):
+            self.client.rename_entry(self.rid, *asked.groups())
+            self.log.append(f"  a person renames {asked[1]} to {asked[2]}, as doctor says")
 
     def waits(self, state: Any, put_back_meanwhile: bool) -> "list[str]":
         """What was taken out of use is there until its day or month is over, and its list stays in the log as long: somebody may still be reading it, and it is the way back from a mistake."""

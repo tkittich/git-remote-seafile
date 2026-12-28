@@ -5,6 +5,7 @@ Here: the sweep does find a command that passes what is lost and one that makes 
 
 from __future__ import annotations
 
+import dataclasses
 import pathlib
 import re
 import sys
@@ -14,6 +15,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import damage_sweep  # noqa: E402
+from git_remote_seafile import doctor2, payload2, repolog  # noqa: E402
+from git_remote_seafile.client import SeafileAPIError  # noqa: E402
 import failure_sweep  # noqa: E402
 from damage_sweep import CHECKS, Command, WRITES  # noqa: E402
 
@@ -66,6 +69,7 @@ class DoctorLooksForTheLargeFiles(unittest.TestCase):
         cls.addClassCleanup(cls.world.close)
         cls.world.stub.explicit_dirs = True
         damage_sweep._vault_build(cls.world)
+        cls.files = cls.world.stub.files[failure_sweep._client(cls.world)[1]]
 
     def _doctor(self) -> "tuple[int, str]":
         return damage_sweep.VAULT["doctor"].run(self.world), self.world.said
@@ -80,10 +84,64 @@ class DoctorLooksForTheLargeFiles(unittest.TestCase):
                 was = damage_sweep.do_harm(self.world, harm, at)
                 code, said = self._doctor()
                 self.assertNotEqual(code, 0)
-                self.assertIn(f"[FAIL] {count} large file(s) that snapshots name are not on the server", said)
+                self.assertIn(f"[FAIL] {count} large file(s) that the log lists are not on the server", said)
                 self.assertRegex(said, r"for example payload2/[0-9a-f]{2}/[0-9a-f]{64}-")
                 damage_sweep.undo_harm(self.world, harm, was)
         self.assertEqual(self._doctor()[0], 0)
+
+    def _checked(self) -> "list[str]":
+        client, rid = failure_sweep._client(self.world)
+        return [f"{f[0]}: {f[1]}" for f in doctor2.check(client, rid, "/sweep") or []]
+
+    def _stored_again(self) -> str:
+        """One large file is gone, and a second list names a new copy of it; the path of that list."""
+        path = next(p for p in damage_sweep._files(self.world) if "/payload2/" in p)
+        name = path.rpartition("/")[2]
+        again = name[:64] + "-9-0badcafe"
+        self.files[path.rpartition("/")[0] + "/" + again] = self.files.pop(path)
+        client, rid = failure_sweep._client(self.world)
+        listed = payload2.write_index(client, rid, "/sweep", 9, [again])
+        repolog.commit(client, rid, "/sweep", lambda state: dataclasses.replace(state, indexes=(*state.indexes, listed)), started_from=None)
+        return f"/sweep/lists2/{listed.name}"
+
+    def _kept(self) -> None:
+        was = dict(self.files)
+        self.addCleanup(lambda: (self.files.clear(), self.files.update(was), self.world.stub.listing_cache.clear()))
+
+    def test_a_list_or_folder_that_cannot_be_read_is_not_a_file_that_is_gone(self):
+        self._kept()
+        second = self._stored_again()
+        self.assertFalse([f for f in self._checked() if f.startswith("FAIL")])
+        body = self.files[second]
+        self.files[second] = b"junk"
+        found = "\n".join(self._checked())
+        self.assertIn("cannot be read and hash-checked", found)
+        self.assertNotIn("large file(s) that the log lists", found)
+        self.assertNotIn("every large file", found)
+        self.assertNotIn("could not be told whether the large files", found, "one cause, one failure")
+        self.files[second] = body
+        pack = next(p for p in self.files if "/objects/pack2/" in p and p.endswith(".pack"))
+        del self.files[pack]
+        with patch.object(payload2, "not_there", side_effect=SeafileAPIError("403")):
+            found = "\n".join(self._checked())
+        self.assertIn("FAIL: it could not be told whether the large files are there (403)", found)
+        self.assertIn("1 packfile(s) the log names are missing", found, "one folder that cannot be listed hides nothing else")
+
+    def test_one_stored_again_meanwhile_is_not_gone(self):
+        self._kept()
+        real, asked = payload2.not_there, []
+
+        def looked(client, repo_id, repo_path, named):
+            if not asked:
+                asked.append(1)
+                self._stored_again()          # another machine, after the folders were listed: only the old name was asked for
+                return {"0" * 64: "0" * 64 + "-1-00000000"}
+            return real(client, repo_id, repo_path, named)
+
+        with patch.object(payload2, "not_there", looked):
+            found = "\n".join(self._checked())
+        self.assertIn("ok: every large file the log lists is there", found)
+        self.assertNotIn("FAIL", found)
 
 
 if __name__ == "__main__":

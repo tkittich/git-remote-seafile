@@ -309,10 +309,15 @@ def _worker(target: str, out_path: str) -> int:
     return 0 if ok else 1
 
 
+#: Where git finds who the user is, besides the home folder.
+_GIT_IDENTITY = ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL")
+
+
 def _like_a_fresh_machine(env: "dict[str, str]", home: Path) -> "dict[str, str]":
     """*env* without what a developer's machine has and a CI runner does not: an empty home folder and no ``SEAFILE_*`` login (the server
-    suite's ``SEAFILE_TEST_*`` stay).  Tests that used the account of the Seafile client installed here passed, and every CI leg failed them."""
-    for name in [n for n in env if n.startswith("SEAFILE_") and not n.startswith("SEAFILE_TEST_")]:
+    suite's ``SEAFILE_TEST_*`` stay).  Tests that used the account of the Seafile client installed here passed, and every CI leg failed them.
+    So did tests that used the name and address of a git configuration this shell points at: a vault without one is refused, as it should be."""
+    for name in [n for n in env if n.startswith("SEAFILE_") and not n.startswith("SEAFILE_TEST_") or n in _GIT_IDENTITY]:
         del env[name]
     env.setdefault("PYTHONUSERBASE", site.getuserbase())          # packages installed for this user stay importable
     home.mkdir(parents=True, exist_ok=True)

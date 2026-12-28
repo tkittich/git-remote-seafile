@@ -74,6 +74,26 @@ class WhatATrialNotices(unittest.TestCase):
         with self.assertRaises(random_machines.Stopped):
             self.trial.judge_now(True, subprocess.CompletedProcess([], 9), writes=False)
 
+    def test_an_entry_written_into_a_library_put_back_is_set_aside_as_doctor_says(self):
+        """The person's part, which the sweep left out (its first violation on GitHub, git seed 8188): a push that was killed after its entry leaves that one above a gap, and no command may guess."""
+        trial = self.trial
+        trial.moments.append((sweep._server(trial), {"main": []}))
+        for _ in range(3):
+            trial.new_commit("a")
+            trial.git("a", "push", "-q", "origin", "main")
+        late = max(n for n in trial.files if "/log/0/" in n)
+        entry = trial.files[late]
+        trial.library_goes_back()
+        trial.files[late] = entry
+        self.assertIn("the log cannot be read", "".join(sweep.judge(trial, False)))
+        trial.judge_now(True, subprocess.CompletedProcess([], 1, "", ""))
+        self.assertEqual(trial.bad, [])
+        self.assertIn(f"a person renames {late} to {late.rpartition('/')[2]}.stray", "\n".join(trial.log))
+        self.assertIn(f"{late}.stray", trial.files)
+        for who in random_machines.MACHINES:
+            last = trial.run_it(who, "push", lambda who=who: trial.work_on(who, "main"), "")
+            self.assertEqual(trial.follow(last, True).returncode, 0, last.done.stderr)
+
     def test_a_refusal_without_advice(self):
         play = self.trial.run_it("a", "doctor", lambda: (subprocess.CompletedProcess([], 1, "", "nothing you can do"), None), "")
         self.trial.follow(play, False)

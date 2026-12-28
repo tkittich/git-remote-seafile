@@ -1172,10 +1172,12 @@ M = [
     ('git_remote_seafile/blob/overlay_put.py', '        if st is not None and pending is not None:\n            self._refuse_to_make', '        if False:\n            self._refuse_to_make', 'tests.test_overlay_cli_r27.WhereToLook.test_a_put_does_not_make_a_deleted_folder_of_files_again'),
     ('git_remote_seafile/blob/overlay_put.py', '                 if h not in going and (blobs is None or', '                 if (blobs is None or', 'tests.test_overlay_cli_r27.WhereToLook.test_a_put_does_not_make_a_deleted_folder_of_files_again'),
     ('git_remote_seafile/blob/overlay_put.py', '(h[:2] in folders and blobs.entry(h[:2]) is None)', 'False', 'tests.test_overlay_cli_r27.WhereToLook.test_a_put_does_not_make_a_deleted_folder_of_files_again'),
-    ('git_remote_seafile/blob/cli_read.py', '        if args.output and not (single and len(args.paths) == 1) and os.path.isfile(', '        if False and os.path.isfile(', 'tests.test_overlay_cli_r27.SeveralNamesIntoOneNewFolder.test_get_of_several_files_makes_the_folder'),
-    ('git_remote_seafile/doctor2.py', 'payload2.not_there(client, repo_id, base, live).items()', '{}.items()', 'tests.test_damage_sweep.DoctorLooksForTheLargeFiles.test_gone_or_empty_is_a_failure_that_names_one'),
-    ('git_remote_seafile/doctor2.py', '{live[name] for name in absent.values()}', 'set(absent)', 'tests.test_damage_sweep.DoctorLooksForTheLargeFiles.test_gone_or_empty_is_a_failure_that_names_one'),
+    ('git_remote_seafile/blob/cli_read.py', '        if args.output and matched and not (single and len(args.paths) == 1) and os.path.isfile(', '        if False and os.path.isfile(', 'tests.test_overlay_cli_r27.SeveralNamesIntoOneNewFolder.test_get_of_several_files_makes_the_folder'),
+    ('git_remote_seafile/doctor2.py', 'payload2.not_there(client, repo_id, base, names).items()', '{}.items()', 'tests.test_damage_sweep.DoctorLooksForTheLargeFiles.test_gone_or_empty_is_a_failure_that_names_one'),
+    ('git_remote_seafile/doctor2.py', 'later.state.indexes == state.indexes', 'True', 'tests.test_damage_sweep.DoctorLooksForTheLargeFiles.test_one_stored_again_meanwhile_is_not_gone'),
     ('git_remote_seafile/payload2.py', 'for name, size in sizes.items() if size}', 'for name, size in sizes.items()}', 'tests.test_damage_sweep.DoctorLooksForTheLargeFiles.test_gone_or_empty_is_a_failure_that_names_one'),
+    ('git_remote_seafile/doctor2.py', '        out += _late_findings(client, repo_id, base, retired, indexed)\n        out += _large_file_findings(', '        out += _late_findings(client, repo_id, base, retired, indexed)\n    if state:\n        out += _large_file_findings(', 'tests.test_damage_sweep.DoctorLooksForTheLargeFiles.test_a_list_or_folder_that_cannot_be_read_is_not_a_file_that_is_gone'),
+    ('git_remote_seafile/blob/cli_read.py', 'if args.output and matched and not', 'if args.output and not', 'tests.test_release_boundaries.FolderNames.test_contents_only_still_needs_a_folder_destination'),
 ]
 
 def main() -> None:

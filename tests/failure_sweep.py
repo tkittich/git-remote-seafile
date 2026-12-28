@@ -75,7 +75,8 @@ class World:
         self.work.mkdir()
         self.env = make_helper_env(self.base / "bin", self.stub.base_url, ROOT)
         self.env["GIT_REMOTE_SEAFILE_HOME"] = str(self.work / "home")
-        # the snapshot tool wants an identity for its vault
+        # the snapshot tool wants an identity for its vault: this one, whatever configuration the shell points git at
+        self.env.pop("GIT_CONFIG_GLOBAL", None)
         (pathlib.Path(self.env["HOME"]) / ".gitconfig").write_text("[user]\n\tname = sweep\n\temail = sweep@example.invalid\n", encoding="utf-8", newline="\n")
         self.git_marks = self.base / "git"
         self.git_marks.mkdir()

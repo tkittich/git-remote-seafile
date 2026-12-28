@@ -130,9 +130,8 @@ is faster than a CI round trip.
 two more servers (about 85 minutes; twelve drivers at once, the most allowed). The mutation check
 (`tools/mutations_overlay.py`) first runs the test file that caught a row last time; its first run on a machine is the slow one.
 
-Also worth one run per release: the suite with an empty git config
-(`GIT_CONFIG_GLOBAL=<empty file> GIT_CONFIG_NOSYSTEM=1`), because CI runners have no
-identity and the first CI failures of a release have always been environmental.
+`tools/run_tests_parallel.py` gives every worker a machine without a git identity, as CI has it. When you run a test by hand, do the same
+(`GIT_CONFIG_GLOBAL=<empty file> GIT_CONFIG_NOSYSTEM=1`): the first CI failures of a release have always been environmental.
 
 ## Rules that are enforced by tests (so you will hit them)
 

@@ -383,8 +383,9 @@ def not_there(client: SeafileClient, repo_id: str, repo_path: str, named: "Itera
     folders: "dict[str, set[str]]" = {}
     for name in named:
         folders.setdefault(name[:2], set()).add(name)
+    there = {str(e.get("name")) for e in entries_of(client, repo_id, f"{repo_path.rstrip('/')}/{FOLDER}")} if folders else set()          # all of it gone: one answer, not three questions for each
     prefixes = sorted(folders)
-    listed = _server_reads(prefixes, lambda prefix: file_sizes(client.list_dir(repo_id, f"{repo_path.rstrip('/')}/{FOLDER}/{prefix}", fresh=True), folders[prefix]))
+    listed = _server_reads([p for p in prefixes if p in there], lambda prefix: file_sizes(client.list_dir(repo_id, f"{repo_path.rstrip('/')}/{FOLDER}/{prefix}", fresh=True), folders[prefix]))
     held = {name[:64] for sizes in listed for name, size in sizes.items() if size}
     return {name[:64]: name for prefix in prefixes for name in sorted(folders[prefix]) if name[:64] not in held}
 

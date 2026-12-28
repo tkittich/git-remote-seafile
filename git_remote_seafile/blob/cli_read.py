@@ -381,7 +381,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 raise Refusal("needs-output", f"{tgt.name} is a name from outside your own place: it is not written anywhere by itself", f"sfblob get {tgt.typed} -o DIR")
         matched = paths_under(view, tgt.name, home=not tgt.top)
         single = len(matched) == 1 and matched[0] == tgt.name
-        if args.output and not (single and len(args.paths) == 1) and os.path.isfile(os.path.join(m.cwd(), args.output)):
+        if args.output and matched and not (single and len(args.paths) == 1) and os.path.isfile(os.path.join(m.cwd(), args.output)):
             raise Refusal("output-is-a-file", f"{args.output} is a file, and what is asked for goes into a folder", "sfblob get ... -o DIR with the name of a folder, or of one to be made")
         inside = [] if single else paths_under(folders, tgt.name, home=not tgt.top)
         if not args.dry_run and len(matched) >= 2:
