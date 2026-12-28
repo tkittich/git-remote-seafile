@@ -563,6 +563,29 @@ class TestReleaseGateShape(unittest.TestCase):
             "claims to support",
         )
 
+    def test_macos_runs_every_share_and_the_build_waits_for_it(self):
+        """macOS is a job of its own, shared out over machines: a share left out would be tests that nobody runs."""
+        ci = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        for name, text in (("release.yml", self._workflow()), ("ci.yml", ci)):
+            with self.subTest(name):
+                job = "\n".join(_job(text, "macos"))
+                shares = re.search(r"share: \[([\d, ]+)\]", job)
+                of = re.search(r"--share \$\{\{ matrix\.share \}\}/(\d+)", job)
+                assert shares is not None and of is not None, "the macOS job no longer names its shares"
+                self.assertEqual([int(n) for n in shares[1].split(",")], list(range(1, int(of[1]) + 1)))
+                self.assertIn('python-version: ["3.14", "3.10"]', job)
+        self.assertRegex("\n".join(_job(self._workflow(), "build")), r"needs: \[test, macos\]")
+
+    def test_the_nightly_sweeps_run_every_share(self):
+        text = (REPO_ROOT / ".github" / "workflows" / "sweeps.yml").read_text(encoding="utf-8")
+        self.assertIn("schedule:", text)
+        for name, of in (("sweep", r"\}\}/(\d+)"), ("guards", r"- 1 \)\) (\d+) 9999")):
+            with self.subTest(name):
+                job = "\n".join(_job(text, name))
+                shares, step = re.search(r"share: \[([\d, ]+)\]", job), re.search(of, job)
+                assert shares is not None and step is not None, f"{name} no longer names its shares"
+                self.assertEqual([int(n) for n in shares[1].split(",")], list(range(1, int(step[1]) + 1)))
+
     def test_the_tag_check_runs_before_the_suite(self):
         """A mistyped tag should fail in seconds, not after the whole matrix."""
         workflow = self._workflow()

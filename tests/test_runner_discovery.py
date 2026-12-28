@@ -24,13 +24,17 @@ already-importable process discovers.  Two honest limits:
 
 from __future__ import annotations
 
+import argparse
+import contextlib
 import importlib.util
+import io
 import os
 import pathlib
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 try:
     from _helpers import remove_tree  # noqa: E402
@@ -266,6 +270,19 @@ class PlanTests(unittest.TestCase):
             got = runner._load_timings(path)
         self.assertEqual(got, {"m.Short": 6.0, "m.Other": 1.0, "m.Heavy.test_a": 100.0,
                                "m.Heavy.test_b": 50.0, "m.Heavy": 150.0})
+
+    def test_the_shares_of_several_machines_are_the_whole_suite_once(self):
+        """Whatever a machine remembers of past times: two that planned differently would run one test twice and another never."""
+        runner, got = _load_runner(), []
+        with mock.patch.object(runner, "_discover_tests", return_value=self.BY_CLASS), mock.patch.object(runner, "_ensure_importable"):
+            for n, past in ((1, {}), (2, {"m.Heavy": 600.0}), (3, {"m.Short": 500.0})):
+                with mock.patch.object(runner, "_load_timings", return_value=past), contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(runner.main(["--list", "--share", f"{n}/3"]), 0)
+                got += out.getvalue().split()
+        self.assertEqual(sorted(got), sorted(self.BY_CLASS))
+        for wrong in ("0/3", "4/3", "3", "a/b"):
+            with self.subTest(wrong), self.assertRaises(argparse.ArgumentTypeError):
+                runner._share(wrong)
 
     def test_an_unreadable_record_is_no_record(self):
         runner = _load_runner()

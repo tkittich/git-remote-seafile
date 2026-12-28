@@ -70,7 +70,7 @@ jobs:
       # One failing combination must not cancel the rest: the useful output of a
       # red release gate is the list of combinations that fail.
       fail-fast: false
-      # Kept in step with ci.yml's nine legs (see the note there); the shape
+      # Kept in step with ci.yml's legs (see the notes there); the shape
       # test in tests/test_release_workflow.py fails if the two diverge.
       matrix:
         os: [ubuntu-latest]
@@ -79,10 +79,6 @@ jobs:
           - os: windows-latest
             python-version: "3.10"
           - os: windows-latest
-            python-version: "3.14"
-          - os: macos-latest
-            python-version: "3.10"
-          - os: macos-latest
             python-version: "3.14"
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -110,6 +106,32 @@ jobs:
         pip install ruff==0.16.10
         ruff check .
 
+  # Shared out as in ci.yml: one macOS machine needs 220 minutes for the suite.
+  macos:
+    needs: verify-tag
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.14", "3.10"]
+        share: [1, 2, 3, 4, 5]
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: ${{ matrix.python-version }}
+
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -e .
+
+    - name: Run unit tests
+      run: python tools/run_tests_parallel.py -j 0 --share ${{ matrix.share }}/5
+
   # Build once.  The GitHub Release below attaches exactly this artifact.
   #
   # This job widens its own token, and only its own: attesting what it built
@@ -117,7 +139,7 @@ jobs:
   # store the resulting statement.  Every other job in both workflows stays at
   # the workflow default of `contents: read`.
   build:
-    needs: test
+    needs: [test, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: read      # actions/checkout

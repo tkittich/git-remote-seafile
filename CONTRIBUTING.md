@@ -302,11 +302,12 @@ a real Seafile instance.
 ## Continuous Integration
 
 `.github/workflows/ci.yml` runs on every push to `main` and on every pull
-request, in six jobs:
+request, in seven jobs:
 
 | Job | What it does |
 | :--- | :--- |
-| `test` | The whole suite on a 3 × 5 matrix — Ubuntu, Windows and macOS × Python 3.10–3.14 — with `fail-fast: false`, so one platform's failure never hides another's. |
+| `test` | The whole suite on Ubuntu with every Python from 3.10 to 3.14, and on Windows with the oldest and the newest, with `fail-fast: false`, so one platform's failure never hides another's. |
+| `macos` | The whole suite on macOS with the oldest and the newest Python, each shared out over five machines (`run_tests_parallel.py --share N/5`): a test takes about six times as long there. |
 | `locale-legs` | The whole suite on Ubuntu with Python 3.12 under a Turkish locale (`tr_TR.UTF-8`, where `'I'.lower()` is not `'i'`) and under an ASCII-only process (`LC_ALL=C`, `PYTHONUTF8=0`, `PYTHONCOERCECLOCALE=0`, so Python does not turn C into UTF-8). The step "Say what Python sees" prints the encodings, so a leg that tests nothing says so. |
 | `lint` | `ruff check --output-format github`, then the documentation guards *and* the drift scenarios that prove they still work. |
 | `typecheck` | `mypy`, scoped and configured by `[tool.mypy]` in `pyproject.toml`. |

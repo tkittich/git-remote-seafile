@@ -34,8 +34,8 @@ jobs:
       # 3.8-only dependency failure masked a 3.10-only test failure for
       # several commits.
       fail-fast: false
-      # Nine legs rather than the full 15-way cross product, for the same
-      # coverage logic: the interpreter differences are platform-independent,
+      # Seven legs here and two for macOS below, rather than the full 15-way
+      # cross product, for the same coverage logic: the interpreter differences are platform-independent,
       # so every Python version runs on ubuntu, and the OS differences
       # (paths, junctions, POSIX permissions, line endings) are covered by
       # the floor (3.10) and the newest (3.14) on windows and macos.  Two
@@ -50,10 +50,6 @@ jobs:
           - os: windows-latest
             python-version: "3.10"
           - os: windows-latest
-            python-version: "3.14"
-          - os: macos-latest
-            python-version: "3.10"
-          - os: macos-latest
             python-version: "3.14"
 
     steps:
@@ -118,6 +114,40 @@ jobs:
 
     # Runs even when the step above fails.  Workflow logs need admin rights to
     # download; annotations do not, so the failing test names stay visible.
+    - name: Report test results
+      if: always()
+      run: python .github/ci_report_failures.py unittest-output.txt
+
+  # macOS, shared out: a test takes about six times as long there as on Ubuntu (656 against 84 minutes
+  # of work, 2026-12-28, evenly over all tests), so that one machine needed 220 minutes and every push waited for it.
+  # GitHub gives five such machines at a time.
+  macos:
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.14", "3.10"]
+        share: [1, 2, 3, 4, 5]
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: ${{ matrix.python-version }}
+        cache: 'pip'
+        cache-dependency-path: pyproject.toml
+
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -e .
+
+    - name: Run unit tests
+      run: |
+        python tools/run_tests_parallel.py -j 0 --share ${{ matrix.share }}/5 > unittest-output.txt 2>&1
+
     - name: Report test results
       if: always()
       run: python .github/ci_report_failures.py unittest-output.txt

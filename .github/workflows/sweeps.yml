@@ -2,14 +2,19 @@ name: Sweeps
 
 # Every request and every git command of every command failed in turn (tests/failure_sweep.py), and a whole second command or a library
 # restore between each two requests (tests/two_writer_sweep.py), and long random histories of three machines with new
-# seeds in every run (tests/random_machines.py).  Hours on one machine, so shared out here.
-# Not part of ci.yml: push a commit to a ci/sweep-<topic> branch, or start it by hand.
+# seeds in every run (tests/random_machines.py).  Then what used to be run by hand before a release: every guard taken out in turn,
+# the soaks and the deep models.  Hours on one machine, so shared out here.
+#
+# Every night on main when it changed that day, and every Sunday (the random histories differ each time).  Not part of ci.yml.
+# For another branch, push the day's work to a ci/sweep-<topic> branch, or start it by hand.
 #
 #   gh workflow run sweeps.yml --ref <branch>
 on:
   push:
     branches: ["ci/sweep-**"]
   workflow_dispatch:
+  schedule:
+    - cron: "23 17 * * *"          # GitHub runs a schedule for the default branch only
 
 permissions:
   contents: read
@@ -19,7 +24,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  wanted:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.look.outputs.run }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - id: look
+      name: Skip a night without a change
+      run: |
+        age=$(( $(date +%s) - $(git log -1 --format=%ct) ))
+        if [ "$GITHUB_EVENT_NAME" != schedule ] || [ "$age" -lt 90000 ] || [ "$(date +%u)" = 7 ]; then run=yes; else run=no; fi
+        echo "run=$run" | tee -a "$GITHUB_OUTPUT"
+
   sweep:
+    needs: wanted
+    if: needs.wanted.outputs.run == 'yes'
     runs-on: ubuntu-latest
     timeout-minutes: 350
     strategy:
@@ -42,6 +62,8 @@ jobs:
 
   # Released versions push, fetch, clone and gc against a repository this version upgraded: each must fail and change nothing.
   old-versions:
+    needs: wanted
+    if: needs.wanted.outputs.run == 'yes'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -61,3 +83,66 @@ jobs:
         GRS_OLD_CLIENTS: "1"
         PYTHONPATH: "tests:."
       run: python -m unittest -v tests.test_fence2.OldClientTests
+
+  # Each guard of the table taken out in turn: its test must fail.  Both tools take row numbers and pass over those they do not have.
+  guards:
+    needs: wanted
+    if: needs.wanted.outputs.run == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        table: [guard_mutations, mutations_overlay]
+        share: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.14"
+    - name: Install
+      run: |
+        python -m pip install --upgrade pip
+        python -m pip install -e .
+    - name: Take each guard out
+      env:
+        PYTHONPATH: "tests:."
+        GIT_CONFIG_NOSYSTEM: "1"
+      run: python -u tools/${{ matrix.table }}.py $(seq $(( ${{ matrix.share }} - 1 )) 8 9999)
+
+  # 90 simulated days of two machines, with and without refused deletes, and the models at their full depth.
+  long:
+    needs: wanted
+    if: needs.wanted.outputs.run == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - what: tools/soak.py 90
+        - what: tools/soak.py 90
+          clean: "1"
+        - what: -m unittest -v tests.test_pending_model tests.test_view_model
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.14"
+    - name: Install
+      run: |
+        python -m pip install --upgrade pip
+        python -m pip install -e .
+    - name: Run
+      env:
+        PYTHONPATH: "tests:."
+        SOAK_CLEAN: ${{ matrix.clean }}
+        PENDING_MODEL_DEEP: "1"
+        VIEW_MODEL_DEEP: "1"
+      run: python ${{ matrix.what }}

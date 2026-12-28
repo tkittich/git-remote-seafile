@@ -280,6 +280,16 @@ real data**, even to test. Read-only commands (`payload verify`, report-only
   or a change to a reviewed section gets the walk again. Most of the findings of the first reviews of format 2 were repeats of a class
   already on that page.
 
+## The day, the night and the release (2026-12-28, from why 0.12 took so long)
+
+- **By day:** collect fixes, each its own commit with its targeted tests and `gates.py --changed`. Do not push, and do not run a slow check, after each one.
+- **At the end of the day:** the whole Windows suite once, then one push of the tip to the `ci/<topic>` branch and to `ci/sweep-<topic>`. GitHub then runs the matrix, the sweeps, the guard tables, the soaks
+  and the deep models overnight (`sweeps.yml`; on `main` by itself, every night after a change and every Sunday). Read the results first thing in the morning: a red night is the day's first work.
+- **So a release week finds nothing new:** the release repeats these checks on one commit, it does not run any of them for the first time.
+- **One big change per release**, its scope written down before the first line of code; an idea that comes up meanwhile goes to the next release. A restructure is a release of its own, without a change of behaviour.
+- **A new command, state or stored file is in the sweeps on its first day** (`failure_sweep`, `two_writer_sweep`, `random_machines`, `damage_sweep`), before the code that uses it is called done.
+- **A mistake seen a second time is made impossible, not fixed again:** a type, one shared function or a test that finds the next site too. First in line: a read of the server answers "there", "not there" or "cannot tell".
+
 ## Review rounds
 
 - **A triage that accepts a finding gives it a ROADMAP §1 row the same day**, or writes
@@ -308,7 +318,7 @@ real data**, even to test. Read-only commands (`payload verify`, report-only
   two reviewers could delete 8 of 12 and 5 of 24 guards with the suite staying green. Run it before a
   release candidate (a few minutes; POSIX-only rows say SKIPPED on Windows, so run those in Debian too).
 - **Sweep before a release candidate, and after a batch that touched shared code.** Push the commit to a `ci/sweep-<topic>` branch: `.github/workflows/sweeps.yml` fails every request of every
-  command, and runs a second command or a library restore between each two requests, over 24 runners (hours on one machine). On 2026-12-26 the sweeps, and a probe beside them, found W490 to W493
+  command, runs a second command or a library restore between each two requests, damages every stored file, and takes every guard out in turn, over some 70 runners (hours on one machine). On 2026-12-26 the sweeps, and a probe beside them, found W490 to W493
   in a tree whose 4,458 tests were green. A new command, state or damage gets a scenario or a pair there, and the judge must read the result back (a restore, a clone), never trust "ok".
 - **Soak the file store before a release candidate.** `python tools/soak.py [days]` (the old `tools/soak_blob.py` drove commands 0.12
   removed) runs two machines and two accounts on one store through the real command paths against the stub, moving its clock a day
