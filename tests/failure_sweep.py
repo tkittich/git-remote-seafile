@@ -27,10 +27,13 @@ import os
 import pathlib
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import unittest.mock
 from typing import Any, Callable
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -47,6 +50,7 @@ ROOT = pathlib.Path(os.environ.get("SWEEP_ROOT") or pathlib.Path(__file__).resol
 URL = "seafile://testlib/sweep"
 MODES = ("error", "lie", "drop", "late", "stuck", "gone")          # gone: one read answered "not found"; late: the write is applied and its answer is lost (round 11, Opus O1: the first three all fail *before* the write); stuck: the same request fails however often it is sent, so a read fails too
 GIT = "git"          # another way of failing: not a request but a git command that one of our processes starts answers with an error
+KILLED, UNSENT, UNHEARD = KILLS = ("killed", "unsent", "unheard")          # the command and all it started are gone from one moment to the next: before a change of the disk, before a request, after its answer
 HELD, FULL = DISK = ("held", "full")          # and the person's own disk: see _DISK_FAILS
 _SERVER_STATE = ("files", "dirs", "mtimes", "birth", "heads")
 
@@ -95,6 +99,12 @@ if at:
                 return file.read()
         except OSError:
             return ""
+    def die(what):          # the sweep ends every process of the command (World.watch): a power cut, or a closed laptop, asks nobody
+        import time
+        with open(os.path.join(at, "hit"), "w", encoding="ascii") as file:
+            file.write(what)
+        time.sleep(120)
+        os._exit(137)
     def changes(event, args):
         path = args[1] if event in ("os.link", "os.symlink") else args[0]
         if isinstance(path, int) or not isinstance(path, (str, bytes)):
@@ -128,6 +138,8 @@ if at:
                 with open(os.path.join(at, "hit"), "w", encoding="ascii") as file:
                     file.write(what)
                 resource.setrlimit(resource.RLIMIT_FSIZE, (0, resource.getrlimit(resource.RLIMIT_FSIZE)[1]))
+            elif mode == "killed" and every == int(n):
+                die(what)
             elif mode == "held" and (every == int(n) or what == read("hit")):
                 with open(os.path.join(at, "hit"), "w", encoding="ascii") as file:
                     file.write(what)
@@ -136,6 +148,25 @@ if at:
         finally:
             busy.now = False
     sys.addaudithook(hook)
+    import http.client
+    ask, hear = http.client.HTTPConnection.endheaders, http.client.HTTPConnection.getresponse
+    def counted(mode, name, line):
+        busy.now = True
+        try:
+            wanted, _, n = read("disk").partition(" ")
+            if ordinal(name) == int(n or 0) and wanted == mode:
+                die(ascii(line))
+        finally:
+            busy.now = False
+    def endheaders(self, *args, **kwargs):
+        self.grs_line = b" ".join(self._buffer[0].split()[:2]).decode("latin-1") if self._buffer else "?"
+        counted("unsent", "asked", self.grs_line)
+        return ask(self, *args, **kwargs)
+    def getresponse(self, *args, **kwargs):
+        answer = hear(self, *args, **kwargs)
+        counted("unheard", "heard", getattr(self, "grs_line", "?"))
+        return answer
+    http.client.HTTPConnection.endheaders, http.client.HTTPConnection.getresponse = endheaders, getresponse
     if os.name == "posix":          # on a full disk git is refused, not killed: Python would give the signal of the limit back to what it starts
         import resource, subprocess
         begin = subprocess.Popen.__init__
@@ -187,12 +218,39 @@ class World:
 
     def fail_disk(self, mode: str = "", n: int = 0) -> None:
         """The *n*-th change of the local disk from here on fails as *mode* says (none: only counted)."""
-        for name in ("changes", "opened", "hit"):
+        for name in ("changes", "opened", "hit", "asked", "heard"):
             (self.git_marks / name).write_text("", encoding="ascii")
         (self.git_marks / "disk").write_text(f"{mode} {n}" if mode else "", encoding="ascii")
 
     def disk_changes(self, mode: str) -> int:
-        return (self.git_marks / ("opened" if mode == FULL else "changes")).stat().st_size
+        return (self.git_marks / {FULL: "opened", UNSENT: "asked", UNHEARD: "heard"}.get(mode, "changes")).stat().st_size
+
+    def killed_at(self, act: "Callable[[], int]") -> int:
+        """*act*, whose processes all end together when one of them writes ``hit``."""
+        over, begun = threading.Event(), []          # type: ignore[var-annotated]
+        real = subprocess.Popen.__init__
+
+        def begin(proc: Any, *args: Any, **kwargs: Any) -> None:
+            real(proc, *args, **kwargs)
+            begun.append(proc)
+
+        def watch() -> None:
+            while not over.wait(0.01):
+                if (self.git_marks / "hit").stat().st_size:
+                    time.sleep(0.02)
+                    for proc in begun:
+                        if proc.returncode is None:
+                            _end(proc.pid)
+                    return
+
+        thread = threading.Thread(target=watch)
+        with unittest.mock.patch.object(subprocess.Popen, "__init__", begin):
+            thread.start()
+            try:
+                return act()
+            finally:
+                over.set()
+                thread.join()
 
     def committed(self) -> bool:
         """Whether the repository has a log: from then on a change is there or not, and nothing is half done."""
@@ -214,6 +272,23 @@ class World:
     def close(self) -> None:
         self.stub.stop()
         _remove(self.base)
+
+
+def _end(pid: int) -> None:
+    """End a process and everything it started, at once."""
+    if os.name == "nt":
+        os.system(f"taskkill /F /T /PID {pid} >nul 2>&1")
+        return
+    parents = {}
+    for stat in pathlib.Path("/proc").glob("[0-9]*/stat"):
+        with contextlib.suppress(OSError):
+            parents[int(stat.parent.name)] = int(stat.read_text(encoding="utf-8", errors="replace").rpartition(")")[2].split()[1])
+    family = [pid]
+    for one in family:
+        family += [child for child, parent in parents.items() if parent == one]
+    for one in family:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(one, signal.SIGKILL)
 
 
 def _remove(folder: pathlib.Path) -> None:
@@ -649,30 +724,40 @@ def sweep(name: str, modes: "tuple[str, ...]" = MODES, every: int = 1, last: "in
         if act() != 0:
             return [f"{name}: the clean run failed"]
         whole = not says_lost(world.said)          # a scenario over a damaged repository says so in its clean run too
-        counts = {mode: world.disk_changes(mode) for mode in DISK}
+        counts = {mode: world.disk_changes(mode) for mode in (*DISK, *KILLS)}
         requests, counts[GIT] = world.stub.requests, len(world.git_commands())
         new = result()
         say(f"{name}: {requests} requests, {counts[GIT]} git commands, {counts[HELD]} changes of the disk")
         found: "list[str]" = []
         for mode in modes:
-            count = counts.get(mode, requests)
+            count, struck, tried = counts.get(mode, requests), 0, 0
             for n in range(first if last is None else max(1, count - last + 1), count + 1, every):
                 world.put_back()
+                tried += 1
                 world.stub.requests, world.stub.sweep_at, world.stub.sweep_mode, world.stub.swept = 0, 0 if mode in counts else n, mode, ""
                 world.fail_git(n if mode == GIT else 0)
-                world.fail_disk(mode if mode in DISK else "", n)
+                world.fail_disk(mode if mode in (*DISK, *KILLS) else "", n)
                 world.said = ""
-                code = act()
+                code = world.killed_at(act) if mode in KILLS else act()
                 if mode == GIT:
                     world.stub.swept = "".join(world.git_commands()[n - 1:n])
                     world.fail_git(0)
-                elif mode in DISK:
+                elif mode in (*DISK, *KILLS):
                     world.stub.swept = (world.git_marks / "hit").read_text(encoding="ascii")
                 world.fail_disk()
                 advice = undo_advice(world.said) if code != 0 and world.committed() else ""
                 world.stub.sweep_at = 0
                 if not world.stub.swept:
                     continue          # this run made fewer requests
+                struck += 1
+                if mode in KILLS and name in ("clone", "restore") and code != 0:          # nobody was left to tidy up: git says "already exists", restore says to delete the folder; done, it must work
+                    if act() != 0:
+                        if name == "restore" and "delete the folder first" not in world.said:
+                            found.append(f"{name} [{mode} #{n} {world.stub.swept}]: WEDGED -- and the way out is not said: {world.said[-200:]!r}")
+                        _remove(world.work / "into")
+                    if act() != 0 and result() != new:
+                        found.append(f"{name} [{mode} #{n} {world.stub.swept}]: WEDGED -- a rerun into a new folder does not get there")
+                    continue
                 got = result()
                 where = f"{name} [{mode} #{n} {world.stub.swept}]"
                 if code == 0 and got != new:
@@ -689,6 +774,8 @@ def sweep(name: str, modes: "tuple[str, ...]" = MODES, every: int = 1, last: "in
                     found.append(f"{where}: WEDGED -- a rerun does not get there")
                 if found and found[-1].startswith(where):
                     say(found[-1])
+            if struck < tried * 3 // 4:          # what was not made to fail says nothing
+                found.append(f"{name} [{mode}]: IDLE -- only {struck} of {tried} failures happened")
         return found
     finally:
         world.close()
@@ -716,7 +803,7 @@ def main(argv: "list[str]") -> int:
     """``failure_sweep.py [-j N] [scenario ...]``: each share of a scenario and mode is a process of its own."""
     parser = argparse.ArgumentParser(description=main.__doc__)
     parser.add_argument("-j", type=int, default=24, help="processes at once")
-    every = (GIT, *MODES, *(DISK if os.name != "nt" else (HELD,)))
+    every = (GIT, *MODES, *(DISK if os.name != "nt" else (HELD,)), *KILLS)
     parser.add_argument("--modes", default=",".join(every), help="ways of failing, with commas (default: all)")
     parser.add_argument("--share", type=share, default=(0, 1), metavar="N/OF", help="only every OF-th job, from the N-th (one runner of several)")
     parser.add_argument("scenarios", nargs="*", choices=[[], *SCENARIOS], metavar="scenario")
