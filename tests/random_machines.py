@@ -368,7 +368,7 @@ class Trial(sweep.World):
             for who in MACHINES:
                 folder = self.folder(who)
                 self.cli("doctor", URL, "--accept-rollback", who=folder)
-                self.log.append(f"{who}: repair after a put-back -> {self.cli('repair', URL, who=folder).returncode}")
+                self.log.append(f"{who}: repair after a put-back -> {sweep.repair_as_told(self, folder).returncode}")
             self.damaged = True
             found = sweep.judge(self, True)
         elif self.damaged and not found and not sweep.judge(self, False):

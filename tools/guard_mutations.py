@@ -1191,7 +1191,8 @@ M = [
 def main() -> None:
     only = sys.argv[1:]
     problems: list[str] = []
-    # Python takes a compiled copy for current by the second and the size of its source: the one of the row before was used for the next, which then tested nothing (W623).
+    # Python takes a compiled copy for current by the second and the size of its source: that of the row before was used for the next, which then tested nothing (W623).
+    # So no compiled copy of a mutation is written, and a mutated file has a time of its own.
     for folder in ("git_remote_seafile", "tests"):
         compileall.compile_dir(folder, quiet=2)
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -1219,6 +1220,7 @@ def main() -> None:
         written = os.stat(path)
         try:
             open(path, "w", encoding="utf-8", newline="").write(raw.replace(old, new))
+            os.utime(path, (written.st_mtime + 100, written.st_mtime + 100))          # never the second of the compiled copy, whatever the size
             try:
                 r = subprocess.run([sys.executable, "-m", "unittest", test], capture_output=True, text=True, timeout=60 if "hangs" in flags else 300)
             except subprocess.TimeoutExpired:          # without the guard the code loops for ever (a row that says so), or something else is stuck

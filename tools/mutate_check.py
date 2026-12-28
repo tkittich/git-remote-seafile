@@ -67,7 +67,9 @@ def main(argv: "list[str] | None" = None) -> int:
         current[target] = current[target].replace(old, new)
     try:
         for target, text in current.items():
+            written = target.stat().st_mtime
             target.write_bytes(text.encode("utf-8"))
+            os.utime(target, (written + 100, written + 100))          # W623: a time of its own, or Python runs the compiled copy of the file as it was
         proc = subprocess.run([sys.executable, "-B", "-m", "unittest", *tests], cwd=ROOT, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},          # W623: a compiled copy outlives the mutation
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         tail = "\n".join(proc.stdout.strip().splitlines()[-12:])

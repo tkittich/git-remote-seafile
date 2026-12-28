@@ -470,11 +470,9 @@ def _restore_verdict(w: World, restored: "dict[str, Any]", code: int, damage: bo
     return bad
 
 
-def _mend(w: World) -> "tuple[Any, list[str]]":
-    """Do what the commands say, in the folder that has the history: ``repair``, the folders of the lists and the large files it asks to be made if they are gone for good (never the pack folder: this clone has everything, so ``repair`` must manage, W490), ``repair``; and in a vault the snapshot again, which must
-    then be restorable.  ``(the last repair, what is still wrong with the large files)``."""
-    vault_dir = w.work / "a" / "vault.git"
-    here = "a/vault.git" if vault_dir.exists() else "a"
+def repair_as_told(w: World, here: str) -> Any:
+    """``repair`` in *here*; when it asks for the folders of the lists or the large files to be made if they are gone for good (never the pack folder: a clone that has everything must manage, W490),
+    that, and ``repair`` again.  The last one's result."""
     mended = w.cli("repair", URL, who=here)
     asked = re.search(r"the folders? (.+?) could not be read .*make (?:an empty folder|empty folders)", mended.stdout + mended.stderr)
     folders = asked.group(1).split(" and ") if asked else []
@@ -483,6 +481,14 @@ def _mend(w: World) -> "tuple[Any, list[str]]":
         for folder in folders:
             person.mkdir_p(w.rid, folder)
         mended = w.cli("repair", URL, who=here)
+    return mended
+
+
+def _mend(w: World) -> "tuple[Any, list[str]]":
+    """Do what the commands say, in the folder that has the history: ``repair``; and in a vault the snapshot again, which must then be restorable.  ``(the last repair, what is still wrong
+    with the large files)``."""
+    vault_dir = w.work / "a" / "vault.git"
+    mended = repair_as_told(w, "a/vault.git" if vault_dir.exists() else "a")
     if not vault_dir.exists():
         return mended, []
     again = SNAP_A.run(w)

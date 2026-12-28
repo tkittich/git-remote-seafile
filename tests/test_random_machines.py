@@ -103,6 +103,19 @@ class WhatATrialNotices(unittest.TestCase):
             self.trial.library_goes_back()
             self.assertEqual(self.trial.damaged, damaged)
 
+    def test_a_repair_that_asks_for_a_folder_gets_it(self):
+        """git seed 700227: the library was put back under a ``gc`` to before it had a folder of lists; ``repair`` says to make it, and the sweep stopped there."""
+        trial = self.trial
+        for _ in range(2):
+            trial.new_commit("a")
+            trial.git("a", "push", "-q", "origin", "main")
+        gc2.gc(trial.client, trial.rid, sweep.REPO, threshold=2, now=time.time() + 5)
+        trial.client.delete_entry(trial.rid, f"{sweep.REPO}/lists2")
+        refused = trial.cli("repair", random_machines.URL, who="a")
+        self.assertIn("make an empty folder", refused.stdout + refused.stderr)
+        self.assertEqual(sweep.repair_as_told(trial, "a").returncode, 0)
+        self.assertEqual(sweep.judge(trial, True), [])
+
     def test_a_refusal_without_advice(self):
         play = self.trial.run_it("a", "doctor", lambda: (subprocess.CompletedProcess([], 1, "", "nothing you can do"), None), "")
         self.trial.follow(play, False)
