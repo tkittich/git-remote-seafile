@@ -321,9 +321,9 @@ def gc_full(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
     return lambda: world.ran(run_helper(["gc", URL, "--full"], world.work, world.env, check=False)), _with_doctor(world, lambda: _refs(world))
 
 
-def _sfblob(world: World, *args: str) -> "subprocess.CompletedProcess[str]":
+def _sfblob(world: World, *args: str, who: str = "user") -> "subprocess.CompletedProcess[str]":
     """``sfblob`` as a user of a home inside the folder that is put back (its settings and cache are part of the state)."""
-    user = world.work / "user"
+    user = world.work / who
     env = dict(world.env, HOME=str(user), USERPROFILE=str(user), APPDATA=str(user / "appdata"), LOCALAPPDATA=str(user / "localappdata"),
                XDG_CONFIG_HOME=str(user / "config"), XDG_CACHE_HOME=str(user / "cache"), XDG_STATE_HOME=str(user / "state"))
     code = f"import sys; sys.path.insert(0, {str(ROOT)!r}); from git_remote_seafile.blob.overlay_cli import main; sys.exit(main())"

@@ -20,7 +20,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Iterable, Iterator
 
 from . import freshcopy, later, lists2, repolog
-from .client import SeafileAPIError, SeafileClient
+from .client import _server_reads, SeafileAPIError, SeafileClient
 from .listing import entries_of, file_sizes, folder_is_there
 from .report import shown
 
@@ -376,6 +376,17 @@ def deleted_folder(client: SeafileClient, repo_id: str, repo_path: str, named: "
         return None
     return (f"the folder {folders[0]}{f' and {len(folders) - 1} more like it' if len(folders) > 1 else ''} was deleted, with {len(others)} large file(s) that snapshots here still name and this run does not have: "
             "restore it from the library's trash (if it is gone for good, make an empty folder of that name)")
+
+
+def not_there(client: SeafileClient, repo_id: str, repo_path: str, named: "Iterable[str]") -> "dict[str, str]":
+    """``{hash: a name of it}`` for each large file of which no name in *named* is in its folder with bytes in it.  Names and "not empty" only: an index says no size."""
+    folders: "dict[str, set[str]]" = {}
+    for name in named:
+        folders.setdefault(name[:2], set()).add(name)
+    prefixes = sorted(folders)
+    listed = _server_reads(prefixes, lambda prefix: file_sizes(client.list_dir(repo_id, f"{repo_path.rstrip('/')}/{FOLDER}/{prefix}", fresh=True), folders[prefix]))
+    held = {name[:64] for sizes in listed for name, size in sizes.items() if size}
+    return {name[:64]: name for prefix in prefixes for name in sorted(folders[prefix]) if name[:64] not in held}
 
 
 class Session:

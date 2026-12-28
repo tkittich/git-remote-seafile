@@ -20,7 +20,8 @@ this file is the part that is easy to get wrong.
    `tools/guard_mutations.py` (remove the guard, the test goes red); the reviewer's repro, if there was one, was run on the tip; the full run passed.
    **Review the fix as new code.** `python tools/contract_diff.py` prints who takes each new error or `None`: read every handler it marks as broader, and test the *command* above it, not only the
    function you changed (a test of the function alone locked in W471's half fix). Then sweep the commands it reaches: `python tests/failure_sweep.py -j 12 [--modes gone,lie] <scenario ...>` and
-   `python tests/two_writer_sweep.py -j 12 <part of a pair>`, on a clone of the tree, before the commit.
+   `python tests/two_writer_sweep.py -j 12 <part of a pair>`, on a clone of the tree, before the commit. After a change to what is stored, to a message about damage or to a folder that is
+   made: `python tests/damage_sweep.py -j 12 [kind/command ...]` (every stored file and folder deleted or damaged, then every command; about 15 minutes in full).
    **Before you write** a fix, list every caller of what you change and answer five questions, in the commit message or the find's row:
    **What worked before and can now stop or refuse** (a new error, a check now asked of a repository that never met it; run one such old repository: W517's first fix would have
    refused every upgrade with one unreadable file in an old commit)? **What else writes or deletes this** (every writer takes the rule, class S)?
