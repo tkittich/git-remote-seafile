@@ -391,7 +391,7 @@ class PlaceWithoutHardLinks(StoreCase):
         temp, target = self.files()
         with patch.object(pathlib.Path, "unlink", side_effect=PermissionError(13, "held")):
             self.assertTrue(store.place_new(temp, target, atomic_only=True))
-        self.assertEqual(sorted(path.name for path in target.parent.iterdir()), [target.name])
+        self.assertEqual((target.read_bytes(), temp.exists()), (b"ours", False))
 
     def without_links(self, renamed):
         return (patch.object(store, "_windows", lambda: False), patch.object(store, "_rename_new", renamed),

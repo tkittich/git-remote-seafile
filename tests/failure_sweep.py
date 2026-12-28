@@ -198,6 +198,8 @@ class World:
         self.git_marks.mkdir()
         (self.git_marks / "sitecustomize.py").write_text(_GIT_FAILS.replace("ROOT", repr(str(ROOT))) + _DISK_FAILS, encoding="utf-8")
         self.env["GRS_SWEEP_GIT"] = str(self.git_marks)
+        for name in [name for name in self.env if name.startswith("COVERAGE_")]:
+            del self.env[name]          # its data file is a write of its own, and met the full disk in place of the command
         self.env["PYTHONPATH"] = os.pathsep.join(x for x in (str(self.git_marks), self.env.get("PYTHONPATH", "")) if x)
         self.env["PYTHONDONTWRITEBYTECODE"] = "1"          # a compiled copy is no change of the package's own
         self.fail_git(0)

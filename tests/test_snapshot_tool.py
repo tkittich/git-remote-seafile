@@ -6056,7 +6056,7 @@ class GitCallBudgetTests(_SnapshotFixture):
         # The margin is for a call a later feature adds on purpose, which should then
         # raise these numbers.
         self.assertLessEqual(len(started), 45, sorted(started))          # W646, W647: +2 for the look at the names and change times of the disk; round 12: +2 for the default-excludes judge (one git question per candidate folder, here dist and node_modules) and the embedded-repository checks
-        self.assertLessEqual(started.count("config"), 8, sorted(started))
+        self.assertLessEqual(started.count("config"), 8 if os.name == "nt" else 9, sorted(started))          # W647: elsewhere the vault is asked too whether it holds names that differ only in case
 
     def test_config_reads_see_a_write(self):
         vault = self.vault
