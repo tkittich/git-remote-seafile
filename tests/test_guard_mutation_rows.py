@@ -4,7 +4,11 @@ nobody checks any more (round 4 found 34 of them).  Running the rows is ``python
 from __future__ import annotations
 
 import ast
+import os
 import pathlib
+import subprocess
+import sys
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -35,6 +39,24 @@ def _resolves(name: str) -> bool:
         else:
             found += 1
     return found > 0
+
+
+class ARowIsJudgedByItsOwnMutation(unittest.TestCase):
+    def test_not_by_the_compiled_copy_of_the_row_before(self):
+        """W623: two mutations of one file within a second that leave it the same size: Python ran the first one's compiled copy, and the second guard "survived"."""
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            for folder in ("tools", "tests", "git_remote_seafile"):
+                (root / folder).mkdir()
+            rows = [("git_remote_seafile/m.py", f"g{i} = 1", f"g{i} = 0", f"tests.test_m.T.test_{i}") for i in range(8)]
+            (root / "git_remote_seafile" / "m.py").write_text("".join(f"g{i} = 1\n" for i in range(8)), encoding="utf-8")
+            (root / "tests" / "test_m.py").write_text("import unittest\nfrom git_remote_seafile import m\nclass T(unittest.TestCase):\n"
+                                                      + "".join(f"    def test_{i}(self): self.assertEqual(m.g{i}, 1)\n" for i in range(8)), encoding="utf-8")
+            text = (ROOT / "tools" / "guard_mutations.py").read_text(encoding="utf-8")
+            (root / "tools" / "g.py").write_text(text.replace("\ndef main() -> None:\n", f"\nM = {rows!r}\n\n\ndef main() -> None:\n", 1), encoding="utf-8")
+            env = {k: v for k, v in os.environ.items() if k not in ("PYTHONDONTWRITEBYTECODE", "PYTHONPATH")}
+            done = subprocess.run([sys.executable, "tools/g.py"], cwd=root, env=env, capture_output=True, text=True, check=False)
+        self.assertEqual((done.returncode, done.stdout.count(" RED ")), (0, 8), done.stdout + done.stderr)
 
 
 class TheRowsStillMatch(unittest.TestCase):

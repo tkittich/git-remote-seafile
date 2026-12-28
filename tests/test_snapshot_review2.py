@@ -9,15 +9,18 @@ import json
 import os
 import pathlib
 import subprocess
+import sys
+import threading
 import time
 import types
 import unittest
 import unittest.mock
 
 import e2e_harness
-from git_remote_seafile import gc2
+from _helpers import remove_tree
+from git_remote_seafile import children, gc2
 from git_remote_seafile.client import SeafileClient
-from git_remote_seafile.snapshot import gitrun, mtimes, payload_restore, remote_ops, restore_run
+from git_remote_seafile.snapshot import common, gitrun, mtimes, payload_restore, remote_ops, restore_run
 from test_snapshot_payload import REPO_ID, _git, _PayloadFixture, _sha
 
 
@@ -390,6 +393,97 @@ class AFailedRestoreAndTheFolder(_PayloadFixture):
                 self.assertFalse(into.exists() and any(into.iterdir()))
             time.sleep(7)
             self.assertEqual(self.restore(name)[0], 0)
+
+    def stalled(self, then) -> "tuple[int, str, pathlib.Path]":
+        """A restore whose clone stalls and is killed.  Its ``.git`` is moved away from git just before (which would delete any part of it), and *then* puts there what the restore finds."""
+        real_get, real, real_exit = e2e_harness._Handler.do_GET, gitrun._run, children.Child.__exit__
+        over, folder, ours = threading.Event(), self.case / "r" / ".git", self.case / "ours"
+
+        def slow(handler):
+            over.wait(30)
+            return real_get(handler)
+
+        def leave(child, kind, *exc):
+            if kind is not None and folder.exists() and "clone" in child.proc.args:
+                folder.rename(ours)
+            return real_exit(child, kind, *exc)
+
+        def run(cmd, *args, **kw):
+            try:
+                return real(cmd, *args, **kw)
+            except common.SnapshotError:
+                if "clone" in cmd:
+                    over.set()
+                    folder.parent.mkdir(exist_ok=True)
+                    then(folder, ours)
+                raise
+        with unittest.mock.patch.object(e2e_harness._Handler, "do_GET", slow), unittest.mock.patch.dict(os.environ, {"SEAFILE_SNAPSHOT_STALL_LIMIT": "3"}), \
+                unittest.mock.patch.object(children.Child, "__exit__", leave), unittest.mock.patch.object(gitrun, "STATUS_INTERVAL", 1), unittest.mock.patch.object(gitrun, "_run", run):
+            rc, _out, err, into = self.restore("r")
+        self.assertIn("was killed (stalled?)", err)
+        self.assertEqual(rc, 1)
+        return rc, err, into
+
+    def test_one_that_git_had_half_deleted_is_taken_back_too(self):
+        """W622: ``taskkill`` ends the helper first, git takes that for a failure and deletes its clone, ``config`` first, and is killed at it: 25 of 300 on a busy machine."""
+        self.assertEqual(self.snapshot()[0], 0)
+        for gone in (("config", "HEAD"), ("HEAD",)):          # Windows deletes by name, Linux in any order
+            with self.subTest(gone):
+                def half(folder, ours, gone=gone):
+                    for name in gone:
+                        (ours / name).unlink()
+                    ours.rename(folder)
+                _rc, err, into = self.stalled(half)
+                self.assertIn("Nothing was written to", err)
+                self.assertFalse(into.exists())
+        self.assertEqual(self.restore("r")[0], 0)
+
+    def test_another_ones_folder_is_left_alone_when_ours_is_gone(self):
+        """Ours was deleted whole and another clone begun in its place: with settings of its own, or (killed as well) with none.  Linux gives it the number that ours had."""
+        self.assertEqual(self.snapshot()[0], 0)
+        for settings in ("[core]\n\tbare = false\n", None):
+            with self.subTest(settings):
+                def others(folder, ours, settings=settings):
+                    number = ours.stat().st_ino
+                    remove_tree(ours)
+                    tried = [folder.parent / str(n) for n in range(50)]          # until one has the number of ours: ext4 gives it to the next folder made here
+                    for one in tried:
+                        one.mkdir()
+                        if one.stat().st_ino == number:
+                            break
+                    one.rename(folder)
+                    for other in tried:
+                        if other.exists():
+                            other.rmdir()
+                    (folder / "theirs").write_text("x", encoding="ascii")
+                    if settings:
+                        (folder / "config").write_text(settings, encoding="ascii")
+                _rc, err, into = self.stalled(others)
+                self.assertIn("holds files that this run did not make", err)
+                self.assertTrue((into / ".git" / "theirs").exists())
+                remove_tree(into)
+
+    @unittest.skipIf(os.name == "nt", "NTFS never gives a folder's number to another")
+    def test_the_folder_is_held_open_until_the_run_is_over(self):
+        own = restore_run._OwnClone(self.case)
+        (self.case / ".git").mkdir()
+        self.assertFalse(own.look())
+        (self.case / ".git" / "config").write_text(own.mark, encoding="ascii")
+        self.assertTrue(own.look())
+        held = own._held
+        self.assertEqual(os.fstat(held).st_ino, (self.case / ".git").stat().st_ino)
+        own.close()
+        self.assertRaises(OSError, os.fstat, held)
+
+    def test_a_clone_that_ends_soon_is_remembered_too(self):
+        """The first of the usual looks is a minute after the start."""
+        looks: "list[int]" = []
+        gitrun._run([sys.executable, "-c", "import time; time.sleep(3)"], status="x", each_look=lambda: looks.append(1) or len(looks) == 2)
+        self.assertEqual(len(looks), 2)
+        looks.clear()
+        with unittest.mock.patch.object(gitrun, "LIVE_STEP", 0.01), unittest.mock.patch.object(gitrun, "STATUS_INTERVAL", 0.5):          # a disk so slow that the first looks see nothing
+            gitrun._run([sys.executable, "-c", "import time; time.sleep(3)"], status="x", each_look=lambda: bool(looks.append(1)))
+        self.assertGreater(len(looks), 20)
 
     def test_one_that_was_killed_as_a_whole_is_named_as_an_earlier_restore(self):
         self.assertEqual(self.snapshot()[0], 0)

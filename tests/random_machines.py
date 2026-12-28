@@ -23,6 +23,7 @@ import random
 import re
 import shutil
 import sys
+import threading
 import time
 import traceback
 from typing import Any, Callable, NamedTuple
@@ -99,11 +100,12 @@ class Trial(sweep.World):
         self.log: "list[str]" = []
         self.bad: "list[str]" = []
         self.told: "dict[str, list[str]]" = {}          # ref -> the commits a push of it was told are stored
-        self.moments: "list[tuple[dict[str, Any], dict[str, list[str]]]]" = []
+        self.moments: "list[tuple[dict[str, Any], dict[str, list[str]], bool]]" = []          # the library, what was told, and whether damage was recorded in it then
         self.backs = self.counts = 0
         self.lengths: "dict[str, tuple[int, int]]" = {}
         self.deleted: "dict[str, int]" = {}          # ref -> how often it was deleted, counted before and after each delete
         self.running: "list[str]" = []
+        self.event = threading.RLock()          # held by what happens in the middle of a command
         self.waiting: "dict[str, float]" = {}          # retired list -> until when it and what it names must stay
         self.unsure: "set[str]" = set()
         self.live: "set[str] | None" = None          # what the log named at the last judgment
@@ -256,11 +258,12 @@ class Trial(sweep.World):
         try:
             done, claim = act()
         finally:
-            self.running.pop()
-            self.pushing = [n.split()[1] for n in self.running if n.startswith("branch")]
-            self.env.pop("GRS_DIE")
-            if outer is not None:
-                self.env["GRS_DIE"] = outer
+            with self.event:          # a killed command ends while the server's thread is still at what happens in the middle of it
+                self.running.pop()
+                self.pushing = [n.split()[1] for n in self.running if n.startswith("branch")]
+                self.env.pop("GRS_DIE")
+                if outer is not None:
+                    self.env["GRS_DIE"] = outer
         self.forget(deletes)          # again: a library put back meanwhile brought the promise back, and the delete went on
         self.gone.discard(pushes)
         self.pushed[pushes] += 1
@@ -303,20 +306,20 @@ class Trial(sweep.World):
 
     def library_goes_back(self) -> None:
         k = self.rng.randrange(max(0, len(self.moments) - 6), len(self.moments))
-        state, told = self.moments[k]
+        state, told, damaged = self.moments[k]
         for name, value in state.items():
             held = getattr(self.stub, name)
             held.clear()
             held.update(copy.deepcopy(value))
         self.stub.listing_cache.clear()
-        self.told = copy.deepcopy(told)
+        self.told, self.damaged = copy.deepcopy(told), self.damaged or damaged          # a list of damage comes back with the library; ``judge_now`` clears this when there is none
         self.backs += 1
         self.may_lose, self.waiting, self.live, self.gone = _ALL_LARGE, {}, _live(self.head().state), set()
         self.log.append(f"  the library is put back to before step {k}")
 
     def step(self) -> None:
         rng, early = self.rng, self.backs
-        self.moments.append((sweep._server(self), copy.deepcopy(self.told)))
+        self.moments.append((sweep._server(self), copy.deepcopy(self.told), self.damaged))
         self.days = min(0.0, self.days + rng.choice([0, 0, 0.01, 1, 10, 40]))
         self.when(self.days)
         if rng.random() < 0.08:
@@ -337,17 +340,19 @@ class Trial(sweep.World):
 
         def happen() -> None:
             nonlocal fired
-            fired += 1
-            event = events.pop(0)
-            other = self.meanwhile(event, self.backs != backs and name not in _READERS)
-            if other is not None:
-                met.append(other)
-            arm()
+            with self.event:
+                fired += 1
+                event = events.pop(0)
+                other = self.meanwhile(event, self.backs != backs and name not in _READERS)
+                if other is not None:
+                    met.append(other)
+                arm()
 
         self.stub.requests = 0
         arm()
         play = self.run_it(who, name, act, deletes, kill=rng.random() < 0.25)
-        self.stub.beside_at = 0
+        with self.event:
+            self.stub.beside_at = 0
         self.judge_now(self.backs != backs, play.done, writes=play.name not in _READERS)
         for one in (*met, play):
             if one.done.returncode:
@@ -474,7 +479,10 @@ def run_trial(profile: str, seed: int, steps: int) -> "tuple[int, list[str], lis
     except Exception:          # noqa: BLE001 - a trial that breaks is a finding, with its history
         trial.bad.append("the trial broke: " + traceback.format_exc()[-1500:])
     finally:
-        trial.close()
+        try:
+            trial.close()
+        except OSError as exc:          # what the trial found is told all the same
+            trial.bad.append(f"its folder cannot be removed: {exc}")
     return played, trial.bad, trial.log
 
 

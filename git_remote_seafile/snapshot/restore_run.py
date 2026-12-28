@@ -488,12 +488,69 @@ def _an_earlier_restore(into: Path) -> str:
     return ". An earlier restore made it: if that one did not finish, delete the folder first, or restore into another one" if made else ""
 
 
-def _made_by(into: Path, run: str) -> bool:
-    """Whether the ``.git`` in *into* was begun by this run's own clone: git writes the settings named on its command line before it asks the remote for anything."""
-    try:
-        return run in Path(payload_restore.extended_path(into / ".git" / "config")).read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return False
+class _OwnClone:
+    """The ``.git`` that a run's own clone makes in *into*, told from one that another restore or a person's clone made there meanwhile.
+
+    git writes the settings named on its command line, this run's mark among them, before it asks the remote for anything.  A clone that fails deletes its ``.git`` itself, on Windows the
+    file with the mark first; one that is killed at that (``taskkill`` ends the remote helper before git, which then takes it for a failure) or cannot delete all of it leaves a folder
+    without a mark (W622).  So the folder itself is remembered as soon as the mark was seen in it.  Linux gives the number of a deleted folder to the next one: there and on a Mac ours is
+    held open until the run is over, so no other can have its number.  NTFS never gives one twice."""
+
+    def __init__(self, into: Path) -> None:
+        self.mark = secrets.token_hex(16)
+        self._git = payload_restore.extended_path(into / ".git")
+        self._seen: "tuple[int, int] | None" = None
+        self._held: "int | None" = None
+
+    def _settings(self) -> "str | None":
+        """What its ``config`` says; ``None`` when there is no such file, ``""`` when it cannot be read."""
+        try:
+            return Path(self._git / "config").read_text(encoding="utf-8", errors="replace")
+        except FileNotFoundError:
+            return None
+        except OSError:
+            return ""
+
+    def _which(self) -> "tuple[int, int] | None":
+        with contextlib.suppress(OSError):
+            found = os.stat(self._git)
+            return (found.st_dev, found.st_ino) if found.st_ino else None          # 0: a volume that does not number its folders
+        return None
+
+    def look(self) -> bool:
+        """Called while the clone runs; whether its folder is known now."""
+        if self._seen is None and self.mark in (self._settings() or ""):
+            try:
+                self._held = None if os.name == "nt" else os.open(self._git, os.O_RDONLY)
+            except OSError:
+                return False
+            seen = self._which()
+            if self._held is not None and seen != (os.fstat(self._held).st_dev, os.fstat(self._held).st_ino):          # it went between the two
+                self.close()
+                return False
+            self._seen = seen
+        return self._seen is not None
+
+    def close(self) -> None:
+        held, self._held, self._seen = self._held, None, None
+        if held is not None:
+            os.close(held)
+
+    def half_deleted(self) -> bool:
+        """Whether it is no repository any more: nothing in it can be continued, and git cannot be asked."""
+        return self._settings() is None or not (self._git / "HEAD").exists() or not (self._git / "objects").exists()
+
+    def is_there(self) -> bool:
+        """Whether the ``.git`` that is there now, whole or half deleted, is this run's."""
+        if not self._git.is_dir():
+            return False
+        said = self._settings()
+        for _again in range(4):          # held for a moment by a virus scanner; or missing in a clone that somebody has just begun
+            if said:
+                break
+            time.sleep(0.25)
+            said = self._settings()
+        return self.mark in said if said else self._seen is not None and self._seen == self._which()
 
 
 def _take_back(into: Path, first_new: "Path | None", *, mine: bool) -> bool:
@@ -611,25 +668,25 @@ def restore(
             raise common.SnapshotError(f"{exc}\n{_how_to_go_on(remote, into, exc)}") from exc
     was_empty = not into.exists() or not any(into.iterdir())
     first_new = _first_missing(into)
-    run = secrets.token_hex(16)
+    own = _OwnClone(into)
     try:
         return _restore(remote, into, branch, ref, verify, branch_explicit, allow_low_disk,
-                        payload_sample, only, run)
+                        payload_sample, only, own)
     except common.SnapshotError as exc:
-        mine = _made_by(into, run)
+        mine = own.is_there()
         if not mine and into.is_dir() and any(into.iterdir()):          # before "pending" is asked: that mark would be another run's
             if not was_empty:
                 raise
             raise common.SnapshotError(f"{exc}\n{into} was empty when this run began and holds files that this run did not make, so it was left as it is. "
                                        "Another restore or clone may be at work there: choose another folder.") from exc
         try:
-            pending = resumable and payload_restore.pending_restore(into)
+            pending = resumable and not (mine and own.half_deleted()) and payload_restore.pending_restore(into)
         except common.SnapshotError as unread:
             raise common.SnapshotError(f"{exc}\nWhat was restored was left in {into}. Whether it can be continued is not known ({unread}): run the same command again, "
                                        "and delete the folder only if that says it is not empty.") from exc
         if pending:
             raise common.SnapshotError(f"{exc}\n{_how_to_go_on(remote, into, exc)}") from exc
-        if was_empty and _take_back(into, first_new, mine=mine):
+        if was_empty and _take_back(into, first_new, mine=mine and own.is_there()):          # asked again: git was, in between
             raise common.SnapshotError(f"{exc}\nNothing was written to {into}.") from exc
         if was_empty and into.exists() and any(into.iterdir()):
             raise common.SnapshotError(
@@ -637,6 +694,8 @@ def restore(
                 "delete it before running the restore again."
             ) from exc
         raise
+    finally:
+        own.close()
 
 
 def _restore(
@@ -649,7 +708,7 @@ def _restore(
     allow_low_disk: bool = False,
     payload_sample: int | None = None,
     only: "list[str] | None" = None,
-    run: str = "",
+    own: "_OwnClone | None" = None,
 ) -> bool:
     """Materialise a snapshot into a new directory, byte-for-byte; True when not every file or name could be.
 
@@ -691,18 +750,20 @@ def _restore(
             )
 
     into.parent.mkdir(parents=True, exist_ok=True)
+    own = own or _OwnClone(into)
     print(f"cloning {remote} -> {into} (no checkout) ...")
     # stderr is inherited, not captured: a clone of a large vault transfers for
     # hours, and git's "Receiving objects" progress goes to the terminal only
     # when it is not being piped.  The watchdog adds one line per minute on top.
     proc = gitrun._run(
-        ["git", "-c", "core.longpaths=true", "clone", "-c", f"{_RUN_MARK}={run}", "--no-checkout", remote, str(into)],
+        ["git", "-c", "core.longpaths=true", "clone", "-c", f"{_RUN_MARK}={own.mark}", "--no-checkout", remote, str(into)],
         text=True,
         encoding="utf-8",
         errors="replace",
         stdout=subprocess.PIPE,
         status=f"cloning {remote}",
         measure_dir=into / ".git",
+        each_look=own.look,
     )
     if proc.returncode != 0:
         raise common.SnapshotError(

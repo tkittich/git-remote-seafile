@@ -158,7 +158,7 @@ class NamesThatOnlyUnicodeFoldingMakesOne(_Store):
             self.ok("put", f"m{i}")
         entries = self.writer.read_store().view_entries()
         view = {f"d/{n}": entries[f"m{i}/{n}"] for i, n in enumerate(three)}
-        with unittest.mock.patch.object(cli_read, "reading_at", return_value=(view, {})), unittest.mock.patch.object(cli_read, "_one_file", side_effect=lambda a, b: str(a).lower() == str(b).lower()):
+        with unittest.mock.patch.object(cli_read, "reading_at", return_value=(view, {})), unittest.mock.patch.object(cli_read, "_one_file", side_effect=lambda a, b, real=cli_read._one_file: str(a).lower() == str(b).lower() or real(a, b)):          # a Mac's volume makes all three one
             code, out, err = self.sf("get", "d", "--overwrite")
         self.assertNotEqual(code, 0)
         self.assertIn("would replace d/STRASSE.txt", out + err)

@@ -24,6 +24,7 @@ same way): ``--edit FILE OLD NEW`` is repeatable, each ``OLD`` must occur exactl
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -67,7 +68,7 @@ def main(argv: "list[str] | None" = None) -> int:
     try:
         for target, text in current.items():
             target.write_bytes(text.encode("utf-8"))
-        proc = subprocess.run([sys.executable, "-m", "unittest", *tests], cwd=ROOT,
+        proc = subprocess.run([sys.executable, "-B", "-m", "unittest", *tests], cwd=ROOT, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},          # W623: a compiled copy outlives the mutation
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         tail = "\n".join(proc.stdout.strip().splitlines()[-12:])
     finally:

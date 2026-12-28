@@ -123,11 +123,21 @@ class World:
 
 
 def _remove(folder: pathlib.Path) -> None:
+    """Delete *folder*.  On Windows a process that has just ended, or a virus scanner, may hold a file or folder a moment longer: then again, for ten seconds."""
     def writable(function: Any, name: str, _exc: Any) -> None:
         os.chmod(name, 0o700)
         function(name)
 
-    shutil.rmtree(folder, onerror=writable)
+    for left in range(20, -1, -1):
+        try:
+            shutil.rmtree(folder, onerror=writable)
+            return
+        except OSError:
+            if not folder.exists():
+                return
+            if not left:
+                raise
+            time.sleep(0.5)
 
 
 def undo_advice(said: str) -> str:
@@ -151,7 +161,7 @@ def _refs(world: World) -> str:
         _remove(into)
     done = run_git(["clone", "-q", "--mirror", URL, str(into)], world.base, world.env, check=False)
     if done.returncode != 0:
-        return UNFINISHED if UNFINISHED in done.stderr else "cannot clone"
+        return UNFINISHED if UNFINISHED in done.stderr else f"cannot clone (exit {done.returncode}): {done.stderr.strip()[-1200:]}"
     listed = run_git(["for-each-ref", "--format=%(refname) %(objectname)"], into, world.env, check=False)
     whole = run_git(["fsck", "--full", "--no-dangling"], into, world.env, check=False)
     return listed.stdout + ("" if whole.returncode == 0 else "NOT WHOLE")

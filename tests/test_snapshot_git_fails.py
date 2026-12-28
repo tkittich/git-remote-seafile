@@ -163,7 +163,7 @@ class ARestoredFolderGitCannotReadOrWrite(unittest.TestCase):
         def restore(*args, **_k):
             _git(self.into.parent, "init", "-q", str(new))
             (new / "file").write_bytes(b"x")
-            (new / ".git" / "config").write_text(f"[broken\n{args[-1]}\n", encoding="utf-8")          # its own clone made it
+            (new / ".git" / "config").write_text(f"[broken\n{args[-1].mark}\n", encoding="utf-8")          # its own clone made it
             raise snap.common.SnapshotError("the first cause")
 
         with patch.object(snap.restore_run, "_restore", restore), self.assertRaises(snap.common.SnapshotError) as said:

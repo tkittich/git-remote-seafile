@@ -5,6 +5,7 @@ from __future__ import annotations
 import pathlib
 import subprocess
 import sys
+import threading
 import time
 import unittest
 from unittest import mock
@@ -77,7 +78,7 @@ class WhatATrialNotices(unittest.TestCase):
     def test_an_entry_written_into_a_library_put_back_is_set_aside_as_doctor_says(self):
         """The person's part, which the sweep left out (its first violation on GitHub, git seed 8188): a push that was killed after its entry leaves that one above a gap, and no command may guess."""
         trial = self.trial
-        trial.moments.append((sweep._server(trial), {"main": []}))
+        trial.moments.append((sweep._server(trial), {"main": []}, False))
         for _ in range(3):
             trial.new_commit("a")
             trial.git("a", "push", "-q", "origin", "main")
@@ -93,6 +94,14 @@ class WhatATrialNotices(unittest.TestCase):
         for who in random_machines.MACHINES:
             last = trial.run_it(who, "push", lambda who=who: trial.work_on(who, "main"), "")
             self.assertEqual(trial.follow(last, True).returncode, 0, last.done.stderr)
+
+    def test_a_library_put_back_to_when_damage_was_recorded(self):
+        """Only the library went back and not what the trial knew of it, so the old record was called wrong (git seed 9189)."""
+        for damaged in (True, False):
+            self.trial.moments[:] = [(sweep._server(self.trial), {}, damaged)]
+            self.trial.damaged = False
+            self.trial.library_goes_back()
+            self.assertEqual(self.trial.damaged, damaged)
 
     def test_a_refusal_without_advice(self):
         play = self.trial.run_it("a", "doctor", lambda: (subprocess.CompletedProcess([], 1, "", "nothing you can do"), None), "")
@@ -118,6 +127,46 @@ class WhatATrialNotices(unittest.TestCase):
                 self.trial.bad.clear()
                 self.trial.meanwhile(lambda: random_machines.Play("b", "gc", None, "", None, False), True)
                 self.assertEqual(self.trial.bad, [f"{text} (after gc of b)" for text in blamed])
+
+    def test_a_command_that_ends_waits_for_what_happens_in_the_middle_of_it(self):
+        """A killed one ends at once, and the server's thread still judged: both changed the same settings, and the trial broke (vault seed 500175)."""
+        trial, begun = self.trial, threading.Event()
+
+        def judged_apart():
+            with trial.event:
+                die = trial.env.pop("GRS_DIE")
+                begun.set()
+                time.sleep(0.5)
+                trial.env["GRS_DIE"] = die
+        beside = threading.Thread(target=judged_apart)
+
+        def act():
+            beside.start()
+            begun.wait(10)
+            return subprocess.CompletedProcess([], 9, "", ""), None
+        trial.run_it("a", "push ", act, "", kill=True)
+        beside.join()
+        self.assertNotIn("GRS_DIE", trial.env)
+
+    def test_what_was_found_is_told_when_the_folder_cannot_be_removed(self):
+        with mock.patch.object(random_machines.Trial, "begin", side_effect=ValueError("the find")), mock.patch.object(random_machines.failure_sweep, "_remove", side_effect=PermissionError("held")):
+            _played, bad, _log = random_machines.run_trial("git", 1, 0)
+        self.assertIn("the find", bad[0])
+        self.assertIn("its folder cannot be removed: held", bad[1])
+
+    def test_a_folder_that_is_held_for_a_moment_is_removed(self):
+        folder = self.trial.base / "held"
+        folder.mkdir()
+        real, calls = random_machines.shutil.rmtree, []
+
+        def rmtree(*args, **kw):
+            calls.append(args)
+            if len(calls) < 3:
+                raise PermissionError("used by another process")
+            real(*args, **kw)
+        with mock.patch.object(random_machines.failure_sweep.shutil, "rmtree", rmtree):
+            random_machines.failure_sweep._remove(folder)
+        self.assertEqual((folder.exists(), len(calls)), (False, 3))
 
     def test_a_command_that_is_killed_leaves_no_answer(self):
         self.trial.env["GRS_DIE"] = f"{self.trial.base / 'count'}|1|before|one"

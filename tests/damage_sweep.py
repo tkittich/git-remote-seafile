@@ -202,7 +202,7 @@ KNOWN: "dict[str, str]" = {
     r"(git|vault)/doctor flip /sweep/(objects/pack2|payload2)/": "doctor says that it looks at names and sizes, and which command reads the contents",
     r"vault/doctor cut /sweep/payload2/": "the same: the index of large files says no size",
     r"vault/verify \w+ /sweep/payload2/fd": "W618: it says that it reads the newest snapshot only; doctor finds one of an older snapshot that is gone",
-    r"store/get (delete|folder) /store/deletes": "W614: a delete record removed by hand shows the file again",
+    r"store/get(_stranger)? (delete|folder) /store/deletes": "W614: a delete record removed by hand shows the file again",
 }
 
 

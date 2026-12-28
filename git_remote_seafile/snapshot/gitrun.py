@@ -16,6 +16,7 @@ import sysconfig
 import time
 from pathlib import Path
 from typing import Any
+from typing import Callable
 
 from .. import children, git_util
 from . import common
@@ -256,6 +257,7 @@ def _run(
     stall_limit: "float | None | _UnsetStall" = _UNSET_STALL,
     expect_bytes: int = 0,
     live_stderr: bool = False,
+    each_look: "Callable[[], bool] | None" = None,
     **kwargs: Any,
 ) -> subprocess.CompletedProcess[Any]:
     """``subprocess.run`` for git, failing as a ``SnapshotError`` when it hangs.
@@ -275,6 +277,8 @@ def _run(
       stall clock;
     * if nothing has grown for ``STALL_LIMIT`` seconds the child (and, on
       Windows, its process tree) is killed and a ``SnapshotError`` raised.
+
+    ``each_look`` is called at each of these times, before anything is killed, and in the first seconds until it returns ``True``.
 
     ``stall_limit=None`` is heartbeat-only mode, for steps with no measurable
     progress (a push's silent upload, a verification that re-reads every file
@@ -299,7 +303,7 @@ def _run(
     if sub is not None and sub not in _READS_NO_REF:
         _TIP_READS.clear()
     how: "dict[str, Any]" = {"status": status, "measure_dir": measure_dir, "stall_limit": stall_limit,
-                            "expect_bytes": expect_bytes, "live_stderr": live_stderr}
+                            "expect_bytes": expect_bytes, "live_stderr": live_stderr, "each_look": each_look}
     if kwargs.get("text"):
         return _as_text(cmd, **how, **kwargs)
     return _spawn(cmd, **how, **kwargs)
@@ -313,6 +317,7 @@ def _spawn(
     stall_limit: "float | None | _UnsetStall",
     expect_bytes: int,
     live_stderr: bool,
+    each_look: "Callable[[], bool] | None" = None,
     **kwargs: Any,
 ) -> subprocess.CompletedProcess[Any]:
     """The child itself, under the watch :func:`_run` describes."""
@@ -330,8 +335,13 @@ def _spawn(
         start = last_progress = time.monotonic()
         last_seen = 0
         next_line = start
+        for _early in range(20 if each_look is not None else 0):          # the first of the usual looks is a minute away
+            if child.wait(LIVE_STEP) or each_look is None or each_look():
+                break
         while not child.wait(step if wall is None else max(0.0, min(step, start + wall - time.monotonic()))):
             now = time.monotonic()
+            if each_look is not None:
+                each_look()
             growth = max(0, _dir_size(measure_dir) - baseline) if measure_dir is not None else 0
             if growth > last_seen:
                 last_seen, last_progress = growth, now

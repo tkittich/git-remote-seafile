@@ -12,6 +12,7 @@ that is only an *error* fails the run unless the row says ``error_ok``; one that
 unreviewed error.  The working tree
 is restored after every row, also on Ctrl-C; do not edit files while it runs.
 """
+import compileall
 import os
 import subprocess
 import sys
@@ -372,7 +373,7 @@ M = [
     ('git_remote_seafile/upgrade2.py', '        if later:\n            raise UpgradeError("not started: " + repolog.LOG_IS_GONE', '        if False:\n            raise UpgradeError("not started: " + repolog.LOG_IS_GONE', 'tests.test_log_gone.TheLogFolderIsGone.test_every_command_gives_the_same_answer_for_an_upgraded_repository_that_has_pushes_since'),
     ('git_remote_seafile/doctor2.py', '        if later:          # the same answer every command gives', '        if False:          # the same answer every command gives', 'tests.test_log_gone.TheLogFolderIsGone.test_every_command_gives_the_same_answer_for_an_upgraded_repository_that_has_pushes_since'),
     ('git_remote_seafile/remote2.py', '        if aside:\n            raise repolog.LogDamaged(repolog.UNFINISHED', '        if False:\n            raise repolog.LogDamaged(repolog.UNFINISHED', 'tests.test_log_gone.TheLogFolderIsGone.test_an_upgraded_repository_without_its_log_is_not_a_new_one'),
-    ('git_remote_seafile/blob/cache.py', '            os.chmod(path, stat.S_IWRITE | stat.S_IREAD)\n        except FileNotFoundError:', '            pass\n        except FileNotFoundError:', 'tests.test_blob_round6b.FetchTests.test_get_does_not_hand_over_a_damaged_cached_copy', 'error_ok'),
+    ('git_remote_seafile/blob/cache.py', '            os.chmod(path, stat.S_IWRITE | stat.S_IREAD)\n        except FileNotFoundError:', '            pass\n        except FileNotFoundError:', 'tests.test_blob_round6b.FetchTests.test_get_does_not_hand_over_a_damaged_cached_copy', 'nt', 'error_ok'),
     ('git_remote_seafile/client.py', '                    if resp.status_code == 429 and throttled < 3:\n', '                    if False:\n', 'tests.test_client.TestClientAPI.test_a_throttled_chunk_and_a_throttled_update_are_waited_out_too', 'error_ok'),
     ('git_remote_seafile/client.py', '            if sent.status_code == 429 and throttled < 3:', '            if False:', 'tests.test_client.TestClientAPI.test_a_throttled_chunk_and_a_throttled_update_are_waited_out_too', 'error_ok'),
     ('git_remote_seafile/snapshot/stage.py', '        return path == pattern or path.startswith(pattern + "/")', '        return path.lower() == pattern.lower() or path.lower().startswith(pattern.lower() + "/")', 'tests.test_default_excludes_round10.OneJudgeForTheFamily.test_a_folder_the_tool_found_names_its_own_spelling_and_not_its_case_twin'),
@@ -680,7 +681,7 @@ M = [
     ('git_remote_seafile/snapshot/restore_run.py', '    if not _holds_snapshots(clone):', '    if False:', 'tests.test_snapshot_wrong_address.ARepositoryThatIsNoVault.test_a_drill_does_not_pass_on_it'),
     ('git_remote_seafile/snapshot/restore_run.py', '(_branch_named_by(into, ref) if ref else None) or ', '', 'tests.test_snapshot_wrong_address.ARepositoryThatIsNoVault.test_an_explicit_ref_may_name_any_branch_and_a_commit_before_it'),
     ('git_remote_seafile/snapshot/restore_run.py', '    if not gitrun.git(into / ".git", None, ["for-each-ref", "--count=1"], cwd=into).stdout.strip():', '    if False:', 'tests.test_snapshot_wrong_address.NothingAtTheAddress.test_every_command_says_so_and_leaves_no_folder'),
-    ('git_remote_seafile/snapshot/restore_run.py', '        if was_empty and _take_back(into, first_new, mine=mine):', '        if False:', 'tests.test_snapshot_wrong_address.NothingAtTheAddress.test_a_mistyped_branch_ref_or_path_leaves_nothing_either'),
+    ('git_remote_seafile/snapshot/restore_run.py', '        if was_empty and _take_back(into, first_new, mine=mine and own.is_there()):', '        if False:', 'tests.test_snapshot_wrong_address.NothingAtTheAddress.test_a_mistyped_branch_ref_or_path_leaves_nothing_either'),
     ('git_remote_seafile/snapshot/restore_run.py', 'if [entry.name for entry in into.iterdir()] not in ([], [".git"] if mine else []):', 'if False:', 'tests.test_snapshot_wrong_address.NothingAtTheAddress.test_a_folder_that_got_a_file_is_not_touched'),
     ('git_remote_seafile/snapshot/payload_gc_run.py', '        if not history.tips:\n', '        if False:\n', 'tests.test_snapshot_wrong_address.NothingAtTheAddress.test_every_command_says_so_and_leaves_no_folder'),
     ('git_remote_seafile/snapshot/payload_gc_run.py', '    if state == "empty":', '    if False:', 'tests.test_snapshot_wrong_address.NothingAtTheAddress.test_every_command_says_so_and_leaves_no_folder'),
@@ -1120,7 +1121,7 @@ M = [
     ('git_remote_seafile/snapshot/mtimes.py', 'if listed[path] == "T" or not', 'if not', 'tests.test_snapshot_review2.TheTimeOfWhatWasStored.test_a_link_that_was_switched_and_a_file_that_became_a_link_show_as_changed'),
     ('git_remote_seafile/snapshot/mtimes.py', '            if link:\n', '            if link:\n                continue\n', 'tests.test_snapshot_review2.TheTimeOfWhatWasStored.test_a_link_that_was_switched_and_a_file_that_became_a_link_show_as_changed'),
     ('git_remote_seafile/snapshot/mtimes.py', 'target = restore_names.portable_link_text(target) if os.name == "nt" else target', 'target = b"\\\\" + target', 'tests.test_snapshot_review2.TheTimeOfWhatWasStored.test_a_link_that_was_switched_and_a_file_that_became_a_link_show_as_changed'),
-    ('git_remote_seafile/snapshot/restore_run.py', '        mine = _made_by(into, run)', '        mine = False', 'tests.test_snapshot_review2.AFailedRestoreAndTheFolder.test_a_clone_that_was_killed_is_taken_back_and_the_next_run_goes_on'),
+    ('git_remote_seafile/snapshot/restore_run.py', '        mine = own.is_there()', '        mine = False', 'tests.test_snapshot_review2.AFailedRestoreAndTheFolder.test_a_clone_that_was_killed_is_taken_back_and_the_next_run_goes_on', 'nt'),
     ('git_remote_seafile/snapshot/restore_run.py', '({remote_ops._RESTORED_MARK}|{_RUN_MARK})', '({remote_ops._RESTORED_MARK})', 'tests.test_snapshot_review2.AFailedRestoreAndTheFolder.test_one_that_was_killed_as_a_whole_is_named_as_an_earlier_restore'),
     ('git_remote_seafile/git_util.py', '["--exclude-promisor-objects"] if promised', '[] if promised', 'tests.test_clone_keeps_working.AFetch.test_heals_a_partial_clone_of_another_server_and_does_not_download_it_each_time'),
     ('git_remote_seafile/upgrade2.py', '    packs = {n: s for n, s in packs.items() if n not in walk.hashes}\n    idx', '    idx', 'tests.test_upgrade2.RerunTests.test_a_damaged_set_aside_pack_does_not_take_the_place_of_the_whole_one'),
@@ -1178,11 +1179,22 @@ M = [
     ('git_remote_seafile/payload2.py', 'for name, size in sizes.items() if size}', 'for name, size in sizes.items()}', 'tests.test_damage_sweep.DoctorLooksForTheLargeFiles.test_gone_or_empty_is_a_failure_that_names_one'),
     ('git_remote_seafile/doctor2.py', '        out += _late_findings(client, repo_id, base, retired, indexed)\n        out += _large_file_findings(', '        out += _late_findings(client, repo_id, base, retired, indexed)\n    if state:\n        out += _large_file_findings(', 'tests.test_damage_sweep.DoctorLooksForTheLargeFiles.test_a_list_or_folder_that_cannot_be_read_is_not_a_file_that_is_gone'),
     ('git_remote_seafile/blob/cli_read.py', 'if args.output and matched and not', 'if args.output and not', 'tests.test_release_boundaries.FolderNames.test_contents_only_still_needs_a_folder_destination'),
+    ('git_remote_seafile/snapshot/restore_run.py', 'if said else self._seen is not None and self._seen == self._which()', 'if said else False', 'tests.test_snapshot_review2.AFailedRestoreAndTheFolder.test_one_that_git_had_half_deleted_is_taken_back_too'),
+    ('git_remote_seafile/snapshot/restore_run.py', 'if said else self._seen is not None and self._seen == self._which()', 'if said else True', 'tests.test_snapshot_review2.AFailedRestoreAndTheFolder.test_another_ones_folder_is_left_alone_when_ours_is_gone'),
+    ('git_remote_seafile/snapshot/restore_run.py', 'resumable and not (mine and own.half_deleted()) and', 'resumable and', 'tests.test_snapshot_review2.AFailedRestoreAndTheFolder.test_one_that_git_had_half_deleted_is_taken_back_too'),
+    ('git_remote_seafile/snapshot/gitrun.py', '                each_look()', '                pass', 'tests.test_snapshot_review2.AFailedRestoreAndTheFolder.test_a_clone_that_ends_soon_is_remembered_too'),
+    ('git_remote_seafile/snapshot/restore_run.py', 'None if os.name == "nt" else os.open(self._git, os.O_RDONLY)', 'None', 'tests.test_snapshot_review2.AFailedRestoreAndTheFolder.test_the_folder_is_held_open_until_the_run_is_over', 'posix', 'error_ok'),
+    ('git_remote_seafile/snapshot/restore_run.py', ' or not (self._git / "HEAD").exists()', '', 'tests.test_snapshot_review2.AFailedRestoreAndTheFolder.test_one_that_git_had_half_deleted_is_taken_back_too'),
+    ('git_remote_seafile/snapshot/gitrun.py', 'range(20 if each_look is not None else 0)', 'range(0)', 'tests.test_snapshot_review2.AFailedRestoreAndTheFolder.test_a_clone_that_ends_soon_is_remembered_too'),
 ]
 
 def main() -> None:
     only = sys.argv[1:]
     problems: list[str] = []
+    # Python takes a compiled copy for current by the second and the size of its source: the one of the row before was used for the next, which then tested nothing (W623).
+    for folder in ("git_remote_seafile", "tests"):
+        compileall.compile_dir(folder, quiet=2)
+    os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     for n, (path, old, new, test, *flags) in enumerate(M):
         if only and str(n) not in only:
             continue
@@ -1204,6 +1216,7 @@ def main() -> None:
             print(n, "STALE: the pattern matches", raw.count(old), "times, need 1:", old[:60])
             problems.append(f"{n} stale")
             continue
+        written = os.stat(path)
         try:
             open(path, "w", encoding="utf-8", newline="").write(raw.replace(old, new))
             try:
@@ -1232,6 +1245,7 @@ def main() -> None:
             print(n, label, test.split(".")[-1][:70], tail[:1])
         finally:
             open(path, "w", encoding="utf-8", newline="").write(src)
+            os.utime(path, ns=(written.st_atime_ns, written.st_mtime_ns))          # so that its compiled copy is still good
     print("problems:", problems or "none")
     sys.exit(1 if problems else 0)
 

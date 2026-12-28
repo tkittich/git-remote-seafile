@@ -59,10 +59,11 @@ class StillWorking(unittest.TestCase):
     def test_a_long_pause_is_not_made_up_for(self) -> None:
         """A person who thought for minutes got every missed line at once with the next request."""
         def thinks_then_asks() -> None:
-            time.sleep(1.5)
+            time.sleep(5)
             with still.request():
-                time.sleep(0.25)
-        self.assertEqual(self.said(thinks_then_asks), "")
+                time.sleep(0.1)
+        with patch.object(still, "AT", (2.0, 4.0)):          # far from both: a busy Mac slept for 0.4 s instead of 0.25
+            self.assertEqual(self.said(thinks_then_asks), "")
 
     def test_short_requests_between_work_of_its_own_are_said(self) -> None:
         """A look seldom lands in a request of a few milliseconds: such a command was taken for one at a prompt."""
@@ -77,12 +78,12 @@ class StillWorking(unittest.TestCase):
 
     def test_a_question_starts_the_wait_again(self) -> None:
         """``input`` prints past ``sys.stdout`` and flushes it first."""
-        with patch.object(sys, "stdout", Terminal()):
+        with patch.object(sys, "stdout", Terminal()), patch.object(still, "AT", (3.0, 6.0)), patch.object(still, "LATELY", 4.0):
             def asks() -> None:
                 with still.request():
-                    time.sleep(0.3)
+                    time.sleep(1.8)
                 sys.stdout.flush()
-                time.sleep(0.3)
+                time.sleep(1.8)
             self.assertEqual(self.said(asks), "")
 
     def test_many_files_and_what_one_waits_for(self) -> None:

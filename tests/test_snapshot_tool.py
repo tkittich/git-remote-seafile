@@ -4742,6 +4742,7 @@ class IncrementalStagingTests(_SnapshotFixture):
             "AA24: walk_long itself walks the extended-length form",
         ("payload_manifest.py", "return os.stat(name).st_mtime_ns"): "a probe file the tool just made in the vault",
         ("first_run.py", "with os.scandir(stack.pop()) as entries:"): "AA24: an advisory size, not a capture",
+        ("restore_run.py", "found = os.stat(self._git)"): "W622: _git is extended_path() already",
         ("restore_run.py", "return os.path.lexists(where) and"): "W401: where is extended_path(), the line above",
     }
 
