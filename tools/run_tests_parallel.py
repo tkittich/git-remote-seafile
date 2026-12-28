@@ -453,6 +453,14 @@ def _status_of(result: dict) -> str:
 DEFAULT_MAX_JOBS = 8
 
 
+def _share(text: str) -> tuple[int, int]:
+    """``2/5`` as ``(first target, step)``."""
+    number, _, of = text.partition("/")
+    if not (number.isdigit() and of.isdigit() and 1 <= int(number) <= int(of)):
+        raise argparse.ArgumentTypeError(f"{text!r} is not N/OF, such as 2/5")
+    return int(number) - 1, int(of)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Run the test suite across processes.",
@@ -469,6 +477,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeout", type=float, default=1800.0,
                         help="seconds one target may run before it is killed and reported "
                              "(default 1800; 0 disables)")
+    parser.add_argument("--share", type=_share, default=(0, 1), metavar="N/OF",
+                        help="only every OF-th target, from the N-th: one machine of several")
     parser.add_argument("--list", action="store_true", help="list targets and exit")
     parser.add_argument("--_worker", dest="worker_target", default=None,
                         help=argparse.SUPPRESS)
@@ -485,7 +495,9 @@ def main(argv: list[str] | None = None) -> int:
     os.chdir(_ROOT)
     _ensure_importable()
 
-    plan = _plan(_discover_tests(args.filter), args.granularity, _load_timings())
+    first, step = args.share
+    # The shares must be of one and the same list on every machine, so they are planned without the record of past times.
+    plan = _plan(_discover_tests(args.filter), args.granularity, {} if step > 1 else _load_timings())[first::step]
     targets = [target for target, _split in plan]
     split_targets = {target for target, split in plan if split}
     if not targets:

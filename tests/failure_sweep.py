@@ -85,6 +85,7 @@ class World:
         self.env["PYTHONPATH"] = os.pathsep.join(x for x in (str(self.git_marks), self.env.get("PYTHONPATH", "")) if x)
         self.fail_git(0)
         self._kept: "dict[str, Any]" = {}
+        self.why = ""          # why the last clone failed
         self.said = ""          # what the last command of a scenario printed
 
     def ran(self, done: "subprocess.CompletedProcess[Any]") -> int:
@@ -161,7 +162,8 @@ def _refs(world: World) -> str:
         _remove(into)
     done = run_git(["clone", "-q", "--mirror", URL, str(into)], world.base, world.env, check=False)
     if done.returncode != 0:
-        return UNFINISHED if UNFINISHED in done.stderr else f"cannot clone (exit {done.returncode}): {done.stderr.strip()[-1200:]}"
+        world.why = f"exit {done.returncode}: {done.stderr.strip()[-1200:]}"          # apart: two states are the same when neither can be cloned, whatever git says of it
+        return UNFINISHED if UNFINISHED in done.stderr else "cannot clone"
     listed = run_git(["for-each-ref", "--format=%(refname) %(objectname)"], into, world.env, check=False)
     whole = run_git(["fsck", "--full", "--no-dangling"], into, world.env, check=False)
     return listed.stdout + ("" if whole.returncode == 0 else "NOT WHOLE")
