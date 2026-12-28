@@ -356,7 +356,7 @@ class Housekeeper:
         actor changed a folder under that root, the root is taken again (it must again show the run file), up to ``proof.ROOT_TRIES`` times, then the run refuses: D55 said the housekeeper
         does this, and it did not."""
         try:
-            out = proof.again(lambda: self._attempt(st, report, run_file, now))
+            out = proof.again(lambda: self._attempt(st, report, run_file, now), proof.ROOT_TRIES)
         except freshness.NotFresh:
             report.moved = True
             raise

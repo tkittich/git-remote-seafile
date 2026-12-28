@@ -23,7 +23,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import Literal
 
-from ..git_util import leads_elsewhere
+from ..git_util import leads_elsewhere, write_atomic
 
 Flavor = Literal["windows", "posix"]
 
@@ -153,7 +153,7 @@ def write_marker(folder: str, name: str) -> Path:
     if have is not None and have != name:
         raise NamesError(f"{folder} is already the root {have!r}", f"remove {path} first, or use: sfblob root {have} {folder}")
     if have is None:
-        path.write_text(marker_text(name), encoding="utf-8", newline="\n")
+        write_atomic(path, marker_text(name).encode("utf-8"))          # cut short by a full disk, it was refused as no marker ever after (W629)
     return path
 
 

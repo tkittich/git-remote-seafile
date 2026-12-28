@@ -13,10 +13,11 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+import cooldown  # noqa: E402
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
 from git_remote_seafile.client import SeafileClient  # noqa: E402
-from git_remote_seafile.blob import cache as cache_mod, freshness, overlay_cli, store  # noqa: E402
+from git_remote_seafile.blob import cache as cache_mod, freshness, overlay_cli, proof, store  # noqa: E402
 from git_remote_seafile.blob import overlay_ops  # noqa: E402
 from git_remote_seafile.blob import overlay_put as op  # noqa: E402
 
@@ -526,12 +527,13 @@ class TheProvedDelete(_Cli):
         def lagging(w, root):
             st = real_read(w, root)
             state["calls"] += 1
-            if state["calls"] <= 3:                                      # the first proved read (three tries) is from before the write: it has no delete record
+            if state["calls"] <= proof.STALL_TRIES:                      # every try of the proved read is from before the write: it has no delete record
                 st.deletes = []
             return st
         type(self.writer).read_proved = lagging                          # type: ignore[method-assign]
         self.addCleanup(setattr, type(self.writer), "read_proved", real_read)
-        code, out, err = self.sf("delete", "a.txt", "--yes")
+        with cooldown.faked_sleep():
+            code, out, err = self.sf("delete", "a.txt", "--yes")
         self.assertEqual(code, 1, out + err)                              # not proved is not "deleted" (round 34, Gemini D7); nor "NOT deleted"
         self.assertNotIn("NOT deleted", out)
         self.assertIn("NOT confirmed: the delete of", out)

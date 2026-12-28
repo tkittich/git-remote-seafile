@@ -20,6 +20,7 @@ from . import git_util
 from .git_util import create_packfile, get_git_dir, remove_tree, run_git, run_git_checked
 from .listing import file_sizes, judged, listed_size
 from . import upgrade2
+from .report import local_failure
 from .upgrade2 import UpgradeError, Walk
 
 
@@ -501,6 +502,8 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
                 if isinstance(exc, repolog.LogRolledBack):
                     exc.args = (f"{exc}. The library was put back while repair ran, so what it had done before may be gone too",)
             raise
+        except OSError as exc:          # this machine's disk: what is done already is said as well (W624)
+            raise UpgradeError("".join(run.written) + local_failure(exc)) from exc
     raise UpgradeError("".join(run.written) + f"Other machines changed the repository each of the {repolog.SETTLE_TRIES} times repair looked at it: run repair again when they are done")
 
 

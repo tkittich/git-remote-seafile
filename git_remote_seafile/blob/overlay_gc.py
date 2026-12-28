@@ -294,7 +294,7 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
         return _read_through(hk, root), hk.pins_held(root)          # a 0.11 pin written since the decision (its put saw the object before the rename): every tombstone goes back
 
     try:
-        st2, pinned = proof.again(reread)
+        st2, pinned = proof.again(reread, proof.ROOT_TRIES)
     except freshness.NotFresh as exc:
         raise DeadRun(f"the re-read could not be proved after {proof.ROOT_TRIES} roots ({exc}): this run ends here and a later run adopts its tombstones") from None
     # The re-read is structural only: ``verdict(None)`` skips the clock checks (round 22, the first run on a real server: a put that wrote a file a second after the run file made

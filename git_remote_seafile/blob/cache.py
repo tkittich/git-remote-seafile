@@ -22,6 +22,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from ..git_util import write_atomic
 from . import refs
 
 #: The modification time of every admitted object (2001-09-09): anything else means the file was written to.
@@ -128,7 +129,7 @@ class Cache:
             path.unlink(missing_ok=True)
             return
         self.root.mkdir(parents=True, exist_ok=True)
-        path.write_text(str(limit), encoding="ascii")
+        write_atomic(path, str(limit).encode("ascii"))
 
     def path_of(self, ref: refs.Ref) -> Path:
         if not ref.is_full:

@@ -42,7 +42,7 @@ class TestLFSUploadAgainstTheStub(unittest.TestCase):
     def setUp(self):
         self.stub.reset()
         self.agent = LFSTransferAgent(self.client, REPO_ID, "/git-test")
-        self.addCleanup(self.agent._temp_dir.cleanup)
+        self.addCleanup(self.agent.close)
         handle, self.local = tempfile.mkstemp()
         Path(self.local).write_bytes(self.DATA)
         import os
@@ -108,7 +108,7 @@ class TestLFSUploadAgainstTheStub(unittest.TestCase):
         with patch.object(self.agent, "_copy_hashed", return_value=False):
             self.assertIn("nothing was replaced", self.upload()["error"]["message"])
         self.assertEqual((self.uploaded, self.stored()), ([], {self.path: b"damaged"}))
-        self.assertFalse(self.agent._copy_hashed(str(Path(self.local).parent / "not-there"), Path(self.agent._temp_dir.name) / "c", self.OID))
+        self.assertFalse(self.agent._copy_hashed(str(Path(self.local).parent / "not-there"), self.agent._temp_dir / "c", self.OID))
 
     def test_a_download_that_breaks_is_an_error_git_lfs_reads(self):
         out = io.StringIO()
@@ -194,7 +194,7 @@ class TestLFSUploadAgainstTheStub(unittest.TestCase):
         client = MagicMock()
         client.list_dir.return_value = [{"name": self.name, "type": "dir"}]
         agent = LFSTransferAgent(client, REPO_ID, "/git-test")
-        self.addCleanup(agent._temp_dir.cleanup)
+        self.addCleanup(agent.close)
         out = io.StringIO()
         with patch("sys.stdout", out):
             agent.handle_upload({"event": "upload", "oid": self.OID, "path": self.local, "size": len(self.DATA)})
@@ -211,7 +211,7 @@ class TestLFSUploadAgainstTheStub(unittest.TestCase):
             [{"name": self.name, "size": len(self.DATA)}],
         ]
         agent = LFSTransferAgent(client, REPO_ID, "/git-test")
-        self.addCleanup(agent._temp_dir.cleanup)
+        self.addCleanup(agent.close)
         out = io.StringIO()
         with patch("sys.stdout", out):
             agent.handle_upload({"event": "upload", "oid": self.OID, "path": self.local, "size": len(self.DATA)})
@@ -245,7 +245,7 @@ class TestLFSUploadAgainstTheStub(unittest.TestCase):
         # The upload reads what it is handed, as the real one does: the bytes are hashed on the way.
         client.upload_file.side_effect = lambda *a, **k: a[3].read() if hasattr(a[3], "read") else None
         agent = LFSTransferAgent(client, REPO_ID, "/git-test")
-        self.addCleanup(agent._temp_dir.cleanup)
+        self.addCleanup(agent.close)
         out = io.StringIO()
         with patch("sys.stdout", out):
             agent.handle_upload({"event": "upload", "oid": self.OID, "path": self.local, "size": len(self.DATA)})
@@ -308,7 +308,7 @@ class TestLFSTransferAgent(unittest.TestCase):
                 agent.handle_init({"event": "init", "operation": "upload"})
             self.assertEqual(stdout_buf.getvalue().strip(), "{}")
         finally:
-            agent._temp_dir.cleanup()
+            agent.close()
 
     def test_lfs_upload_success(self):
         mock_client = MagicMock()
@@ -336,7 +336,7 @@ class TestLFSTransferAgent(unittest.TestCase):
             self.assertEqual(progress_events[0]["bytesSoFar"], len(b"SAMPLE-LFS-CONTENT"))
             mock_client.upload_file.assert_called_once()
         finally:
-            agent._temp_dir.cleanup()
+            agent.close()
             Path(temp_path).unlink(missing_ok=True)
 
     def test_lfs_upload_progress_reports_incremental_deltas(self):
@@ -368,7 +368,7 @@ class TestLFSTransferAgent(unittest.TestCase):
                 (300, 50),
             ])
         finally:
-            agent._temp_dir.cleanup()
+            agent.close()
             Path(temp_path).unlink(missing_ok=True)
 
     def test_lfs_upload_skips_when_object_already_exists_with_same_size(self):
@@ -396,7 +396,7 @@ class TestLFSTransferAgent(unittest.TestCase):
             self.assertEqual(resp["oid"], oid)
             mock_client.upload_file.assert_not_called()
         finally:
-            agent._temp_dir.cleanup()
+            agent.close()
             Path(temp_path).unlink(missing_ok=True)
 
     def test_lfs_upload_streams_from_disk(self):
@@ -422,7 +422,7 @@ class TestLFSTransferAgent(unittest.TestCase):
                 "the LFS payload must be a path or file object, not the file's bytes",
             )
         finally:
-            agent._temp_dir.cleanup()
+            agent.close()
             Path(temp_path).unlink(missing_ok=True)
 
     def test_lfs_upload_file_not_found(self):
@@ -438,7 +438,7 @@ class TestLFSTransferAgent(unittest.TestCase):
             self.assertIn("error", resp)
             self.assertEqual(resp["error"]["code"], 400)
         finally:
-            agent._temp_dir.cleanup()
+            agent.close()
 
     def test_lfs_download_success(self):
         mock_client = MagicMock()
@@ -464,7 +464,7 @@ class TestLFSTransferAgent(unittest.TestCase):
             self.assertEqual(len(progress_events), 1)
             mock_client.get_file_bytes.assert_not_called()
         finally:
-            agent._temp_dir.cleanup()
+            agent.close()
 
     def test_lfs_upload_skips_duplicate_existing_file(self):
         mock_client = MagicMock()
@@ -488,7 +488,7 @@ class TestLFSTransferAgent(unittest.TestCase):
             # Upload should be skipped
             mock_client.upload_file.assert_not_called()
         finally:
-            agent._temp_dir.cleanup()
+            agent.close()
             Path(temp_path).unlink(missing_ok=True)
 
     def test_lfs_rejects_invalid_oid_path_traversal(self):
@@ -513,7 +513,7 @@ class TestLFSTransferAgent(unittest.TestCase):
             self.assertEqual(resp_dl["error"]["code"], 400)
             self.assertIn("Invalid OID", resp_dl["error"]["message"])
         finally:
-            agent._temp_dir.cleanup()
+            agent.close()
 
     def test_lfs_download_not_found_404(self):
         mock_client = MagicMock()
@@ -528,7 +528,7 @@ class TestLFSTransferAgent(unittest.TestCase):
             self.assertEqual(resp["event"], "complete")
             self.assertEqual(resp["error"]["code"], 404)
         finally:
-            agent._temp_dir.cleanup()
+            agent.close()
 
     def test_lfs_download_flags_a_size_mismatch(self):
         # git-lfs sends the expected size with the request; a truncated or
@@ -555,7 +555,7 @@ class TestLFSTransferAgent(unittest.TestCase):
             self.assertIn("expected 1024", resp["error"]["message"])
             self.assertIn("downloaded 5 bytes", resp["error"]["message"])
         finally:
-            agent._temp_dir.cleanup()
+            agent.close()
 
     def test_lfs_download_of_a_same_size_wrong_content_object_is_an_error(self):
         # The size matches, the content does not: bit rot or a hand edit on the server.
@@ -595,7 +595,7 @@ class TestLFSTransferAgent(unittest.TestCase):
             self.assertNotIn("error", resp)
             self.assertEqual(Path(resp["path"]).read_bytes(), good)
         finally:
-            agent._temp_dir.cleanup()
+            agent.close()
 
     def test_lfs_download_is_cut_off_at_the_size_git_lfs_announced(self):
         """A server that streams without end must not fill the disk before the
@@ -614,7 +614,7 @@ class TestLFSTransferAgent(unittest.TestCase):
                     mock_client.download_file_to.call_args.kwargs.get("max_bytes"), want, msg_size
                 )
             finally:
-                agent._temp_dir.cleanup()
+                agent.close()
 
     def test_lfs_download_accepts_a_matching_size(self):
         mock_client = MagicMock()
@@ -637,7 +637,7 @@ class TestLFSTransferAgent(unittest.TestCase):
             self.assertEqual(resp["event"], "complete")
             self.assertNotIn("error", resp)
         finally:
-            agent._temp_dir.cleanup()
+            agent.close()
 
     def test_lfs_upload_internal_server_error(self):
         mock_client = MagicMock()
@@ -655,7 +655,7 @@ class TestLFSTransferAgent(unittest.TestCase):
             self.assertEqual(resp["error"]["code"], 500)
             self.assertIn("Network timeout", resp["error"]["message"])
         finally:
-            agent._temp_dir.cleanup()
+            agent.close()
             Path(temp_path).unlink(missing_ok=True)
 
     def test_lfs_agent_protocol_loop_resilience(self):
@@ -682,7 +682,7 @@ class TestLFSTransferAgent(unittest.TestCase):
             self.assertEqual(output_lines[1]["error"]["code"], 400)
             self.assertIn("Unknown event: unknown_event_type", output_lines[1]["error"]["message"])
         finally:
-            agent._temp_dir.cleanup()
+            agent.close()
 
     def test_an_upload_the_server_acknowledges_but_does_not_hold_is_an_error(self):
         """Review 4f1cdd4 (glm-5.3 G6.1): a 2xx was the whole proof, so a proxy that
@@ -704,7 +704,7 @@ class TestLFSTransferAgent(unittest.TestCase):
                     self.assertIn("error", resp)
                     self.assertIn("the server accepted the upload but does not list", resp["error"]["message"])
                 finally:
-                    agent._temp_dir.cleanup()
+                    agent.close()
                     Path(temp_path).unlink(missing_ok=True)
 
     def test_a_json_line_that_is_not_an_object_is_skipped_not_fatal(self):
@@ -721,4 +721,4 @@ class TestLFSTransferAgent(unittest.TestCase):
             self.assertIn("a JSON line that is not an object", stderr_buf.getvalue())
             self.assertIn("Warning: git-remote-seafile lfs: ignoring malformed JSON line", stderr_buf.getvalue())          # round 12, P1-11
         finally:
-            agent._temp_dir.cleanup()
+            agent.close()

@@ -244,7 +244,7 @@ def _state(st: ov.Store, d: "Deleted") -> str:
     return "tied" if tied - later else "ok"
 
 
-def proved_read(writer: OverlayWriter, tries: int = proof.ROOT_TRIES, witnesses: "Iterable[str]" = ()) -> ov.Store:
+def proved_read(writer: OverlayWriter, tries: int = proof.STALL_TRIES, witnesses: "Iterable[str]" = ()) -> ov.Store:
     """The store read **through a proved root** (each folder is the one its parent named: ``OverlayWriter.read_proved``), taken again when the root moves under it.  Raises ``freshness.NotFresh``
     when no proved read could be had: a caller that judges a write by what it reads back must not judge it by a read that can be as stale as the one it checks.  *witnesses*:
     the ids of records this caller wrote; a read that does not list every one of them is a consistent replica from before the write (every ``oid`` matches inside a stale snapshot) and is taken

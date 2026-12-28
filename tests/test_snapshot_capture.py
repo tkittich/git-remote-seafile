@@ -1,6 +1,7 @@
 """What a snapshot captures and what a restore gives back (ported from the 0.10 line)."""
 from __future__ import annotations
 
+import errno
 import os
 import pathlib
 import subprocess
@@ -192,6 +193,47 @@ class ResumedRestoreTests(_Fixture):
         self.assertIn("core.symlinks", said)
         self.assertNotIn("Developer Mode", said)
         self.assertIn("Developer Mode", restore_names.links_as_text_advice(windows=True, links_work_here=False))
+
+    def test_a_restore_that_could_not_say_its_last_words_can_be_run_again(self):
+        """W631: everything was there, and the mark was gone before the last lines: "delete it", or a folder that is not empty."""
+        def full(words):
+            def said(*args, **kwargs):
+                if args and words in str(args[0]):
+                    raise OSError(errno.ENOSPC, "No space left on device")
+                print(*args, **kwargs)
+            return said
+
+        self.write("notes.txt", b"hello\n")
+        self.write("big.bin", os.urandom(5000))
+        self.assertEqual(self.snapshot()[0], 0)
+        with unittest.mock.patch.object(snap.restore_run, "print", full(" files from "), create=True):
+            rc, out, err, into = self.restore("told")
+        self.assertNotEqual(rc, 0, out + err)
+        self.assertIn("run the same command again", err)
+        self.assertNotIn("delete it", err)
+        with unittest.mock.patch.object(snap.payload_restore, "print", full("is complete"), create=True):
+            rc, out, err, _ = self.restore("told")
+        self.assertNotEqual(rc, 0, out + err)
+        rc, out, err, _ = self.restore("told")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("is complete", out)
+
+    def test_a_whole_restore_without_large_files_is_not_called_partial_for_its_last_words(self):
+        self.write("notes.txt", b"hello\n")
+        self.assertEqual(self.snapshot()[0], 0)
+
+        def full(*args, **kwargs):
+            if args and " files from " in str(args[0]):
+                raise OSError(errno.ENOSPC, "No space left on device")
+            print(*args, **kwargs)
+
+        with unittest.mock.patch.object(snap.restore_run, "print", full, create=True), \
+                unittest.mock.patch.object(snap.payload_restore, "mark_restore_pending"):          # as for a snapshot with no large-file list
+            rc, out, err, into = self.restore("told")
+        self.assertNotEqual(rc, 0, out + err)
+        self.assertIn("The files are all in", err)
+        self.assertNotIn("delete it", err)
+        self.assertEqual((into / "notes.txt").read_bytes(), b"hello\n")
 
     def test_a_continued_restore_that_got_everything_says_nothing_else(self):
         into = self._failed_restore()

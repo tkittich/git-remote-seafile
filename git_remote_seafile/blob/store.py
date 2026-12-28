@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO
 
+from ..git_util import delete_scratch
 from ..listing import entries_of, folder_is_there_in_parent, judged, Listing
 from ..client import UPLOAD_RESTARTS, HashingReader, SeafileAPIError, TransferAborted, UploadCorruptedError, UploadSourceChangedError, _server_reads, status_of
 from . import cache as cache_mod
@@ -165,7 +166,7 @@ def _rename_new(temp: Path, target: Path) -> "bool | None":
     code = ctypes.get_errno()
     if code == errno.EEXIST:
         return False
-    if code in (errno.EINVAL, errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EPERM):          # EPERM: a sandbox refusing the call
+    if code in (errno.EINVAL, errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EPERM, errno.EACCES):          # EPERM: a sandbox refusing the call; EACCES: a folder where names may be made and not taken away, where a link works
         return None
     raise OSError(code, os.strerror(code), str(target))
 
@@ -173,8 +174,8 @@ def _rename_new(temp: Path, target: Path) -> "bool | None":
 def place_new(temp: Path, target: Path, *, atomic_only: bool = False) -> bool:
     """Give *temp* the name *target* unless something already has it; one act, so nothing is replaced in a window.
 
-    Windows: a rename, which refuses a taken name.  Elsewhere a hard link does; on a volume without hard links (FAT, exFAT, some
-    shares) a no-replace rename does.  A volume with neither: ``atomic_only`` refuses (an interrupted restore must not leave a
+    Windows: a rename, which refuses a taken name.  Elsewhere the no-replace rename of the system does; where the system or the volume has none, a hard link, whose second
+    name is then deleted (a name that cannot be deleted stayed beside the person's file: W627).  A volume with neither: ``atomic_only`` refuses (an interrupted restore must not leave a
     partial destination under its final name), otherwise the name is claimed with ``O_EXCL`` and the bytes are copied into it.
     """
     if _windows():
@@ -183,14 +184,14 @@ def place_new(temp: Path, target: Path, *, atomic_only: bool = False) -> bool:
         except FileExistsError:
             return False
         return True
+    renamed = _rename_new(temp, target)
+    if renamed is not None:
+        return renamed
     try:
         os.link(temp, target)
     except FileExistsError:
         return False
     except OSError as link_error:
-        renamed = _rename_new(temp, target)
-        if renamed is not None:
-            return renamed
         if atomic_only:
             raise OSError(link_error.errno, "this volume cannot put a file in place without risking one already there; "
                           "restore to another folder and copy it over") from link_error
@@ -213,7 +214,7 @@ def place_new(temp: Path, target: Path, *, atomic_only: bool = False) -> bool:
     try:
         temp.unlink()
     except OSError:
-        pass          # the file is in place (W316); a second name in a scratch folder is not a failed placement
+        pass          # the file is in place (W316); the caller deletes the scratch name again and names one that stays
     return True
 
 
@@ -930,7 +931,7 @@ class Store:
                 except OSError:
                     pass
                 finally:
-                    part.unlink(missing_ok=True)
+                    delete_scratch(part)
             return admitted
 
         # a few folders at a time, adaptively (reads only; each object is admitted under its own lock; BACKLOG 11m)
@@ -978,10 +979,7 @@ class Store:
             except OSError as exc:
                 raise StoreError(f"cannot write {destination}: {exc}") from None
             finally:
-                try:
-                    stage.unlink(missing_ok=True)
-                except OSError:
-                    pass
+                delete_scratch(stage)
             if again or not cached:
                 raise StoreError(f"the copy of sha256:{wanted[:12]} that was read is not the object (its hash differs); nothing was written to {destination}")
             try:
@@ -1015,4 +1013,4 @@ class Store:
             return written
         finally:
             if not cached:
-                path.unlink(missing_ok=True)
+                delete_scratch(path)

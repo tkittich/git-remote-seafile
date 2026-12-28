@@ -9,11 +9,13 @@ import re
 import sys
 import tempfile
 import time
+import weakref
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeGuard
 
 from .client import CHUNKED_UPLOAD_MIN_BYTES, UPLOAD_RESTARTS, HashingReader, SeafileAPIError, SeafileClient, UploadCorruptedError
+from .git_util import remove_tree
 from .listing import entries_of
 
 #: An upload lands under ``<oid>.part-<token>`` and is renamed onto ``<oid>``.
@@ -91,10 +93,8 @@ class LFSTransferAgent:
                 tmp_parent = candidate
             except Exception:
                 tmp_parent = None
-        self._temp_dir = tempfile.TemporaryDirectory(
-            prefix="git-seaf-lfs-",
-            dir=str(tmp_parent) if tmp_parent else None,
-        )
+        self._temp_dir = Path(tempfile.mkdtemp(prefix="git-seaf-lfs-", dir=tmp_parent))
+        self.close = weakref.finalize(self, remove_tree, self._temp_dir)          # at the latest when the process ends (not TemporaryDirectory: git_util.scratch_folder)
 
     def _object_subpath(self, oid: str) -> tuple[str, str]:
         """Convert SHA256 OID into (parent_dir, filename)."""
@@ -178,7 +178,7 @@ class LFSTransferAgent:
         return "none"
 
     def _not_looked(self, oid: str) -> None:
-        (Path(self._temp_dir.name) / (oid + ".repair")).unlink(missing_ok=True)
+        (self._temp_dir / (oid + ".repair")).unlink(missing_ok=True)
         self._send_json({"event": "complete", "oid": oid,
                          "error": {"code": 500, "message": f"whether the object is already stored could not be checked ({self._unlisted}); nothing was uploaded, push again"}})
 
@@ -258,7 +258,7 @@ class LFSTransferAgent:
                 return
             # The bytes sent are a private copy that was hashed while it was made: the local object can change
             # between a hash and an upload, and only bytes proven to hash to the oid may overwrite the name.
-            repair_copy = Path(self._temp_dir.name) / (oid + ".repair")
+            repair_copy = self._temp_dir / (oid + ".repair")
             if not self._copy_hashed(local_path, repair_copy, oid):
                 self._send_json({
                     "event": "complete",
@@ -274,7 +274,7 @@ class LFSTransferAgent:
             self._not_looked(oid)
             return
         if state == "ok":
-            (Path(self._temp_dir.name) / (oid + ".repair")).unlink(missing_ok=True)
+            (self._temp_dir / (oid + ".repair")).unlink(missing_ok=True)
             self._send_progress(oid, local_size, local_size)
             self._send_json({"event": "complete", "oid": oid})
             return
@@ -288,7 +288,7 @@ class LFSTransferAgent:
             return
 
         temp = None
-        repair_copy = Path(self._temp_dir.name) / (oid + ".repair")
+        repair_copy = self._temp_dir / (oid + ".repair")
         try:
             # Hand the client the *path*, not the bytes.  An LFS object is
             # routinely far larger than RAM, and reading it in first is exactly
@@ -387,7 +387,7 @@ class LFSTransferAgent:
         file_path = f"{parent_dir}/{filename}"
 
         try:
-            temp_dest = Path(self._temp_dir.name) / oid
+            temp_dest = self._temp_dir / oid
             # Streamed straight to disk: `get_file_bytes` would hold the whole
             # object in memory before writing it.
             throttle = _ProgressThrottle(lambda so_far, delta: self._send_progress(oid, so_far, delta))

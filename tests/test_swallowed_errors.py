@@ -69,12 +69,12 @@ class ALargeFileFolderThatCannotBeListed(unittest.TestCase):
         client = mock.create_autospec(SeafileClient, instance=True)
         client.list_dir.side_effect = list(listings)
         agent = lfs.LFSTransferAgent(client, "11111111-2222-3333-4444-555555555555", "/r")
-        self.addCleanup(agent._temp_dir.cleanup)
+        self.addCleanup(agent.close)
         agent._may_write = ""
         return agent, client
 
     def upload(self, agent) -> "dict":
-        path = pathlib.Path(agent._temp_dir.name) / "local"
+        path = agent._temp_dir / "local"
         path.write_bytes(b"x")
         with mock.patch("sys.stdout", io.StringIO()) as out:
             agent.handle_upload({"event": "upload", "oid": self.OID, "path": str(path), "size": 1})

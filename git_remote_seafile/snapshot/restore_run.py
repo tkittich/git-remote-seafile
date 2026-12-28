@@ -15,9 +15,10 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from .. import git_util
+from ..report import local_failure
 from . import common
 from . import gitrun
 from . import vault_store
@@ -498,6 +499,7 @@ class _OwnClone:
 
     def __init__(self, into: Path) -> None:
         self.mark = secrets.token_hex(16)
+        self.whole = False          # every file asked for is there and proved: only the last words are left
         self._git = payload_restore.extended_path(into / ".git")
         self._seen: "tuple[int, int] | None" = None
         self._held: "int | None" = None
@@ -551,6 +553,14 @@ class _OwnClone:
             time.sleep(0.25)
             said = self._settings()
         return self.mark in said if said else self._seen is not None and self._seen == self._which()
+
+
+def _delete_drill(scratch: Path) -> None:
+    """The drill's own folder.  One that cannot be deleted is named: the restore in it was judged by then, and a good backup was called a failed drill (W631)."""
+    try:
+        _remove_tree(scratch)
+    except OSError as exc:
+        print(f"Warning: could not delete the drill's folder {scratch} ({exc.strerror}); delete it by hand, it holds a copy of your files", file=sys.stderr)
 
 
 def _take_back(into: Path, first_new: "Path | None", *, mine: bool) -> bool:
@@ -660,8 +670,9 @@ def restore(
     resumable = payload_sample is None and only is None          # a drill and a partial restore start over
     if resumable and into.is_dir() and payload_restore.pending_restore(into):
         try:
-            return payload_restore.continue_restore(
-                remote, into, branch, ref, branch_explicit, allow_low_disk, verify)
+            with _told():
+                return payload_restore.continue_restore(
+                    remote, into, branch, ref, branch_explicit, allow_low_disk, verify)
         except payload_restore.RestoreRefused:
             raise
         except common.SnapshotError as exc:
@@ -670,8 +681,9 @@ def restore(
     first_new = _first_missing(into)
     own = _OwnClone(into)
     try:
-        return _restore(remote, into, branch, ref, verify, branch_explicit, allow_low_disk,
-                        payload_sample, only, own)
+        with _told():
+            return _restore(remote, into, branch, ref, verify, branch_explicit, allow_low_disk,
+                            payload_sample, only, own)
     except common.SnapshotError as exc:
         mine = own.is_there()
         if not mine and into.is_dir() and any(into.iterdir()):          # before "pending" is asked: that mark would be another run's
@@ -688,6 +700,8 @@ def restore(
             raise common.SnapshotError(f"{exc}\n{_how_to_go_on(remote, into, exc)}") from exc
         if was_empty and _take_back(into, first_new, mine=mine and own.is_there()):          # asked again: git was, in between
             raise common.SnapshotError(f"{exc}\nNothing was written to {into}.") from exc
+        if own.whole:
+            raise common.SnapshotError(f"{exc}\nThe files are all in {into} and were checked; only the report could not be finished. There is no need to run this again.") from exc
         if was_empty and into.exists() and any(into.iterdir()):
             raise common.SnapshotError(
                 f"{exc}\nThe partial restore was left in {into} for inspection; "
@@ -696,6 +710,15 @@ def restore(
         raise
     finally:
         own.close()
+
+
+@contextlib.contextmanager
+def _told() -> "Iterator[None]":
+    """A file of this computer that cannot be used ends a restore as any other failure does: in words, with what became of the folder (W624)."""
+    try:
+        yield
+    except OSError as exc:
+        raise common.SnapshotError(local_failure(exc)) from exc
 
 
 def _restore(
@@ -912,7 +935,7 @@ def _restore(
         remote, into, allow_low_disk=allow_low_disk, sample=payload_sample,
         rev=verified_rev, only=selection,
     )
-    payload_restore.clear_restore_pending(into)
+    own.whole = True
 
     files = 0
     for _folder, dirs, names in payload_restore.walk_long(into):
@@ -937,6 +960,7 @@ def _restore(
         + (f" ({len(as_text)} link(s) written as text)" if as_text else "")
         + (f" ({skipped} large file(s) not restored)" if skipped else "")
     )
+    payload_restore.clear_restore_pending(into)          # last: a run that ends before this is continued by the same command, one that ends after it has nothing left to say
     return partial
 
 
@@ -966,7 +990,7 @@ def restore_drill(
     try:
         guards.check_paths_are_unsynced(("drill directory", scratch), allow_synced=allow_synced)
     except common.SnapshotError:
-        _remove_tree(scratch)
+        _delete_drill(scratch)
         raise
     started = time.monotonic()
     print(f"restore drill: restoring into {into} (removed afterwards)", flush=True)
@@ -978,7 +1002,7 @@ def restore_drill(
             scratch.rmdir()
         raise
     seconds = time.monotonic() - started
-    _remove_tree(scratch)
+    _delete_drill(scratch)
     verdict = ("what this machine can hold restores byte-exact, NOT every file or name (see above)" if partial
                else "the snapshot restores byte-exact")
     print(f"restore drill {'finished but NOT complete' if runreport.RUN_FACTS.get('left_out') else 'passed'} in {gitrun._fmt_elapsed(seconds)}: {verdict}, "

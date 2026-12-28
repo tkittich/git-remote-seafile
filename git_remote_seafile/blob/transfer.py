@@ -23,8 +23,11 @@ import time
 import zipfile
 import zlib
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterable
 from urllib.parse import quote
+
+from ..git_util import delete_scratch
 
 if TYPE_CHECKING:
     from ..client import SeafileClient
@@ -226,10 +229,7 @@ class Zip:
                 self._dead = 0
             return members
         finally:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
+            delete_scratch(Path(tmp))
 
     @staticmethod
     def _members(path: str, folder: str, group: "list[tuple[str, int]]") -> "dict[str, bytes] | str":

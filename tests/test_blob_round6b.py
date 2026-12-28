@@ -385,6 +385,14 @@ class PlaceWithoutHardLinks(StoreCase):
         self.assertEqual(target.read_bytes(), b"ours")
         self.assertFalse(temp.exists())
 
+    @unittest.skipUnless(sys.platform.startswith("linux") or sys.platform == "darwin", "the POSIX no-replace rename")
+    def test_a_folder_whose_files_cannot_be_deleted_gets_the_file_and_no_second_name(self):
+        """W627: with a link first, the scratch name stayed beside the person's file, and `get` said nothing."""
+        temp, target = self.files()
+        with patch.object(pathlib.Path, "unlink", side_effect=PermissionError(13, "held")):
+            self.assertTrue(store.place_new(temp, target, atomic_only=True))
+        self.assertEqual(sorted(path.name for path in target.parent.iterdir()), [target.name])
+
     def without_links(self, renamed):
         return (patch.object(store, "_windows", lambda: False), patch.object(store, "_rename_new", renamed),
                 patch.object(store.os, "link", side_effect=OSError(1, "no hard links")))
@@ -406,7 +414,7 @@ class PlaceWithoutHardLinks(StoreCase):
 
     def test_a_scratch_name_that_cannot_be_removed_after_the_link_is_still_a_success(self):
         temp, target = self.files()
-        with patch.object(store, "_windows", lambda: False), patch.object(store.os, "link", shutil.copyfile), \
+        with patch.object(store, "_windows", lambda: False), patch.object(store, "_rename_new", return_value=None), patch.object(store.os, "link", shutil.copyfile), \
                 patch.object(pathlib.Path, "unlink", side_effect=PermissionError(13, "held")):
             self.assertTrue(store.place_new(temp, target, atomic_only=True))
         self.assertEqual(target.read_bytes(), b"ours")

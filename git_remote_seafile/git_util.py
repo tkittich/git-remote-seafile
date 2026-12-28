@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import re
@@ -12,7 +13,7 @@ import sys
 import time
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 from urllib.parse import quote
 
 from . import children
@@ -343,22 +344,50 @@ def remove_tree(path: Path | str) -> bool:
 
     def _retry(func: Any, failed: str, _exc: Any) -> None:
         try:
-            os.chmod(failed, stat.S_IWRITE | stat.S_IREAD)
-            func(failed)
+            os.chmod(failed, stat.S_IRWXU if os.path.isdir(failed) else stat.S_IWRITE | stat.S_IREAD)
+            if func in (os.unlink, os.remove, os.rmdir):          # the others open or list a folder and take more than its name: the second round does them
+                func(failed)
         except OSError:
             pass
 
-    try:
-        if sys.version_info >= (3, 12):
-            shutil.rmtree(path, onexc=_retry)
-        else:
-            shutil.rmtree(path, onerror=_retry)
-    except OSError:
-        pass
-    if not Path(path).exists():
-        return True
+    for _round in range(2):
+        try:
+            if sys.version_info >= (3, 12):
+                shutil.rmtree(path, onexc=_retry)
+            else:
+                shutil.rmtree(path, onerror=_retry)
+        except OSError:
+            pass
+        if not Path(path).exists():
+            return True
     print(f"Warning: could not delete the folder {path}; delete it by hand (it may hold downloaded packs)", file=sys.stderr)
     return False
+
+
+def delete_scratch(path: Path) -> None:
+    """Delete a temporary file of this package.  One that cannot be deleted (another program holds it) is named; it is no reason to call what was done a failure (W631)."""
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as exc:
+        print(f"Warning: could not delete the temporary file {path} ({exc.strerror}); delete it by hand", file=sys.stderr)
+
+
+@contextlib.contextmanager
+def scratch_folder(prefix: str, parent: "Path | str | None" = None, *, empty: bool = False) -> "Iterator[Path]":
+    """A temporary folder for the length of a ``with``, deleted by :func:`remove_tree`.
+
+    Not ``tempfile.TemporaryDirectory``: while another program holds the folder (Windows), or it may not be removed, that one calls itself until Python gives up
+    (``RecursionError``), and a run that was finished ended in a traceback (W625).  *empty*: nothing is put into it, so one that stays is not worth a word.
+    """
+    folder = Path(tempfile.mkdtemp(prefix=prefix, dir=parent))
+    try:
+        yield folder
+    finally:
+        if empty:
+            with contextlib.suppress(OSError):
+                folder.rmdir()
+        else:
+            remove_tree(folder)
 
 
 def sweep_stale_scratch(max_age_seconds: float = 24 * 3600, now: float | None = None) -> int:
@@ -662,13 +691,19 @@ def read_advertised_refs(remote: str, url: str) -> list[str]:
 
 
 def write_atomic(path: Path, data: bytes) -> None:
-    """Write *path* through a temporary file of this write's own and rename it over: two processes never share one, and a reader sees the old bytes or the new."""
+    """Write *path* through a temporary file of this write's own and rename it over: two processes never share one, and a reader sees the old bytes or the new.
+
+    What a link at *path* leads to is written, not the link replaced, and the file keeps its permissions."""
+    if path.is_symlink() and os.path.isdir(os.path.dirname(os.path.realpath(path))):
+        path = Path(os.path.realpath(path))
     temp = path.with_name(f"{path.name}.{os.getpid()}.{os.urandom(4).hex()}.tmp")
     try:
         temp.write_bytes(data)
+        with contextlib.suppress(OSError):          # no file there yet, or a volume without permissions
+            shutil.copymode(path, temp)
         os.replace(temp, path)
     finally:
-        temp.unlink(missing_ok=True)
+        delete_scratch(temp)
 
 
 def write_advertised_refs(remote: str, url: str, names: list[str]) -> None:
@@ -966,8 +1001,8 @@ def create_packfile(
     if staged_dir is not None:
         return _generate_pack_in_dir(Path(staged_dir), object_shas, max_pack_bytes)
 
-    with tempfile.TemporaryDirectory(prefix="git-seaf-pack-", dir=str(tmp_parent) if tmp_parent else None) as td:
-        pack_sha, pack_file, idx_file = _generate_pack_in_dir(Path(td), object_shas)
+    with scratch_folder("git-seaf-pack-", tmp_parent) as td:
+        pack_sha, pack_file, idx_file = _generate_pack_in_dir(td, object_shas)
         pack_bytes = pack_file.read_bytes()
         idx_bytes = idx_file.read_bytes()
         return pack_sha, pack_bytes, idx_bytes

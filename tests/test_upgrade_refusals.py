@@ -48,7 +48,8 @@ TABLE: "dict[tuple[str, str], tuple[str, str]]" = {
     ("_names_with_sizes", "UpgradeError(str(exc))"): ("concurrent", "a listing without a size: run again"),
     ("_listed_size", "UpgradeError(str(exc))"): ("concurrent", "a listing without a size: run again"),
     # what ``repolog.commit`` refuses (a pack it names gone, a nested ref, a newer writer, a rolled-back log): caught where the entry is written, so the lock-out note is added
-    ("upgrade", "UpgradeError(_said_with(exc, note))"): ("concurrent", "any refusal or server error after the ticket, said again with the ticket file to delete; run again"),
+    ("upgrade", "UpgradeError(_said_with(refusal, note))"): ("concurrent", "any refusal or server error after the ticket, said again with the ticket file to delete; run again"),
+    ("upgrade", "refusal"): ("concurrent", "a full disk or a file in use on this machine, in words (W624): free it, run again"),
     ("upgrade", "re-raise"): ("concurrent", "the same, when no ticket is there, and for another machine's upgrade going on: the refusal as it was"),
     ("upgrade", "another machine is upgrading this reposi"): ("concurrent", "wait for the other machine"),
     ("upgrade", "; run `git-remote-seafile doctor <url>` "): ("rerun", "an entry whose outcome is unknown: no advice to unlock; `doctor` says whether it landed, the rerun reads it first"),

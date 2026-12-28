@@ -586,7 +586,7 @@ class OverlayWriter:
 
     def descend(self, fn: "Callable[[freshness.Listing], Any]", root: "freshness.Listing | None" = None) -> Any:
         """Run *fn* on the root that showed the pending file.  When a folder under it no longer matches its entry (**another actor wrote** between the root and that listing, or a
-        replica lags) the root is taken again, and it must again show the pending file (PROTOCOL I9: any such root is a witness); after ``ROOT_TRIES`` the put fails closed.
+        replica lags) the root is taken again, and it must again show the pending file (PROTOCOL I9: any such root is a witness); after ``proof.STALL_TRIES`` the put fails closed.
         The one-root rule alone made two honest writers fail each other."""
         root = root if root is not None else self.last_root
         assert root is not None and self.last_pending is not None
@@ -693,7 +693,7 @@ class OverlayWriter:
     def presence_by_folder(self, objects: "list[str]", root: "freshness.Listing | None" = None, listed: "dict[str, dict[str, dict[str, Any]]] | None" = None) -> "dict[str, int]":
         """``proved_presence`` for a put: **each fan-out folder through any root that shows the pending file** (PROTOCOL I9: every such root is a witness, and each is newer than that file).
         A folder another writer changed is listed again under a new witnessed root; the ones already proved stay (round 33, Opus B2: one root for ~170 folders made two machines' puts fail
-        each other).  Gives up after ``ROOT_TRIES`` roots in a row that proved nothing more."""
+        each other).  Gives up after ``proof.STALL_TRIES`` roots in a row that proved nothing more."""
         root = root if root is not None else self.last_root
         pending = self.last_pending
         assert root is not None and pending is not None

@@ -26,6 +26,7 @@ from .listing import entries_of, file_of, file_sizes, folder_is_there, judged, l
 from .scratch import fetch_and_verify_pack_pair, init_scratch, scratch_needed, scratch_shortfall
 from .git_util import HEX_SHA_RE, clean_git_env, lines as git_lines, remove_tree, run_git_checked
 from .packs import is_valid_pack_name
+from .report import local_failure
 from .refs import is_numbered_copy, is_valid_ref_name
 
 #: The longest an older client's lock lease can be trusted to run (0.10.18 capped it).
@@ -1111,16 +1112,19 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         if broken:
             text += f" Warning: {len(broken)} ref(s) were already missing objects and are recorded as broken: {', '.join(broken[:5])}."
         return text
-    except (UpgradeError, repolog.LogError, SeafileAPIError) as exc:          # a refusal after this run's own ticket says how the lock-out is lifted
-        if isinstance(exc, _NoNote):
+    except (UpgradeError, repolog.LogError, SeafileAPIError, OSError) as stopped:          # a refusal after this run's own ticket says how the lock-out is lifted
+        refusal = UpgradeError(local_failure(stopped)) if isinstance(stopped, OSError) else stopped          # a full disk too (W624)
+        if isinstance(refusal, _NoNote):
             raise
         try:
             note = _lockout_note(client, repo_id, base, own=facts.own_ticket, refs_moved=facts.refs_moved, backup=facts.has_backup)
         except (UpgradeError, repolog.LogError, SeafileAPIError, OSError) as unlisted:
             note = f"Whether the upgrade was finished could not be looked at ({unlisted}): do not restore, move or delete anything before `git-remote-seafile doctor <url>` has said where the repository stands"
         if not note:
-            raise
-        raise UpgradeError(_said_with(exc, note)) from exc
+            if refusal is stopped:
+                raise
+            raise refusal from stopped
+        raise UpgradeError(_said_with(refusal, note)) from stopped
     finally:
         remove_tree(tmp)
 

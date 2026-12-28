@@ -14,21 +14,24 @@ from .freshness import NotFresh
 
 T = TypeVar("T")
 
-ROOT_TRIES = 3          # how often a decision's root is taken again when another actor changed a folder under it
+ROOT_TRIES = 3          # a freeing run reads the whole store again for each, and a later run does what this one gives up
 #: Per-folder proofs beside steady writers: ``blobs/`` must be listed with no write between the root and it, which a busy store denies several times in a row (Docker, Pro, 2026-12-03:
-#: three puts gave up beside a housekeeper's renames).  Tries in a row that proved nothing, and the pause before each, growing (about 4 seconds in all).
-STALL_TRIES = 8
+#: three puts gave up beside a housekeeper's renames; 2026-12-28, both servers: three of 400, two of them after three tries without a pause, W630).  Tries in a row that proved
+#: nothing, and the pause before each, growing (about 10 seconds in all).
+STALL_TRIES = 12
 STALL_PAUSE = 0.15
 
 
-def again(attempt: "Callable[[], T]", tries: int = ROOT_TRIES, between: "Callable[[], None]" = lambda: None) -> T:
-    """*attempt* until it does not raise ``NotFresh``, at most *tries* times; the last ``NotFresh`` comes out.  *between* runs before each further try, outside it: what it raises comes out."""
+def again(attempt: "Callable[[], T]", tries: int = STALL_TRIES, between: "Callable[[], None]" = lambda: None) -> T:
+    """*attempt* until it does not raise ``NotFresh``, at most *tries* times; the last ``NotFresh`` comes out.  The pause before each grows: without one, all of them fell
+    into the same commit of another writer (W630).  *between* runs before each further try, outside it: what it raises comes out."""
     for left in range(tries - 1, -1, -1):
         try:
             return attempt()
         except NotFresh:
             if not left:
                 raise
+        time.sleep(STALL_PAUSE * (tries - left))
         between()
     raise AssertionError("tries must be at least 1")
 

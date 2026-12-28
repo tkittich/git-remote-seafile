@@ -419,8 +419,6 @@ def _end_continued_restore(into: Path, sha: str, skipped: int) -> bool:
               "first run, or never written by it); they are left as they are:\n  "
               + "\n  ".join(changed[:10]) + (f"\n  ... and {len(changed) - 10} more" if len(changed) > 10 else ""),
               flush=True)
-    if marks is not None and compared:          # else the same command again asks once more
-        clear_restore_pending(into)
     if left_out:
         print(f"\nWarning: the first run could not restore everything: {left_out}.", flush=True)
     if as_text:          # a Warning as in the fresh run, and as there not a reason for "not complete": the files are on the disk
@@ -433,6 +431,8 @@ def _end_continued_restore(into: Path, sha: str, skipped: int) -> bool:
         # diff was the reason (round 11b, Opus B1; class AC), and once the mark is cleared no later run can continue it.
         from . import runreport
         runreport.RUN_FACTS["left_out"] = True
+    if marks is not None and compared:          # else the same command again asks once more.  Last: a run that ended before it had said all this can be run again
+        clear_restore_pending(into)
     return not whole
 
 

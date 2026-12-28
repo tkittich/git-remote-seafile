@@ -1,14 +1,16 @@
-"""Every request a command makes, and every git command it starts, failing in turn: the command must fail loudly or leave the result of a clean run, and a rerun must get there.
+"""Every request a command makes, every git command it starts and every change it makes on the local disk, failing in turn: the command must fail loudly or leave the result of a clean run, and a rerun must get there.
 
 A command is run once cleanly to count its requests and to learn the result.  Then, for each request and each way of failing (a 500, a "yes" that did
 nothing, a dropped connection), the server and the local folder are put back and it is run again.  Nothing here knows which request is which, so a
-new one is covered when it is written.
+new one is covered when it is written.  The local disk fails in two ways (``DISK``): one file or folder that cannot be made, changed, renamed or removed however often it is tried (another
+program holds it, or no permission), and a disk that is full from some moment on.  Python tells of every such change before it makes it (an audit hook), so these need no list either.
 
 * **silent**: exit 0 and the result is not the clean one -- the worst.
 * **broken**: the result is neither the old one nor the new one.
 * **wedged**: a rerun without the fault does not reach the clean result.
 * **misleading**: the run failed, the log is there and whole, and the error tells the person to restore, move or delete something: following it takes a finished change apart (upgrade review
   2026-12-25, 1: a listing that failed after the commit; the states above were all right, and only the words were not).
+* **raw**: a failure that a person gets as a Python traceback, or without a word (the local disk only).
 
 ``python tests/failure_sweep.py [-j N] [scenario ...]`` runs them in full, side by side; ``test_failure_sweep.py`` runs a small part of them.
 """
@@ -16,9 +18,11 @@ new one is covered when it is written.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import concurrent.futures
 import copy
 import hashlib
+import json
 import os
 import pathlib
 import re
@@ -43,6 +47,7 @@ ROOT = pathlib.Path(os.environ.get("SWEEP_ROOT") or pathlib.Path(__file__).resol
 URL = "seafile://testlib/sweep"
 MODES = ("error", "lie", "drop", "late", "stuck", "gone")          # gone: one read answered "not found"; late: the write is applied and its answer is lost (round 11, Opus O1: the first three all fail *before* the write); stuck: the same request fails however often it is sent, so a read fails too
 GIT = "git"          # another way of failing: not a request but a git command that one of our processes starts answers with an error
+HELD, FULL = DISK = ("held", "full")          # and the person's own disk: see _DISK_FAILS
 _SERVER_STATE = ("files", "dirs", "mtimes", "birth", "heads")
 
 
@@ -55,13 +60,90 @@ if at:
     real = children.Child.__init__
     def start(self, cmd, *args, **kwargs):
         if str(cmd[0]) == "git":
-            with open(os.path.join(at, "seen"), "a", encoding="utf-8") as seen:
-                seen.write(ascii(" ".join(map(str, cmd[1:]))) + chr(10))
+            try:
+                with open(os.path.join(at, "seen"), "a", encoding="utf-8") as seen:
+                    seen.write(ascii(" ".join(map(str, cmd[1:]))) + chr(10))
+            except OSError:          # the disk is full (_DISK_FAILS)
+                pass
             with open(os.path.join(at, "seen"), encoding="utf-8") as seen, open(os.path.join(at, "fail"), encoding="ascii") as fail:
                 if len(seen.readlines()) == int(fail.read()):
                     cmd = [sys.executable, "-S", "-c", "import sys; sys.stderr.write('fatal: injected'); sys.exit(128)"]
         real(self, cmd, *args, **kwargs)
     children.Child.__init__ = start
+"""
+
+
+#: loaded with the one above: counts what the package changes on the local disk (Python announces each change before it is made) and lets one of them fail.
+#: *held*: the N-th change is refused, and the same change of the same path ever after.  *full*: from the N-th file opened for writing on, that process and what it starts can write no byte
+#: into a file: a real limit of the system, so that a write, a flush or a close fails where it would on a full disk (POSIX only).  A change that could not have been made anyway is not counted.
+_DISK_FAILS = """
+if at:
+    import errno, threading
+    MAKES, TAKES = ("os.mkdir", "os.link", "os.symlink"), ("os.rename", "os.remove", "os.rmdir", "os.chmod", "os.utime", "os.truncate")
+    WRITES = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+    busy = threading.local()
+    def ordinal(name):
+        fd = os.open(os.path.join(at, name), os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+        try:
+            os.write(fd, b"x")
+            return os.lseek(fd, 0, os.SEEK_CUR)
+        finally:
+            os.close(fd)
+    def read(name):
+        try:
+            with open(os.path.join(at, name), encoding="ascii") as file:
+                return file.read()
+        except OSError:
+            return ""
+    def changes(event, args):
+        path = args[1] if event in ("os.link", "os.symlink") else args[0]
+        if isinstance(path, int) or not isinstance(path, (str, bytes)):
+            return ""
+        if os.path.dirname(os.path.abspath(os.fsdecode(path))) == os.path.abspath(at):          # the sweep's own notes
+            return ""
+        there = os.path.lexists(path)
+        relative = isinstance(args[-1], int) and args[-1] != -1 and event != "open"          # to a folder that is open (rmtree)
+        if event == "open":
+            flags = args[2]
+            if not flags & WRITES or os.fsdecode(path) == os.devnull or (flags & os.O_EXCL and there) or not (flags & os.O_CREAT or there):
+                return ""
+        elif not relative and there != (event in TAKES):
+            return ""
+        return ascii(event + " " + os.fsdecode(path))
+    def hook(event, args):
+        if (event != "open" and event not in MAKES and event not in TAKES) or getattr(busy, "now", False):
+            return
+        busy.now = True
+        try:
+            what = changes(event, args)
+            if not what:
+                return
+            mode, _, n = read("disk").partition(" ")
+            try:
+                every, opened = ordinal("changes"), ordinal("opened") if event == "open" else 0
+            except OSError:          # the disk is full already
+                return
+            if mode == "full" and opened == int(n):
+                import resource
+                with open(os.path.join(at, "hit"), "w", encoding="ascii") as file:
+                    file.write(what)
+                resource.setrlimit(resource.RLIMIT_FSIZE, (0, resource.getrlimit(resource.RLIMIT_FSIZE)[1]))
+            elif mode == "held" and (every == int(n) or what == read("hit")):
+                with open(os.path.join(at, "hit"), "w", encoding="ascii") as file:
+                    file.write(what)
+                number = errno.ENOSPC if event in MAKES or (event == "open" and not os.path.lexists(args[0])) else errno.EACCES
+                raise OSError(number, os.strerror(number) + " (injected)", os.fsdecode(args[0]))
+        finally:
+            busy.now = False
+    sys.addaudithook(hook)
+    if os.name == "posix":          # on a full disk git is refused, not killed: Python would give the signal of the limit back to what it starts
+        import resource, subprocess
+        begin = subprocess.Popen.__init__
+        def popen(self, *args, **kwargs):
+            if resource.getrlimit(resource.RLIMIT_FSIZE)[0] == 0:
+                kwargs["restore_signals"] = False
+            begin(self, *args, **kwargs)
+        subprocess.Popen.__init__ = popen
 """
 
 
@@ -80,10 +162,12 @@ class World:
         (pathlib.Path(self.env["HOME"]) / ".gitconfig").write_text("[user]\n\tname = sweep\n\temail = sweep@example.invalid\n", encoding="utf-8", newline="\n")
         self.git_marks = self.base / "git"
         self.git_marks.mkdir()
-        (self.git_marks / "sitecustomize.py").write_text(_GIT_FAILS.replace("ROOT", repr(str(ROOT))), encoding="utf-8")
+        (self.git_marks / "sitecustomize.py").write_text(_GIT_FAILS.replace("ROOT", repr(str(ROOT))) + _DISK_FAILS, encoding="utf-8")
         self.env["GRS_SWEEP_GIT"] = str(self.git_marks)
         self.env["PYTHONPATH"] = os.pathsep.join(x for x in (str(self.git_marks), self.env.get("PYTHONPATH", "")) if x)
+        self.env["PYTHONDONTWRITEBYTECODE"] = "1"          # a compiled copy is no change of the package's own
         self.fail_git(0)
+        self.fail_disk()
         self._kept: "dict[str, Any]" = {}
         self.why = ""          # why the last clone failed
         self.said = ""          # what the last command of a scenario printed
@@ -100,6 +184,15 @@ class World:
 
     def git_commands(self) -> "list[str]":
         return (self.git_marks / "seen").read_text(encoding="utf-8").splitlines()
+
+    def fail_disk(self, mode: str = "", n: int = 0) -> None:
+        """The *n*-th change of the local disk from here on fails as *mode* says (none: only counted)."""
+        for name in ("changes", "opened", "hit"):
+            (self.git_marks / name).write_text("", encoding="ascii")
+        (self.git_marks / "disk").write_text(f"{mode} {n}" if mode else "", encoding="ascii")
+
+    def disk_changes(self, mode: str) -> int:
+        return (self.git_marks / ("opened" if mode == FULL else "changes")).stat().st_size
 
     def committed(self) -> bool:
         """Whether the repository has a log: from then on a change is there or not, and nothing is half done."""
@@ -145,7 +238,7 @@ def undo_advice(said: str) -> str:
     """The words of an error that tell a person to undo something by hand (not "do not delete ...", nor what the server "refused to rename", nor what to do "if it is the same everywhere", nor a restore "into a new folder", which leaves everything as it is), or ``""``.  Only from the first error on: what a run says before it is not about the failure."""
     at = re.search(r"(?im)^.*\berror\b", said)
     text = re.sub(r"(?i)\bif it is the same everywhere, [^.;(]*|\b(?:(?:do|did|could) not|refused to) [^.;:]*|\brestore (?:from there )?into a new folder\b|partial restore was left in [^\n]*", "", said[at.start():]) if at else ""
-    found = re.search(r"(?i)\b(?:restore|move|delete|rename)\b[^.;\n]*", text)
+    found = re.search(r"(?i)(?<![\w/\\-])(?:restore|move|delete|rename)(?![\w/\\-])[^.;\n]*", text)
     return found.group(0) if found else ""
 
 
@@ -153,6 +246,12 @@ def says_lost(said: str) -> str:
     """The words that tell a person files of the repository are missing, or ``""``."""
     found = re.search(r"(?i)[^\n]*(?:is not on the server|git-remote-seafile repair)[^\n]*", said)
     return found.group(0) if found else ""
+
+
+def _raw(said: str) -> str:
+    """Of a traceback, the last places of the package and the last line."""
+    places = re.findall(r'File "[^"\n]*[\\/]git_remote_seafile[\\/]([^"\n]+)", line (\d+), in (\S+)', said)
+    return " < ".join(":".join(place) for place in reversed(places[-4:])) + f": {said.strip().splitlines()[-1][:120]}" if said.strip() else "no word"
 
 
 def _refs(world: World) -> str:
@@ -296,9 +395,9 @@ def restore(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
     return act, lambda: _tree(into)
 
 
-#: scenario -> may this be left by a failed run, to be continued by the same command?  A restore leaves part of the files; an upgrade
+#: scenario -> may this be left by a failed run, to be continued by the same command?  A restore leaves part of the files, lfs-setup part of its settings; an upgrade
 #: leaves a repository that says so to whoever reads it
-MAY_BE_LEFT: "dict[str, Callable[[str], bool]]" = {"restore": lambda got: True, "sfblob_get": lambda got: True, "upgrade": lambda got: got == UNFINISHED}
+MAY_BE_LEFT: "dict[str, Callable[[str], bool]]" = {"restore": lambda got: True, "sfblob_get": lambda got: True, "lfs_setup": lambda got: True, "upgrade": lambda got: got == UNFINISHED}
 def _with_doctor(world: World, result: "Callable[[], str]") -> "Callable[[], str]":
     """A result that also holds what ``doctor`` says: a state that a reader calls broken (or healthy) when it is not shows."""
     def both() -> str:
@@ -429,7 +528,110 @@ def payload_gc(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
     return lambda: _snapshot_tool(world, *collect), state
 
 
-SCENARIOS = {"upgrade": upgrade, "repair": repair, "snapshot": snapshot, "restore": restore, "push": push, "new_branch": new_branch, "delete_branch": delete_branch, "clone": clone, "gc": gc, "take_in": take_in, "gc_full": gc_full,
+def _whole(repo: pathlib.Path, world: World) -> str:
+    """The refs of a repository on this disk, and whether everything they need is there."""
+    refs = run_git(["for-each-ref", "--format=%(refname) %(objectname)"], repo, world.env, check=False)
+    return refs.stdout + ("" if run_git(["fsck", "--full", "--no-dangling"], repo, world.env, check=False).returncode == 0 else "NOT WHOLE")
+
+
+def fetch(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
+    """A clone gets what another machine pushed since: a branch that grew and a new one."""
+    src = _repo_with_one_push(world)
+    into = world.work / "into"
+    run_git(["clone", "-q", URL, str(into)], world.work, world.env)
+    commit_file(src, "b.txt", "two\n", "second", world.env)
+    run_git(["push", "-q", "origin", "main", "main:topic"], src, world.env)
+    return lambda: world.ran(run_git(["fetch", "-q", "origin"], into, world.env, check=False)), lambda: _whole(into, world)
+
+
+def maintain(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
+    args, source = _a_snapshot(world)
+    (source / "note.txt").write_text("another\n", encoding="utf-8")
+    assert _snapshot_tool(world, *args) == 0, "the second snapshot failed"
+    vault = world.work / "vault.git"
+    return lambda: _snapshot_tool(world, "maintain", "--full-repack", "--vault", str(vault)), lambda: _whole(vault, world)
+
+
+def drill(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
+    _a_snapshot(world)
+    return lambda: _snapshot_tool(world, "drill", "--remote", URL), lambda: _restored(world)
+
+
+def lfs_setup(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
+    src = _repo_with_one_push(world)
+    return (lambda: world.ran(run_helper(["lfs-setup", URL], src, world.env, check=False)),
+            lambda: "\n".join(sorted(run_git(["config", "--local", "--list"], src, world.env, check=False).stdout.splitlines())))
+
+
+def _transfer(world: World, src: pathlib.Path, way: str, item: "dict[str, Any]") -> "dict[str, Any] | None":
+    """One large file through ``lfs-transfer`` as git-lfs asks for it; its last answer (``None``: the agent ended without one)."""
+    launcher = pathlib.Path(world.env["PATH"].split(os.pathsep)[0]) / "_grs_launcher.py"
+    with subprocess.Popen([sys.executable, str(launcher), "lfs-transfer", URL], cwd=src, env=world.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as agent:
+        assert agent.stdin is not None and agent.stdout is not None and agent.stderr is not None
+        last: "dict[str, Any] | None" = None
+        try:
+            for message in ({"event": "init", "operation": way, "remote": "origin", "concurrent": False}, {"event": way, **item}):
+                agent.stdin.write(json.dumps(message) + "\n")
+                agent.stdin.flush()
+                last = None
+                while last is None or last.get("event") == "progress":
+                    line = agent.stdout.readline()
+                    if not line:
+                        world.said = agent.stderr.read()
+                        return None
+                    last = json.loads(line)
+                if last.get("error"):
+                    break
+            if last is not None and last.get("path"):          # git-lfs moves it to its own store before it says goodbye
+                os.replace(last["path"], world.work / "got")
+            agent.stdin.write(json.dumps({"event": "terminate"}) + "\n")
+        except (BrokenPipeError, OSError):
+            last = None
+        with contextlib.suppress(OSError):
+            agent.stdin.close()
+        world.said = agent.stderr.read() + str((last or {}).get("error") or "")
+        return last
+
+
+def lfs_download(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
+    src = _repo_with_one_push(world)
+    data = b"large " * 5000
+    item = {"oid": hashlib.sha256(data).hexdigest(), "size": len(data)}
+    (world.work / "big").write_bytes(data)
+    sent = _transfer(world, src, "upload", {**item, "path": str(world.work / "big")})
+    assert sent is not None and not sent.get("error"), world.said
+    got = world.work / "got"
+
+    def act() -> int:
+        answer = _transfer(world, src, "download", item)
+        return 1 if answer is None or answer.get("error") else 0
+
+    return act, lambda: hashlib.sha256(got.read_bytes()).hexdigest() if got.exists() else "nothing"
+
+
+def login(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
+    """``login`` into the file, over the login of another server; the person and the server's answer are played."""
+    home = world.work / "person"
+    home.mkdir()
+    (home / ".git-seafile.json").write_text('{"server": "https://old.example", "token": "old", "username": "me"}', encoding="utf-8")
+    env = dict(world.env, HOME=str(home), USERPROFILE=str(home))
+    code = f"""import sys, types; sys.path.insert(0, {str(ROOT)!r})
+from git_remote_seafile import cli, login
+answer = types.SimpleNamespace(status_code=200, headers={{}}, text="", json=lambda: {{"token": "a" * 40}})
+cli._HANDLERS["login"] = lambda rest: login.run_login(rest, ask_secret=lambda _: "secret", post=lambda *a, **k: answer, interactive=True)
+sys.argv[1:] = ["login", "https://new.example", "--user", "me", "--store", "file"]
+sys.exit(cli.main())"""
+    return (lambda: world.ran(subprocess.run([sys.executable, "-c", code], cwd=str(home), env=env, capture_output=True, stdin=subprocess.DEVNULL, timeout=600)),
+            lambda: "\n".join(f"{path.name}: {path.read_text(encoding='utf-8')}" for path in sorted(home.glob(".git-seafile*"))))
+
+
+def sfblob_root(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
+    docs = _a_store(world)
+    return lambda: world.ran(_sfblob(world, "root", "papers", str(docs))), lambda: _tree(docs)
+
+
+SCENARIOS = {"fetch": fetch, "maintain": maintain, "drill": drill, "lfs_setup": lfs_setup, "lfs_download": lfs_download, "login": login, "sfblob_root": sfblob_root,
+             "upgrade": upgrade, "repair": repair, "snapshot": snapshot, "restore": restore, "push": push, "new_branch": new_branch, "delete_branch": delete_branch, "clone": clone, "gc": gc, "take_in": take_in, "gc_full": gc_full,
              "sfblob_put": sfblob_put, "sfblob_delete": sfblob_delete, "sfblob_undo": sfblob_undo, "sfblob_get": sfblob_get,
              "set_head": set_head, "sfblob_init": sfblob_init, "sfblob_config": sfblob_config, "sfblob_free": sfblob_free, "payload_gc": payload_gc}
 
@@ -443,24 +645,30 @@ def sweep(name: str, modes: "tuple[str, ...]" = MODES, every: int = 1, last: "in
         world.keep()
         world.stub.requests = 0
         world.fail_git(0)
+        world.fail_disk()
         if act() != 0:
             return [f"{name}: the clean run failed"]
         whole = not says_lost(world.said)          # a scenario over a damaged repository says so in its clean run too
-        requests, commands = world.stub.requests, len(world.git_commands())
+        counts = {mode: world.disk_changes(mode) for mode in DISK}
+        requests, counts[GIT] = world.stub.requests, len(world.git_commands())
         new = result()
-        say(f"{name}: {requests} requests, {commands} git commands")
+        say(f"{name}: {requests} requests, {counts[GIT]} git commands, {counts[HELD]} changes of the disk")
         found: "list[str]" = []
         for mode in modes:
-            count = commands if mode == GIT else requests
+            count = counts.get(mode, requests)
             for n in range(first if last is None else max(1, count - last + 1), count + 1, every):
                 world.put_back()
-                world.stub.requests, world.stub.sweep_at, world.stub.sweep_mode, world.stub.swept = 0, 0 if mode == GIT else n, mode, ""
+                world.stub.requests, world.stub.sweep_at, world.stub.sweep_mode, world.stub.swept = 0, 0 if mode in counts else n, mode, ""
                 world.fail_git(n if mode == GIT else 0)
+                world.fail_disk(mode if mode in DISK else "", n)
                 world.said = ""
                 code = act()
                 if mode == GIT:
                     world.stub.swept = "".join(world.git_commands()[n - 1:n])
                     world.fail_git(0)
+                elif mode in DISK:
+                    world.stub.swept = (world.git_marks / "hit").read_text(encoding="ascii")
+                world.fail_disk()
                 advice = undo_advice(world.said) if code != 0 and world.committed() else ""
                 world.stub.sweep_at = 0
                 if not world.stub.swept:
@@ -473,6 +681,8 @@ def sweep(name: str, modes: "tuple[str, ...]" = MODES, every: int = 1, last: "in
                     found.append(f"{where}: BROKEN -- neither the old nor the new state (exit {code}): {got[:80]!r}")
                 if mode == "gone" and whole and code != 0 and says_lost(world.said):
                     found.append(f"{where}: ALARM -- one \"not found\" and a whole repository is said to lack files: {says_lost(world.said)[:200]!r}")
+                if mode in DISK and code != 0 and ("Traceback (most recent call last)" in world.said or not world.said.strip()):
+                    found.append(f"{where}: RAW -- the person gets {_raw(world.said)}")
                 if advice:
                     found.append(f"{where}: MISLEADING -- the log is there and the error says to undo something: {advice[:200]!r}")
                 if got != new and (act() != 0 or result() != new):
@@ -506,13 +716,14 @@ def main(argv: "list[str]") -> int:
     """``failure_sweep.py [-j N] [scenario ...]``: each share of a scenario and mode is a process of its own."""
     parser = argparse.ArgumentParser(description=main.__doc__)
     parser.add_argument("-j", type=int, default=24, help="processes at once")
-    parser.add_argument("--modes", default=",".join((GIT, *MODES)), help="ways of failing, with commas (default: all)")
+    every = (GIT, *MODES, *(DISK if os.name != "nt" else (HELD,)))
+    parser.add_argument("--modes", default=",".join(every), help="ways of failing, with commas (default: all)")
     parser.add_argument("--share", type=share, default=(0, 1), metavar="N/OF", help="only every OF-th job, from the N-th (one runner of several)")
     parser.add_argument("scenarios", nargs="*", choices=[[], *SCENARIOS], metavar="scenario")
     args = parser.parse_args(argv)
     modes = args.modes.split(",")
-    if not set(modes) <= {GIT, *MODES}:
-        parser.error(f"--modes takes {', '.join((GIT, *MODES))}")
+    if not set(modes) <= set(every):
+        parser.error(f"--modes takes {', '.join(every)}")
     jobs = [(name, mode, part) for name in args.scenarios or SCENARIOS for mode in modes for part in range(1, SHARES + 1)][args.share[0]::args.share[1]]
     total = 0
     with concurrent.futures.ProcessPoolExecutor(max_workers=args.j) as pool:

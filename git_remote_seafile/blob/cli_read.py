@@ -13,7 +13,7 @@ from typing import Any
 
 from .. import still
 from ..client import SeafileAPIError, SeafileConnectionError
-from ..git_util import with_execute_bits
+from ..git_util import delete_scratch, with_execute_bits
 from . import names, overlay_ops, placement, recover, refs
 from . import overlay as ov
 from .names import NamesError
@@ -166,10 +166,7 @@ def _fetch(store: Store, p: Printer, stored: str, h: str, tpath: Path, overwrite
             os.replace(dest, tpath)
     finally:
         if dest != tpath:
-            try:
-                dest.unlink()
-            except OSError:
-                pass
+            delete_scratch(dest)
 
 
 def _prefetch_small(m: Machine, entry: "dict[str, Any]", store: Store, tgt: "_Target", args: argparse.Namespace, matched: "list[str]", view: "dict[str, Any]", single: bool,

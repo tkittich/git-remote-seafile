@@ -19,7 +19,8 @@ this file is the part that is easy to get wrong.
 5. **A fix is not "built"** until all four are true: it names its cause and its siblings; a test **fails without it** and the fix has a row in
    `tools/guard_mutations.py` (remove the guard, the test goes red); the reviewer's repro, if there was one, was run on the tip; the full run passed.
    **Review the fix as new code.** `python tools/contract_diff.py` prints who takes each new error or `None`: read every handler it marks as broader, and test the *command* above it, not only the
-   function you changed (a test of the function alone locked in W471's half fix). Then sweep the commands it reaches: `python tests/failure_sweep.py -j 12 [--modes gone,lie] <scenario ...>` and
+   function you changed (a test of the function alone locked in W471's half fix). Then sweep the commands it reaches: `python tests/failure_sweep.py -j 12 [--modes gone,lie] <scenario ...>`
+   (after a change to files on the person's own disk: `--modes held,full`, and `held` on Windows too) and
    `python tests/two_writer_sweep.py -j 12 <part of a pair>`, on a clone of the tree, before the commit. After a change to what is stored, to a message about damage or to a folder that is
    made: `python tests/damage_sweep.py -j 12 [kind/command ...]` (every stored file and folder deleted or damaged, then every command; about 15 minutes in full).
    **Before you write** a fix, list every caller of what you change and answer five questions, in the commit message or the find's row:

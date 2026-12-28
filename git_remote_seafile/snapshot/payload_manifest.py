@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from .. import git_util, payload2
 from ..client import SeafileAPIError
-from ..git_util import write_atomic
+from ..git_util import delete_scratch, write_atomic
 from . import prewrite
 
 import functools
@@ -370,7 +370,7 @@ def add_manifest_to_index(
             cwd=work_tree,
         ).stdout.strip()
     finally:
-        note.unlink(missing_ok=True)
+        delete_scratch(note)
     blob = gitrun.git(
         git_dir, work_tree, ["hash-object", "-w", "--no-filters", "--stdin"],
         cwd=work_tree, stdin=manifest_bytes(manifest).decode("ascii"),

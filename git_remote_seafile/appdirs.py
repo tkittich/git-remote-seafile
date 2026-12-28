@@ -19,10 +19,11 @@ not here.  Nothing else in the package reads ``APPDATA``, ``XDG_*`` or builds a 
 from __future__ import annotations
 
 import os
-import shutil
 import sys
 from collections.abc import Mapping
 from pathlib import Path
+
+from .git_util import delete_scratch, write_atomic
 
 APP = "git-remote-seafile"
 ENV_HOME = "GIT_REMOTE_SEAFILE_HOME"
@@ -95,11 +96,15 @@ def adopt_legacy_config(new: Path, legacy: "list[Path]") -> "str | None":
         found = [n for n in LEGACY_FILES if (old / n).is_file()]
         if not found:
             continue
+        copied: "list[str]" = []
         try:
             new.mkdir(parents=True, exist_ok=True)
             for n in found:
-                shutil.copy2(old / n, new / n)
-        except OSError:
-            return None                                                  # not writable: keep reading the old place's files by hand; the commands say what they cannot find
+                write_atomic(new / n, (old / n).read_bytes())
+                copied.append(n)
+        except OSError as exc:          # all or none: one file there, or half of one, was taken for "copied already" ever after, and nothing was said (W631)
+            for n in copied:
+                delete_scratch(new / n)
+            return f"the settings of the blob commands could not be copied from {old} to {new} ({exc}), so the stores and roots named there are not known to this run; it is tried again next time"
         return f"copied the settings of the blob commands from {old} to {new} (the old folder is left as it was; nothing else moved)"
     return None

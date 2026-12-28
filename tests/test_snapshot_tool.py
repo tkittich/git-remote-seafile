@@ -3210,7 +3210,7 @@ class AnExcludeThatDidNothingTests(_SnapshotFixture):
     def test_a_memory_that_cannot_be_written_is_said(self):
         from unittest import mock
         self.assertEqual(self.snapshot("--no-push")[0], 0)
-        with mock.patch("pathlib.Path.write_text", side_effect=PermissionError("denied")):
+        with mock.patch("git_remote_seafile.git_util.write_atomic", side_effect=PermissionError("denied")):
             rc, out, err = self.snapshot("--exclude", "nothing-here", "--no-push")
         self.assertIn("what was said about unmatched excludes could not be remembered", out + err)
 
@@ -6657,13 +6657,14 @@ class AStandingJobIsQuietTheSecondTime(_SnapshotFixture):
 
     def test_a_memory_of_the_advice_that_cannot_be_written_is_said(self):
         from unittest import mock
-        real = pathlib.Path.write_text
+        from git_remote_seafile import git_util
+        real = git_util.write_atomic
 
         def refuse_that_file(path, *args, **kwargs):
-            if path.name == "seafile-snapshot-advised-junk":
+            if pathlib.Path(path).name == "seafile-snapshot-advised-junk":
                 raise PermissionError("denied")
             return real(path, *args, **kwargs)
-        with mock.patch("pathlib.Path.write_text", refuse_that_file):
+        with mock.patch("git_remote_seafile.git_util.write_atomic", refuse_that_file):
             rc, out, err = self.snapshot("--no-push")
         self.assertIn("what was advised about build output could not be remembered", out + err)
 

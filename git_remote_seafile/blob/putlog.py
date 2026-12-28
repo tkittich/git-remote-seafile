@@ -35,8 +35,10 @@ def append(cache: "cache_mod.Cache", store_url: str, rows: "list[tuple[str, int,
                               sort_keys=True) + "\n" for ref, size, where in rows)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
         try:
+            if os.fstat(fd).st_size and os.lseek(fd, -1, os.SEEK_END) >= 0 and os.read(fd, 1) != b"\n":          # cut short by a full disk: the next line is a line of its own
+                text = "\n" + text
             os.write(fd, text.encode("utf-8"))
         finally:
             os.close(fd)

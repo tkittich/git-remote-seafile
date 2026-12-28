@@ -30,7 +30,7 @@ from .library_setup import (
     history_finding,
     looks_like_library_id,
 )
-from .report import CommandReport, Usage, stderr_may_close
+from .report import CommandReport, Usage, local_failure, stderr_may_close
 from .url import mask_url, with_url
 
 
@@ -1242,6 +1242,9 @@ def main() -> int:
     except KeyboardInterrupt:
         sys.stderr.write("\nError: interrupted: the run was stopped before it finished.\n")
         return 130
+    except OSError as ex:
+        sys.stderr.write(f"\nError: {local_failure(ex)}\n")
+        return 1
     except _Terminated as stop:
         # Raised so that `finally` blocks run (the lock is released); without
         # this line a push cut off by a timeout ends with no output at all.

@@ -310,7 +310,7 @@ def ensure_byte_exact(
     # version carries only "* -text", and appending is safe because a later line
     # overrides an earlier one within the same attributes file.
     if BYTE_EXACT_MARKER not in existing:
-        attributes.write_text(existing + BYTE_EXACT_ATTRIBUTES, encoding="utf-8")
+        git_util.write_atomic(attributes, (existing + BYTE_EXACT_ATTRIBUTES).encode("utf-8"))          # half of it would hold the marker and not the rules (W629)
 
 
 #: Set once a vault's index is known to have been staged byte for byte.

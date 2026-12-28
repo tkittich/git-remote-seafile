@@ -247,6 +247,10 @@ class VaultLock:
     be worse than refusing.
     """
 
+    #: Lock files of this process that could not be deleted when it was done with them: they still name it, so they are its own to take again.  A run takes the lock more than
+    #: once, and was refused by the file its own earlier step had left (W628).
+    _left: "set[Path]" = set()
+
     def __init__(self, git_dir: Path) -> None:
         self.path = git_dir / "seafile-snapshot.lock"
         self._fd: int | None = None
@@ -356,8 +360,12 @@ class VaultLock:
                 with self._reclaim_guard():
                     self._fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
                     self._record_holder()
+                    self._left.discard(self.path)          # the one that stayed is gone, by another hand
                     return self
             except FileExistsError:
+                if self.path in self._left and self._names_this_process():
+                    self._left.discard(self.path)          # held again: a second one inside this is refused
+                    return self
                 if attempt == 2 or not self._reclaim_if_stale():
                     holder = self._holder()
                     who = (
@@ -377,6 +385,9 @@ class VaultLock:
             except OSError as exc:
                 raise common.SnapshotError(f"could not take the lock: {self.path} ({exc})") from exc
         raise common.SnapshotError(f"could not take the lock: {self.path}")  # pragma: no cover
+
+    def _names_this_process(self) -> bool:
+        return self._holder() == (socket.gethostname(), os.getpid(), process_start_token(os.getpid())) and not self._from_elsewhere()
 
     def _record_holder(self) -> None:
         assert self._fd is not None
@@ -415,8 +426,11 @@ class VaultLock:
         for _ in range(5):
             try:
                 self.path.unlink()
-                return
             except FileNotFoundError:
-                return
+                pass
             except OSError:
                 time.sleep(0.05)
+                continue
+            self._left.discard(self.path)
+            return
+        self._left.add(self.path)

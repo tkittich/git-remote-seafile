@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import pathlib
 import subprocess
 import sys
@@ -69,6 +70,13 @@ class AStoppedUpgradeSaysHowItsLockOutIsLifted(Unhappy):
         with self.assertRaises(upgrade2.UpgradeError) as caught:
             self.go()
         self.assertIn(f"{fence2.TICKET_NONCE}.json in the library's web interface", str(caught.exception))
+
+    def test_a_full_disk_after_the_ticket_names_it_too(self):
+        """W624: it ended in a traceback, which said nothing of the older versions it had locked out."""
+        with patch.object(upgrade2.repolog, "commit", side_effect=OSError(errno.ENOSPC, "No space left on device")), self.assertRaises(upgrade2.UpgradeError) as caught:
+            self.go()
+        self.assertIn("this computer's disk is full", str(caught.exception))
+        self.assertIn(f"{fence2.TICKET_NONCE}.json", str(caught.exception))
 
 
 class AHeldTicketDoesNotHideTheLockFile(Unhappy):

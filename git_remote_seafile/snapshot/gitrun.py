@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import tempfile
 from typing import Iterator
 
 import os
@@ -470,8 +469,8 @@ def pinned_git_environment() -> "Iterator[None]":
     saved = dict(os.environ)
     _CALLER_ENVIRONMENT.clear()
     _CALLER_ENVIRONMENT.update(saved, PATH=path_with_helper(saved.get("PATH", "")))
-    with tempfile.TemporaryDirectory(prefix="grs-no-hooks-", ignore_cleanup_errors=True) as no_hooks:
-        settings = (("core.hooksPath", Path(no_hooks).as_posix()), *_PINNED_GIT_CONFIG)
+    with git_util.scratch_folder("grs-no-hooks-", empty=True) as no_hooks:
+        settings = (("core.hooksPath", no_hooks.as_posix()), *_PINNED_GIT_CONFIG)
         # Quoted as git's own sq_quote does: a user name with an apostrophe is in the temporary path.
         pinned = " ".join("'" + f"{key}={value}".replace("'", "'\\''") + "'" for key, value in settings)
         # Last wins, so these follow whatever the caller passed with ``git -c``.

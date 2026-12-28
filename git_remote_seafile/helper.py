@@ -54,6 +54,7 @@ from .git_util import (
     remote_tracking_refs,
     tracked_remote_names,
     write_advertised_refs,
+    write_atomic,
     GitError,
     get_git_dir,
     get_git_config,
@@ -213,7 +214,7 @@ def _notice_due(key: str, now: float | None = None) -> bool:
         return False
     state[key] = stamp
     try:
-        path.write_text(json.dumps(state), encoding="utf-8")
+        write_atomic(path, json.dumps(state).encode("utf-8"))
     except Exception:
         pass
     return True

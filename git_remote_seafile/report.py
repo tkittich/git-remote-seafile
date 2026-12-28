@@ -343,9 +343,25 @@ def stderr_may_close() -> "Iterator[None]":
         sys.stderr = real
 
 
+def local_failure(exc: OSError) -> str:
+    """What to tell a person about an ``OSError`` nobody turned into words: the disk is full, a file is held, or (requests' errors are of this kind too) the connection failed.
+
+    A full disk ended `upgrade`, `repair` and `restore` in a Python traceback (W624).  Every entry point asks here, so that a file operation added tomorrow is told too."""
+    import requests          # not at the top: every command would pay for it
+
+    again = "then run the same command again"
+    if exc.filename is None and _reader_left(exc) and not isinstance(exc, requests.RequestException):          # our output (`| head`) or a git that ended, not the network
+        return f"the program that reads this command's output, or one that it started, ended too soon: {shown(str(exc))}. Let it run to its end, {again}"
+    if isinstance(exc, (requests.RequestException, ConnectionError, TimeoutError)):
+        return f"the connection failed: {shown(str(exc))}. Check your network connection, {again}"
+    if exc.errno in (errno.ENOSPC, errno.EFBIG, getattr(errno, "EDQUOT", None)):
+        return f"this computer's disk is full, or a file is too large for it: {shown(str(exc))}. Free some space (temporary files are made where TMPDIR says, TEMP on Windows), {again}"
+    return f"a file or folder on this computer could not be used: {shown(str(exc))}. Close the program that holds it, or check that you may write there, {again}"
+
+
 def shown(text: str) -> str:
     """*text* with control characters escaped (a stored name or a server's words may carry them)."""
     return _CONTROLS.sub(lambda m: f"\\x{ord(m.group()):02x}", text)
 
 
-__all__ = ["CommandReport", "Out", "Outcome", "Usage", "shown", "DEFAULT_ROUTES", "WARNING_LIMIT"]
+__all__ = ["CommandReport", "Out", "Outcome", "Usage", "local_failure", "shown", "DEFAULT_ROUTES", "WARNING_LIMIT"]

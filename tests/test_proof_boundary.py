@@ -6,11 +6,11 @@ import collections
 import pathlib
 import sys
 import unittest
-from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+import cooldown  # noqa: E402
 from git_remote_seafile.blob import freshness, proof  # noqa: E402
 
 #: each one sorts folders inside one attempt or one sweep (keep the others, mark this one); none of them takes a new root to try the same thing again.  ``_entries_after`` asks one folder a second time after its own write; it decides nothing from a miss
@@ -106,6 +106,14 @@ class Loops(unittest.TestCase):
             proof.again(attempt, 3, lambda: between.append(1))                               # type: ignore[arg-type]
         self.assertEqual(len(between), 2)
 
+    def test_again_waits_longer_each_time_and_as_often_as_the_other_loop(self):
+        """W630: three tries without a pause fell into one commit of another writer, and two of 400 puts beside a housekeeper refused."""
+        calls, attempt = _fails(proof.STALL_TRIES - 1)
+        with cooldown.faked_sleep() as waits:
+            self.assertEqual(proof.again(attempt), "read")          # type: ignore[arg-type]
+        self.assertEqual((len(waits), waits), (proof.STALL_TRIES - 1, sorted(waits)))
+        self.assertGreater(sum(waits), 5)
+
     def test_while_progressing_counts_only_tries_that_added_nothing(self):
         held = [0]
         calls: "list[int]" = []
@@ -117,11 +125,11 @@ class Loops(unittest.TestCase):
             if len(calls) < 30:
                 raise freshness.NotFresh("busy")
 
-        with mock.patch("time.sleep"):
+        with cooldown.faked_sleep():
             proof.while_progressing(attempt, lambda: held[0], lambda exc: exc)
         self.assertEqual(len(calls), 30)
         calls.clear()
-        with mock.patch("time.sleep"), self.assertRaises(KeyError):
+        with cooldown.faked_sleep(), self.assertRaises(KeyError):
             proof.while_progressing(lambda: _raise(calls), lambda: 0, lambda exc: KeyError())
         self.assertEqual(len(calls), proof.STALL_TRIES)
 

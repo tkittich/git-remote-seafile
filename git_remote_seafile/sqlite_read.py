@@ -21,12 +21,13 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
-import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 from urllib.parse import quote
+
+from .git_util import scratch_folder
 
 # Everything SQLite may keep beside the database.  ``-wal``/``-shm`` for WAL
 # mode, ``-journal`` for the rollback journal modes.
@@ -70,9 +71,9 @@ def open_live_sqlite_ro(db_path: Path) -> Iterator[sqlite3.Connection | None]:
         yield None
         return
 
-    with tempfile.TemporaryDirectory(prefix="grs-sqlite-") as tmp:
+    with scratch_folder("grs-sqlite-") as tmp:
         try:
-            copy = _copy_with_sidecars(path, Path(tmp))
+            copy = _copy_with_sidecars(path, tmp)
             # quote(): the temp dir lives under the user profile, and a
             # profile path with a space or a '?' in it must not be read as
             # URI syntax.  A failure here yields None either way, but a

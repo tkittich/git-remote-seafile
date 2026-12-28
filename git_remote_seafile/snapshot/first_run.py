@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
+from .. import git_util
 from . import common
 from . import embedded
 from . import gitrun
@@ -338,7 +339,7 @@ def warn_about_secrets(
             print(f"  ... and {len(secrets) - 20} more")
     if remember and local:
         try:
-            local_file.write_text(digest + "\n", encoding="ascii")
+            git_util.write_atomic(local_file, f"{digest}\n".encode("ascii"))
         except OSError:
             pass   # the warning is said again next time: the safe side
     elif remember:

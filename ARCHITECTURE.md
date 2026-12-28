@@ -198,7 +198,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | :--- | :--- | :--- |
 | `__init__` | git-remote-seafile - Transparent Git remote helper for Seafile servers | - |
 | `__main__` | Entry point when invoked via python -m git_remote_seafile | cli |
-| `appdirs` | Where this machine keeps what it needs, in one place for every tool (the blob commands, the helper, the snapshot tool) | - |
+| `appdirs` | Where this machine keeps what it needs, in one place for every tool (the blob commands, the helper, the snapshot tool) | git_util |
 | `backup` | A copy of a folder as it was, made inside the library before a change the tool cannot take back (`upgrade`, `sfblob upgrade`) | client, listing, repolog |
 | `children` | Child processes: the one place that starts one, waits for it and stops it, with whatever it started itself | still |
 | `cli` | Entry point for git-remote-seafile | __init__, backup, client, config, diagnose, doctor2, fence2, gc2, git_util, helper, lfs, lfs_setup, library_setup, listing, login, remote2, repair2, repolog, report, safety, servertest, settings_report, snapshot.cli, upgrade2, upgrade_all, url |
@@ -218,7 +218,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `gitcred` | the `git credential` fallback | children |
 | `helper` | Git remote helper protocol implementation for Seafile | client, config, fence2, git_util, listing, packs, push2, refs, remote2, repolog, report, safety, still, url |
 | `later` | What says that a file was written by a later version of this program: asked before anything calls such a file damaged, or takes it for one this version understands | __init__ |
-| `lfs` | Git LFS Custom Transfer Agent protocol implementation for Seafile | client, doctor2, listing, repolog |
+| `lfs` | Git LFS Custom Transfer Agent protocol implementation for Seafile | client, doctor2, git_util, listing, repolog |
 | `lfs_setup` | `git-remote-seafile lfs-setup`: point Git LFS at Seafile in this repository | git_util, report, url |
 | `library_setup` | the one-time library chores `doctor` can do for you | client |
 | `listing` | A directory listing with the folder's own id: what a freshness proof is made of | client_base |
@@ -230,7 +230,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `push2` | A push to a repository in format 2: the pack goes up under a name used once, and one log entry moves the refs | client, config, diagnose, doctor2, fence2, git_util, listing, payload2, refs, remote2, repolog, servertest, units |
 | `refs` | Recursive discovery of the remote ref namespace on Seafile | client, fence2 |
 | `remote2` | The helper's side of repository format 2: what `list` and `fetch` read from the log | blob.cache, client, git_util, refs, repolog, snapshot.gitrun |
-| `repair2` | `repair` for a repository in format 2: it only adds, and nothing it takes out of use is ever deleted | client, fence2, git_util, listing, lists2, numbering, packs, payload2, push2, remote2, repolog, scratch, upgrade2 |
+| `repair2` | `repair` for a repository in format 2: it only adds, and nothing it takes out of use is ever deleted | client, fence2, git_util, listing, lists2, numbering, packs, payload2, push2, remote2, repolog, report, scratch, upgrade2 |
 | `repolog` | The log of repository format 2: one write-once file per change | __init__, client, git_util, later, listing, lists2, numbering, packs, refs, report |
 | `report` | One report object per command: what was said, and how the command ended | still, url |
 | `safety` | Pre-flight safety checks preventing repository corruption and sync loops | client_base, git_util, seafile_paths, sqlite_read |
@@ -238,10 +238,10 @@ Made from the code. The description is the first sentence of the module's docstr
 | `seafile_paths` | Unified discovery of Seafile client data and database paths | - |
 | `servertest` | A test the tool makes of the server before it relies on it | client, numbering |
 | `settings_report` | what `git-remote-seafile doctor` says about settings: each one, its value, its source | config, git_util |
-| `sqlite_read` | open a Seafile client database without disturbing it | - |
+| `sqlite_read` | open a Seafile client database without disturbing it | git_util |
 | `still` | Tells a person at a terminal that a command which has printed nothing for a while still works, and what it waits for | - |
 | `units` | How the tool writes a byte count | - |
-| `upgrade2` | `upgrade`: move a repository made by an earlier version to format 2, in place, and take in what an old client wrote afterwards | backup, client, diagnose, doctor2, fence2, freshcopy, git_util, library_setup, listing, lists2, packs, payload2, refs, repolog, scratch, servertest, snapshot.payload_guards, still |
+| `upgrade2` | `upgrade`: move a repository made by an earlier version to format 2, in place, and take in what an old client wrote afterwards | backup, client, diagnose, doctor2, fence2, freshcopy, git_util, library_setup, listing, lists2, packs, payload2, refs, repolog, report, scratch, servertest, snapshot.payload_guards, still |
 | `upgrade_all` | `upgrade seafile://<library> --all`: every repository of a library, found, shown and converted one at a time | backup, client, doctor2, repolog, upgrade2, url |
 | `url` | Seafile URL parsing and normalization for git-remote-seafile | - |
 
@@ -257,7 +257,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `snapshot.climb` | The search for how much to run at once: more workers while that pays, fewer when it does not or when the server pushes back | client_base, still |
 | `snapshot.common` | The constants and the error that every module of the snapshot tool shares | client_base, fence2, repolog, upgrade2 |
 | `snapshot.embedded` | Repositories inside the source, whose files are captured as plain files, and names that differ only in case | git_util, common, gitrun, payload_manifest, payload_restore, prewrite, stage |
-| `snapshot.first_run` | Which folders a default exclude may leave out, the question a first run asks about them, and the warning about files that look like credentials | common, embedded, gitrun, payload_restore, prewrite, remote_ops, run_settings, stage |
+| `snapshot.first_run` | Which folders a default exclude may leave out, the question a first run asks about them, and the warning about files that look like credentials | git_util, common, embedded, gitrun, payload_restore, prewrite, remote_ops, run_settings, stage |
 | `snapshot.gitrun` | How the snapshot tool runs git: the environment, the limits, the progress line, and what an answer or a failure means | children, git_util, common, payload_restore, remote_ops |
 | `snapshot.guards` | Where a vault goes when none is named, and the refusal of a source or a vault inside a library that a Seafile client syncs | common |
 | `snapshot.hashing` | Hashes many large files at a time, as many as the disk can feed | climb, remote_ops |
@@ -277,7 +277,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `snapshot.remote_ops` | The remote of a vault: whether it is the right one, pushing a snapshot to it, and what was last pushed | branches, common, gitrun, payload_guards, payload_upload, url |
 | `snapshot.restore_names` | Names and links the target volume cannot hold as the snapshot has them | common, gitrun, payload_manifest, payload_restore |
 | `snapshot.restore_only` | `restore --only PATH`: which part of a snapshot a restore writes | common, gitrun, payload_manifest, payload_upload |
-| `snapshot.restore_run` | `restore` and `restore-drill`: clone, check out, verify, and undo or continue a run that failed | git_util, repolog, common, gitrun, guards, mtimes, payload_guards, payload_restore, payload_upload, remote_ops, restore_names, restore_only, runreport, stage, vault_store, upgrade2 |
+| `snapshot.restore_run` | `restore` and `restore-drill`: clone, check out, verify, and undo or continue a run that failed | git_util, repolog, report, common, gitrun, guards, mtimes, payload_guards, payload_restore, payload_upload, remote_ops, restore_names, restore_only, runreport, stage, vault_store, upgrade2 |
 | `snapshot.run_settings` | The settings a vault remembers between runs, and the remote and source found from them | common, gitrun, guards, remote_ops, vault_store |
 | `snapshot.runreport` | The report of a run: its counted warnings, its exit code and its `--json` document | report, payload_guards, url |
 | `snapshot.stage` | Stages the source into the index of the vault, applies the excludes and writes the snapshot commit | git_util, branches, common, embedded, first_run, gitrun, mtimes, payload_guards, payload_manifest, payload_restore, prewrite |
@@ -291,7 +291,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | :--- | :--- | :--- |
 | `blob.__init__` | The blob store: large, immutable, rarely read data kept on a Seafile library under its SHA-256 | - |
 | `blob.batch_put` | Batched upload of small objects | store, transfer, client |
-| `blob.cache` | The local cache of fetched objects | appdirs, refs |
+| `blob.cache` | The local cache of fetched objects | appdirs, refs, git_util |
 | `blob.cli_change` | `delete` and `undo` | cli_common, cli_put, cli_read, overlay, overlay_hk, overlay_ops, overlay_session |
 | `blob.cli_common` | What every overlay command shares: the printer, the machine, and small helpers | metacache, names, overlay, overlay_ops, overlay_session, settings, store, client, git_util, snapshot.payload_guards, units |
 | `blob.cli_put` | `put`: the plan, the "already there" check and the write | cli_common, freshness, hashcache, names, opening, overlay, overlay_ops, overlay_put, overlay_session, progress, store, client, snapshot.prewrite, snapshot.stage |
@@ -323,7 +323,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `blob.refs` | References: `sha256:<64 lowercase hex>`, and short forms of at least six hex characters | - |
 | `blob.runs` | The run files of `gc`: a start, an end, and the clock between them | store, client |
 | `blob.settings` | The store's settings in one place: the constants every module used to define for itself, and the one function that says why a `config NAME VALUE` must refuse | - |
-| `blob.store` | One store on one Seafile library: `put`, `get`, `cat`, `exists`, `stat` | cache, freshness, pins, recover, refs, transfer, client, listing, snapshot.common, snapshot.payload_repair, snapshot.payload_upload |
-| `blob.transfer` | Many small files of one folder in one transfer: the zip read | - |
+| `blob.store` | One store on one Seafile library: `put`, `get`, `cat`, `exists`, `stat` | cache, freshness, pins, recover, refs, transfer, client, git_util, listing, snapshot.common, snapshot.payload_repair, snapshot.payload_upload |
+| `blob.transfer` | Many small files of one folder in one transfer: the zip read | git_util |
 
 <!-- end of the module index -->

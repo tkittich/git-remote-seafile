@@ -123,7 +123,7 @@ def note_unmatched(vault: Path, typed: "list[tuple[str, str, bool]]") -> None:
     if now == "\n".join(noted_unmatched(vault)) or not (vault / ".git").is_dir():
         return
     try:
-        (vault / ".git" / _NOTED).write_text(now, encoding="utf-8")
+        git_util.write_atomic(vault / ".git" / _NOTED, now.encode("utf-8"))
     except OSError as exc:
         print(f"Note: what was said about unmatched excludes could not be remembered ({exc}); the next run says it again")
 
@@ -742,7 +742,7 @@ def suggest_excludes(
     label = "Warning" if set(found) - before else "Note"          # said before, and chosen again by running on: not a failed job every night
     if remember and git_dir.is_dir() and before != set(found):
         try:
-            told.write_text("\n".join(found), encoding="utf-8")
+            git_util.write_atomic(told, "\n".join(found).encode("utf-8"))
         except OSError as exc:
             print(f"Note: what was advised about build output could not be remembered ({exc}); the next run says it again")
     print(

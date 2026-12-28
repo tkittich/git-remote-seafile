@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from ..client import SeafileClient
 
 
-def _scratch_history_repo(td: str, vault: "Path | None" = None) -> Path:
+def _scratch_history_repo(td: "Path | str", vault: "Path | None" = None) -> Path:
     """A bare scratch repository in *td* that git will not run maintenance in.
 
     ``git fetch`` otherwise may start ``gc --auto`` / ``maintenance`` in the

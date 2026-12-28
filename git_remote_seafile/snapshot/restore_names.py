@@ -38,9 +38,14 @@ def portable_link_text(actual: bytes) -> bytes:
 
 
 
+def _place_for_probes(into: Path) -> Path:
+    """Where to try out what the volume under *into* can do: in its ``.git`` when it has one, so that a trial file that cannot be deleted again is no file of what is restored (W626)."""
+    return into / ".git" if (into / ".git").is_dir() else into
+
+
 def can_make_links(folder: Path) -> bool:
     """Whether this account can create a symbolic link in *folder* (measured: Windows with Developer Mode on can, and then git's own ``core.symlinks`` is the reason a link became a text file)."""
-    probe = folder / f".grs-link-probe-{os.getpid()}"
+    probe = _place_for_probes(folder) / f".grs-link-probe-{os.getpid()}"
     try:
         os.symlink("target", probe)
     except (OSError, NotImplementedError):
@@ -139,7 +144,8 @@ def destination_name_problem(into: Path) -> "Callable[[str], str | None] | None"
 
 
 def probed_name_problem(into: Path) -> "Callable[[str], str | None] | None":
-    """The rules the volume under *into* enforces, found by creating names there."""
+    """The rules the volume under *into* enforces, found by creating names there (:func:`_place_for_probes`)."""
+    into = _place_for_probes(into)
     stem = f"grs-probe-{os.getpid()}"
     refuses_chars = not _volume_keeps_name(into, f"{stem}:x")
     keeps_space = _volume_keeps_name(into, f"{stem} ")

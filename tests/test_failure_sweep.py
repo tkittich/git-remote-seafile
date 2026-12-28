@@ -43,6 +43,46 @@ def a_command_that_ignores_a_failed_git(world):
     return act, lambda: answer.read_text(encoding="ascii") if answer.exists() else "nothing"
 
 
+def a_script(world, code: str):
+    """A Python program of the person's that changes files in ``work``; the result is every file there."""
+    folder = world.work / "f"
+    folder.mkdir()
+    (folder / "old").write_text("old", encoding="ascii")
+
+    def act() -> int:
+        return world.ran(subprocess.run([sys.executable, "-c", code], cwd=folder, env=world.env, stdin=subprocess.DEVNULL, capture_output=True))
+
+    return act, lambda: str(sorted((path.name, path.read_text(encoding="ascii")) for path in folder.iterdir()))
+
+
+def a_write_that_ignores_a_failure(world):
+    return a_script(world, "import contextlib\nwith contextlib.suppress(OSError):\n    open('new', 'w').write('x' * 9)")
+
+
+def a_replace_that_is_tried_again(world):
+    """The file is written beside the old one and takes its place; a failure is told in words and leaves the old one."""
+    return a_script(world, """import os, sys
+try:
+    with open('new', 'w') as file:
+        file.write('x' * 9)
+    for left in (2, 1, 0):
+        try:
+            os.replace('new', 'old')
+            break
+        except PermissionError:
+            if not left:
+                raise
+except OSError as exc:
+    if os.path.exists('new'):
+        os.unlink('new')
+    sys.exit(f'Error: {exc}')
+""")
+
+
+def a_change_in_place(world):
+    return a_script(world, "import os\nos.rename('old', 'moved')\nopen('old', 'w').write('x' * 9)\nos.remove('moved')")
+
+
 def a_create_that_is_sent_again(world):
     """A fixed-name file written by ``client._upload`` (what the ticket, the fence marker and the run files are)."""
     client, rid = failure_sweep._client(world)
@@ -77,22 +117,17 @@ def an_undo_told_after_the_commit(world):
 COVERED: "dict[str, str]" = {"gc": "gc", "repair": "repair", "upgrade": "upgrade", "set-head": "set_head", "snapshot": "snapshot",
                             "sfblob init": "sfblob_init", "sfblob put": "sfblob_put", "sfblob get": "sfblob_get", "sfblob delete": "sfblob_delete",
                             "sfblob undo": "sfblob_undo", "sfblob config": "sfblob_config", "sfblob free": "sfblob_free",
-                            "snapshot restore": "restore", "snapshot payload gc": "payload_gc"}
+                            "snapshot restore": "restore", "snapshot payload gc": "payload_gc",
+                            "snapshot drill": "drill", "snapshot maintain": "maintain", "login": "login", "lfs-setup": "lfs_setup", "lfs-transfer": "lfs_download", "sfblob root": "sfblob_root"}
 EXEMPT = {
     "doctor": "reads only; the sweep runs it over the results of other scenarios",
-    "login": "asks a person for a password and writes a token on this machine",
-    "lfs-transfer": "git-lfs's transfer protocol: test_lfs_transfer covers its failures",
-    "lfs-setup": "writes this repository's git configuration; asks the server for nothing that changes",
     "desktop-url": "reads the desktop client's settings on this machine",
     "version": "prints a number",
     "sfblob upgrade": "needs a store made by 0.11: test_overlay_migrate interrupts it",
-    "sfblob root": "a marker file on this machine: no request",
     "sfblob cat": "the same code as get",
     "sfblob ls": "reads only",
     "sfblob status": "reads only unless --repair, which test_overlay_recover covers",
-    "snapshot drill": "a restore into a temporary folder, which `restore` covers",
     "snapshot status": "reads only",
-    "snapshot maintain": "the local vault only",
     "snapshot payload verify": "reads only",
 }
 
@@ -147,6 +182,28 @@ class TheSweep(unittest.TestCase):
         with patch.dict(failure_sweep.SCENARIOS, {"deaf": a_command_that_ignores_a_failed_git}):
             [found] = failure_sweep.sweep("deaf", modes=("git",))
         self.assertIn("deaf [git #2 'hash-object --stdin']: SILENT", found)
+
+    def disk(self, scenario, *modes):
+        with patch.dict(failure_sweep.SCENARIOS, {"files": scenario}):
+            return failure_sweep.sweep("files", modes=modes)
+
+    def test_it_finds_a_program_that_ignores_a_failure_of_the_local_disk(self):
+        [found] = self.disk(a_write_that_ignores_a_failure, "held")
+        self.assertIn("files [held #1 'open new']: SILENT", found)
+
+    def test_every_change_of_the_local_disk_is_refused_in_turn_and_for_good(self):
+        """Three tries do not get past a file that is held; and what is told in words and leaves the old state is no violation."""
+        self.assertEqual(self.disk(a_replace_that_is_tried_again, "held"), [])
+        found = "\n".join(self.disk(a_change_in_place, "held"))
+        self.assertRegex(found, r"held #2 'open old'\]: BROKEN")          # the old file is gone and the new one not there
+        self.assertRegex(found, r"held #3 'os.remove moved'\]: BROKEN")
+        self.assertRegex(found, r"held #1 'os.rename old'\]: RAW")          # a traceback
+
+    @unittest.skipIf(sys.platform == "win32", "the limit on what a process may write is a POSIX one")
+    def test_a_disk_that_is_full_fails_the_write_and_not_the_opening(self):
+        self.assertEqual(self.disk(a_replace_that_is_tried_again, "full"), [])
+        [found] = self.disk(a_write_that_ignores_a_failure, "full")
+        self.assertIn("files [full #1 'open new']: SILENT", found)
 
     def test_a_repair_whose_git_fails_does_not_call_itself_done(self):
         self.assertEqual(failure_sweep.sweep("repair", modes=("git",), every=6), [])

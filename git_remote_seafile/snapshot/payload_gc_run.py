@@ -213,7 +213,7 @@ def _hashes_in_history(
         # The vault is read below through an alternate, which no fetch walks: look for its holes here
         # (review c305b0a, fable-S2-1).  Alone (remote=None) it is walked in place further down.
         payload_guards.require_complete_history(vault / ".git", walk=True)
-    with tempfile.TemporaryDirectory(prefix="grs-payload-gc-") as td:
+    with git_util.scratch_folder("grs-payload-gc-") as td:
         # Only the vault to read: use it where it is.  Fetching it into a
         # scratch repository copied the whole vault into the temp directory
         # (with no free-space check) to answer a question git can ask in place.
@@ -418,10 +418,10 @@ def payload_verify(
     total_bytes = sum(sizes[sha] for sha in chosen)
     checked = 0
     started = last_pulse = time.monotonic()
-    with tempfile.TemporaryDirectory(prefix="grs-payload-verify-") as td:
+    with git_util.scratch_folder("grs-payload-verify-") as td:
         for index, sha in enumerate(chosen, 1):
             wrong: list[str] = []
-            why, kept = _verify_one(client, rid, base, {"size": sizes[sha], "sha256": sha}, Path(td), wrong)
+            why, kept = _verify_one(client, rid, base, {"size": sizes[sha], "sha256": sha}, td, wrong)
             damaged = "".join(f"\n    damaged: {path}" for path in wrong)
             if kept:
                 live = [path for path in payload_restore.live_paths(client, rid, base, sha) if path not in wrong]
@@ -473,7 +473,7 @@ def _verify_one(client: SeafileClient, rid: str, base: str, item: "dict[str, Any
         try:
             return payload_restore._download_verified(client, rid, paths, dest, item, folder, bad, took)
         finally:
-            dest.unlink(missing_ok=True)
+            git_util.delete_scratch(dest)
     why = fetch(live, wrong, [])
     if why is None:
         return None, None

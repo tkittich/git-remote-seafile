@@ -148,6 +148,7 @@ cli.py:_verify_upgrade | [FAIL] | stdout | {}
 cli.py:_verify_upgrade | [ok] | stdout | checked: the log, its lists
 cli.py:main | Error | stderr | interrupted: the run was stopped
 cli.py:main | Error | stderr | stopped by a termination signal
+cli.py:main | Error | stderr | {}
 client.py:SeafileClient._resolve_repo_id | Warning | stderr | multiple Seafile libraries match '{}'.
 client.py:SeafileClient.get_server_time | Warning | stderr | no server Date header seen
 client.py:_CappedRetry.get_retry_after | Note | stderr | the server asked this client
@@ -204,6 +205,7 @@ git_util.py:_config_text | Warning | stderr | git could not read the
 git_util.py:_env_git_timeout | Warning | stderr | SEAFILE_GIT_TIMEOUT='{}' is not an integer;
 git_util.py:_git_bool | Warning | stderr | git could not read the
 git_util.py:_git_bool | Warning | stderr | {} is not a boolean;
+git_util.py:delete_scratch | Warning | stderr | could not delete the temporary
 git_util.py:filter_existing_objects | Warning | stderr | git cat-file --batch-check could not
 git_util.py:filter_existing_objects | Warning | stderr | git cat-file --batch-check did not
 git_util.py:get_git_config_int | Warning | stderr | {}='{}' is not an integer;
@@ -412,6 +414,7 @@ snapshot/remote_ops.py:push_snapshot | Warning | stderr | could not re-check the
 snapshot/remote_ops.py:remember_pushed_tip | Warning | stderr | the push could not be
 snapshot/restore_names.py:report_names_not_restored_as_named | Warning | stdout | {} could not be listed,
 snapshot/restore_names.py:report_names_not_restored_as_named | Warning | stdout | {} file(s) in this snapshot
+snapshot/restore_run.py:_delete_drill | Warning | stderr | could not delete the drill's
 snapshot/restore_run.py:_resolve_assumed_branch | Note | stdout | the remote has no branch
 snapshot/restore_run.py:_restore | Warning | stderr | the modification time of {}
 snapshot/restore_run.py:_restore | Warning | stdout | these paths in the restored

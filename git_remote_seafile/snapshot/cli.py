@@ -11,7 +11,7 @@ import subprocess
 import sys
 from datetime import datetime
 
-from ..report import stderr_may_close
+from ..report import local_failure, stderr_may_close
 from ..url import with_url
 
 from . import common
@@ -70,8 +70,16 @@ def main(argv: list[str] | None = None) -> int:
                 "error": "the command line was wrong (see stderr)", "result": {},
             }, sort_keys=True), flush=True)
         raise
-    with gitrun.pinned_git_environment():
-        return runreport.run_reported(args, run_command)
+    return runreport.run_reported(args, _run_pinned)
+
+
+def _run_pinned(args: argparse.Namespace) -> int:
+    """:func:`run_command`, and whatever this computer's own files refuse, before it and in it, told in words (W624)."""
+    try:
+        with gitrun.pinned_git_environment():
+            return run_command(args)
+    except OSError as exc:
+        return _failed(common.SnapshotError(local_failure(exc)), args.remote or "")
 
 
 def run_command(args: argparse.Namespace) -> int:
