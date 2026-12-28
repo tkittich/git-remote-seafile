@@ -25,10 +25,11 @@ from dataclasses import dataclass
 import struct
 import sys
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Iterable
 
 from . import numbering
-from .client import ListedButUnreadableError, SeafileClient
+from .client_base import STORE_MARKER
+from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient
 from .listing import entries_of, file_of, judged
 
 if TYPE_CHECKING:
@@ -216,6 +217,33 @@ def is_marker(name: str) -> bool:
     return leaf == MARKER_NAME or numbering.is_numbered_copy(MARKER_NAME, leaf)
 
 
+class HoldsAnother(SeafileAPIError):
+    """Another repository or an ``sfblob`` store stands in a folder that this repository keeps for its own files."""
+
+
+def refuse_another(client: SeafileClient, repo_id: str, entries: "Iterable[dict[str, Any]]", folder: str) -> None:
+    """Raise :class:`HoldsAnother` when *folder*, with these *entries*, is a repository or a store.  Two names are no proof: ``fix/refs`` and ``fix/objects/x`` are branches; a pack is.  It was taken for what an older version wrote, and the ``upgrade`` that this advised
+    said to remove its files, one after another (W669)."""
+    kinds = {str(e.get("name")): e.get("type") for e in entries}
+
+    def packs(place: str) -> bool:
+        return any(str(e.get("name")).endswith(".pack") for e in entries_of(client, repo_id, place))
+
+    if kinds.get(STORE_MARKER, "dir") != "dir" or kinds.get("refs") == kinds.get("objects") == "dir" and (packs(f"{folder}/objects/pack") or packs(f"{folder}/objects/pack2")):
+        raise HoldsAnother(f"{folder} is another repository or sfblob store, in a folder that this repository keeps its own files in: move the whole folder to another place in the library's web interface, "
+                           "use its new address from then on, and run this again. Remove none of its files")
+
+
+def another_inside(client: SeafileClient, repo_id: str, folder: str) -> "str | None":
+    """Why *folder* is not deleted: a repository or a store is in it, or is it.  ``gc`` judged a folder of its own by the name alone, and deleted one that was pushed into it (W674)."""
+    entries = entries_of(client, repo_id, folder)
+    try:
+        refuse_another(client, repo_id, entries, folder)
+    except HoldsAnother as exc:
+        return str(exc)
+    return next((why for e in entries if e.get("type") == "dir" and (why := another_inside(client, repo_id, f"{folder}/{e['name']}")) is not None), None)
+
+
 def strays(client: SeafileClient, repo_id: str, repo_path: str, taken_in: "tuple[str, ...]" = ()) -> list[str]:
     """What an older client left where only the marker belongs: files under ``refs/``, or an upgrade's renamed folder the log does not name.
 
@@ -226,7 +254,16 @@ def strays(client: SeafileClient, repo_id: str, repo_path: str, taken_in: "tuple
     if found:
         later = repolog.read_head(client, repo_id, repo_path)
         if later is not None and later.state.taken_in != taken_in:
-            return _strays(client, repo_id, repo_path, later.state.taken_in)
+            found = _strays(client, repo_id, repo_path, later.state.taken_in)
+    for name in found:
+        folder, _, leaf = f"{repo_path.rstrip('/')}/{name}".rpartition("/")
+        try:
+            is_folder = any(e.get("name") == leaf and e.get("type") == "dir" for e in entries_of(client, repo_id, folder))
+            why = another_inside(client, repo_id, f"{folder}/{leaf}") if is_folder else None
+        except ListedButUnreadableError:          # what is found stops the caller either way, and the upgrade that it advises reads it again and says so
+            continue
+        if why is not None:
+            raise HoldsAnother(why)
     return found
 
 
@@ -273,4 +310,4 @@ def require_nothing_waiting(client: SeafileClient, repo_id: str, repo_path: str,
         raise WorkWaiting(f"{waiting_text(found)}, and it may need what looks unused here: run 'git-remote-seafile upgrade <url>' to take it in, then run again")
 
 
-__all__ = ["MARKER_NAME", "PLACEHOLDER_STEM", "WorkWaiting", "empty_index", "empty_pack", "is_marker", "put_back", "require_nothing_waiting", "strays", "ticket_body", "waiting_text"]
+__all__ = ["HoldsAnother", "MARKER_NAME", "PLACEHOLDER_STEM", "WorkWaiting", "another_inside", "empty_index", "empty_pack", "is_marker", "put_back", "refuse_another", "require_nothing_waiting", "strays", "ticket_body", "waiting_text"]

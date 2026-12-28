@@ -46,6 +46,15 @@ class _Repo(unittest.TestCase):
     def cfg(self, key):
         return git(self.repo, "config", "--local", "--get", key).stdout.strip()
 
+    def test_a_remote_of_an_included_file_is_a_remote(self):
+        """W670: ``git remote -v`` shows it, and nothing was said of its large files, which go to Seafile from then on."""
+        extra = self.repo.parent / "extra"
+        extra.write_text('[remote "github"]\n\turl = https://github.com/x/y.git\n', encoding="utf-8")
+        git(self.repo, "config", "include.path", str(extra).replace("\\", "/"))
+        git(self.repo, "remote", "add", "origin", "seafile://https://sf.example/lib/x")
+        _rc, out, err = self.setup_lfs()
+        self.assertIn("github", out + err)
+
 
 class TestLfsSetup(_Repo):
     def test_remotes_git_cannot_read_are_not_no_remotes(self):

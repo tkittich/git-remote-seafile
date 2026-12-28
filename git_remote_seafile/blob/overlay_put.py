@@ -151,14 +151,20 @@ def sha256_file(path: Path) -> "tuple[str, int]":
     return h.hexdigest(), n
 
 
-def _refuse_to_cover_newer_work(st: "ov.Store", since: int, hashed: "list[tuple[FileSpec, str, int]]") -> None:
-    """A put that starts again because its layer was late or lost takes a new, higher ``seq``: hours later that put it above everything done meanwhile, and hid it (W381).
-    Raises when someone has put other bytes at, or deleted, one of its paths since the first claim (``since``)."""
-    mine = {spec.path: digest for spec, digest, _ in hashed}
-    covered = {path for layer in st.valid_layers() if layer.obj["seq"] >= since for path, digest in ov.files_of(layer).items() if path in mine and mine[path] != digest}
-    covered |= {path for d in st.deletes if d.obj["seq"] >= since and d.obj["path"] is not None for path in mine if ov.under(path, d.obj["path"])}
+def _refuse_to_cover_newer_work(st: "ov.Store", since: int, seq: int, complete: "list[str]", tree: "dict[str, Any]") -> None:
+    """A put that starts again because its layer was late or lost takes a new, higher ``seq``: hours later that put it above everything done meanwhile, and hid it (W381, W665).
+    Raises when the store would read otherwise with the layer at *seq* than with it where the put first claimed it (*since*): another's file replaced, or hidden by a folder this
+    put is complete for, or by a file where a folder was; a deleted path back; or a path hidden that an ``undo`` brought back meanwhile."""
+    def with_ours(at: int) -> "dict[str, str]":
+        ours = ov.Rec("layer", "0" * 64, {"seq": at, "parents": [], "expires": 1, "complete": complete, "tree": tree}, 0, "")          # before any other of its number: that one came meanwhile
+        return replace(st, layers=[*st.layers, ours]).view()
+
+    then, now = with_ours(since), with_ours(seq)
+    covered = {path for path in then.keys() | now.keys() if then.get(path) != now.get(path)}
+    shown, before = st.view(), replace(st, undos=[u for u in st.undos if u.obj["seq"] < since]).view()
+    covered |= {path for path, digest in shown.items() if before.get(path) != digest and now.get(path) != digest}
     if covered:
-        raise StoreError(f"not stored: while this put was starting again, others put or deleted {len(covered)} of its paths (first: {sorted(covered)[0]}), "
+        raise StoreError(f"not stored: while this put was starting again, others put, deleted or brought back {len(covered)} of the files it would replace or hide (first: {sorted(covered)[0]}), "
                          "and storing it now would cover their newer work; run put again if yours should replace it")
 
 
@@ -960,7 +966,7 @@ class OverlayWriter:
                 except ValueError as exc:
                     raise StoreError(str(exc)) from None
                 if {"late", "lost"} & set(result.restarts):
-                    _refuse_to_cover_newer_work(st, first_seq, hashed)
+                    _refuse_to_cover_newer_work(st, first_seq, seq, comp, tree)
                 first_seq = first_seq or seq
                 pending, expires = self.write_pending(seq, objects, ttl, written=written)
                 self.delete_copies(previous, written)            # only now: the new file is read back

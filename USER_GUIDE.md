@@ -333,6 +333,9 @@ export SEAFILE_SERVER="https://seafile.example.com"
 export SEAFILE_TOKEN="d82f8a19234857bf9e349204958671bc9842"
 ```
 
+> **`SEAFILE_SERVER` alone** says which server an address without one means; the login for that server is then looked for in
+> the other places. A login saved for another server is not used.
+>
 > **Scoping note**: `SEAFILE_TOKEN` is only used when `SEAFILE_SERVER` is also set, and only
 > when it names the same server as the remote URL. A token set on its own is **ignored**, with a
 > note on `stderr` explaining why — a URL can name any server, and a token sent to one it was never

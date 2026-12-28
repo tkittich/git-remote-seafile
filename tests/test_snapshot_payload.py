@@ -4570,6 +4570,118 @@ class ARetiredListThatIsNotThere(_PayloadFixture):
         self.assertRegex(out + err, r"Warning: the retired list \S+ could not be read \(HTTP 503\)")
         self.assertEqual(self.head().state.lost, ())
 
+class AFileThatIsStillBeingCopied(_PayloadFixture):
+    """W672: the size came from the walk and the hash from a read that can be hours later; beside a file with the same bytes nothing looked at it again."""
+
+    def snapshot_while_it_grows(self, *same: str) -> bytes:
+        whole = os.urandom(9000)
+        for name in same:
+            (self.src / name).write_bytes(whole)
+        (self.src / "m.bin").write_bytes(whole[:4000])
+        real = snap.payload_manifest.build_manifest
+
+        def later(*args, **kwargs):
+            (self.src / "m.bin").write_bytes(whole)
+            os.utime(self.src / "m.bin", (1_700_000_000.5, 1_700_000_000.5))          # old enough for its record to be trusted
+            return real(*args, **kwargs)
+        with unittest.mock.patch.object(snap.payload_manifest, "build_manifest", later):
+            rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        return whole
+
+    def test_is_recorded_with_the_size_of_the_bytes_that_were_read(self):
+        for same in (("a.bin", "z.bin"), ("a.bin",), ("z.bin",), ()):
+            with self.subTest(same):
+                self.setUp()
+                whole = self.snapshot_while_it_grows(*same)
+                rc, _out, err, into = self.restore("r1")
+                self.assertEqual(rc, 0, err)
+                self.assertEqual((into / "m.bin").read_bytes(), whole)
+                rc, out, err = self.snapshot()
+                self.assertEqual(rc, 0, err)
+                self.assertNotIn("] m.bin", out)          # the record of the hash is that of the file as it was read
+
+    def test_a_wrong_size_that_an_earlier_version_recorded_loses_no_file(self):
+        """The snapshot that names it was never pushed; the whole copy on the server was called lost."""
+        for size in (4000, 20000):          # of before it grew, and of before it shrank
+            with self.subTest(size):
+                self.setUp()
+                self.wrong_size(size)
+
+    def wrong_size(self, size: int) -> None:
+        self.assertEqual(self.snapshot()[0], 0)
+        whole = os.urandom(9000)
+        for name in ("a.bin", "m.bin"):
+            (self.src / name).write_bytes(whole)
+        real = snap.payload_manifest.build_manifest
+
+        def as_before(*args, **kwargs):
+            manifest, cache = real(*args, **kwargs)
+            for item in manifest["files"]:
+                if item["path"] == "m.bin":
+                    item["size"] = size
+            return manifest, cache
+        with unittest.mock.patch.object(snap.payload_manifest, "build_manifest", as_before), \
+                unittest.mock.patch.object(snap.payload_upload, "verify_payload_before_push", side_effect=snap.common.SnapshotError("the connection failed")):
+            rc, out, err = self.snapshot()
+        self.assertEqual(rc, 1, out + err)
+        for name in ("a.bin", "m.bin"):
+            (self.src / name).unlink()
+        rc, out, err = self.snapshot()
+        self.assertEqual((rc, "lost" in out + err), (0, False), out + err)
+        rc, _out, err, into = self.restore("r1", "--ref", "snapshot~1", "--only", "a.bin")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual((into / "a.bin").read_bytes(), whole)
+        rc, out, err = self.gc()
+        self.assertEqual(rc, 0, out + err)
+        self.assertNotIn("NOT on the server", out + err)
+
+    def test_one_that_is_changed_in_place_after_the_read_is_read_again(self):
+        """Review of W672: Windows is asked for the change time by name, and the one of after the change stood beside the hash of before it."""
+        big, old = self.src / "big1.bin", (1_700_000_000.5, 1_700_000_000.5)
+        os.utime(big, old)
+        self.assertEqual(self.snapshot()[0], 0)
+        real, new, once = snap.payload_upload.hash_and_size, os.urandom(5000), []
+
+        def changed_after(path, *args, **kwargs):
+            found = real(path, *args, **kwargs)
+            if path.name == "big1.bin" and not once:
+                once.append(1)
+                with open(big, "r+b") as handle:
+                    handle.write(new)
+                os.utime(big, old)
+            return found
+        with unittest.mock.patch.object(snap.payload_upload, "hash_and_size", changed_after):
+            self.assertEqual(self.snapshot("--payload-rehash")[0], 0)
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, err)
+        self.assertIn("] big1.bin", out)
+        self.assertEqual((self.restore("r1")[3] / "big1.bin").read_bytes(), new)
+
+
+class TheCommitThatIsReported(_PayloadFixture):
+    def test_is_the_one_that_was_pushed_when_another_machine_was_first(self):
+        """W673: ``--json`` named the commit from before the race, which is on no branch and cannot be restored."""
+        self.assertEqual(self.snapshot()[0], 0)
+        (self.src / "new.txt").write_bytes(b"n")
+        first = self.remote_ref("refs/heads/snapshot")
+        blob = subprocess.run(["git", "-C", str(self.vault), "commit-tree", f"{first}^{{tree}}", "-p", first, "-m", "another machine"], env=self.env, capture_output=True, text=True, check=True).stdout.strip()
+        real = snap.payload_upload.verify_payload_before_push
+        once = []
+
+        def overtaken(*args, **kwargs):
+            found = real(*args, **kwargs)
+            if not once:
+                once.append(1)
+                subprocess.run(["git", "-C", str(self.vault), "push", "-q", self.remote, f"{blob}:refs/heads/snapshot"], env=self.env, capture_output=True, check=True)
+            return found
+        with unittest.mock.patch.object(snap.payload_upload, "verify_payload_before_push", overtaken):
+            rc, out, err = self.snapshot("--json")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("re-parenting the snapshot", out + err)
+        self.assertEqual(json.loads(out)["result"]["commit"], self.remote_ref("refs/heads/snapshot"))
+
+
 if __name__ == "__main__":
     unittest.main()
 

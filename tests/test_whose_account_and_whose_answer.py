@@ -18,13 +18,44 @@ import test_lfs_setup  # noqa: E402
 import test_login  # noqa: E402
 import test_upgrade2  # noqa: E402
 
-from git_remote_seafile import children, cli, gitcred, lfs_setup, servertest  # noqa: E402
+from git_remote_seafile import children, cli, client_credentials, gitcred, lfs_setup, servertest  # noqa: E402
 from git_remote_seafile.client import SeafileAPIError, SeafileAuthError, SeafileClient  # noqa: E402
 from git_remote_seafile.report import CommandReport  # noqa: E402
 
 Handler = e2e_harness._Handler
 URL = test_gitcred_client.URL
 PAGE = b"\r\n<!DOCTYPE html><html><body>Please sign in</body></html>"
+
+
+class TheServerThatTheEnvironmentNames(test_gitcred_client._StoreCase):
+    """W668: ``SEAFILE_SERVER`` without a token was passed over, and the push went to the server of the saved login."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.home / ".git-seafile.json").write_text(json.dumps({"server": URL, "token": "saved"}), encoding="utf-8")
+
+    def test_is_the_one_that_is_used_or_nothing_is(self) -> None:
+        with patch.dict(os.environ, {"SEAFILE_SERVER": "https://other.example"}):
+            with self.assertRaises(SeafileAuthError) as caught:
+                SeafileClient()
+            self.assertIn("SEAFILE_SERVER names this server, and no login is saved for exactly this address", str(caught.exception))
+            self.assertEqual(SeafileClient(URL).token, "saved")          # the address says which
+            gitcred.approve("https://other.example", "seafile-token", "from-git")
+            self.assertEqual((SeafileClient().server_url, SeafileClient().token), ("https://other.example", "from-git"))
+        with patch.dict(os.environ, {"SEAFILE_SERVER": URL + "/"}):
+            self.assertEqual(SeafileClient().token, "saved")
+
+    def test_a_token_without_it_is_mentioned_once(self) -> None:
+        with patch.dict(os.environ, {"SEAFILE_TOKEN": "x", "SEAFILE_SERVER": " "}), patch("sys.stderr", io.StringIO()) as err, patch.object(client_credentials, "_SAID_UNUSED", []):
+            for _ in range(3):
+                self.assertEqual(SeafileClient().token, "saved")
+        self.assertEqual(err.getvalue().count("SEAFILE_TOKEN is set without SEAFILE_SERVER, so it is not used"), 1)
+
+    def test_a_password_in_it_is_not_printed(self) -> None:
+        with patch.dict(os.environ, {"SEAFILE_SERVER": "https://me:SECRETPW@h.example"}), self.assertRaises(SeafileAuthError) as caught:
+            SeafileClient()
+        self.assertIn("https://h.example", str(caught.exception))
+        self.assertNotIn("SECRETPW", str(caught.exception))
 
 
 class TheDesktopClientsAccount(test_gitcred_client._StoreCase):

@@ -44,6 +44,9 @@ def _denied_hint(resp: requests.Response, verb: str) -> str:
 #: creates is one a person named -- the repository's own path, a branch namespace
 #: (``refs/heads/feature/``), a payload view -- and may sit among their own files,
 #: so a copy of it is named and left (the maintainer, after review 4f1cdd4).
+#: The file at the root of an ``sfblob`` store.
+STORE_MARKER = ".seafile-store"
+
 _LAYOUT_DIR_NAMES = frozenset({
     ".git-lock.d", "refs", "heads", "tags", "objects", "pack", "aside", "lfs", "payload",
     "log", "pack2", "payload2", "lists2", "grs-tmp",          # repository format 2

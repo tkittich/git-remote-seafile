@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any, BinaryIO
 
 from ..git_util import delete_scratch
 from ..listing import CountingHash, entries_of, folder_is_there_in_parent, hash_of, judged, Listing
+from ..client_base import STORE_MARKER
 from ..client import UPLOAD_RESTARTS, HashingReader, SeafileAPIError, TransferAborted, UploadCorruptedError, UploadSourceChangedError, _server_reads, status_of
 from . import cache as cache_mod
 from . import refs
@@ -37,7 +38,7 @@ if TYPE_CHECKING:
 PREFETCH_SMALL = 1 << 20                          # an object over this is fetched by itself: zip is for many small files
 PREFETCH_MIN = 2                                  # a zip task costs 4 requests with its listing, two objects one by one cost 6 (600 files over 256 folders are 2 or 3 a folder: at 4 `get` gained nothing)
 
-MARKER = ".seafile-store"
+MARKER = STORE_MARKER
 #: What to do about a damaged marker.  Not to delete it: every command then refuses the folder, and ``put`` makes no new store in one that holds files.
 MARKER_BACK = ("Do not delete it: in the library's web interface open the history of that file (or the library's history) and restore an earlier version, then run the command again. "
                "If the folder never held a store, use another folder")

@@ -158,6 +158,7 @@ client_credentials.py:_CredentialsMixin._adopt_token | Warning | stderr | {} is 
 client_credentials.py:_CredentialsMixin._credentials_from_config_file | Warning | stderr | {} could not be used
 client_credentials.py:_CredentialsMixin._credentials_from_config_file | Warning | stderr | {} is accessible by others
 client_credentials.py:_CredentialsMixin._git_credential_failed | Warning | stderr | could not erase the stale
+client_credentials.py:_CredentialsMixin._load_credentials | Note | stderr | SEAFILE_TOKEN is set without SEAFILE_SERVER,
 client_credentials.py:_CredentialsMixin._note_plaintext_token | Notice | stderr | the token in {} is
 client_dirs.py:_DirectoryMixin._drop_mkdir_copies | Warning | stderr | {} appeared beside {} as
 client_dirs.py:_DirectoryMixin._drop_mkdir_copies | Warning | stderr | {} is a numbered copy
@@ -170,6 +171,7 @@ fence2.py:put_back | Note | stderr | {}. It was left as
 freshcopy.py:copy_to_fresh_names | Note | stderr | not every file under {}
 freshcopy.py:copy_to_fresh_names | Note | stderr | {} | x2
 gc2.py:_delete | Note | stdout | {} could not be deleted
+gc2.py:_delete | Note | stdout | {} is out of use
 gc2.py:_delete_batches | Note | stdout | {} could not be listed
 gc2.py:_delete_batches | Note | stdout | {} file(s) of {} could
 gc2.py:_sweep_large_files | Note | stdout | the large-file indexes could not

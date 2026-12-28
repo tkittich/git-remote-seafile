@@ -184,14 +184,18 @@ def _api(call: "Callable[[], _T]", what: str) -> _T:
         raise common.SnapshotError(f"{what} failed: {type(exc).__name__}: {exc}", http_status=status_of(exc)) from None
 
 
-def _sha256_file(
+def _sha256_file(path: Path) -> str:
+    return hash_and_size(path)[0]
+
+
+def hash_and_size(
     path: Path, meter: "climb._ByteMeter | None" = None, cancel: "threading.Event | None" = None
-) -> str:
-    """SHA-256 of *path*.  *meter* counts the bytes as they are read (the search for
+) -> "tuple[str, int]":
+    """SHA-256 of *path* and how many bytes that is of: what an earlier look at the file says may be of a copy that was still growing.  *meter* counts the bytes as they are read (the search for
     how many files to hash at once reads it); *cancel*, once set, stops the read
     between blocks so a run that has already failed does not finish a 100 GiB file."""
     from . import payload_restore
-    digest = hashlib.sha256()
+    digest, size = hashlib.sha256(), 0
     try:
         with open(payload_restore.extended_path(path), "rb") as fh:
             while True:
@@ -201,6 +205,7 @@ def _sha256_file(
                 if not block:
                     break
                 digest.update(block)
+                size += len(block)
                 if meter is not None:
                     meter.add(len(block))
     except OSError as exc:
@@ -210,7 +215,7 @@ def _sha256_file(
         # Said as git's own refusal is (round 11b, B3; round 12, P3-7: the hasher meets a payload-sized file first and said "cannot read \\?\...: [Errno 13]" and nothing to do).
         raise common.SnapshotError(f"{path} could not be read ({exc.strerror or type(exc).__name__}): another program may hold it open, or this account may not read it. Nothing was snapshotted. "
                                    f"Close what holds it and run again, or leave it out on purpose with --exclude '{path}'.") from None
-    return digest.hexdigest()
+    return digest.hexdigest(), size
 
 
 class _HashingFile(HashingReader):
@@ -605,16 +610,15 @@ def verify_payload_before_push(
     commits = [c for c in listed.stdout.split() if c]
     if not commits:
         return {}
-    needed: dict[str, int] = {}
     owners: dict[str, str] = {}
-    for item in payload_manifest.manifest_items(git_dir, source, payload_manifest.manifests_in(git_dir, source, commits, cwd=source), cwd=source, refusal="refusing to push it"):
-        needed[item["sha256"]] = item["size"]
-        owners.setdefault(item["sha256"], item["path"])
-    if not needed:
+    sizes = payload_manifest.sizes_named(payload_manifest.manifest_items(git_dir, source, payload_manifest.manifests_in(git_dir, source, commits, cwd=source), cwd=source, refusal="refusing to push it"), owners)
+    if not sizes:
         return {}
-    named = {sha: (size, owners[sha]) for sha, size in needed.items()}
+    needed = {sha: max(found) for sha, found in sizes.items()}
     client, rid, _, base, server_url = open_repository(remote)
     held = _remote_objects(client, rid, base, needed)
+    needed.update({sha: held[sha] for sha, found in sizes.items() if held.get(sha) in found})          # any of the sizes: the bytes decide, and they are named by their hash
+    named = {sha: (size, owners[sha]) for sha, size in needed.items()}
     missing = {sha for sha, size in needed.items() if held.get(sha) != size}
     current_hashes = {item["sha256"] for item in (manifest or {}).get("files") or []}
     if not missing:
@@ -635,8 +639,9 @@ def verify_payload_before_push(
     # A copy a cleanup took out of use is still on the server for a month: bring it back (downloaded, checked, uploaded under a new name)
     # before anything is called lost.
     if missing - set(redo):
-        back = _recover_retired(client, rid, server_url, base, {sha: needed[sha] for sha in missing if sha not in redo})
-        missing -= back
+        back = _recover_at_any_size(client, rid, server_url, base, {sha: sizes[sha] for sha in missing if sha not in redo})
+        missing -= set(back)
+        named.update({sha: (size, owners[sha]) for sha, size in back.items()})
     # An earlier snapshot, not pushed yet, whose large file is on no server and no disk any more: the push goes on (a tip must be complete,
     # an old gap must not stop every later backup), the entry records the hash as lost, and the run ends in an error naming it (3.4).
     older = {sha for sha in missing if sha not in current_hashes}
@@ -726,6 +731,15 @@ def _list_where_it_is(client: SeafileClient, rid: str, base: str, sha: str, size
             print(f"payload object {sha[:12]} is on the server already from a run that did not finish; it is listed where it is", flush=True)
             return True
     return False
+
+
+def _recover_at_any_size(client: SeafileClient, rid: str, server_url: "str | None", base: str, sizes: "dict[str, set[int]]") -> "dict[str, int]":
+    """:func:`_recover_retired` with each size the manifests give a hash, the largest first; the size of each that is stored again."""
+    back: dict[str, int] = {}
+    for nth in range(max(map(len, sizes.values()))):
+        wanted = {sha: sorted(found, reverse=True)[nth] for sha, found in sizes.items() if sha not in back and len(found) > nth}
+        back.update({sha: wanted[sha] for sha in _recover_retired(client, rid, server_url, base, wanted)})
+    return back
 
 
 def _recover_retired(client: SeafileClient, rid: str, server_url: "str | None", base: str, wanted: dict[str, int]) -> set[str]:

@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import threading
@@ -143,6 +144,16 @@ def manifest_items(git_dir: Path, work_tree: Path | None, manifests: "Iterable[s
         except (ValueError, RecursionError):
             raise common.SnapshotError(f"a payload manifest in the history ({oid[:12]}) is unreadable; {refusal}") from None
         yield from check_manifest_shape(data, f"the payload manifest {oid[:12]}")
+
+
+def sizes_named(items: "Iterable[dict[str, Any]]", owners: "dict[str, str] | None" = None) -> "dict[str, set[int]]":
+    """``{hash: every size the manifests give it}``, and in *owners* a path of each.  More than one: earlier versions gave a file that changed during the run the size of before (W672)."""
+    sizes: dict[str, set[int]] = {}
+    for item in items:
+        sizes.setdefault(item["sha256"], set()).add(item["size"])
+        if owners is not None:
+            owners.setdefault(item["sha256"], item["path"])
+    return sizes
 
 
 def load_manifest(git_dir: Path, work_tree: Path, rev: str | None) -> dict[str, Any] | None:
@@ -657,6 +668,7 @@ def build_manifest(
     inode change time, so an in-place edit that puts the old mtime back (which
     still moves ``ctime``) is a new file, not a trusted one.
     """
+    from . import payload_restore
     from . import payload_upload
     from . import remote_ops
     entries: list[dict[str, Any]] = []
@@ -758,15 +770,24 @@ def build_manifest(
             todo.append(rel)
 
     def hash_one(rel: str) -> None:
-        size, mtime_ns, _mode, ino, *rest = candidates[rel]
-        dev = rest[0] if rest else None
-        ctime_ns = rest[1] if len(rest) > 1 else None
         if not quiet:
             with lock:
-                print(f"hashing [{position[rel]}/{total}] {rel} ({remote_ops.human_bytes(size)})", flush=True)
+                print(f"hashing [{position[rel]}/{total}] {rel} ({remote_ops.human_bytes(candidates[rel][0])})", flush=True)
         started = time.time_ns() + clock_offset_ns
         try:
-            digest = payload_upload._sha256_file(source / rel, meter, cancel)
+            # Looked at again, and the size is that of the bytes read: the walk may be hours old, and it saw a copy that was still growing.  Its size beside this hash was a
+            # snapshot that no restore could complete (W672).
+            st = os.lstat(payload_restore.extended_path(source / rel))
+            if not stat.S_ISREG(st.st_mode):
+                raise FileNotFoundError
+            ctime_ns = payload_guards.change_time_ns(source / rel, st)          # before the read: Windows is asked again for it, and a change after the read must not stand beside this hash
+            digest, size = payload_upload.hash_and_size(source / rel, meter, cancel)
+        except (FileNotFoundError, NotADirectoryError):
+            with lock:
+                gone.append(rel)
+            return
+        except OSError as exc:
+            raise common.SnapshotError(f"{rel} cannot be looked at ({exc}); run again") from None
         except common.SnapshotError:
             if prewrite.lstat_says(source / rel) != "gone":
                 raise
@@ -774,12 +795,10 @@ def build_manifest(
                 gone.append(rel)
             return
         entry: dict[str, int | str] = {
-            "size": size, "mtime_ns": mtime_ns, "ino": ino, "sha256": digest, "at": started,
+            "size": size, "mtime_ns": payload_upload.payload_mtime(st.st_mtime_ns), "ino": st.st_ino, "sha256": digest, "at": started, "dev": st.st_dev,
         }
         if ctime_ns is not None:
             entry["ctime"] = ctime_ns
-        if dev is not None:
-            entry["dev"] = dev
         if clock_offset_ns:
             entry["fs"] = True
         with lock:
@@ -806,10 +825,9 @@ def build_manifest(
     for rel in sorted(gone):
         print(f"Note: {rel} was deleted while the run read the tree; it is not in this snapshot", flush=True)
     for rel in (r for r in order if r in fresh):
-        size, mtime_ns, mode, _ino, *_rest = candidates[rel]
         entries.append(
-            {"path": rel, "size": size, "mode": mode, "sha256": fresh[rel]["sha256"],
-             "mtime_ns": mtime_ns}
+            {"path": rel, "size": fresh[rel]["size"], "mode": candidates[rel][2], "sha256": fresh[rel]["sha256"],
+             "mtime_ns": fresh[rel]["mtime_ns"]}
         )
     if coarse and not quiet:
         print(

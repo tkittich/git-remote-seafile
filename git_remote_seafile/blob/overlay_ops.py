@@ -323,6 +323,11 @@ def targets_for(st: ov.Store, *, name: "str | None" = None, record_id: "str | No
     return out
 
 
+def brings_back(st: ov.Store, target: "tuple[Rec, list[str] | str]") -> bool:
+    """Whether an undo of *target* (of ``targets_for``, which takes any name under a deleted folder) has a stored file to bring back."""
+    return _stored_under(st, target[0], _asked_back(*target)[0])
+
+
 def below(st: ov.Store, name: str) -> "list[str]":
     """Paths of live records under *name*: a message for an ``undo`` of a folder whose files were deleted one by one."""
     return sorted({d.obj["path"] for d in live_records(st) if d.obj["path"] is not None and d.obj["path"].startswith(name + "/")})

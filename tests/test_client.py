@@ -889,6 +889,12 @@ class TestClientAPI(unittest.TestCase):
             self.assertIn("Warning: multiple Seafile libraries match 'project'", mock_stderr.getvalue())
             self.assertIn("Selecting owned library id-owned over shared", mock_stderr.getvalue())
 
+    def test_get_repo_id_of_one_library_listed_twice(self):
+        """W671: shared with two groups of the account, it was "ambiguous" with itself."""
+        answer = types.SimpleNamespace(status_code=200, text="", json=lambda: [{"id": "id-1", "name": "team", "type": "grepo", "group": g} for g in ("a", "b")])
+        with patch.object(self.client.session, "get", return_value=answer):
+            self.assertEqual(self.client.get_repo_id("team"), "id-1")
+
     def test_get_repo_id_duplicate_true_tie_raises(self):
         mock_resp = MagicMock(status_code=200)
         mock_resp.json.return_value = [

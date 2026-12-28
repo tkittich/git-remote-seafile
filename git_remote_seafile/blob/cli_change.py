@@ -144,6 +144,12 @@ def _say_undone(p: Printer, r: Any, returned: "set[str]") -> int:
     return 0
 
 
+def _undo_exactly(name: str, records: "list[tuple[Any, Any]]") -> str:
+    """The command that brings back *name* and nothing else, in any folder if it was deleted by that name."""
+    own = [rec.id for rec, _paths in records if rec.obj["path"] == name]
+    return f"sfblob undo --at {own[-1][:12]}   (for {name})" if own else f"{undo_command(name)}   (for {name}, run in your home folder)"
+
+
 def cmd_undo(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     sess = open_session(m, args.store)
     name, entry, store = sess.name, sess.entry, sess.store
@@ -178,12 +184,12 @@ def cmd_undo(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         for typed in args.paths:
             found: "list[tuple[Any, Any]]" = []
             cands = _candidates(m, entry, typed)
-            hits = [(cand, records) for cand in cands if (records := overlay_ops.targets_for(st, name=cand))]
-            if len(hits) > 1 and {r.id for r, _ in hits[0][1]} != {r.id for r, _ in hits[1][1]}:          # `delete` prints the stored name, and in this folder that is another file's as well
-                raise Refusal("ambiguous-name", f"{typed} may mean {' or '.join(cand for cand, _ in hits)}: both were deleted",
-                              "   or   ".join(f"sfblob undo --at {records[-1][0].id[:12]}   (for {cand})" for cand, records in hits))
-            if hits:
-                found = hits[0][1]
+            read = [(cand, records) for cand in cands if (records := overlay_ops.targets_for(st, name=cand))]
+            hits = [(cand, held) for cand, records in read if (held := [target for target in records if overlay_ops.brings_back(st, target)])]
+            if len(hits) > 1:          # `delete` prints the stored name, and in this folder that is another file's as well
+                raise Refusal("ambiguous-name", f"{typed} may mean {' or '.join(cand for cand, _ in hits)}: both were deleted", "   or   ".join(_undo_exactly(*hit) for hit in hits))
+            if hits or read:
+                found = (hits or read)[0][1]
             if not found:
                 under = [x for cand in cands for x in overlay_ops.below(st, cand)]
                 if under:

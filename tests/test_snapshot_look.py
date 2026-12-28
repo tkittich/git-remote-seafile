@@ -21,7 +21,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_snapshot_payload as payload  # noqa: E402
 from test_snapshot_capture import _Fixture  # noqa: E402
 
-from git_remote_seafile.snapshot import embedded, payload_guards, payload_manifest, payload_restore  # noqa: E402
+from git_remote_seafile.snapshot import embedded, gitrun, payload_guards, payload_manifest, payload_restore, run_settings  # noqa: E402
 
 
 class _Run(_Fixture):
@@ -303,6 +303,23 @@ class ALockGitLeft(_Run):
             self.assertRegex(" ".join((out + err).split()), "delete the file [^ ]*" + name.replace(".", r"\.") + " and run again")
             lock.unlink()
         self.run_well()
+
+    def test_git_is_asked_in_english_when_a_setting_is_written(self):
+        """W675: under a Turkish locale git's words were not known, and nothing said which file to delete."""
+        self.write("a.txt")
+        self.run_well()
+        asked = []
+        real = gitrun._run
+
+        def seen(cmd, **kwargs):
+            if "config" in cmd and not any(word.startswith("--get") or word in ("--list", "-l") for word in cmd):
+                asked.append((cmd, (kwargs.get("env") or os.environ).get("LANGUAGE")))
+            return real(cmd, **kwargs)
+        with unittest.mock.patch.dict(os.environ, {"LANGUAGE": "tr"}), unittest.mock.patch.object(gitrun, "_run", seen):
+            run_settings.write_vault_setting(self.vault, "snapshot.payload", "true")
+            run_settings.remember_settings(self.vault, self.src, remote=None, code_remote=None, exclude=["x"], branch="snapshot")
+        self.assertTrue(len(asked) > 1)
+        self.assertEqual([cmd for cmd, language in asked if language != "C"], [])
 
 
 class TimesThatCannotBeRecorded(_Run):

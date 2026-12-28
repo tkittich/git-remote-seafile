@@ -398,10 +398,13 @@ def payload_store_line(remote: str) -> str:
 
 
 def _refuse_an_old_format(client: "SeafileClient", rid: str, base: str, remote: str) -> None:
-    from .. import repolog, upgrade2
+    from .. import doctor2, repolog, upgrade2
     base = payload_upload.repo_of(base)          # what `payload_location` gave is its payload folder
     try:
-        old = repolog.read_head(client, rid, base) is None and upgrade2.describe(client, rid, base)[0] == "old"
+        begun = repolog.read_head(client, rid, base) is not None
+        if not begun and (taken := doctor2.taken_here(client, rid, base)):
+            raise common.SnapshotError(f"nothing was uploaded: {taken}")
+        old = not begun and upgrade2.describe(client, rid, base)[0] == "old"
     except (repolog.LogError, upgrade2.UpgradeError) as exc:
         raise common.SnapshotError(f"nothing was uploaded: {exc}") from exc
     if old:

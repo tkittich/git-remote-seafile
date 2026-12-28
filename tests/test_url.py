@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import unittest
 
-from git_remote_seafile.url import mask_url, normalize_netloc, parse_seafile_url, typed_address, without_password
+from git_remote_seafile.url import mask_url, normalize_netloc, parse_seafile_url, typed_address, with_url, without_password
 
 
 class TestUrlParsingModule(unittest.TestCase):
@@ -290,7 +290,7 @@ class TestMaskUrl(unittest.TestCase):
 
     def test_userinfo_is_redacted(self):
         self.assertEqual(mask_url("seafile://user:pass@host/lib/repo"),
-                         "seafile://host/lib/repo")
+                         "seafile://https://host/lib/repo")          # "seafile://host/lib/repo" is a library named host
 
     def test_nested_scheme_userinfo_is_redacted(self):
         # The explicit-server spelling nests the real scheme:
@@ -299,7 +299,7 @@ class TestMaskUrl(unittest.TestCase):
                          "seafile://https://host:8443/lib/repo")
 
     def test_username_only_is_redacted(self):
-        self.assertEqual(mask_url("seafile://user@host/lib"), "seafile://host/lib")
+        self.assertEqual(mask_url("seafile://user@host.example.com/lib/x"), "seafile://host.example.com/lib/x")
 
     def test_a_password_with_an_empty_user_name_is_redacted(self):
         """gemini-4-hydrogen-C3: ``:secret@host`` has no user name and the password was echoed."""
@@ -310,7 +310,7 @@ class TestMaskUrl(unittest.TestCase):
         self.assertEqual(
             parse_seafile_url("seafile://https://[::1]:8443/lib/path").server_url, "https://[::1]:8443")
         self.assertEqual(normalize_netloc("https://[::1]:8443/x"), "[::1]:8443")
-        self.assertEqual(mask_url("seafile://u:p@[::1]:9/l"), "seafile://[::1]:9/l")
+        self.assertEqual(mask_url("seafile://u:p@[::1]:9/l"), "seafile://***@[::1]:9/l")
 
     def test_at_sign_without_userinfo_is_left_alone(self):
         # A stray @ with nothing before it parses to username=None; guessing
@@ -334,6 +334,17 @@ class TestMaskUrl(unittest.TestCase):
         """Second review of W641: ``store;2`` became ``store``, another folder."""
         self.assertEqual(without_password("seafile://https://me:pw@host.example.com/lib/store;2"), "seafile://https://host.example.com/lib/store;2")
         self.assertEqual(parse_seafile_url(without_password("seafile://me:pw@host.example.com/lib/a\tb")).repo_path, "/a\tb")
+
+    def test_what_is_printed_names_the_same_place(self):
+        """W667: the advice for the library ``team@files`` named the library ``files``, and following it upgraded that one."""
+        self.assertEqual(mask_url("seafile://team@files/proj"), "seafile://team@files/proj")
+        self.assertIn("team@files", with_url("run 'git-remote-seafile upgrade <url>'", "seafile://team@files/proj"))
+        self.assertEqual(mask_url("seafile://me:pw@files/proj"), "seafile://***@files/proj")
+        self.assertEqual(mask_url("seafile://me:pw@files/lib/proj"), "seafile://https://files/lib/proj")
+        self.assertEqual(mask_url("https://me:pw@github.com/a/b"), "https://github.com/a/b")
+        self.assertEqual(mask_url("seafile://me:pw@files/pro@j"), "seafile://***@files/pro@j")
+        for address in ("seafile://me%3Apw@files/lib", "seafile://me:p@/pw@host/lib", "me:pw@host.example.com/lib/x", "seafile://me:p/pw@host/lib", "seafile://me:pw@files", "seafile://a@b:pw@files/x"):
+            self.assertNotIn("pw", mask_url(address))
 
     def test_a_password_cut_at_its_slash_is_not_taken_for_a_port(self):
         for address in ("seafile://me:pa/ss@host.example.com/lib/x", "seafile://https://me:pa/ss@host.example.com/lib/x"):

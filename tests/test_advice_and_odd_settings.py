@@ -19,7 +19,7 @@ from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 from test_snapshot_capture import _Fixture  # noqa: E402
 
 from git_remote_seafile import cli  # noqa: E402
-from git_remote_seafile.blob import names, overlay_hk, overlay_session  # noqa: E402
+from git_remote_seafile.blob import names, overlay_hk, overlay_put, overlay_session  # noqa: E402
 from git_remote_seafile.blob.cli_common import undo_command  # noqa: E402
 from git_remote_seafile.client import SeafileAPIError, SeafileAuthError, SeafileClient  # noqa: E402
 from git_remote_seafile.safety import SafetyError, check_preflight_safety  # noqa: E402
@@ -135,6 +135,33 @@ class AStore(_Cli):
         self.assertIn("may mean foo/foo/x.txt or foo/x.txt", err)
         at = err.rpartition("--at ")[2].split()[0]
         self.assertIn("back: foo/x.txt", self.ok("undo", "--at", at))
+
+    def test_the_undo_that_delete_prints_works_in_the_folder_it_was_printed_in(self):
+        """W666: ``docs`` typed in ``docs`` was read as ``docs/docs`` under the deleted folder, and the answer was that there is nothing to bring back."""
+        self.ok("init", ADDRESS)
+        self.write("docs/a.txt")
+        self.write("docs/b.txt")
+        self.ok("put", "docs")
+        self.cwd = str(self.home / "docs")
+        self.ok("delete", "a.txt", "--yes")
+        self.assertIn("sfblob undo docs", self.ok("delete", ".", "--yes"))
+        self.ok("undo", "docs/a.txt")
+        self.assertIn("back: docs", self.ok("undo", "docs"))
+        self.assertEqual(set(overlay_put.OverlayWriter(self.store, "z").read_store().view()), {"docs/a.txt", "docs/b.txt"})
+
+    def test_two_readings_under_one_delete_are_two(self):
+        self.ok("init", ADDRESS)
+        self.write("docs/docs/c.txt")
+        self.write("docs/a.txt")
+        self.ok("put", "docs")
+        self.cwd = str(self.home / "docs")
+        self.ok("delete", ".", "--yes")
+        code, _out, err = self.sf("undo", "docs")
+        self.assertEqual(code, 1)
+        self.assertIn("may mean docs/docs or docs", err)
+        self.assertIn("sfblob undo docs/docs   (for docs/docs, run in your home folder)", err)
+        self.ok("undo", "--at", err.rpartition("--at ")[2].split()[0])
+        self.assertEqual(set(overlay_put.OverlayWriter(self.store, "z").read_store().view()), {"docs/a.txt", "docs/docs/c.txt"})
 
     def test_a_folder_of_which_only_layers_is_gone_is_no_store_of_011(self):
         from git_remote_seafile.blob import cli_common

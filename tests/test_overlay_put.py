@@ -461,6 +461,59 @@ class TheLostAndCutWrites(_WithAWriter):
         self.assertIn("cover their newer work", str(out["r"]))
         self.assertEqual(self.writer.read_store().view(), {"docs/a.txt": theirs.objects[0]})
 
+    def late_folder(self, meanwhile, late=True, before=None):
+        """A put of the folder ``docs`` whose layer upload is held while *meanwhile* runs; with *late* it lands after its lease.  Its answer, and the view after it."""
+        person = op.OverlayWriter(self.store, "person", ttl=10**5, now=lambda: float(self.stub.clock or 0))
+        if before:
+            before(person)
+        hold = self.stub.pause("UPLOAD", "/layers/", once=True)
+
+        def folder():
+            try:
+                return self.writer.put([self.spec], complete=("docs",), folders={"docs": 1})
+            except StoreError as exc:
+                return str(exc)
+
+        t, out = self.in_background(folder)
+        self.assertTrue(hold.reached.wait(10))
+        meanwhile(person)
+        if late:
+            self.stub.clock = 5000
+        hold.release()
+        t.join(30)
+        return out["r"], set(self.writer.read_store().view())
+
+    def test_a_late_put_of_a_folder_hides_nothing_that_was_stored_in_it_meanwhile(self):
+        """W665: only the paths the put itself holds were looked at."""
+        new = lambda person: person.put([self.second("new.txt", b"newer")])          # noqa: E731
+        answer, view = self.late_folder(new)
+        self.assertIn("cover their newer work", str(answer))
+        self.assertIn("docs/new.txt", view)
+
+    def test_a_put_of_a_folder_in_time_shows_both(self):
+        answer, view = self.late_folder(lambda person: person.put([self.second("new.txt", b"newer")]), late=False)
+        self.assertTrue(answer.stored)
+        self.assertEqual(view, {"docs/a.txt", "docs/new.txt"})
+
+    def test_a_late_put_of_a_folder_does_not_hide_what_was_brought_back_meanwhile(self):
+        from git_remote_seafile.blob import overlay_ops
+
+        def before(person):
+            person.put([self.second("old.txt", b"old")])
+            overlay_ops.delete(person, paths=["docs/old.txt"], layers=[], wait=10**6, machine="person")
+
+        def meanwhile(person):
+            st = person.read_store()
+            overlay_ops.undo(person, overlay_ops.targets_for(st, name="docs/old.txt"), machine="person")
+
+        answer, view = self.late_folder(meanwhile, before=before)
+        self.assertIn("cover their newer work", str(answer))
+        self.assertEqual(view, {"docs/old.txt"})
+
+    def test_a_late_put_where_nothing_happened_meanwhile_is_stored(self):
+        answer, view = self.late_folder(lambda person: None, before=lambda person: person.put([self.second("old.txt", b"old")]))
+        self.assertEqual((answer.stored, answer.restarts, view), (True, ["late"], {"docs/a.txt"}))
+
     def test_a_layer_that_landed_with_its_answer_lost_is_stored_not_failed(self):
         self.stub.faults["upload_lost_answer"] = "/layers/"
         r = self.writer.put([self.spec])

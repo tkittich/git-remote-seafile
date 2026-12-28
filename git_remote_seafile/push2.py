@@ -172,8 +172,8 @@ def _judge(helper: Any, head: "repolog.Head | None", specs: list[str], reported:
     if head is not None and head.state.write > repolog.WRITE_SUPPORTED:          # refused here, before anything is uploaded or written
         refusal = (f"this repository was written by a newer git-remote-seafile (it asks writers for version {head.state.write}); this one can only read it: "
                    "upgrade git-remote-seafile to push")
-    elif head is None and (store := doctor2.store_here(helper.client, helper.repo_id, helper.repo_path)) is not None:          # before *prepare*, which would write the fence into the store
-        refusal = store
+    elif head is None and (taken := doctor2.taken_here(helper.client, helper.repo_id, helper.repo_path)) is not None:          # before *prepare*, which would write the fence into the store
+        refusal = taken
     elif not prepare():
         return None
     elif head is not None:

@@ -32,8 +32,8 @@ def _git(*args: str) -> tuple[str, int]:
 
 
 def repository_remotes() -> list[tuple[str, str]]:
-    """``(remote name, url)`` for every fetch and push URL in this repository's own config."""
-    out, code = _git("config", "--local", "--get-regexp", r"^remote\..*\.(url|pushurl)$")
+    """``(remote name, url)`` for every fetch and push URL that git itself uses here: a remote may stand in an included file (W670)."""
+    out, code = _git("config", "--get-regexp", r"^remote\..*\.(url|pushurl)$")
     if code not in (0, 1):          # "no remotes" would select the agent for every remote, GitHub too
         raise RuntimeError("git could not read this repository's remotes; make `git remote -v` work, then run it again")
     found = []

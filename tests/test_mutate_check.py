@@ -78,7 +78,7 @@ class TheCorpusEdits(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory(prefix="grs-corpus-", ignore_cleanup_errors=True)          # a copy: the suite runs other tests of these files at the same time (two failed for it on 2026-12-29)
         self.addCleanup(tmp.cleanup)
         for folder in ("git_remote_seafile", "tests", "tools"):
-            shutil.copytree(mc.ROOT / folder, pathlib.Path(tmp.name) / folder, ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copytree(mc.ROOT / folder, pathlib.Path(tmp.name) / folder, ignore=shutil.ignore_patterns("__pycache__", "tmp*"))          # tmp*: what another test makes and removes meanwhile
         patcher = mock.patch.object(mc, "ROOT", pathlib.Path(tmp.name))
         patcher.start()
         self.addCleanup(patcher.stop)

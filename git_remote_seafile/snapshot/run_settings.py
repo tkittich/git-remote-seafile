@@ -24,7 +24,7 @@ def write_vault_setting(vault: Path, key: str, value: str) -> None:
     moved large files back into git (review c305b0a, fable-S3-4).
     """
     proc = gitrun._run(
-        ["git", "-C", str(vault), "config", key, value],
+        ["git", "-C", str(vault), "config", key, value], env=git_util.c_messages_env(),          # `lock_hint` reads git's words (W675)
         text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
     if proc.returncode != 0:
@@ -342,7 +342,7 @@ def remember_settings(
 
     def run(key: str, *args: str, ok_rc: tuple[int, ...] = (0,)) -> None:
         proc = gitrun._run(
-            ["git", "-C", str(vault), "config", "--local", *args],
+            ["git", "-C", str(vault), "config", "--local", *args], env=git_util.c_messages_env(),
             text=True,
             encoding="utf-8",
             errors="replace",

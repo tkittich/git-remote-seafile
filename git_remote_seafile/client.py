@@ -1113,7 +1113,12 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
         # broken answer used to escape as AttributeError from `.get` below,
         # shown to the user as "'str' object has no attribute 'get'"
         # (REVIEW.sonnet-5.5 C5, reproduced).
-        repos = [repo for repo in repos if isinstance(repo, dict)]
+        # One library may be listed more than once, for example when it is shared with two groups of the account.
+        once: "dict[str, dict[str, Any]]" = {}
+        for n, repo in enumerate(repos):
+            if isinstance(repo, dict):
+                once.setdefault(str(repo.get("id") or n), repo)
+        repos = list(once.values())
 
         # Check for direct ID match first (UUIDs are globally unique)
         for repo in repos:

@@ -82,7 +82,9 @@ def _tree(client: SeafileClient, repo_id: str, folder: str) -> "dict[str, str]":
         listed = client.list_dir_checked(repo_id, f"{folder}/{rel}".rstrip("/"), fresh=True)
         if listed is None:          # a folder its parent listed that answers "not found" is a read that failed, not an empty folder (class D; round 12, P2-4)
             raise UpgradeError(f"{folder}/{rel} is listed and could not be read: run the upgrade again")
-        for name, kind in sorted({e["name"]: e.get("type", "file") for e in listed if isinstance(e, dict)}.items()):
+        kinds = {e["name"]: e.get("type", "file") for e in listed if isinstance(e, dict)}
+        fence2.refuse_another(client, repo_id, [e for e in listed if isinstance(e, dict)], f"{folder}/{rel}".rstrip("/"))
+        for name, kind in sorted(kinds.items()):
             path = f"{rel}/{name}".lstrip("/")
             if fence2.is_marker(name):
                 continue

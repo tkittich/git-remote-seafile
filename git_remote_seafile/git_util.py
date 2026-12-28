@@ -575,7 +575,7 @@ def filter_existing_objects(shas: list[str] | str | None) -> list[str]:
     return existing
 
 
-def _c_messages_env() -> dict[str, str]:
+def c_messages_env() -> dict[str, str]:
     """Environment with English git diagnostics while preserving ``LC_CTYPE``."""
     env = dict(os.environ)
     lc_all = env.get("LC_ALL", "")
@@ -605,7 +605,7 @@ def _repo_git(*args: str) -> tuple[bytes, bytes, int]:
     except Exception:
         pass
     argv.extend(args)
-    return run_git(argv, env=_c_messages_env())
+    return run_git(argv, env=c_messages_env())
 
 
 def is_shallow_repository() -> bool:

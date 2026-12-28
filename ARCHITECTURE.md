@@ -184,7 +184,7 @@ A fetched file gets its name in one act that refuses a name that is taken. Looki
 A path below a folder the person chose can be longer. It is opened through the long form, or the file is taken for missing.
 
 - **Asked through:** `snapshot.payload_restore.extended_path`, `blob.names.long_path`
-- **Used by:** `blob.cli_put`, `blob.cli_read`, `blob.hashcache`, `blob.names`, `snapshot.embedded`, `snapshot.first_run`, `snapshot.gitrun`, `snapshot.mtimes`, `snapshot.payload_cli`, `snapshot.payload_guards`, `snapshot.payload_repair`, `snapshot.payload_upload`, `snapshot.placement`, `snapshot.prewrite`, `snapshot.profile`, `snapshot.restore_names`, `snapshot.restore_run`, `snapshot.stage`, `snapshot.status`, `snapshot.vault_store`
+- **Used by:** `blob.cli_put`, `blob.cli_read`, `blob.hashcache`, `blob.names`, `snapshot.embedded`, `snapshot.first_run`, `snapshot.gitrun`, `snapshot.mtimes`, `snapshot.payload_cli`, `snapshot.payload_guards`, `snapshot.payload_manifest`, `snapshot.payload_repair`, `snapshot.payload_upload`, `snapshot.placement`, `snapshot.prewrite`, `snapshot.profile`, `snapshot.restore_names`, `snapshot.restore_run`, `snapshot.stage`, `snapshot.status`, `snapshot.vault_store`
 - **Held by:** `tests/test_snapshot_walk_long.py`, `tests/test_sfblob_paths.py`
 
 ## 4. Every module
@@ -211,8 +211,8 @@ Made from the code. The description is the first sentence of the module's docstr
 | `client_host` | Typing only: what the parts of `SeafileClient` (the mixins in `client_credentials`, `client_dirs` and `client_files`) find on `self` | - |
 | `config` | Git and environment configuration resolution for git-remote-seafile | git_util |
 | `diagnose` | Server-side checks behind `git-remote-seafile doctor <url>`, and how a refused upload is read | client_base, listing, refs |
-| `doctor2` | `doctor` for a repository in format 2: read-only checks of the log and of what it names | blob.store, client, fence2, listing, lists2, numbering, payload2, remote2, repolog, report, upgrade2 |
-| `fence2` | What keeps older versions of this tool out of a repository in format 2 | client, listing, numbering, repolog |
+| `doctor2` | `doctor` for a repository in format 2: read-only checks of the log and of what it names | blob.store, client, client_base, fence2, listing, lists2, numbering, payload2, remote2, repolog, report, upgrade2 |
+| `fence2` | What keeps older versions of this tool out of a repository in format 2 | client, client_base, listing, numbering, repolog |
 | `freshcopy` | Copy files inside a library to names nobody has used (one place for what `payload2` and `upgrade2` both did) | client, listing |
 | `gc2` | `gc` for a repository in format 2: forget what is old enough, sweep uploads nobody named, merge small packs | client, client_base, fence2, git_util, listing, lists2, numbering, payload2, push2, remote2, repolog, scratch, upgrade2 |
 | `git_util` | Git subprocess utilities for git-remote-seafile | children |
@@ -264,7 +264,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `snapshot.hashing` | Hashes many large files at a time, as many as the disk can feed | climb, remote_ops |
 | `snapshot.lock` | The lock of a vault, and whether the process that holds it still runs on this machine | blob.cache, children, common |
 | `snapshot.mtimes` | Modification times: recorded in a snapshot, and set again on what a restore wrote | report, gitrun, payload_cli, payload_manifest, payload_restore, payload_upload, restore_names, run_settings, vault_store |
-| `snapshot.payload_cli` | The large-file options, what a vault remembers of them, and the large-file step of a snapshot run | payload2, repolog, branches, common, gitrun, payload_gc_run, payload_guards, payload_history, payload_manifest, payload_restore, payload_upload, remote_ops, run_settings, vault_store, upgrade2, url |
+| `snapshot.payload_cli` | The large-file options, what a vault remembers of them, and the large-file step of a snapshot run | doctor2, payload2, repolog, branches, common, gitrun, payload_gc_run, payload_guards, payload_history, payload_manifest, payload_restore, payload_upload, remote_ops, run_settings, vault_store, upgrade2, url |
 | `snapshot.payload_gc_run` | `payload verify` and `payload gc`: which large files the history of the repository needs, and taking the others out of use | client, fence2, git_util, listing, lists2, payload2, refs, repolog, report, common, gitrun, payload_guards, payload_history, payload_manifest, payload_restore, payload_upload, placement, profile, remote_ops, runreport, vault_store, upgrade2 |
 | `snapshot.payload_guards` | What is asked before and after large files move: quota, space, a newer tool, an incomplete history, files that changed meanwhile | __init__, client, git_util, later, listing, payload2, common, gitrun, payload_restore, payload_upload, remote_ops |
 | `snapshot.payload_history` | What older snapshots name that the kept ones do not, for `payload gc --payload-keep` | git_util, report, common, gitrun, payload_manifest, payload_upload |
@@ -275,7 +275,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `snapshot.placement` | Which files go to the large-file store and which to git: what the automatic rule did, and the measurements it rests on | payload2, payload_restore, payload_upload, remote_ops, run_settings, vault_store |
 | `snapshot.prewrite` | Writes git's loose objects several at a time before `git add`, and works out what there is to stage | climb, common, embedded, gitrun, payload_restore, remote_ops |
 | `snapshot.profile` | How the vault stores its objects (compressed or raw), the space a run needs, and packing the vault | git_util, common, gitrun, lock, payload_manifest, payload_restore, remote_ops, run_settings, stage, url |
-| `snapshot.remote_ops` | The remote of a vault: whether it is the right one, pushing a snapshot to it, and what was last pushed | branches, common, gitrun, payload_guards, payload_upload, url |
+| `snapshot.remote_ops` | The remote of a vault: whether it is the right one, pushing a snapshot to it, and what was last pushed | branches, common, gitrun, payload_guards, payload_upload, runreport, url |
 | `snapshot.restore_names` | Names and links the target volume cannot hold as the snapshot has them | common, gitrun, payload_manifest, payload_restore |
 | `snapshot.restore_only` | `restore --only PATH`: which part of a snapshot a restore writes | common, gitrun, payload_manifest, payload_upload |
 | `snapshot.restore_run` | `restore` and `restore-drill`: clone, check out, verify, and undo or continue a run that failed | git_util, repolog, report, common, gitrun, guards, mtimes, payload_guards, payload_restore, payload_upload, remote_ops, restore_names, restore_only, runreport, stage, vault_store, upgrade2 |
@@ -324,7 +324,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `blob.refs` | References: `sha256:<64 lowercase hex>`, and short forms of at least six hex characters | - |
 | `blob.runs` | The run files of `gc`: a start, an end, and the clock between them | store, client |
 | `blob.settings` | The store's settings in one place: the constants every module used to define for itself, and the one function that says why a `config NAME VALUE` must refuse | - |
-| `blob.store` | One store on one Seafile library: `put`, `get`, `cat`, `exists`, `stat` | cache, freshness, pins, recover, refs, transfer, client, git_util, listing, snapshot.common, snapshot.payload_repair, snapshot.payload_upload |
+| `blob.store` | One store on one Seafile library: `put`, `get`, `cat`, `exists`, `stat` | cache, freshness, pins, recover, refs, transfer, client, client_base, git_util, listing, snapshot.common, snapshot.payload_repair, snapshot.payload_upload |
 | `blob.transfer` | Many small files of one folder in one transfer: the zip read | git_util |
 
 <!-- end of the module index -->

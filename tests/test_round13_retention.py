@@ -95,7 +95,7 @@ class DivergentValues(UpgradeCase):
         with patch.object(self.client, "list_dir_checked", missing):
             with self.assertRaisesRegex(upgrade2.UpgradeError, "listed and could not be read"):
                 upgrade2.upgrade(*args, say=lambda text: None, sleep=lambda sec: None)
-        self.assertEqual(seen, [folder])
+        self.assertEqual(set(seen), {folder})
         self.assertNotIn(folder, self.head().state.taken_in)
         self.upgrade()
         self.assertIn(tip, self.head().state.refs.values())

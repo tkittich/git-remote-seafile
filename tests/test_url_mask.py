@@ -33,7 +33,7 @@ class NoPasswordInAMessage(unittest.TestCase):
     def test_an_advised_command_names_the_address_and_not_its_password(self):
         """Walk-through of 2026-12-25: a refused push said ``upgrade <url>``, and the person had to know which address was meant."""
         text = "run 'git-remote-seafile upgrade <url>' once, or git remote set-url origin <url>"
-        self.assertEqual(url.with_url(text, "seafile://alice:s3cret@host/lib/r"), "run 'git-remote-seafile upgrade seafile://host/lib/r' once, or git remote set-url origin <url>")
+        self.assertEqual(url.with_url(text, "seafile://alice:s3cret@host/lib/r"), "run 'git-remote-seafile upgrade seafile://https://host/lib/r' once, or git remote set-url origin <url>")
         self.assertEqual(url.with_url("git-remote-seafile doctor <url> --set-history 30", "seafile://My Library/r"), 'git-remote-seafile doctor "seafile://My Library/r" --set-history 30')
         self.assertEqual(url.with_url(text, ""), text)
 

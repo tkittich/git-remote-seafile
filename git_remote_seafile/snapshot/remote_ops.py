@@ -13,6 +13,7 @@ from . import common
 from . import gitrun
 from . import branches
 from . import payload_guards
+from . import runreport
 
 
 def source_remote_urls(source: Path) -> list[tuple[str, str]]:
@@ -22,7 +23,7 @@ def source_remote_urls(source: Path) -> list[tuple[str, str]]:
     what the user means by "my code remote", and a repository that is not a git
     repository at all simply has no remotes.
     """
-    said = gitrun.ask_repository(source, ["config", "--local", "--get-regexp", r"^remote\..*\.(url|pushurl)$"], no=(1,)) or ""
+    said = gitrun.ask_repository(source, ["config", "--local", "--includes", "--get-regexp", r"^remote\..*\.(url|pushurl)$"], no=(1,)) or ""
     found: list[tuple[str, str]] = []
     for line in said.splitlines():
         key, _, value = line.partition(" ")
@@ -350,6 +351,7 @@ def push_snapshot(
                     rebased = branches.commit_tree(git_dir, work_tree, tree, tip, payload_guards.with_tool_trailer(message))
                     branches.set_branch(git_dir, work_tree, branch, rebased, current)
                     current, base = rebased, tip
+                    runreport.RUN_FACTS["commit"] = rebased          # `--json` named the one before, which is on no branch (W673)
                     why = "moved"
                     continue
                 if tip and base and branches.is_ancestor(git_dir, work_tree, tip, base):          # an older one of this vault's own: only the refusal is news

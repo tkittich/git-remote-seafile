@@ -172,6 +172,7 @@ class _History(NamedTuple):
     expired: int                 #: commits --payload-keep leaves out of the count
     lost_paths: tuple[str, ...] = ()  #: paths only the commits --payload-keep leaves out hold
     where: "dict[str, dict[str, list[str]]] | None" = None  #: with ``say_where``: each branch and tag, by the name a person knows -> its newest snapshot's objects and their paths
+    sizes: "dict[str, set[int]]" = {}  #: every size the manifests give an object: one, but for some of earlier versions (W672)
 
 
 def _name_the_refs(repo: Path, remote: str, refs: "list[str]") -> "tuple[str, dict[str, str]]":
@@ -312,7 +313,7 @@ def _hashes_in_history(
             return _History({}, 0, 0, tips, dropped, expired, lost)
         blobs = set(payload_manifest.manifests_in(repo, None, commits, cwd=Path(td)))
         refusal = "refusing to decide what is unreferenced"
-        hashes = {item["sha256"]: item["size"] for item in payload_manifest.manifest_items(repo, None, sorted(blobs), cwd=Path(td), refusal=refusal)}
+        sizes = payload_manifest.sizes_named(payload_manifest.manifest_items(repo, None, sorted(blobs), cwd=Path(td), refusal=refusal))
         where: "dict[str, dict[str, list[str]]] | None" = None
         if say_where and keep is not None:
             where, on_the_remote = {}, {oid for oid, _, ref in names if ref in named}
@@ -322,7 +323,7 @@ def _hashes_in_history(
                     needs = where.setdefault(_name_for_a_person(ref, named, (wanted or {}).get(ref) == oid), {})
                     for item in payload_manifest.manifest_items(repo, None, held, cwd=Path(td), refusal=refusal):
                         needs.setdefault(item["sha256"], []).append(item["path"])
-        return _History(hashes, len(commits), len(blobs), tips, dropped, expired, lost, where)
+        return _History({sha: max(found) for sha, found in sizes.items()}, len(commits), len(blobs), tips, dropped, expired, lost, where, sizes)
 
 
 def _name_for_a_person(ref: str, named: "dict[str, str]", on_the_remote: bool) -> str:
@@ -648,7 +649,7 @@ def payload_gc(
     gone = {name for name in named if name not in stored}
     gone_unused = {name for name in gone if payload2.parse_name(name)[0] not in referenced}      # type: ignore[index]
     # Held is a file at the size the manifest gives: a file of another size is damaged, and a restore refuses it (W605).
-    held_hashes = {name[:64] for name, size in stored.items() if payload2.parse_name(name) and size == sizes_by_hash.get(name[:64], size)}
+    held_hashes = {name[:64] for name, size in stored.items() if payload2.parse_name(name) and size in history.sizes.get(name[:64], (size,))}
     gone_used = {name for name in gone - gone_unused if payload2.parse_name(name)[0] not in held_hashes}      # type: ignore[index]  # another copy is there: nothing is missing
     missing = referenced - held_hashes - set(state.lost)
     listed = {payload2.parse_name(name)[0] for name in gone_used} & missing      # type: ignore[index]

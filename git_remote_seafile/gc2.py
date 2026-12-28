@@ -403,6 +403,9 @@ def _delete(client: SeafileClient, repo_id: str, path: str, report: "Report", *,
     before()          # outside the delete error handler: rollback stops the entire run
     try:
         if path.endswith("/"):
+            if why_not := fence2.another_inside(client, repo_id, path.rstrip("/")):
+                report.note(f"{path} is out of use here and was not deleted: {why_not}")
+                return False
             client.delete_entry(repo_id, path.rstrip("/"))
         else:
             client.delete_file_checked(repo_id, path)

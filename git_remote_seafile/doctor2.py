@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from .upgrade2 import OLD_OBJECT
 from . import fence2, lists2, numbering, payload2, remote2, repolog
+from .client_base import _LAYOUT_DIR_NAMES
 from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient
 from .listing import entries_of, file_sizes, listed_size
 from .report import shown
@@ -79,6 +80,17 @@ def store_here(client: SeafileClient, repo_id: str, repo_path: str) -> "str | No
     return None
 
 
+def taken_here(client: SeafileClient, repo_id: str, repo_path: str) -> "str | None":
+    """Why nothing is begun in *repo_path*, where no repository is: it is a store, or in a folder another repository keeps its own files in.  Asked before the first byte of a push, a snapshot
+    and a large file.  One pushed into ``refs`` stopped every push to the outer one, and the ``upgrade`` that this advised named the inner one's files to be removed (W669)."""
+    parts = repo_path.strip("/").split("/")
+    for at, name in enumerate(parts):
+        above = "/" + "/".join(parts[:at])
+        if (name in _LAYOUT_DIR_NAMES or name.startswith("refs.pre2-")) and {"refs", "objects"} <= {str(e.get("name")) for e in entries_of(client, repo_id, above)}:
+            return f"{repo_path} is inside the repository at {above}, in the folder '{name}' that it keeps its own files in: use another folder"
+    return store_here(client, repo_id, repo_path)
+
+
 def _list_findings(unreadable: "dict[str, str]", untold: "dict[str, str]", state: repolog.State) -> "list[Finding]":
     """What is said of the list files the log names: damaged ones are repaired, and of one that could not be checked nothing is known."""
     out: "list[Finding]" = []
@@ -99,10 +111,13 @@ def _leftovers(client: SeafileClient, repo_id: str, base: str) -> "list[Finding]
         found = [f"{base}/{payload2.TEMP_FOLDER}/{e['name']}" for e in entries_of(client, repo_id, f"{base}/{payload2.TEMP_FOLDER}")] if payload2.TEMP_FOLDER in there else []
         packs = remote2.PACK_FOLDER.rpartition("/")
         found += [f"{base}/{packs[0]}/{e['name']}" for e in entries_of(client, repo_id, f"{base}/{packs[0]}") if e.get("type") == "dir" and numbering.original_of(str(e["name"])) == packs[2]]
+        inside = [why for folder in found if (why := fence2.another_inside(client, repo_id, folder)) is not None]
     except SeafileAPIError as exc:
         return [Finding("warn", f"what stopped commands left could not be looked for ({exc})")]
     if not found:
         return []
+    if inside:          # "you may delete them" was said of a whole repository (W674)
+        return [Finding("FAIL", why) for why in inside[:3]]
     return [Finding("warn", f"{len(found)} folder(s) that no log entry names, left by a command that was stopped or is still running: {', '.join(found[:3])}. "
                     "They only take space: when no command is running on any machine, you may delete them in the library's web interface")]
 

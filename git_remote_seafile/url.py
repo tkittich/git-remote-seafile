@@ -27,7 +27,7 @@ def _cut_password(host: str, url: str) -> bool:
 
 
 def _perhaps_a_password(url: str) -> ValueError:
-    return ValueError(f"Invalid Seafile URL format: what stands before the first '/' is no host name and port (leave a user name and password out of the address): {mask_url(url)}")
+    return ValueError(f"Invalid Seafile URL format: what stands before the first '/' is no host name and port (leave a user name and password out of the address): {_without_userinfo(url)}")
 
 
 def _port_or_none(parsed: ParseResult, url: str) -> int | None:
@@ -46,7 +46,7 @@ def _port_or_none(parsed: ParseResult, url: str) -> int | None:
             raise _perhaps_a_password(url) from None
         host_part = parsed.netloc.rsplit("@", 1)[-1]          # no password in the message
         raise ValueError(
-            f"Invalid Seafile URL format: invalid port in '{host_part}': {mask_url(url)}"
+            f"Invalid Seafile URL format: invalid port in '{host_part}': {_without_userinfo(url)}"
         ) from None
 
 
@@ -100,19 +100,21 @@ def _cut_to_the_last_at(url: str) -> str:
     return front + scheme + rest.rpartition("@")[2]
 
 
+def _place(address: str) -> "SeafileURL | None":
+    """The place *address* names, for a comparison with another spelling; ``None`` when it names none."""
+    try:
+        return replace(parse_seafile_url(address), raw_url="")
+    except ValueError:
+        return None
+
+
 def without_password(typed: str) -> str:
     """An address as this tool keeps and prints it, taken where it is typed or read back: the user name and password in it are never used, and what is not kept is in no
     message, no setting and no reflog (W641).  An address stays as it is when what is left would name another place: ``team@files`` is a library name too."""
     if "://" not in typed or "@" not in typed:
         return typed
-    def place(address: str) -> "SeafileURL | None":
-        try:
-            return replace(parse_seafile_url(address), raw_url="")
-        except ValueError:
-            return None
-
-    bare = mask_url(typed)
-    meant, left = place(typed), place(bare)
+    bare = _without_userinfo(typed)
+    meant, left = _place(typed), _place(bare)
     if meant is None:          # no address at all as it was typed: a "/" or "#" in the password
         return bare if left is None or left.server_url else typed
     if meant == left:
@@ -138,19 +140,33 @@ def store_address(typed: str) -> str:
 
 
 def mask_url(url: str) -> str:
-    """Return *url* with any ``user:password@`` userinfo redacted.
+    """*url* as a message prints it: never with a password in it, and never the address of another place (W667).
 
-    A URL a user typed may embed credentials (`seafile://user:pass@host/...`),
-    and URLs end up echoed -- in the gc tip that names the raw URL, in lock
-    wait messages, in CLI status lines.  Anything interpolated into output
-    goes through this first, so the token a user keeps in the URL never lands
-    in a terminal scrollback or a pasted log.  URLs without userinfo are
-    returned unchanged.
+    A URL a user typed may embed credentials (`seafile://user:pass@host/...`), and URLs end up echoed: in tips,
+    in lock messages, in status lines, in commands to paste.  Where the address cannot be written without its
+    user name (``team@files`` is a library), the name stays, and a password there becomes ``***``.
+    """
+    bare = _without_userinfo(url)
+    front, body = (url[:10], url[10:]) if url[:10].lower() == "seafile://" else ("", url)
+    if bare == url or not front or body.lower().startswith(("http://", "https://")):          # the server is written out: the same place without the user name
+        return bare
+    meant = _place(url)
+    if meant is None or meant == _place(bare):
+        return bare
+    if meant.server_url is not None:
+        return without_password(url)
+    first, slash, path = body.partition("/")
+    user, _, rest = first.rpartition("@") if "@" in first.rstrip("@") else body.rpartition("@")          # else a "/" is in the password
+    if ":" not in unquote(user):
+        return url
+    return f"{front}***@{rest}{slash}{path}" if "@" in first.rstrip("@") else f"{front}***@{rest}"
 
-    Nested schemes are the common spelling here (`seafile://https://host/...`
-    is how parse_seafile_url accepts an explicit server), so the seafile://
-    prefix is stripped before parsing and re-added afterwards: urlparse sees
-    the *inner* scheme's authority, which is where the credentials live.
+
+def _without_userinfo(url: str) -> str:
+    """*url* without what stands before the ``@``; it may be another place then (``team@files`` is a library name).
+
+    ``seafile://https://host/...`` is a common spelling, so the ``seafile://`` prefix is taken off before
+    parsing and put back: urlparse then sees the *inner* scheme's authority, which is where a password is.
     """
     prefix = ""
     body = url
@@ -266,11 +282,11 @@ def _path_components(raw: str, url: str) -> list[str]:
     for part in components:
         if part in (".", ".."):
             raise ValueError(
-                f"Invalid Seafile URL format: path segments cannot contain '.' or '..': {mask_url(url)}"
+                f"Invalid Seafile URL format: path segments cannot contain '.' or '..': {_without_userinfo(url)}"
             )
         if "\x00" in part:
             raise ValueError(
-                f"Invalid Seafile URL format: path segments cannot contain a NUL byte: {mask_url(url)}"
+                f"Invalid Seafile URL format: path segments cannot contain a NUL byte: {_without_userinfo(url)}"
             )
         if "\\" in part:
             # A backslash is a separator on Windows and a letter elsewhere, so
@@ -278,7 +294,7 @@ def _path_components(raw: str, url: str) -> list[str]:
             # forward-slash form, and a component holding a backslash slipped
             # past the working-tree collision guard.
             raise ValueError(
-                f"Invalid Seafile URL format: path segments cannot contain a backslash: {mask_url(url)}"
+                f"Invalid Seafile URL format: path segments cannot contain a backslash: {_without_userinfo(url)}"
             )
     return components
 
@@ -405,11 +421,11 @@ def parse_seafile_url(url: str) -> SeafileURL:
         parsed = urlparse(stripped)
         if parsed.fragment or parsed.query or parsed.params:
             # urlparse cuts the path at '#', '?' and ';', so ``.../code/project#2`` named ``/project`` while the bare form names ``/project#2`` (review of classes P, W154)
-            raise ValueError(f"Invalid Seafile URL format: a '#', '?' or ';' in the path is not part of a place here; write it as %23, %3F or %3B: {mask_url(url)}")
+            raise ValueError(f"Invalid Seafile URL format: a '#', '?' or ';' in the path is not part of a place here; write it as %23, %3F or %3B: {_without_userinfo(url)}")
         scheme = parsed.scheme
         host = (parsed.hostname or "").lower()
         if not host or host in (".", ".."):
-            raise ValueError(f"Invalid Seafile URL format: invalid host '{host}': {mask_url(url)}")
+            raise ValueError(f"Invalid Seafile URL format: invalid host '{host}': {_without_userinfo(url)}")
         port = _port_or_none(parsed, url)
         shown = _bracketed(host)
         if port and not ((scheme == "https" and port == 443) or (scheme == "http" and port == 80)):
@@ -429,12 +445,12 @@ def parse_seafile_url(url: str) -> SeafileURL:
             path_parts = parts
 
     if not path_parts:
-        raise ValueError(f"Invalid Seafile URL format: {mask_url(url)}")
+        raise ValueError(f"Invalid Seafile URL format: {_without_userinfo(url)}")
 
     # A lone hostname-shaped segment is a server with no library named.
     if server_url is None and len(path_parts) == 1 and _looks_like_host(path_parts[0]):
         raise ValueError(
-            f"'{mask_url(url)}' names a server but no library. Write "
+            f"'{_without_userinfo(url)}' names a server but no library. Write "
             f"seafile://{path_parts[0]}/<library>/<path>, or "
             f"seafile://https://{path_parts[0]}/<library>/<path> to be explicit."
         )

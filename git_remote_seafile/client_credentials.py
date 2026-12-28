@@ -34,6 +34,14 @@ def _client() -> "ModuleType":
 _APPROVED: "set[tuple[str, str, str]]" = set()
 _APPROVED_LOCK = threading.Lock()
 
+_SAID_UNUSED: "list[bool]" = []
+
+
+def _without_login(server: str) -> str:
+    """*server* without a user name and password: they are never used, and the address is printed."""
+    return re.sub(r"(?i)^(https?://)[^/?#]*@", r"\1", server)
+
+
 class _CredentialsMixin(ClientHost):
     """Where the token and the server come from: environment, config file, git credential store, the desktop client's accounts."""
 
@@ -69,7 +77,7 @@ class _CredentialsMixin(ClientHost):
         The library behind the requests names a header it cannot send in its error, value and all: a token
         file that ended in a line break printed the token.  And an address without its ``https://`` read as
         a network fault, which sent the person looking for one."""
-        self.server_url = re.sub(r"(?i)^(https?://)[^/?#]*@", r"\1", str(self.server_url).strip().rstrip("/"))          # a user name and password there are never used, and it is printed
+        self.server_url = _without_login(str(self.server_url).strip().rstrip("/"))          # a user name and password there are never used, and it is printed
         try:
             server = urlparse(self.server_url)
             known = server.scheme in ("http", "https") and bool(server.hostname)
@@ -108,6 +116,9 @@ class _CredentialsMixin(ClientHost):
         """
         if self._credentials_from_env(require_token):
             return
+        if require_token and os.environ.get("SEAFILE_TOKEN") and not (os.environ.get("SEAFILE_SERVER") or "").strip() and not _SAID_UNUSED:
+            _SAID_UNUSED.append(True)          # once: a snapshot makes a client for each upload at a time
+            sys.stderr.write("Note: SEAFILE_TOKEN is set without SEAFILE_SERVER, so it is not used: a token is only sent to the server it names. The saved login is used instead, if there is one.\n")
         config_path = Path.home() / ".git-seafile.json"
         found, cfg_server, cfg_token = self._credentials_from_config_file(config_path, require_token)
         if found:
@@ -138,13 +149,15 @@ class _CredentialsMixin(ClientHost):
         Scoping it costs an explicit SEAFILE_SERVER, and the failure message
         names the omission rather than reporting "no credentials".
         """
-        env_server = os.environ.get("SEAFILE_SERVER")
+        env_server = _without_login((os.environ.get("SEAFILE_SERVER") or "").strip())
         env_token = os.environ.get("SEAFILE_TOKEN")
         if env_server and (env_token or not require_token):
             if self._may_replace_server_url(env_server):
                 self.server_url = env_server.rstrip("/")
                 self._adopt_token(env_token, "SEAFILE_TOKEN")
                 return True
+        elif env_server and not self.server_url:          # it says which server: a saved login for another one was used, and the push went there without a word (W668)
+            self.server_url = env_server.rstrip("/")
         return False
 
     def _may_replace_server_url(self, source_server: str) -> bool:
@@ -359,6 +372,8 @@ class _CredentialsMixin(ClientHost):
                     "SEAFILE_SERVER/SEAFILE_TOKEN were not used for this server; "
                     "they are only sent to the server they name"
                 )
+            elif env_server and not env_token and normalize_netloc(env_server) == normalize_netloc(self.server_url):
+                skipped.append("SEAFILE_SERVER names this server, and no login is saved for exactly this address: set SEAFILE_TOKEN too, or unset SEAFILE_SERVER to use a saved login for another server")
             if cfg_token and not cfg_server:
                 skipped.append(
                     f"{config_path} holds a token but no \"server\", so the token was "
