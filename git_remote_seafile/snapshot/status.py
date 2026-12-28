@@ -1,3 +1,5 @@
+"""``status``: what a snapshot would capture now, and what was pushed; it changes nothing."""
+
 from __future__ import annotations
 
 import sys

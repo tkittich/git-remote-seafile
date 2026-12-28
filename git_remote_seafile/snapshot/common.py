@@ -1,3 +1,4 @@
+"""The constants and the error that every module of the snapshot tool shares."""
 
 from __future__ import annotations
 

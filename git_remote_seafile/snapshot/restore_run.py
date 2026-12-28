@@ -1,3 +1,5 @@
+"""``restore`` and ``restore-drill``: clone, check out, verify, and undo or continue a run that failed."""
+
 from __future__ import annotations
 
 

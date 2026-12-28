@@ -1,4 +1,4 @@
-"""The one session opener of the overlay commands: **every verb opens its store through here**, so the store handle, the answer to "what does the server say about this
+"""The one session opener of the overlay commands: **every verb opens its store through here**.  So the store handle, the answer to "what does the server say about this
 account and library", the record cache (keyed by the store's marker id) and the writer are made once per command and are the same for every verb.  Before this, ``status`` read the
 marker before the cache was keyed and ``put`` did not, and the two keys never met.
 

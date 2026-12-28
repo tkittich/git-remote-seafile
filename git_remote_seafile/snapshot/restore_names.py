@@ -1,3 +1,5 @@
+"""Names and links the target volume cannot hold as the snapshot has them."""
+
 from __future__ import annotations
 
 import errno

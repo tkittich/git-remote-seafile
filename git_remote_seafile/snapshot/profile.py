@@ -1,3 +1,5 @@
+"""How the vault stores its objects (compressed or raw), the space a run needs, and packing the vault."""
+
 from __future__ import annotations
 
 

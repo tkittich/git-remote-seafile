@@ -1,3 +1,5 @@
+"""The manifest, a snapshot's list of its large files: made, checked and read; and the cache of their hashes."""
+
 from __future__ import annotations
 
 from .. import git_util, payload2

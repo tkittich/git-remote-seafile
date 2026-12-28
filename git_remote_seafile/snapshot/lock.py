@@ -1,3 +1,5 @@
+"""The lock of a vault, and whether the process that holds it still runs on this machine."""
+
 from __future__ import annotations
 
 from typing import Any

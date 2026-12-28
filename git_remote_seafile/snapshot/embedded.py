@@ -1,3 +1,5 @@
+"""Repositories inside the source, whose files are captured as plain files, and names that differ only in case."""
+
 from __future__ import annotations
 
 import fnmatch

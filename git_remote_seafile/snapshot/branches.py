@@ -1,3 +1,5 @@
+"""The branches of the vault: the current tip, moving and setting aside a branch, and which commit the next snapshot extends after a fetch."""
+
 from __future__ import annotations
 
 from pathlib import Path

@@ -325,33 +325,7 @@ Implausible values — a sub-1 threshold, a non-positive git ceiling — fall ba
 
 ### 4.9 Module Map
 
-| Module                               | Responsibility                                                                                                                                                        |
-| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `url.py`                             | Seafile URL parsing, scheme extraction, port normalization, path validation (`parse_seafile_url`, `SeafileURL`)                                                       |
-| `config.py`                          | Git configuration resolution with typed structured defaults (`RemoteConfig`)                                                                                          |
-| `client.py`                          | Seafile Web API client, token discovery, server-time estimation                                                                                                       |
-| `refs.py` | Ref name rules, and the refs of the old layout (what `upgrade` reads) |
-| `packs.py`                           | Remote packfile discovery, streaming download, integrity verification, atomic installation (`fetch_and_install_pack`, `check_remote_has_packs`, `is_valid_pack_name`) |
-| `later.py` | What says that a later version wrote a file: its version, the first bytes of its compression (§4.4) |
-| `repolog.py`, `remote2.py` | The log: encode and decode, read, write-once commit with read-back, the rollback memory (§4.4) |
-| `gc2.py`, `lists2.py` | `gc`: forget, sweep, merge, `--full`; the retired lists (§4.5) |
-| `repair2.py`, `doctor2.py`, `upgrade2.py`, `fence2.py`, `push2.py` | `repair` (adds only), the log checks of `doctor`, `upgrade` and the fence it leaves, the push decision and upload (§4.4) |
-| `payload2.py`, `freshcopy.py`, `numbering.py`, `listing.py` | Large files and their indexes; copies to unused names; how the server numbers a taken name; a listing as proof (§4.4) |
-| `client_base.py`, `client_credentials.py`, `client_dirs.py`, `client_files.py`, `client_host.py` | Parts of `client.py`: errors, where the token comes from (with `gitcred.py`), folders, files, their types |
-| `report.py`, `still.py`, `units.py` | What a command says and its exit code; the "still working" line at a terminal; how sizes are written |
-| `children.py`, `scratch.py`, `appdirs.py` | Starting and stopping child processes; the scratch repository of `gc`, `repair` and `upgrade`; where files are kept on this machine |
-| `servertest.py`, `backup.py`, `upgrade_all.py` | The test of the server before a repository relies on it; the copy `upgrade` makes first; `upgrade --all` |
-| `lfs.py`                             | Git LFS custom transfer agent                                                                                                                                         |
-| `safety.py`                          | Pre-flight guardrails and synced-library discovery                                                                                                                    |
-| `git_util.py`                        | Git plumbing wrappers, shallow/promisor probing, `merge-base` ancestry                                                                                                |
-| `helper.py`                          | The remote-helper protocol handler (`capabilities`, `list`, `push`, `fetch`)                                                                                          |
-| `cli.py`                             | Subcommand dispatch and stdio discipline                                                                                                                              |
-| `login.py`                           | `login`: password to API token, saved owner-only; the only code that writes a credential |
-| `library_setup.py`                   | `doctor --create-library` / `--set-history`: library creation and the history finding |
-| `lfs_setup.py`                       | `lfs-setup`: the four Git LFS settings from the repository's own `seafile://` remote |
-| `settings_report.py`                 | `config`: every behavioural setting, its value and its source |
-| `diagnose.py`                        | `doctor`'s server checks (conflict walk, upload-limit probe) and the body-limit classification the push uses to split a pack |
-| `seafile_paths.py`, `sqlite_read.py` | Desktop client discovery and read-only SQLite access                                                                                                                  |
+Where things are, which function to use for a common job, the rules several modules rely on, and one line for every module: [ARCHITECTURE.md](ARCHITECTURE.md). Tests hold that page to the code.
 
 ### 4.10 The Snapshot Complement
 

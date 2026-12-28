@@ -1,3 +1,5 @@
+"""The large-file options, what a vault remembers of them, and the large-file step of a snapshot run."""
+
 from __future__ import annotations
 
 import argparse

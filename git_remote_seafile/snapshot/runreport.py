@@ -1,3 +1,5 @@
+"""The report of a run: its counted warnings, its exit code and its ``--json`` document."""
+
 from __future__ import annotations
 
 import argparse

@@ -1,3 +1,5 @@
+"""Which files go to the large-file store and which to git: what the automatic rule did, and the measurements it rests on."""
+
 from __future__ import annotations
 
 import os

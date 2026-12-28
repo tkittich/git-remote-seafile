@@ -1,3 +1,5 @@
+"""The remote of a vault: whether it is the right one, pushing a snapshot to it, and what was last pushed."""
+
 from __future__ import annotations
 
 from . import payload_upload

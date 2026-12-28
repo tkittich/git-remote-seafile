@@ -54,6 +54,7 @@ _DOC_NAMES = (
     "UPGRADING.md",
     "LIMITATIONS.md",
     "DESIGN.md",
+    "ARCHITECTURE.md",
     "SECURITY.md",
     "RUNBOOK.md",
     "CHANGELOG.md",

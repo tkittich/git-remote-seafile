@@ -1,3 +1,5 @@
+"""How the snapshot tool runs git: the environment, the limits, the progress line, and what an answer or a failure means."""
+
 from __future__ import annotations
 
 import contextlib

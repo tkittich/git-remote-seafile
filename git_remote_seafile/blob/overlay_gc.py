@@ -1,4 +1,4 @@
-"""A freeing run's second half: **tombstone, re-read, rescue, and the run's own delete** (BLOB_FOR_A_PERSON.md draft 11 section 4 (6) steps (5) to (8); DESIGN_REVIEW_TRIAGE_R21.md D108; since round 26 (ONE) there is no grace between a tombstone and its delete).
+"""A freeing run's second half: **tombstone, re-read, rescue, and the run's own delete**.  (BLOB_FOR_A_PERSON.md draft 11 section 4 (6) steps (5) to (8); DESIGN_REVIEW_TRIAGE_R21.md D108; since round 26 (ONE) there is no grace between a tombstone and its delete).
 
 ``quarantine`` runs after the report has decided (step (4): the candidates, their sizes from proved fan-out listings) in every run.  It
 *renames* a batch of due objects to ``<sha>.gc-<run>`` beside where they were: a rename frees no quota (F10), keeps the bytes and the listed time (F15), and is undone by renaming back.

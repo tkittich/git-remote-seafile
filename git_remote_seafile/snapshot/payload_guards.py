@@ -1,3 +1,5 @@
+"""What is asked before and after large files move: quota, space, a newer tool, an incomplete history, files that changed meanwhile."""
+
 from __future__ import annotations
 
 import json

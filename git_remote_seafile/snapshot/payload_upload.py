@@ -1,3 +1,5 @@
+"""Finds, hashes and uploads the large files of a snapshot, and checks before and after the push that the server has them."""
+
 from __future__ import annotations
 
 

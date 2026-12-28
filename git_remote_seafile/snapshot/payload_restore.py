@@ -1,3 +1,5 @@
+"""Fetches the large files of a snapshot, checks each against its hash and puts it in place; also continues a restore that stopped."""
+
 from __future__ import annotations
 
 import errno

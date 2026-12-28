@@ -43,6 +43,9 @@ library (`seafile://<library>/<path>`), plus a **whole-tree snapshot tool**
 (`git seafile-snapshot`) that is shipped in the same wheel and version. Python 3.10+,
 no runtime dependency except `requests`, no dev dependencies.
 
+**[ARCHITECTURE.md](ARCHITECTURE.md) is the map:** the parts, one line for every module, which function to use for a common job, and the rules several modules rely on.
+Read its section 2 before you write a helper, and its section 3 before you change a function named there. After a change of modules or imports run `python tools/module_map.py --write`.
+
 | Where | What |
 | :--- | :--- |
 | `git_remote_seafile/` | the package: the helper (`helper`, `push2`, `remote2`), the log (`repolog`, `lists2`), `gc2`, `repair2`, `upgrade2`, `doctor2`, `fence2`, the client (`client*`), LFS, safety guards |
@@ -130,6 +133,8 @@ identity and the first CI failures of a release have always been environmental.
 
 ## Rules that are enforced by tests (so you will hit them)
 
+- **The map is held to the code** (`tests/test_architecture.py`): every module says in its docstring what it does, the index in `ARCHITECTURE.md` is what the code gives, a module that
+  starts to use a shared rule is added to that rule, and imports between the parts and import cycles only become fewer.
 - **What stops each root class** is in `tests/test_root_classes.py`: a new check is entered there, and the count of classes left to review only goes down.
 - **No hand-made fake client for a write or a delete**: drive the real client against `e2e_harness.SeafileStub` (`tests/test_ratchets.py` counts the fakes; only down).
 - **A git command that fails raises.** `run_git_checked(..., check=False)` and a direct git call in the snapshot tool are listed and only become fewer.

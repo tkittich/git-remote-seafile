@@ -1,3 +1,5 @@
+"""Stages the source into the index of the vault, applies the excludes and writes the snapshot commit."""
+
 from __future__ import annotations
 
 import fnmatch

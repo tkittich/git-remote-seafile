@@ -1,3 +1,5 @@
+"""Hashes many large files at a time, as many as the disk can feed."""
+
 from __future__ import annotations
 
 import os

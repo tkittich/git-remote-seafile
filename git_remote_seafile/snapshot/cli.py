@@ -1,3 +1,5 @@
+"""The entry point of ``git seafile-snapshot``: runs the command that was typed, and one snapshot from the checks to the push."""
+
 from __future__ import annotations
 
 from . import prewrite

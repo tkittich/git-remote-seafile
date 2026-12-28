@@ -1,4 +1,4 @@
-"""One freeing run of the overlay store: **read, verdict, decide**, then ``overlay_gc.quarantine`` (BLOB_FOR_A_PERSON.md draft 11 section 4 (6) and section 7; DESIGN_REVIEW_TRIAGE_R17.md K27, K28).
+"""One freeing run of the overlay store: **read, verdict, decide**, then ``overlay_gc.quarantine``.  (BLOB_FOR_A_PERSON.md draft 11 section 4 (6) and section 7; DESIGN_REVIEW_TRIAGE_R17.md K27, K28).
 
 ``Housekeeper.free()`` is what ``sfblob free`` calls, run after run, and nothing else in the package calls it.  **There is one kind of run**: it frees what is due, or it is refused or
 blocked and says why.  A ``housekeeping`` setting that an earlier 0.12 candidate stored (off, report-only, tombstone, auto) is still read as a valid record and decides nothing; what a

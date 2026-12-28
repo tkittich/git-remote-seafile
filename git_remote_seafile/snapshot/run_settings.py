@@ -1,3 +1,5 @@
+"""The settings a vault remembers between runs, and the remote and source found from them."""
+
 from __future__ import annotations
 
 import re

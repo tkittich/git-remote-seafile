@@ -1,3 +1,5 @@
+"""Writes git's loose objects several at a time before ``git add``, and works out what there is to stage."""
+
 from __future__ import annotations
 
 

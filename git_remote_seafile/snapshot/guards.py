@@ -1,3 +1,5 @@
+"""Where a vault goes when none is named, and the refusal of a source or a vault inside a library that a Seafile client syncs."""
+
 from __future__ import annotations
 
 import sys

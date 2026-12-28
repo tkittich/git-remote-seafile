@@ -1,3 +1,5 @@
+"""Modification times: recorded in a snapshot, and set again on what a restore wrote."""
+
 from __future__ import annotations
 
 import sys

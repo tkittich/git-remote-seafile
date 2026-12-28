@@ -1,3 +1,5 @@
+"""The search for how much to run at once: more workers while that pays, fewer when it does not or when the server pushes back."""
+
 from __future__ import annotations
 
 import sys

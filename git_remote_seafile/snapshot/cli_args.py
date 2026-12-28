@@ -1,3 +1,5 @@
+"""The command line of the snapshot tool: every option, defined once, and the parser of each command."""
+
 from __future__ import annotations
 
 import argparse

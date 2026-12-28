@@ -1,3 +1,5 @@
+"""What is wrong with a command line that parses, and the settings a run uses once the remembered ones are filled in."""
+
 from __future__ import annotations
 
 from . import prewrite

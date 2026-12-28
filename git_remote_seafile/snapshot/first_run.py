@@ -1,3 +1,5 @@
+"""Which folders a default exclude may leave out, the question a first run asks about them, and the warning about files that look like credentials."""
+
 from __future__ import annotations
 
 import argparse

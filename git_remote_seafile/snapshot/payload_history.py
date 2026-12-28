@@ -1,3 +1,5 @@
+"""What older snapshots name that the kept ones do not, for ``payload gc --payload-keep``."""
+
 from __future__ import annotations
 
 import os
