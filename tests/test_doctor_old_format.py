@@ -57,10 +57,10 @@ class DoctorOnAnOldRepository(unittest.TestCase):
         self.assertIn("Note: there is no folder '/fresh' in library 'testlib'", done.stdout)
         self.assertIn("or the address is mistyped", done.stdout)
         self.assertNotIn("can read: 0 branch(es)", done.stdout)
-        self.assertIn("this check made the folder", done.stdout)
+        self.assertIn("restore it from the library's trash before anyone pushes here", done.stdout)
+        self.assertIn("can write and delete in / (/fresh is not there; the first push makes it)", done.stdout)
         _url, again = self._doctor("fresh")
-        self.assertIn("Note: the folder '/fresh' in library 'testlib' is empty", again.stdout)
-        self.assertNotIn("this check made the folder", again.stdout)
+        self.assertIn("there is no folder '/fresh'", again.stdout, "a check that makes the folder hides a deleted one from the library's trash")
         self.assertEqual(again.returncode, 0)
 
     def test_a_repository_in_format_2_is_told_to_clone(self):

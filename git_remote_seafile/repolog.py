@@ -708,9 +708,10 @@ def ambiguous_tail(head: Head) -> str:
     if head.seq == head.top and head.seq >= 0:
         return ""
     prefix = f"the last readable entry is {head.seq}" if head.seq >= 0 else "no entry is readable"
-    return (f"unreadable final log entry {head.top} ({prefix}). An interrupted upload and damage after a successful write "
-            "cannot be distinguished. Stop writers and restore a verified library backup, or recover into a new repository "
-            "from a complete independent copy (RUNBOOK section 2, 'The newest log entry cannot be read'). Do not delete log entries")
+    name = entry_path("", head.top).lstrip("/")
+    return (f"unreadable final log entry {head.top} ({prefix}). Stop writers, and open the history of the file {name} in the library's web interface. If it lists an earlier version, the entry was "
+            "damaged after it was written: restore that version and run the command again. If it lists none, the upload may have stopped part way: restore a verified library backup, or recover "
+            "into a new repository from a complete independent copy (RUNBOOK section 2, 'The newest log entry cannot be read'). Do not delete log entries")
 
 
 def require_resolved(head: Head | None) -> None:
@@ -773,6 +774,7 @@ def check_not_rolled_back(
     raise LogRolledBack(
         f"the repository {now}, and {who} has seen entry {seq}: "
         + ("it has been put back to an earlier state. " if head is None or head.seq < seq else "it has been put back to an earlier state and written on again, or the log was replaced. ")
+        + ("If its folder was deleted or moved in the web interface, restore it from the library's trash. " if head is None else "")
         + f"If that was meant (a library restore), {accept}"
     )
 
@@ -1093,7 +1095,8 @@ def require_nothing_gone(client: SeafileClient, repo_id: str, repo_path: str, st
     gone = something_named_is_gone(client, repo_id, repo_path, state)
     if gone:
         raise LogError(f"{gone}, which the repository's log names, is not on the server at the size it was stored with (a library restore, a deletion, or a damaged file), so {then}. "
-                       "Run 'git-remote-seafile repair <url>' from a clone that has the history, then run the command again")
+                       "Restore it in the library's web interface, from the trash if it was deleted or from its history if it was damaged, or run 'git-remote-seafile repair <url>' from a clone that has the history; "
+                       "then run the command again")
 
 
 def _new_list_not_there(client: SeafileClient, repo_id: str, repo_path: str, parent: "State | None", wanted: "State") -> "str | None":

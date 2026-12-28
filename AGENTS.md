@@ -122,6 +122,8 @@ is faster than a CI round trip.
 
 **Real upgrades** are a drill step (`tools/upgrade_drill.py`, step `upgrade_drill`): the released 0.10 and 0.11 programs fill a library on a throwaway server, this tree upgrades it and compares everything. Run it after any change to the upgrade code.
 
+**Recovery advice** is a drill step too (`tools/recovery_drill.py`, step `recovery_drill`): each kind of stored file is deleted or damaged, the message is checked, and the file is restored as the web interface does it. Run it after changing a message that names the trash or the history, or anything that makes a folder in the library: **a folder made again hides the deleted one from the trash**.
+
 **Server drills** (`python tools/drills.py --changed <last drilled commit>`; each edition's suite and probes run on a server each): only what the changes can reach, one race round, no large-listing tests (about 30 minutes or less).
 `--full` adds three race rounds and the large-listing tests (about 40 minutes): for a release, or a change to the listing code. `--full --matrix` also upgrades from every release on
 two more servers (about 85 minutes; twelve drivers at once, the most allowed). The mutation check

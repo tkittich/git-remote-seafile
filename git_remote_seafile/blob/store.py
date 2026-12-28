@@ -386,7 +386,7 @@ class Store:
                 self._refuse_a_second_store()
             if not create:
                 raise StoreError(
-                    f"{self.root or '/'} is not a blob store (no {MARKER}); put something in it first with `put`")
+                    f"{self.root or '/'} is not a blob store (no {MARKER}); put something in it first with `put`, or, if it held one, restore its folder from the library's trash")
             self._refuse_unfit_root(entries, names)
             self._write_marker()
             self.made_here = True
@@ -401,7 +401,7 @@ class Store:
     def _refuse_a_second_store(self) -> None:
         """``put`` of a machine that has seen a store here: a second, nearly empty one must not appear in place of one renamed or removed (W383)."""
         raise StoreError(f"{self.root or '/'} holds no store now (no {MARKER}), and this machine has seen a store here: if it was renamed or moved, use its new "
-                         "address with `sfblob init`; to start a new store here on purpose, run `sfblob init --remove --store NAME`, then `sfblob init` with this address")
+                         "address with `sfblob init`; if it was deleted, restore its folder from the library's trash; to start a new store here on purpose, run `sfblob init --remove --store NAME`, then `sfblob init` with this address")
 
     def ask_the_marker(self) -> None:
         """Refuses a store whose marker this version cannot read or must not use.  A folder with no marker is left to the command: ``put`` may make a store of it."""

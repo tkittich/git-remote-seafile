@@ -176,16 +176,20 @@ def put_ticket(client: SeafileClient, repo_id: str, repo_path: str) -> bool:
     return True
 
 
-def put_back(client: SeafileClient, repo_id: str, repo_path: str) -> list[str]:
-    """Write whatever of the four is missing (over nothing but a dead lock file); return what was written."""
+def put_back(client: SeafileClient, repo_id: str, repo_path: str, state: "repolog.State | None") -> list[str]:
+    """Write whatever of the four is missing (over nothing but a dead lock file); return what was written.
+
+    *state*: what the log says (``None``: there is no log yet).  When it names packs, or branches whose packs were taken out of use, an ``objects`` folder that is not there was deleted by somebody, and the placeholder waits until it is back: the library's trash does not
+    list a deleted folder once one of that name exists again (CE and Pro 13.0, ``tools/recovery_drill.py``), so ``doctor`` itself took the way back away."""
     base = repo_path.rstrip("/")
     written: list[str] = []
     heads = _names(client, repo_id, f"{base}/refs/heads")
     if MARKER_NAME not in heads:
         client.upload_file(repo_id, f"{base}/refs/heads", MARKER_NAME, b"", replace=False)
         written.append("the marker under refs/heads")
+    deleted = state is not None and bool(state.packs or state.broken) and "objects" not in {str(e.get("name")) for e in entries_of(client, repo_id, base)}
     packs = _names(client, repo_id, f"{base}/objects/pack")
-    for suffix, data in ((".idx", empty_index()), (".pack", empty_pack())):
+    for suffix, data in () if deleted else ((".idx", empty_index()), (".pack", empty_pack())):
         if f"{PLACEHOLDER_STEM}{suffix}" not in packs:
             client.upload_file(repo_id, f"{base}/objects/pack", f"{PLACEHOLDER_STEM}{suffix}", data, replace=False)
             written.append(f"the placeholder pack{suffix}")

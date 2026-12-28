@@ -33,7 +33,7 @@ import gates  # noqa: E402
 SUITE = "suite"
 BLOB_SUITE = "suite-blob"                                 # the suite's blob classes alone
 BLOB_CLASSES = ("tests.test_realserver.BlobStoreRealServerTests",)
-PROBES = ("probe_auto", "probe_b1", "probe_leftover", "probe_migrate", "probe_trash", "probe_zip_read", "probe_batch_put", "probe_race", "upgrade_drill")
+PROBES = ("probe_auto", "probe_b1", "probe_leftover", "probe_migrate", "probe_trash", "probe_zip_read", "probe_batch_put", "probe_race", "upgrade_drill", "recovery_drill")
 EDITIONS = ("ce", "pro")
 #: server name to compose project and address: ``ce`` and ``pro`` take the suite, ``-b`` the probes, ``-m`` the upgrade matrix
 SERVERS = {"ce": ("grs-realserver", "127.0.0.1"), "pro": ("grs-realserver-pro", "127.0.0.2"), "ce-b": ("grs-realserver-b", "127.0.0.3"),

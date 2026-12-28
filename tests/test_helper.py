@@ -1300,6 +1300,7 @@ class TestFetchFailureIsLoud(unittest.TestCase):
                         h.cmd_fetch([f"{'a' * 40} refs/heads/main"])
 
             self.assertIn("truncated", str(ctx.exception))
+            self.assertIn("the stored file is damaged", str(ctx.exception))
 
     def test_streaming_pack_download_via_download_file_to(self):
         with tempfile.TemporaryDirectory() as td:

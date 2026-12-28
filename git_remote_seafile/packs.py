@@ -291,7 +291,7 @@ def fetch_and_install_pack(
         if reason == "truncated":
             raise SeafileAPIError(
                 f"Packfile {pack_name} download was truncated: expected {expected_size} bytes, "
-                f"got {staged_pack.stat().st_size} bytes."
+                f"got {staged_pack.stat().st_size} bytes. If it happens again, the stored file is damaged: run 'git-remote-seafile doctor <url>'"
             )
         if reason == "missing":
             # The 404-after-listing signature: the pack was merged and removed

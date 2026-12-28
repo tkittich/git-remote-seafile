@@ -1046,7 +1046,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             not_overtaken(also=moved)          # a rename that landed inside another machine's window, or found nothing to move because that machine had (round 12, P2-3)
         except _AlreadyUpgraded:
             return "Another machine finished the upgrade first: nothing more to do here." + (f" This machine's rename of refs/ landed inside that upgrade: run `git-remote-seafile doctor <url>`, which says whether {moved} (a folder that holds only the other machine's marker) is left to take in." if moved else "")
-        for line in fence2.put_back(client, repo_id, base):
+        for line in fence2.put_back(client, repo_id, base, None):
             say(f"Wrote {line}.")
         late_packs, late_idx = _packs(client, repo_id, f"{base}/objects/pack")
         if set(late_packs) - set(packs):
@@ -1148,7 +1148,10 @@ def _take_in_preflight(client: SeafileClient, repo_id: str, base: str, allow_low
     stuck = fence2.old_locks(client, repo_id, base).problem
     if stuck:
         raise UpgradeError(f"not started: {stuck}")
-    _large_files_listed(client, repo_id, base, head.state.indexes, "not started")          # read again after the walk, as it is then
+    listed = _large_files_listed(client, repo_id, base, head.state.indexes, "not started")          # read again after the walk, as it is then
+    repolog.require_nothing_gone(client, repo_id, base, head.state, "the upgrade was not started")          # before the lock and before anything makes the folder of a deleted pack again (W615)
+    if gone := payload2.deleted_folder(client, repo_id, base, listed - set(head.state.lost), set()):
+        raise UpgradeError(f"not started: {gone}, then run the upgrade again")
     return head, surveyed
 
 
@@ -1167,7 +1170,7 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
     facts = _Facts()
     _lock_out(client, repo_id, base, say, sleep, facts)
     moved = _rename_refs(client, repo_id, base, facts)
-    for line in fence2.put_back(client, repo_id, base):
+    for line in fence2.put_back(client, repo_id, base, head.state):
         say(f"Wrote {line}.")
     root = _names(client, repo_id, base)
     folders = sorted(n for n in root if n.startswith("refs.pre2-") and n not in head.state.taken_in)

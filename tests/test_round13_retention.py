@@ -81,7 +81,7 @@ class DivergentValues(UpgradeCase):
         tip = self.sha("late")
         format1.push(*args, self.src, self.env, ["refs/heads/late"])
         folder = upgrade2._rename_refs(*args)
-        fence2.put_back(*args)
+        fence2.put_back(*args, None)
         read = self.client.list_dir_checked
 
         seen = []
@@ -115,7 +115,7 @@ class DivergentValues(UpgradeCase):
             format1.push(*args, self.src, self.env, ["refs/tags/release"])
             if message == "one":
                 upgrade2._rename_refs(*args)
-                fence2.put_back(*args)
+                fence2.put_back(*args, None)
         self.assertEqual(len(tips), 2)
         self.upgrade()
         refs = self.head().state.refs
@@ -182,7 +182,7 @@ class DivergentValues(UpgradeCase):
             format1.push(*args, self.src, self.env, ["refs/tags/same"])
             if label == "first":
                 first = upgrade2._rename_refs(*args)
-                fence2.put_back(*args)
+                fence2.put_back(*args, None)
         move = upgrade2._rename_refs
         read = self.client.list_dir_checked
         hidden = []
@@ -302,7 +302,7 @@ class DivergentValues(UpgradeCase):
             format1.push(*args, self.src, self.env, ["refs/heads/late"])
             if side == "left":
                 upgrade2._rename_refs(*args)
-                fence2.put_back(*args)
+                fence2.put_back(*args, None)
         self.upgrade()
         state = self.head().state
         self.assertEqual(len(tips), 2)

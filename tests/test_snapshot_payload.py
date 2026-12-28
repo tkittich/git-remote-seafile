@@ -1003,6 +1003,58 @@ class PayloadBasicsTests(_PayloadFixture):
         self.assertEqual(out.count("hashing ["), 2)
 
 
+class ADeletedFolderOfLargeFiles(_PayloadFixture):
+    """A snapshot made the folder again and reported success; the library's trash then does not list the deleted one (review of the recovery drill's fixes, 2026-12-28)."""
+
+    def _delete(self, folder: str) -> "dict[str, bytes]":
+        self.stub.explicit_dirs = True
+        self.addCleanup(setattr, self.stub, "explicit_dirs", False)
+        files = self.stub.files[REPO_ID]
+        gone = {p: files.pop(p) for p in sorted(files) if p.startswith(folder + "/")}
+        self.stub.dirs[REPO_ID] = {d for d in self.stub.dirs.get(REPO_ID, set()) if not (d + "/").startswith(folder + "/")}
+        self.stub.listing_cache.clear()
+        self.assertTrue(gone)
+        return gone
+
+    def test_it_is_not_made_again_over_files_only_older_snapshots_have(self):
+        self.assertEqual(self.snapshot()[0], 0)
+        (self.src / "big1.bin").unlink()
+        (self.src / "new.bin").write_bytes(os.urandom(6000))
+        gone = self._delete(self.objects)
+        code, out, err = self.snapshot()
+        self.assertNotEqual(code, 0)
+        self.assertIn("was deleted, with 1 large file(s) that snapshots here still name and this run does not have", out + err)
+        self.assertFalse([p for p in self.stub.files[REPO_ID] if p.startswith(self.objects)])
+        self.stub.files[REPO_ID].update(gone)          # as the trash puts it back
+        self.stub.listing_cache.clear()
+        code, out, err = self.snapshot()
+        self.assertEqual(code, 0, out + err)
+
+    def test_an_empty_folder_of_that_name_is_the_way_on_when_it_is_gone_for_good(self):
+        self.assertEqual(self.snapshot()[0], 0)
+        (self.src / "big1.bin").unlink()
+        (self.src / "new.bin").write_bytes(os.urandom(6000))
+        self._delete(self.objects)
+        self.stub.dirs[REPO_ID].add(self.objects)
+        xx = hashlib.sha256(self.big1).hexdigest()[:2]
+        beside = next(data for data in (os.urandom(6000) for _ in range(100000)) if hashlib.sha256(data).hexdigest()[:2] == xx)
+        (self.src / "new.bin").write_bytes(beside)
+        code, out, err = self.snapshot()
+        self.assertNotEqual(code, 0)
+        self.assertIn(f"the folder {self.objects}/{xx} was deleted", out + err)          # the one folder this run would make again
+        self.stub.dirs[REPO_ID].add(f"{self.objects}/{xx}")
+        code, out, err = self.snapshot()
+        self.assertEqual(code, 0, out + err)
+
+    def test_a_run_that_has_every_file_mends_it(self):
+        self.assertEqual(self.snapshot()[0], 0)
+        self._delete(self.objects)
+        (self.src / "small.txt").write_bytes(b"changed\n")
+        code, out, err = self.snapshot()
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.restore("back")[0], 0)
+
+
 class PayloadManifestAndSelectionTests(_PayloadFixture):
     """Hostile manifests, names, and what qualifies as payload."""
 

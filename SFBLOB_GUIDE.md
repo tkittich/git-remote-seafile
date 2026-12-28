@@ -228,6 +228,7 @@ What the tool does not do, or does only within bounds. Where a number is given i
 - Encrypted libraries are not offered.
 
 **How safe a delete is**
+- A delete record or a setting removed by hand in the web interface is not noticed: the deleted file is listed again, and the wait is 7 days again. Restore the file from the library's trash.
 - The safety net is Seafile's own trash. Its owner can empty it or shorten the history, and the tool cannot see or stop that.
 - Nothing is freed unless the library keeps history for at least the wait plus 7 days, or all of it.
 - A library restored from the web interface blocks freeing for a week.

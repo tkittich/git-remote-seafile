@@ -764,12 +764,37 @@ class OverlayWriter:
             return {}
         return {str(e["name"]): e for e in freshness._child(self.store, blobs, xx, f"the fan-out folder {xx}").entries if e.get("type") != "dir"}
 
-    def _ensure_objects(self, hashed: "list[tuple[FileSpec, str, int]]", root: "freshness.Listing | None" = None, pending: "Written | None" = None) -> None:
+    def _refuse_to_make_a_deleted_folder(self, st: ov.Store, going: "set[str]", root: "freshness.Listing | None", pending: Written) -> None:
+        """Stop before a folder of ``blobs/`` is made again that somebody deleted with files of this store in it: the library's trash does not list a deleted folder once one of that name is there,
+        and the put said "stored" (W615).  Nothing of ours deletes such a folder: ``free`` deletes the files in it.  What this put brings back itself is no reason to stop."""
+        assert root is not None
+        if not going:
+            return
+        if root.entry("blobs") is None:
+            blobs = None
+        elif self._seen_blobs is not None and self._seen_blobs.oid == (root.entry("blobs") or {}).get("id"):
+            blobs = self._seen_blobs
+        else:
+            blobs = proof.again(lambda: self._blobs_folder(self.witness(pending)))
+        folders = {d[:2] for d in going}
+        named = {h for layer in st.valid_layers() for h, _size, _m, _x in ov.entries_of(layer).values()
+                 if h not in going and (blobs is None or (h[:2] in folders and blobs.entry(h[:2]) is None))}
+        if not named:          # the usual answer: a folder nothing was ever put into
+            return
+        named &= st.keep_set(pending.listed)[0]          # at the server's own time; what a cleanup was free to take is nobody's loss
+        if named:
+            gone = [f"{self.store.root}/blobs"] if blobs is None else [f"{self.store.root}/blobs/{xx}" for xx in sorted({h[:2] for h in named})]
+            raise StoreError(f"the folder {gone[0]}{f' and {len(gone) - 1} more like it' if len(gone) > 1 else ''} was deleted, with {len(named)} stored file(s) this put does not have: nothing was put. "
+                             "Restore it from the library's trash (if it is gone for good, make an empty folder of that name), then put again")
+
+    def _ensure_objects(self, hashed: "list[tuple[FileSpec, str, int]]", root: "freshness.Listing | None" = None, pending: "Written | None" = None, st: "ov.Store | None" = None) -> None:
         """Every object present on a proved listing, uploaded if absent (0.11's ``Store.put``: upload, commit, read-back).  The pending file already protects them.  There is **no renewal**
         : an upload that outlasts the lease lists its layer late, and the put starts again and finds every
         object it uploaded present."""
         root = root if root is not None else self.last_root
         presence = self.presence_by_folder([d for _, d, _ in hashed], root)
+        if st is not None and pending is not None:
+            self._refuse_to_make_a_deleted_folder(st, {d for s, d, _ in hashed if s.source is not None and d not in presence}, root, pending)
         for spec, digest, size in hashed:
             if spec.source is not None and digest not in presence:
                 self.new_objects[digest] = size
@@ -953,9 +978,9 @@ class OverlayWriter:
                             raise _Restart("stale")
                     gone = st.layers_seen - {x.id for x in st.valid_layers()} - st.given_up()
                     if gone:                                     # proved: the witness root showed no layer this read missed (a lagging replica restarts above), so the library lost layers this machine saw
-                        raise StoreError(f"{len(gone)} layer(s) this machine saw are no longer listed: the library may have been reverted; if it was on purpose, run "
+                        raise StoreError(f"{len(gone)} layer(s) this machine saw are no longer listed: they were deleted (look in the library's trash) or the library was put back to an earlier state; if it was on purpose, run "
                                          "`sfblob status --accept-revert` (this machine forgets the layers it has seen) and put again")
-                    self._ensure_objects(hashed, root, pending)
+                    self._ensure_objects(hashed, root, pending, st)
                     layer_obj = self.layer_obj(seq, parents, expires, comp, tree)
                     if late or supersede:
                         layer_obj["supersedes"] = sorted({w.id for w in late} | set(supersede))          # born late and replaced by this one: the guard does not count them (``supersede``: late layers a person dismissed)

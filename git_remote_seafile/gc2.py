@@ -793,7 +793,7 @@ def gc(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callable[[st
     report = Report()
     head = repolog.writer_head(client, repo_id, repo_path.rstrip("/"))
     if head is not None and head.seq >= 0:
-        for what in fence2.put_back(client, repo_id, repo_path):
+        for what in fence2.put_back(client, repo_id, repo_path, head.state):
             say(f"{what} was missing from this repository and has been written again")
         fence2.require_nothing_waiting(client, repo_id, repo_path, head.state)          # the whole run or none of it: each step asks again
         repolog.require_nothing_gone(client, repo_id, repo_path, head.state, "nothing was cleaned up")

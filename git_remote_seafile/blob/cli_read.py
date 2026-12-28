@@ -116,7 +116,7 @@ def _destination(m: Machine, entry: "dict[str, Any]", tgt: "_Target", args: argp
     suffix = stored.split("/") if tgt.name == "" else ([] if stored == tgt.name else stored[len(tgt.name):].lstrip("/").split("/"))
     if args.output:
         out = m.realpath(os.path.join(m.cwd(), args.output))
-        if single and not os.path.isdir(out) and not args.output.endswith(("/", "\\")):         # ``-o FILE``: this one file under the name the person gives it
+        if single and len(args.paths) == 1 and not os.path.isdir(out) and not args.output.endswith(("/", "\\")):         # ``-o FILE``: this one file under the name the person gives it
             names.check_leaf(os.path.basename(out), flavor)
             return os.path.dirname(out), _pure(flavor)(out)
         rel = stored.split("/") if tgt.top else _restore_rel(stored, tgt.name, tgt.contents)
@@ -381,6 +381,8 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 raise Refusal("needs-output", f"{tgt.name} is a name from outside your own place: it is not written anywhere by itself", f"sfblob get {tgt.typed} -o DIR")
         matched = paths_under(view, tgt.name, home=not tgt.top)
         single = len(matched) == 1 and matched[0] == tgt.name
+        if args.output and not (single and len(args.paths) == 1) and os.path.isfile(os.path.join(m.cwd(), args.output)):
+            raise Refusal("output-is-a-file", f"{args.output} is a file, and what is asked for goes into a folder", "sfblob get ... -o DIR with the name of a folder, or of one to be made")
         inside = [] if single else paths_under(folders, tgt.name, home=not tgt.top)
         if not args.dry_run and len(matched) >= 2:
             _prefetch_small(m, entry, store, tgt, args, matched, view, single, own)
@@ -411,12 +413,13 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             tpath = Path(str(target))
             line = f"restoring {stored} -> {shown}"
             if args.dry_run:
-                p.line("would " + line)
+                p.line(f"would restore {stored} -> {shown}")
                 continue
             key = str(tpath).casefold()                                               # the volume is asked only when two stored names differ in nothing but case
             clash = next((name for name, other in folded.get(key, []) if name != stored and (other == str(tpath) or _one_file(other, tpath))), "")
             if clash:
-                problems.append(f"{stored}: would replace {clash} (the names differ only by case and this volume does not tell them apart): -o DIR puts it elsewhere")
+                same = any(other == str(tpath) for name, other in folded[key] if name == clash)
+                problems.append(f"{stored}: would replace {clash} (" + ("both have the same name in that folder" if same else "the names differ only by case and this volume does not tell them apart") + "): -o DIR puts it elsewhere")
                 failed += 1
                 results.append({"path": stored, "to": str(tpath), "status": "case clash"})
                 continue

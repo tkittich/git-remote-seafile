@@ -121,6 +121,7 @@ class OneProvedRoot(_Base):
 class OutcomesAndCleanup(_Base):
     def test_a_layer_over_the_cap_only_with_its_real_parents_is_refused_before_the_flag(self):
         w = self.writer()
+        w.client.upload_file(w.repo, f"{w.store.root}/blobs/00", f"{0:064x}", b"x", replace=False)          # the folders of what the layers name are there, or the put stops at them
         for i in range(40):
             w.write_record("layer", {"v": 1, "kind": "layer", "seq": i + 1, "parents": [], "expires": 10 ** 9, "machine": f"m{i}", "complete": [],
                                      "links": {"skipped": [], "followed": []}, "tree": {"": {"mtime_ns": 0, "entries": [[f"f{i}", "f", 1, 1, 0, f"{i:064x}"]]}}})

@@ -21,8 +21,8 @@ from git_remote_seafile.blob import overlay_cli  # noqa: E402
 HELPER_COMMANDS, HELPER_OPTIONS = 11, 11
 #: sfblob: commands, and each command's own options (--store, --json and --dry-run, which all have, not counted).
 STORE_COMMANDS = 12
-STORE_OPTIONS = {"cat": 1, "config": 0, "delete": 2, "free": 1, "get": 3, "init": 1, "ls": 4, "put": 2,
-                 "root": 1, "status": 7, "undo": 1, "upgrade": 5}
+STORE_OPTIONS = {"cat": 1, "config": 0, "delete": 2, "free": 0, "get": 3, "init": 1, "ls": 3, "put": 2,
+                 "root": 1, "status": 6, "undo": 1, "upgrade": 5}
 #: git seafile-snapshot: what each command reads.
 SNAPSHOT_OPTIONS = {"drill": 7, "gc": 10, "maintain": 6, "restore": 10, "snapshot": 24, "status": 13, "verify": 6}
 #: The options in the first group of the snapshot tool's help: what a new user reads first.

@@ -75,6 +75,48 @@ class Doctor2Tests(unittest.TestCase):
         done = self.doctor(check=False)
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("missing or the wrong size", done.stdout)
+        self.assertIn("restore a deleted one from the library's trash", done.stdout)
+
+    def _without_the_packs(self, folder):
+        self.stub.explicit_dirs = True
+        self.addCleanup(setattr, self.stub, "explicit_dirs", False)
+        for path in [p for p in self.files if p.startswith(f"{REPO}/{folder}/")]:
+            del self.files[path]
+        self.stub.listing_cache.clear()
+
+    def test_no_command_makes_a_deleted_folder_again(self):
+        """The library's trash does not list a deleted folder once one of that name is there again (CE and Pro): ``doctor``, a push and ``gc`` made it, and the way back was gone."""
+        self._without_the_packs("objects")
+        said = self.doctor(check=False)
+        self.assertNotEqual(said.returncode, 0)
+        commit_file(self.src, "b.txt", "two\n", "second", self.env)
+        pushed = run_git(["push", "origin", "HEAD:refs/heads/main"], self.src, self.env, check=False)
+        self.assertNotEqual(pushed.returncode, 0)
+        self.assertIn("so nothing is pushed. Restore it in the library's web interface, from the trash if it was deleted", pushed.stderr)
+        run_helper(["gc", URL], self.work, self.env, check=False)
+        self.assertEqual([p for p in self.files if p.startswith(f"{REPO}/objects/")], [], said.stdout + pushed.stderr)
+        self.assertEqual(repolog.read_head(self.client, self.rid, REPO).seq, 0)
+
+    def test_an_upgrade_that_takes_in_an_old_write_does_not_either(self):
+        """It wrote the placeholder, then stopped on the missing packfile (review of the drill's fixes, 2026-12-28).  The way it names is walked to the end."""
+        tip = run_git(["rev-parse", "HEAD"], self.src, self.env).stdout.strip()
+        self.files[f"{REPO}/refs/heads/late"] = tip.encode() + b"\n"
+        self._without_the_packs("objects")
+        before = set(self.files)
+        said = run_helper(["upgrade", URL, "--yes"], self.work, self.env, check=False)
+        self.assertNotEqual(said.returncode, 0)
+        self.assertIn("so the upgrade was not started. Restore it in the library's web interface", said.stderr)
+        self.assertEqual(set(self.files), before)
+        run_helper(["repair", URL], self.src, self.env)
+        run_helper(["upgrade", URL, "--yes"], self.work, self.env)
+        self.assertIn("refs/heads/late-from-old-client", repolog.read_head(self.client, self.rid, REPO).state.refs)
+
+    def test_a_repair_that_makes_the_folder_again_puts_the_placeholder_in(self):
+        """Without it an old version that reads finds no packfile and takes the repository for an empty one."""
+        self._without_the_packs("objects")
+        done = run_helper(["repair", URL], self.src, self.env)
+        self.assertTrue([p for p in self.files if p.startswith(f"{REPO}/objects/pack/{fence2.PLACEHOLDER_STEM}")], done.stdout)
+        self.assertIn("the library's history may still hold them", done.stdout)          # not the trash: the folder is there again
 
     def test_an_sfblob_store_takes_no_git_repository(self):
         from git_remote_seafile.blob.store import MARKER

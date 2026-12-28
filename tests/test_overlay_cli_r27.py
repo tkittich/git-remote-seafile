@@ -598,6 +598,122 @@ class TheRound28Cli(_Cli):
         self.assertEqual(err.getvalue(), "Note: same\nNote: other\n")
 
 
+class SeveralNamesIntoOneNewFolder(_Cli):
+    def test_get_of_several_files_makes_the_folder(self):
+        """All but the first were "would replace ... (the names differ only by case)": each file took the folder's name (the recovery drill, 2026-12-28)."""
+        self.ok("init", ADDRESS)
+        for name in ("a.txt", "b.txt"):
+            self.write(name, name.encode())
+        self.ok("put", "a.txt", "b.txt")
+        self.ok("get", "a.txt", "b.txt", "-o", str(self.home / "new"))
+        self.assertEqual({p.name: p.read_bytes() for p in (self.home / "new").iterdir()}, {"a.txt": b"a.txt", "b.txt": b"b.txt"})
+        self.ok("get", "a.txt", "-o", str(self.home / "one.txt"))
+        self.assertEqual((self.home / "one.txt").read_bytes(), b"a.txt")
+        for more in ((), ("--dry-run",), ("--overwrite",)):          # a file of that name is there: the dry run passed, the real one ended in the system's own error
+            code, out, err = self.sf("get", "a.txt", "b.txt", "-o", str(self.home / "one.txt"), *more)
+            self.assertNotEqual(code, 0)
+            self.assertIn("is a file, and what is asked for goes into a folder", out + err)
+        self.assertEqual((self.home / "one.txt").read_bytes(), b"a.txt")
+
+    def test_two_files_of_one_name_are_not_said_to_differ_by_case(self):
+        self.ok("init", ADDRESS)
+        for name in ("d/x.txt", "e/x.txt"):
+            self.write(name, name.encode())
+        self.ok("put", "d", "e")
+        code, out, err = self.sf("get", "d/x.txt", "e/x.txt", "-o", str(self.home / "new"))
+        self.assertNotEqual(code, 0)
+        self.assertIn("both have the same name in that folder", out + err)
+        self.assertNotIn("differ only by case", out + err)
+
+
+class WhereToLook(_Cli):
+    """What is wrong is named the way the web interface shows it, or the advice to restore it cannot be followed (the recovery drill, 2026-12-28)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ok("init", ADDRESS)
+        self.write("a.txt", b"alpha")
+        self.ok("put", "a.txt")
+
+    def _stored(self, folder: str) -> str:
+        files = next(iter(self.stub.files.values()))
+        return next(p for p in sorted(files) if f"/{folder}/" in p)
+
+    def test_a_missing_layer_is_named(self):
+        self.write("b.txt", b"beta")
+        self.ok("put", "b.txt")
+        gone = self._stored("layers")
+        del next(iter(self.stub.files.values()))[gone]
+        self.stub.listing_cache.clear()
+        code, out, err = self.sf("status")
+        self.assertIn(gone.rpartition("-")[2][:12], out + err)
+        self.assertIn("the end of a file name under layers/", out + err)
+
+    def test_a_damaged_object_is_named(self):
+        for damage in (b"alp", b"alphb"):
+            path = self._stored("blobs")
+            next(iter(self.stub.files.values()))[path] = damage
+            self.stub.listing_cache.clear()
+            code, out, err = self.sf("status", "--verify", "--deep")
+            sha = path.rpartition("/")[2]
+            self.assertIn(f"blobs/{sha[:2]}/{sha[:12]}", out + err)
+            self.assertIn("from its history", out + err)
+            self.assertEqual("put that file again" in out + err, len(damage) == 3)          # a put believes a listing: one of the right size is "already there"
+
+    def _delete_folder(self, end: str) -> "dict[str, bytes]":
+        self.stub.explicit_dirs = True
+        self.addCleanup(setattr, self.stub, "explicit_dirs", False)
+        files = next(iter(self.stub.files.values()))
+        gone = {p: files.pop(p) for p in sorted(files) if f"/{end}/" in p}
+        for dirs in self.stub.dirs.values():
+            dirs.difference_update({d for d in dirs if f"{d}/".endswith(f"/{end}/") or f"/{end}/" in d})
+        self.stub.listing_cache.clear()
+        return gone
+
+    def test_a_put_does_not_make_a_deleted_folder_of_files_again(self):
+        """It said "stored", and the library's trash did not list the deleted folder any more (review of the drill's fixes, 2026-12-28)."""
+        import hashlib
+        files = next(iter(self.stub.files.values()))
+        xx = self._stored("blobs").split("/")[-2]
+        beside = next(data for data in (f"beside {i}".encode() for i in range(100000)) if hashlib.sha256(data).hexdigest()[:2] == xx)
+        self.write("b.txt", beside)
+        for end in ("blobs", f"blobs/{xx}"):
+            gone = self._delete_folder(end)
+            code, out, err = self.sf("put", "b.txt")
+            self.assertNotEqual(code, 0)
+            self.assertIn("was deleted, with 1 stored file(s) this put does not have: nothing was put", out + err)
+            self.assertFalse([p for p in files if "/blobs/" in p])
+            files.update(gone)          # as the trash puts it back
+            self.stub.listing_cache.clear()
+            self.ok("status", "--verify", "--deep")
+        self.write("c.txt", b"elsewhere")
+        self.ok("put", "c.txt")
+        self._delete_folder(f"blobs/{xx}")
+        self.write("d.txt", b"another folder")
+        self.ok("put", "d.txt")          # nothing is hidden by it
+        self.assertNotEqual(self.sf("put", "b.txt")[0], 0)
+        self.ok("put", "a.txt", "b.txt")          # every file of the folder: it is mended
+        self.ok("status", "--verify", "--deep")
+
+    def test_a_folder_that_is_gone_for_good_is_got_past_as_the_refusal_says(self):
+        root = self._stored("blobs").partition("/blobs/")[0]
+        self._delete_folder("blobs")
+        self.stub.dirs.setdefault(next(iter(self.stub.files)), set()).add(f"{root}/blobs")
+        self.write("b.txt", b"beta")
+        self.ok("put", "b.txt")
+        self.ok("get", "b.txt", "-o", str(self.home / "out"))
+
+    def test_a_deleted_store_is_looked_for_in_the_trash(self):
+        self.machine.cache_dir = self.work / "meta"          # what this machine remembers of the store
+        self.ok("status")
+        next(iter(self.stub.files.values())).clear()
+        self.stub.listing_cache.clear()
+        for command, words in (("status",), "look in the library's trash"), (("put", "a.txt"), "look in the library's trash"):
+            code, out, err = self.sf(*command)
+            self.assertNotEqual(code, 0)
+            self.assertIn(words, out + err)
+
+
 class TheFreeVerb(_Cli):
     def _deleted_folder(self, n: int) -> None:
         self.ok("init", ADDRESS)

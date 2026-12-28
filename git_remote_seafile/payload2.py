@@ -21,7 +21,7 @@ from typing import Any, Iterable, Iterator
 
 from . import freshcopy, later, lists2, repolog
 from .client import SeafileAPIError, SeafileClient
-from .listing import file_sizes
+from .listing import entries_of, file_sizes, folder_is_there
 from .report import shown
 
 FOLDER = "payload2"
@@ -356,6 +356,28 @@ def object_folder(repo_path: str, sha: str) -> str:
     return f"{repo_path.rstrip('/')}/{FOLDER}/{sha[:2]}"
 
 
+def deleted_folder(client: SeafileClient, repo_id: str, repo_path: str, named: "set[str]", adding: "set[str]") -> "str | None":
+    """What to say when storing the hashes *adding* would make a folder again that somebody deleted with large files in it that the repository still names (*named*), or ``None``.
+
+    The library's trash does not list a deleted folder once one of that name exists again (F40), so the upload took the way back away and reported success.  What *adding* brings back itself is no
+    reason to stop: a run that has every file of the folder mends it."""
+    others = named - adding
+    if not others:
+        return None
+    base = f"{repo_path.rstrip('/')}/{FOLDER}"
+    if folder_is_there(client, repo_id, base):
+        there = {str(e.get("name")) for e in entries_of(client, repo_id, base)}
+        gone = {sha[:2] for sha in adding} - there
+        others = {sha for sha in others if sha[:2] in gone}
+        folders = [f"{base}/{prefix}" for prefix in sorted({sha[:2] for sha in others})]
+    else:
+        folders = [base]
+    if not others:
+        return None
+    return (f"the folder {folders[0]}{f' and {len(folders) - 1} more like it' if len(folders) > 1 else ''} was deleted, with {len(others)} large file(s) that snapshots here still name and this run does not have: "
+            "restore it from the library's trash (if it is gone for good, make an empty folder of that name)")
+
+
 class Session:
     """What a snapshot run knows about the repository's large files: the live names, and the names this run has uploaded and read back.
 
@@ -452,6 +474,10 @@ class Session:
                     if size is not None and (sha not in out or size == wanted[sha]):
                         out[sha] = size
         return out
+
+    def deleted_folder(self, adding: "set[str]") -> "str | None":
+        """:func:`deleted_folder` for what this run read of the repository."""
+        return deleted_folder(self.client, self.repo_id, self.repo_path, self.listing.hashes() - set(self.lost) - self.newly_lost, adding)
 
     def note_uploaded(self, sha: str, name: str) -> None:
         self.fresh[sha] = name

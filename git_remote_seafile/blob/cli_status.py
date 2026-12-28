@@ -144,7 +144,7 @@ def _verify(m: Machine, p: Printer, doc: "dict[str, Any]", deep: bool, subset: "
             continue
         said.add(h)
         if h in present:
-            problems.append(f"{where[h]} is stored with {present[h]} bytes and the layer says {size}")
+            problems.append(f"{where[h]} is stored with {present[h]} bytes and the layer says {size}: put that file again, or {_the_earlier(h)}")
         elif dry_run:
             problems.append(f"not under its name: {where[h]} ({h[:12]}); a run without --dry-run brings back what the quarantine or the trash holds")
         else:
@@ -159,7 +159,7 @@ def _verify(m: Machine, p: Printer, doc: "dict[str, Any]", deep: bool, subset: "
                 if isinstance(exc, ReadBackMismatch) and not dry_run and recover.rescue(store, h, objs[h], damaged=True):
                     rescued += 1          # read whole before it took the name
                     continue
-                problems.append(f"{where[h]} ({h[:12]}) does not read back right: {exc}")
+                problems.append(f"{where[h]} ({h[:12]}) does not read back right: {exc}. Keep any copy you have, and {_the_earlier(h)}")
     part = f" (part {subset[0]} of {subset[1]})" if subset else ""
     looked = (f"verified {_n(len(objs), 'object')}{part} (their bytes too)" if deep else          # never "verified" for a look at the listing (walk-through 2026-12-25, find 13)
               f"checked {_n(len(objs), 'object')}{part}: names and sizes only, no bytes were read (`sfblob status --verify --deep` reads and hashes them)")
@@ -168,6 +168,10 @@ def _verify(m: Machine, p: Printer, doc: "dict[str, Any]", deep: bool, subset: "
     if late:
         p.line(f"  {_n(late, 'late layer')} (listed after their deadline: no reader counts them)")
     return problems
+
+
+def _the_earlier(h: str) -> str:
+    return f"restore the earlier version of blobs/{h[:2]}/{h[:12]}... from its history in the library's web interface"
 
 
 def _gate_or_refuse(writer: OverlayWriter) -> None:
@@ -510,7 +514,7 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             p.note(f"Note: {_n(len(given_up), 'layer')} of this store recorded as lost and not back: files only it held are not shown, and nothing is freed")
         if missing:
             doc["missing_layers"] = len(missing)
-            p.line(f"  PROBLEM: {len(missing)} previously seen or referenced layer(s) missing. Preserve local copies and check the library history. For one that is gone for good: sfblob status --repair. If that offers nothing, or the library was put back on purpose: sfblob status --accept-revert")
+            p.line(f"  PROBLEM: {len(missing)} previously seen or referenced layer(s) missing: {', '.join(x[:12] for x in sorted(missing)[:5])} (the end of a file name under layers/). Preserve local copies and look in the library's trash and history. For one that is gone for good: sfblob status --repair. If that offers nothing, or the library was put back on purpose: sfblob status --accept-revert")
             # An explicit acknowledgement can succeed even though it
             # cannot recreate a parent. Subsequent reads still report it.
             if not args.accept_revert or args.verify or args.deep:

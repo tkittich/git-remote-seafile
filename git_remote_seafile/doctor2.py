@@ -161,7 +161,7 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[Finding]
     out.append(Finding("ok", f"the log is at entry {head.seq}: {len(state.refs)} branch(es) and tag(s), {len(state.packs)} packfile(s)"))
     if state.write <= repolog.WRITE_SUPPORTED:
         try:
-            for what in fence2.put_back(client, repo_id, base):
+            for what in fence2.put_back(client, repo_id, base, state):
                 out.append(Finding("warn", f"{what}, which keeps older versions out, was missing and has been written again"))
         except SeafileAPIError as exc:
             out.append(Finding("warn", f"what keeps older versions out could not be checked or written back ({exc})"))
@@ -176,7 +176,8 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[Finding]
         out.append(Finding("ok", f"written lately by: {shown(', '.join(writers))}"))
     bad = [p.name for p in state.packs if p.name in wrong]
     if bad:
-        out.append(Finding("FAIL", f"{len(bad)} packfile(s) the log names are missing or the wrong size, for example {bad[0]}: run 'git-remote-seafile repair <url>'"))
+        out.append(Finding("FAIL", f"{len(bad)} packfile(s) the log names are missing or the wrong size, for example {bad[0]}: restore a deleted one from the library's trash, and the earlier version of a damaged one from its history, "
+                                   "or run 'git-remote-seafile repair <url>' in a clone that has the whole history"))
     else:
         out.append(Finding("ok", "every packfile the log names is there at its size (sizes only; a clone checks the contents)"))
     out += _list_findings(unreadable, untold, state)

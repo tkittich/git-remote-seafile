@@ -488,21 +488,24 @@ def _doctor(url: str | None, report: CommandReport, *, create_library: bool = Fa
         return report.finish()
 
     from . import doctor2, servertest
+    from .listing import folder_is_there
     try:
-        made = not helper.client.dir_exists(helper.repo_id, helper.repo_path)
+        at = helper.repo_path          # tried in the nearest folder that is there: one deleted by mistake must not be made again, or the library's trash no longer lists it
+        while at.strip("/") and not folder_is_there(helper.client, helper.repo_id, at):
+            at = at.rstrip("/").rpartition("/")[0] or "/"
         problem = doctor2.store_here(helper.client, helper.repo_id, helper.repo_path)
         if problem:
             return fail(problem)
-        problem = servertest.store_problem(helper.client, helper.repo_id, helper.repo_path)
+        problem = servertest.store_problem(helper.client, helper.repo_id, at)
     except Exception as ex:
-        return fail(f"cannot write to {helper.repo_path}: {ex}")
+        return fail(f"cannot write to {at}: {ex}")
     if problem:
         return fail(problem)
-    ok(f"can write and delete in {helper.repo_path}" + (" (this check made the folder; if the address is mistyped, delete it in the web interface)" if made else ""))
+    ok(f"can write and delete in {at}" + (f" ({helper.repo_path} is not there; the first push makes it)" if at != helper.repo_path else ""))
     try:
-        problem = servertest.write_once_problem(helper.client, helper.repo_id, helper.repo_path)
+        problem = servertest.write_once_problem(helper.client, helper.repo_id, at)
     except Exception as ex:
-        return fail(f"cannot test how the server keeps names in {helper.repo_path}: {ex}")
+        return fail(f"cannot test how the server keeps names in {at}: {ex}")
     if problem:
         return fail(problem)
     ok("the server keeps the first file under a name when told not to overwrite it (the repository log's rule)")

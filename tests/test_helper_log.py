@@ -338,6 +338,7 @@ class RefusalTests(Format2Case):
             done = run_git(command, dst, self.env, check=False)
             self.assertNotEqual(done.returncode, 0, command)
             self.assertIn("unreadable final log entry 1", done.stderr)
+            self.assertIn("open the history of the file log/0/0000000001", done.stderr)
             self.assertIn("has seen entry 1, which is not readable now", done.stderr)
             self.assertNotIn("--accept-rollback", done.stderr)
             self.assertNotIn("serving an older state", done.stderr)

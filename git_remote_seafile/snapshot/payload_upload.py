@@ -432,6 +432,8 @@ def _upload_all(
     from . import remote_ops
     repo = repo_of(base)
     run = _session(client, rid, base)
+    if gone := _api(lambda: run.deleted_folder(set(todo)), "looking for the folders of the large files"):
+        raise common.SnapshotError(f"{gone}, then run the same command again; nothing was uploaded")
     for prefix in sorted({sha[:2] for sha in todo}):
         _api(functools.partial(client.mkdir_p, rid, f"{repo}/payload2/{prefix}"),
              f"creating {repo}/payload2/{prefix}")

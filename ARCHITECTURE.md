@@ -87,7 +87,7 @@ A large file of a repository can be stored more than once: under several names a
 A listing or a read that fails is an error. "Not there" is said only when the folder above answers and does not list the name. A file that is listed and cannot be read is a third answer, not one of the other two.
 
 - **Asked through:** `listing.entries_of`, `listing.file_of`, `listing.judged`, `listing.folder_is_there`
-- **Used by:** `backup`, `blob.cli_status`, `blob.overlay_put`, `blob.store`, `client_dirs`, `diagnose`, `doctor2`, `fence2`, `gc2`, `helper`, `lfs`, `lists2`, `repair2`, `repolog`, `snapshot.payload_gc_run`, `snapshot.payload_guards`, `snapshot.payload_restore`, `upgrade2`
+- **Used by:** `backup`, `blob.cli_status`, `blob.overlay_put`, `blob.store`, `cli`, `client_dirs`, `diagnose`, `doctor2`, `fence2`, `gc2`, `helper`, `lfs`, `lists2`, `payload2`, `repair2`, `repolog`, `snapshot.payload_gc_run`, `snapshot.payload_guards`, `snapshot.payload_restore`, `upgrade2`
 - **Held by:** `tests/test_failure_sweep.py`, `tests/test_git_failures.py`, `tests/test_store_names_and_readers.py`
 
 ### 3.3 The newest log entry is the state
@@ -103,7 +103,7 @@ Refs, packs, indexes and lists are what the newest entry of `log/` says, never w
 Between reading the log and looking for a file it names, another machine can have replaced both. Before a pack or a list is called missing or damaged, the log is read again.
 
 - **Asked through:** `repolog.settled`, `repolog.require_nothing_gone`
-- **Used by:** `doctor2`, `gc2`, `payload2`, `remote2`, `repair2`
+- **Used by:** `doctor2`, `gc2`, `payload2`, `remote2`, `repair2`, `upgrade2`
 - **Held by:** `tests/test_repolog.py`, `tests/test_gc2.py`
 
 ### 3.5 Nothing is deleted while an older version's work waits
@@ -201,7 +201,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `appdirs` | Where this machine keeps what it needs, in one place for every tool (the blob commands, the helper, the snapshot tool) | - |
 | `backup` | A copy of a folder as it was, made inside the library before a change the tool cannot take back (`upgrade`, `sfblob upgrade`) | client, listing, repolog |
 | `children` | Child processes: the one place that starts one, waits for it and stops it, with whatever it started itself | still |
-| `cli` | Entry point for git-remote-seafile | __init__, backup, client, config, diagnose, doctor2, fence2, gc2, git_util, helper, lfs, lfs_setup, library_setup, login, remote2, repair2, repolog, report, safety, servertest, settings_report, snapshot.cli, upgrade2, upgrade_all, url |
+| `cli` | Entry point for git-remote-seafile | __init__, backup, client, config, diagnose, doctor2, fence2, gc2, git_util, helper, lfs, lfs_setup, library_setup, listing, login, remote2, repair2, repolog, report, safety, servertest, settings_report, snapshot.cli, upgrade2, upgrade_all, url |
 | `client` | Seafile Web API v2.1 client for git-remote-seafile | client_base, client_credentials, client_dirs, client_files, git_util, numbering, seafile_paths, snapshot.climb, still |
 | `client_base` | the errors and the small pure helpers of the Seafile API client (split out of client.py, unchanged) | numbering |
 | `client_credentials` | Where the token and the server come from: environment, config file, git credential store, the desktop client's accounts | client, client_base, client_host, gitcred, sqlite_read, url |

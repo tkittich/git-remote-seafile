@@ -531,7 +531,7 @@ def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, run: _
                 raise
             no_objects = f"But {exc}. "          # a dry run says every damage it found, not only this one
     if not dry_run:
-        for what in fence2.put_back(client, repo_id, repo_path):
+        for what in fence2.put_back(client, repo_id, repo_path, head.state):
             run.fence = True
             say(f"{what} was missing from this repository and has been written again")
     index_note = "".join(run.written)
@@ -655,6 +655,9 @@ def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, run: _
                 new_packs += _store_packs(client, repo_id, base, sorted(staging.glob("pack-*.pack")), head.top + 1, folder_gone)
             finally:
                 remove_tree(staging)
+        if folder_gone and new_packs:          # the folder is there again, so the placeholder that keeps old versions out no longer hides anything: before the entry, or a failure would follow a finished repair
+            for what in fence2.put_back(client, repo_id, repo_path, None):
+                say(f"{what} was missing from this repository and has been written again")
         damaged = sorted(bad)
         names = [f"objects/pack2/{n}" for n in damaged] + [f"objects/pack2/{n[:-5]}.idx" for n in damaged]
         damaged_lists = lists2.write_lists(client, repo_id, base, "damaged", head.top + 1, names)
@@ -683,9 +686,10 @@ def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, run: _
         parts = [index_note.strip()] if index_note else []
         parts += [f"Repaired {len(repaired)} ref(s): {len(new_packs)} packfile(s) written, log at entry {won.seq}."]
         if absent := [n for n in damaged if bad[n] == "absent"]:
-            parts.append(f"{len(absent)} packfile(s) that are not there any more were taken out of use ({', '.join(absent[:3])}): if they were deleted, the library's trash may still hold them.")
+            parts.append(f"{len(absent)} packfile(s) that are not there any more were taken out of use ({', '.join(absent[:3])}): if they were deleted, the library's {'history' if new_packs and run.folder_went else 'trash'} may still hold them" + ("; once they are restored, run repair again." if still else "."))          # the trash does not list a folder that is there again
         if len(damaged) > len(absent):
-            parts.append(f"{len(damaged) - len(absent)} damaged packfile(s) were taken out of use and are kept (never deleted).")
+            parts.append(f"{len(damaged) - len(absent)} damaged packfile(s) were taken out of use and are kept (never deleted)."
+                         + (" Where the library's history holds an earlier version of one, restore it and run repair again." if still else ""))
         if still:
             parts.append(f"{NOT_REPAIRED} {', '.join(still)} (this clone does not have their objects either). Run repair in a clone that has them; deleting or replacing those branches still works.")
         if invalid:

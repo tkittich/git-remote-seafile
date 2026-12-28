@@ -63,7 +63,7 @@ No lock exists, so there is nothing to release. `lock-status` and `unlock` were 
 
 ## 2. The Repository Was Put Back to an Earlier State
 
-**An unreadable final log entry needs a different recovery procedure.** The last upload might have stopped early, or a change that succeeded might have been damaged later. Stop writers and cleanup. Keep the library, local clones and backup copies intact. Do not delete, edit or renumber log files. Rollback acceptance cannot resolve this condition.
+**An unreadable final log entry needs a different recovery procedure** (below: *The newest log entry cannot be read*). The last upload might have stopped early, or a change that succeeded might have been damaged later; the history of that one file tells which. Stop writers and cleanup. Keep the library, local clones and backup copies intact. Do not delete, edit or renumber log files. Rollback acceptance cannot resolve this condition.
 
 If an earlier state is readable, only inspect its refs with `git ls-remote <url>` from outside any Git repository. Expect a warning. Fetch and clone both stop because a partial listing can cause Git to prune local refs. Compare the listing with independent records of expected refs and check payload and LFS contents separately. Restore a verified library backup as a unit or rebuild into a separate repository from a complete independent copy. Verify a new restore before switching users. With no readable prefix, use the independent copies directly.
 
@@ -85,7 +85,7 @@ A path that has no log at all (a new, empty path) is an empty repository to a cl
 
 **Symptom.** Fetch, clone and push are refused with `unreadable final log entry N`. An older state is not served to git, because git prunes from what it is shown. A clone that had already seen entry N says so; that is this damage, not a repository that was put back, and `--accept-rollback` does not apply.
 
-**What to do.** Stop everyone writing, and change or delete nothing in the library. If the library's history or a backup holds the repository as it was, restore that. Otherwise recover what is readable into a new repository:
+**What to do.** Stop everyone writing, and change or delete nothing in the library. **First open the history of that one file** in the web interface (the message gives its path, like `log/0/0000000003`). A log entry is written once, so an earlier version means it was damaged afterwards: restore that version, run the command again, and nothing is lost. No earlier version means the upload may have stopped part way. Then, if a backup holds the repository as it was, restore that. Otherwise recover what is readable into a new repository:
 
 1. In an empty folder outside any repository, list the last readable state (it warns that it is older):
 
@@ -129,6 +129,13 @@ Limits:
 ## 3. Damaged or Missing Packs
 
 **Symptom.** `fatal: bad object <sha>`, `N packfile(s) the log names are missing or the wrong size` (a `[FAIL]` of `doctor`), or a clone, fetch or push that names the `repair` command.
+
+**First look in the library's web interface.** What was deleted is in the library's **trash**; what was overwritten has an earlier version in that file's **history**. Restored there, everything is as it was and there is nothing to repair. If `repair` ran before, run it once more after restoring. Two things to know:
+
+- The trash does not list a deleted **folder** once a folder of that name exists again. A command here that would make one again over files it does not have stops and says so (two exceptions: a Git LFS upload makes `lfs/`, and `doctor` makes `objects/pack`), but another program or a person may have made one. Then open the library's **history**, view the snapshot from before the deletion, and restore from there what is missing. A folder restored onto one that exists comes back as `name (1)`, so restore what is inside it.
+- History and trash last as long as the library's history setting says.
+
+Otherwise:
 
 ```bash
 git-remote-seafile repair seafile://code/myproject --dry-run   # say what it would do

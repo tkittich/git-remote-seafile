@@ -447,7 +447,8 @@ class RemoteHelper:
             found = f"there is no git repository in the folder {where}, which holds {shown(', '.join(names[:3]))}" + (f" and {len(names) - 3} more" if len(names) > 3 else "")
         else:
             found = f"the folder {where} is empty"
-        return f"{found}. Either nothing has been pushed to this address yet (the first push makes the repository), or the address is mistyped"
+        return (f"{found}. Either nothing has been pushed to this address yet (the first push makes the repository), or the address is mistyped, or the repository's folder was deleted, "
+                "renamed or moved in the web interface (then restore it from the library's trash before anyone pushes here)")
 
     def cmd_list(self, for_push: bool = False) -> None:
         """List references on the remote Seafile repository."""
