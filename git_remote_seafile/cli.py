@@ -31,7 +31,7 @@ from .library_setup import (
     looks_like_library_id,
 )
 from .report import CommandReport, Usage, local_failure, stderr_may_close
-from .url import mask_url, with_url
+from .url import mask_url, shell_quote, with_url
 
 
 # (name, usage, summary, options) for every subcommand, in listing order.
@@ -413,6 +413,8 @@ def _doctor(url: str | None, report: CommandReport, *, create_library: bool = Fa
         resp = client.session.get(f"{client.server_url}/api2/account/info/", timeout=client.timeout)
     except Exception as ex:
         return fail(f"no usable login: {ex}")
+    if resp.status_code not in (200, 401, 403):          # busy, or down: that says nothing about the token
+        return fail(f"{client.server_url} could not answer who is logged in (HTTP {resp.status_code}): the server is busy or not working just now; try again later")
     if resp.status_code != 200:
         return fail(f"{client.server_url} rejected the token (HTTP {resp.status_code}); run 'git-remote-seafile login' to sign in again")
     email = _account_email(resp)
@@ -494,6 +496,11 @@ def _doctor(url: str | None, report: CommandReport, *, create_library: bool = Fa
         while at.strip("/") and not folder_is_there(helper.client, helper.repo_id, at):
             at = at.rstrip("/").rpartition("/")[0] or "/"
         problem = doctor2.store_here(helper.client, helper.repo_id, helper.repo_path)
+        if problem and set_history is not None:          # the library's history is the store's too, and `sfblob free` sends people here
+            if not _doctor_history(helper, set_history, report):
+                report.no()
+            report.note(problem)
+            return report.finish()
         if problem:
             return fail(problem)
         problem = servertest.store_problem(helper.client, helper.repo_id, at)
@@ -559,30 +566,31 @@ def _doctor_old_format(helper: RemoteHelper, url: str, report: CommandReport) ->
         return False
     if state != "old":
         return False
-    said = _OLD_FORMAT.format(url=mask_url(url))
+    said = _OLD_FORMAT.format(url=shell_quote(mask_url(url)))
     report.warn(said[0].upper() + said[1:] + "; until then a push to it is refused")
     return True
 
 
 def _next_step(helper: "RemoteHelper", url: str, old_format: bool = False) -> str:
     """What to type after a good `doctor <url>`: upgrade an old repository, clone one that exists, add the remote and push when it is new."""
+    place = shell_quote(mask_url(url))
     if old_format:
-        return f"Next: update every machine that uses it, then: git-remote-seafile upgrade {mask_url(url)}"
+        return f"Next: update every machine that uses it, then: git-remote-seafile upgrade {place}"
     try:
         head = repolog.read_head(helper.client, helper.repo_id, helper.repo_path)
         existing = head is not None
         broken = list(getattr(getattr(head, "state", None), "broken", ()) or ()) if getattr(head, "seq", -1) >= 0 else []
     except Exception as ex:
         return (f"Note: the repository's state could not be read to say what to type next ({ex})\n"
-                f"Next: git remote add origin {mask_url(url)} && git push -u origin <branch>")
+                f"Next: git remote add origin {place}   and then: git push -u origin <branch>")
     if broken:          # a plain clone and a fetch of every ref fail on a ref whose objects are missing (round 12, P2-6): say so, and the two ways in
         return (f"Next: {len(broken)} ref(s) are recorded as missing objects ({', '.join(broken[:3])}), so a plain 'git clone' fails; clone one good branch with "
-                f"'git clone --single-branch -b <branch> {mask_url(url)}', then run 'git-remote-seafile repair {mask_url(url)}' in that clone")
+                f"'git clone --single-branch -b <branch> {place}', then run 'git-remote-seafile repair {place}' in that clone")
     if head is not None and head.state.indexes:          # a snapshot vault: a clone leaves out the large files
-        return f"Next: git seafile-snapshot restore --remote {mask_url(url)} --into <new folder>   (a 'git clone' leaves out the large files)"
+        return f"Next: git seafile-snapshot restore --remote {place} --into <new folder>   (a 'git clone' leaves out the large files)"
     if existing:
-        return f"Next: git clone {mask_url(url)}   (or, in a clone you have: git remote add origin {mask_url(url)})"
-    return f"Next: git remote add origin {mask_url(url)} && git push -u origin <branch>"
+        return f"Next: git clone {place}   (or, in a clone you have: git remote add origin {place})"
+    return f"Next: git remote add origin {place}   and then: git push -u origin <branch>"
 
 
 # --------------------------------------------------------------------------
@@ -943,7 +951,7 @@ def _in_format_2(url: str, what: str, report: CommandReport) -> "RemoteHelper | 
             report.error(f"there is nothing at {mask_url(url)} yet: the first push makes the repository, and then {what} has something to work on", prefix=False)
             return None
         if state == "old":
-            report.error(_OLD_FORMAT.format(url=mask_url(url)), prefix=False)
+            report.error(_OLD_FORMAT.format(url=shell_quote(mask_url(url))), prefix=False)
             return None
         # "upgraded" or "strays": another machine wrote the log since it was looked for above, and the look below judges it
     try:          # not of a log with a damaged newest entry: `repair` is what mends that
@@ -1144,6 +1152,9 @@ def _run_helper(args: list[str]) -> int:
     surfaced as a baffling "library not found" or auth error.
     """
     if not any(arg.lower().startswith("seafile://") for arg in args):
+        if len(args) == 2 and _a_program_is_talking():          # git, which reads what is printed here: the help read as an empty repository, and `git clone seafile::LIBRARY/PATH` ended well
+            sys.stderr.write(f"Error: git-remote-seafile: '{args[1]}' is no address of ours: write seafile://LIBRARY/PATH, with one colon and two slashes\n")
+            return 1
         return _unknown_command(args[0])
     remote_name = args[0]
     url = args[1] if len(args) > 1 else args[0]

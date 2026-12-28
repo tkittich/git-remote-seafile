@@ -43,6 +43,7 @@ import format1  # noqa: E402
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
 
 #: the tree whose helper is swept: this one, or another checkout (a released version, to see that the sweep finds what was wrong with it)
+from git_remote_seafile import git_util  # noqa: E402
 from git_remote_seafile.client import SeafileClient  # noqa: E402
 from git_remote_seafile.repolog import UNFINISHED_UPGRADE as UNFINISHED  # noqa: E402
 
@@ -50,6 +51,8 @@ ROOT = pathlib.Path(os.environ.get("SWEEP_ROOT") or pathlib.Path(__file__).resol
 URL = "seafile://testlib/sweep"
 MODES = ("error", "lie", "drop", "late", "stuck", "gone")          # gone: one read answered "not found"; late: the write is applied and its answer is lost (round 11, Opus O1: the first three all fail *before* the write); stuck: the same request fails however often it is sent, so a read fails too
 GIT = "git"          # another way of failing: not a request but a git command that one of our processes starts answers with an error
+#: What a killed command may leave in a person's own folder: names with a random part, which a run of a later day takes away.
+LEFT = re.compile(r"\.git-seafile-[0-9a-z_]{8}\.tmp|\.sfblob\.\d+\.[0-9a-f]{8}\.tmp|" + git_util.PARTIAL.pattern)
 KILLED, UNSENT, UNHEARD = KILLS = ("killed", "unsent", "unheard")          # the command and all it started are gone from one moment to the next: before a change of the disk, before a request, after its answer
 HELD, FULL = DISK = ("held", "full")          # and the person's own disk: see _DISK_FAILS
 _SERVER_STATE = ("files", "dirs", "mtimes", "birth", "heads")
@@ -739,6 +742,11 @@ def sweep(name: str, modes: "tuple[str, ...]" = MODES, every: int = 1, last: "in
                 world.fail_disk(mode if mode in (*DISK, *KILLS) else "", n)
                 world.said = ""
                 code = world.killed_at(act) if mode in KILLS else act()
+                if mode in KILLS:
+                    for folder in ("person", "user"):          # what a later run takes away (git_util.drop_leftovers, W639): a day old, which cannot be played here
+                        for path in (world.work / folder).rglob(".*"):
+                            if LEFT.fullmatch(path.name):
+                                path.unlink()
                 if mode == GIT:
                     world.stub.swept = "".join(world.git_commands()[n - 1:n])
                     world.fail_git(0)
@@ -774,7 +782,7 @@ def sweep(name: str, modes: "tuple[str, ...]" = MODES, every: int = 1, last: "in
                     found.append(f"{where}: WEDGED -- a rerun does not get there")
                 if found and found[-1].startswith(where):
                     say(found[-1])
-            if struck < tried * 3 // 4:          # what was not made to fail says nothing
+            if mode not in ("late", "gone") and struck < tried * 3 // 4:          # what was not made to fail says nothing; ``late`` is for writes only and ``gone`` for reads
                 found.append(f"{name} [{mode}]: IDLE -- only {struck} of {tried} failures happened")
         return found
     finally:

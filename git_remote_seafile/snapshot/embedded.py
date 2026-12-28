@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import ctypes
 import fnmatch
 import os
 import time
 import stat
+import struct
 import sys
 import unicodedata
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .. import git_util
 from . import common
@@ -227,6 +230,18 @@ def embedded_note(report: list[tuple[str, int]]) -> str:
     return "\n".join(lines)
 
 
+def say_junctions(behind: "list[str]") -> None:
+    """Warn of what is behind a junction (or is one) and is in no snapshot; nothing of what an exclude covers."""
+    if behind:
+        print(
+            f"\nWarning: {len(behind)} path(s) are behind a Windows junction and were not "
+            f"captured (git would follow the junction, the payload walk does not, so "
+            f"neither is done):\n  " + "\n  ".join(behind[:10])
+            + (f"\n  ... and {len(behind) - 10} more" if len(behind) > 10 else "")
+            + "\nMove what they point at inside the tree, or --exclude the junction."
+        )
+
+
 def _junction_filter(work_tree: Path) -> Any:
     """A predicate: is this index path behind a Windows junction (a reparse-point directory)?
 
@@ -260,20 +275,9 @@ def _junction_filter(work_tree: Path) -> Any:
     return behind
 
 
-def say_names_that_are_not_text(work_tree: Path, excludes: list[str]) -> bool:
+def say_names_that_are_not_text(lost: "list[str]") -> bool:
     """Warn of every Windows name that is not valid text: git leaves it out without a word (W340).  True when a
     folder is among them: git may then complain of a folder under a spelling that is not there."""
-    from . import payload_manifest, payload_restore, stage
-    if os.name != "nt":
-        return False
-    lost: list[str] = []
-    root = str(work_tree)
-    for dirpath, dirnames, filenames in payload_restore.walk_long(root):
-        under = payload_restore.below(dirpath, root).replace(os.sep, "/") + "/" if dirpath != root else ""
-        lost += [under + name + "/" for name in dirnames if payload_manifest.not_text(name)]
-        dirnames[:] = [d for d in dirnames if d != ".git" and not payload_manifest.not_text(d)]
-        lost += [under + name for name in filenames if payload_manifest.not_text(name)]
-    lost = [rel for rel in lost if not stage.is_left_out(rel.rstrip("/"), excludes)]
     if lost:
         print(
             f"\nWarning: {len(lost)} path(s) have names that are not valid text (half an emoji, or another cut character) "
@@ -338,6 +342,7 @@ def handle_embedded_repositories(
     extra_dirs: "list[str] | None" = None,
     report: "list[tuple[str, int]] | None" = None,
     unreadable: "list[str] | None" = None,
+    repositories: "list[str] | tuple[str, ...]" = (),
 ) -> None:
     """Leave the index holding the files of every embedded repository.
 
@@ -347,6 +352,7 @@ def handle_embedded_repositories(
     be printed on the first run only).  ``unreadable`` is the list
     build_snapshot's refusal reads: a directory inside an embedded repository the
     walk cannot open lands there, because git's own warning cannot see inside one.
+    ``repositories`` is every folder with a ``.git`` that the source holds (:func:`look_over`): one of which nothing is in the index is reported too, with no file (W648).
     """
     inline_embedded_repositories(
         git_dir, work_tree, excludes, skip_paths, extra_dirs, unreadable
@@ -363,6 +369,12 @@ def handle_embedded_repositories(
     for root in embedded_roots(paths, work_tree):
         if not any(root.startswith(kept + "/") for kept in outer):
             outer.append(root)
+    bare: "list[str]" = []
+    for root in sorted(repositories):          # "" is the source itself: its history is the user's to keep, and only a .git that is no repository is told of it
+        if root not in outer and (not_repositories(work_tree, [(root, 0)]) or root and not any(root.startswith(kept + "/") for kept in outer)):
+            bare.append(root)
+    if report is not None:
+        report.extend((root, 0) for root in bare)
     if not outer:
         return
     under: dict[str, list[str]] = {root: [] for root in outer}
@@ -618,3 +630,175 @@ def payload_skip_matcher(work_tree: Path, skip_paths: Any) -> Any:
             return False   # kept: at worst a file in git and the manifest, never in neither
 
     return skipped
+
+
+# -- One look over the source before it is staged: what git would follow, leave out or not see changed ------------------------------
+
+#: In the vault's ``.git``: the junctions of the source, as patterns for ``git ls-files -o``.
+_JUNCTIONS = "seafile-junctions"
+#: In the vault's ``.git``: the newest change time NTFS gave for a file of the source when a run last looked.
+_LOOKED = "seafile-changes-seen"
+
+
+@dataclass
+class Look:
+    """What one walk of the source found; paths with ``/``, below the source."""
+
+    junctions: "list[str]" = field(default_factory=list)          # every one, also below an excluded folder
+    repositories: "list[str]" = field(default_factory=list)          # the folders with a ``.git`` in them, "" for the source; none that an exclude covers
+    not_text: "list[str]" = field(default_factory=list)          # names that are not valid text, a folder's with a "/" after it; none that an exclude covers
+
+
+def look_over(work_tree: Path, left_out: "Callable[[str], bool]") -> Look:
+    """Walk the source once.  *left_out* says whether an exclude covers a path."""
+    from . import payload_manifest, payload_restore
+    seen = Look()
+    root = str(work_tree)
+    for dirpath, dirnames, filenames in payload_restore.walk_long(root):
+        here = payload_restore.below(dirpath, root).replace(os.sep, "/") if dirpath != root else ""
+        under = here + "/" if here else ""
+        if (".git" in dirnames or ".git" in filenames) and not (here and left_out(here)):
+            seen.repositories.append(here)
+        if os.name == "nt":
+            seen.not_text += [under + name + "/" for name in dirnames if payload_manifest.not_text(name)]
+            seen.not_text += [under + name for name in filenames if payload_manifest.not_text(name)]
+            seen.junctions += [under + name for name in dirnames if name != ".git" and payload_restore.is_junction(os.path.join(dirpath, name))]
+        dirnames[:] = [d for d in dirnames if d != ".git" and not (os.name == "nt" and payload_manifest.not_text(d))]
+    seen.not_text = [rel for rel in seen.not_text if not left_out(rel.rstrip("/"))]
+    return seen
+
+
+def hide_junctions(git_dir: Path, junctions: "list[str]") -> None:
+    """Keep ``ls-files -o`` out of the junctions (:func:`untracked`): git follows them, so packages that link to each other, as pnpm and lerna lay them out, were listed again under
+    every way that leads to them: 16 packages took minutes, more never ended, and no ``--exclude`` helped (W650)."""
+    path = git_dir / _JUNCTIONS
+    if junctions:
+        lines = ["/" + "".join("\\" + c if c in "\\*?[ " else c for c in rel) for rel in junctions]
+        git_util.write_atomic(path, ("\n".join(lines) + "\n").encode("utf-8", "surrogatepass"))
+    else:
+        path.unlink(missing_ok=True)
+
+
+def untracked(git_dir: Path) -> "list[str]":
+    """The arguments of ``git ls-files`` that list what is not in the index, without what is behind a junction."""
+    path = git_dir / _JUNCTIONS
+    return ["-o", *(["-X", str(path)] if git_util.is_there(path) else [])]
+
+
+def _names(folder: str) -> "dict[str, int]":
+    """``{name: change time}`` of a folder as the disk spells it; the time is 0 where the file system keeps none.  ``OSError`` when it cannot be listed.
+
+    By ``GetFileInformationByHandleEx``, one call for many files: Python gives the creation time in the place of the change time, and to open every file for it is slow."""
+    if sys.platform != "win32":
+        return dict.fromkeys(os.listdir(folder), 0)
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.GetFileInformationByHandleEx.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD]
+    kernel32.GetFileInformationByHandleEx.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel32.CreateFileW(folder, 1, 7, None, 3, 0x02000000, None)          # FILE_LIST_DIRECTORY, all sharing, OPEN_EXISTING, BACKUP_SEMANTICS
+    if handle is None or handle == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    found: "dict[str, int]" = {}
+    try:
+        buffer = ctypes.create_string_buffer(1 << 16)
+        while kernel32.GetFileInformationByHandleEx(handle, 10, buffer, len(buffer)):          # FileIdBothDirectoryInfo
+            at, raw = 0, buffer.raw
+            while True:
+                (after,), (changed,), (length,) = struct.unpack_from("<I", raw, at), struct.unpack_from("<q", raw, at + 32), struct.unpack_from("<I", raw, at + 60)
+                found[raw[at + 104:at + 104 + length].decode("utf-16-le", "surrogatepass")] = changed
+                if not after:
+                    break
+                at += after
+        if ctypes.get_last_error() not in (0, 18):          # ERROR_NO_MORE_FILES
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        kernel32.CloseHandle(handle)
+    return found
+
+
+def _changes_seen(path: Path) -> "dict[str, int] | None":
+    """``{path: its change time at the last look}``; ``None`` before the first look.  One that cannot be read says nothing about any file, so all are read again."""
+    try:
+        lines = path.read_bytes().decode("utf-8", "surrogatepass").split("\0")
+        return {name: int(changed) for changed, _, name in (line.partition("\t") for line in lines if lines != [""])}
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        print(f"Note: {path} cannot be read ({exc.__class__.__name__}), so every git-stored file is read again in this run", flush=True)
+        return {}
+
+
+def _can_be_read(path: str) -> bool:
+    try:
+        with open(path, "rb"):
+            return True
+    except OSError:
+        return False
+
+
+def follow_the_disk(git_dir: Path, work_tree: Path) -> "list[str]":
+    """Make the vault's index ready for what git does not see on a disk that ignores case, or on NTFS.  Returns the paths to drop from it.
+
+    * A file or folder renamed only by case answers to its old name, so git kept that one for good, and a new or a large file was stored beside it under the new one: one folder came back
+      as two on Linux (W647).  The old spelling goes out of the index, and staging takes in the one of the disk.
+    * Git on Windows has the creation time where it looks for the change time, so a file written in place, with its size and its old time, was taken for unchanged (W646).  NTFS keeps the
+      change time, and nothing sets it back: a file with another one than at the last look loses its remembered state, and git reads it again.  Compared for each path: one newest
+      time for all was wrong after a clock that was ahead, and while files change during the look (review of W646).
+    """
+    if os.name != "nt" and gitrun.config_said(git_dir, work_tree, ["--bool", "core.ignorecase"], cwd=work_tree).strip() != "true":
+        return []
+    from . import payload_restore
+    listings: "dict[str, tuple[dict[str, int], dict[str, str]]]" = {}
+
+    def listing(folder: str) -> "tuple[dict[str, int], dict[str, str]]":
+        if folder not in listings:
+            try:
+                names = {} if payload_restore.is_junction(work_tree / folder) else _names(str(payload_restore.extended_path(work_tree / folder)))
+            except OSError:          # gone, or not to be read: the listing of git says which, and the run stops on the second
+                names = {}
+            listings[folder] = names, {name.casefold(): name for name in names}
+        return listings[folder]
+
+    respelled: "dict[str, bool]" = {"": False}
+
+    def renamed_by_case(path: str) -> bool:
+        """Whether *path* is there under another spelling, of its own name or of a folder above it."""
+        if path not in respelled:
+            folder, _, name = path.rpartition("/")
+            names, folded = listing(folder)
+            respelled[path] = renamed_by_case(folder) or name not in names and name.casefold() in folded
+        return respelled[path]
+
+    seen = _changes_seen(git_dir / _LOOKED)
+    old_names, again, held = [], [], []
+    now: "dict[str, int]" = {}
+    for line in filter(None, gitrun.git(git_dir, work_tree, ["ls-files", "-z", "-s"], cwd=work_tree).stdout.split("\0")):
+        what, _, path = line.partition("\t")
+        if renamed_by_case(path):
+            old_names.append(path)
+            continue
+        folder, _, name = path.rpartition("/")
+        if name not in listing(folder)[0]:          # deleted, or a record of ours that no file on the disk holds
+            continue
+        changed = now[path] = listing(folder)[0][name]
+        # The first look lets git's own judgement stand.  One that was not in the index at the last look is read once more: only a clock could say that it did not change since, and this
+        # computer's may have been wrong then, or not be the one of the disk.
+        if seen is None or changed == seen.get(path):
+            continue
+        if what.startswith("120000") or _can_be_read(str(payload_restore.extended_path(work_tree / path))):
+            again.append((what, path))
+        else:          # as git has it, as before this check; the next run looks again
+            held.append(path)
+            now[path] = -1
+    if again:          # written back without the size and times git remembered
+        gitrun.git(git_dir, work_tree, ["update-index", "-z", "--index-info"], cwd=work_tree,
+                   stdin="".join(f"{what}\t{path}\0" for what, path in again))
+    if held:
+        print(f"Warning: {len(held)} file(s) may have been written since the last snapshot and cannot be read now, for example {held[0]}: unless their size or time changed too, "
+              "this snapshot has them as they were. Another program may hold them open; the next run looks again.", file=sys.stderr, flush=True)
+    if os.name == "nt":
+        git_util.write_atomic(git_dir / _LOOKED, "\0".join(f"{changed}\t{path}" for path, changed in now.items()).encode("utf-8", "surrogatepass"))
+    return old_names

@@ -958,7 +958,7 @@ class PayloadBasicsTests(_PayloadFixture):
         second = self.src / "sub" / "big2.bin"
         # An hour-band mtime for every payload file: older than the 2 s racy
         # window by the time the first hash lands, well inside the coarse hour.
-        band = time.time_ns() - 60 * 1_000_000_000
+        band = (time.time_ns() // 10_000_000 - 6_000) * 10_000_000          # and on a step of the FAT family
         for path in (target, second):
             os.utime(path, ns=(band, band))
 
@@ -1003,6 +1003,51 @@ class PayloadBasicsTests(_PayloadFixture):
         self.assertEqual(out.count("hashing ["), 2)
 
 
+class ARestoreWhoseReportFails(_PayloadFixture):
+    def test_it_says_that_all_files_are_there_only_when_they_are(self):
+        """W638: it said so of a restore that had left a file out."""
+        from unittest import mock
+        from git_remote_seafile.snapshot import payload_restore
+        self.assertEqual(self.snapshot()[0], 0)
+        real, walk = payload_restore.restore_payload, payload_restore.walk_long
+        for left_out in (0, 1):
+            done: "list[int]" = []
+
+            def count(into, done=done, **kwargs):
+                if done:
+                    raise OSError(28, "No space left on device")
+                return walk(into, **kwargs)
+
+            def some(*args, left_out=left_out, done=done, **kwargs):
+                skipped = real(*args, **kwargs) + left_out
+                done.append(1)
+                return skipped
+            with self.subTest(left_out), mock.patch.object(payload_restore, "restore_payload", some), \
+                    mock.patch.object(payload_restore, "walk_long", count):
+                code, out, err, _into = self.restore(f"r{left_out}", "--only", "big1.bin")
+            self.assertNotEqual(code, 0)
+            self.assertEqual("no need to run this again" in out + err, not left_out, out + err)
+
+
+class APasswordInTheAddress(_PayloadFixture):
+    def test_it_is_not_kept_or_shown(self):
+        """W641: "pushing to", "cloning", the `status` line, and the vault's own settings and reflogs."""
+        plain = f"seafile://{self.stub.base_url}/testlib/pvault"
+        self.remote = plain.replace("://127", "://me:pa55word@127")
+        self.assertIn("pa55word", self.remote)
+        runs = [self.snapshot(), self.run_tool("status", self.src, "--vault", self.vault)]
+        _git(self.vault, "config", "snapshot.remote", self.remote)          # as an earlier version kept it
+        runs += [self.run_tool("status", self.src, "--vault", self.vault), self.run_tool("drill", "--remote", self.remote), self.run_tool("payload", "verify", "--vault", self.vault)]
+        runs += [self.run_tool("restore", "--remote", self.remote, "--into", self.case / "back")]
+        self.assertEqual([rc for rc, *_ in runs], [0] * len(runs), runs)
+        self.assertNotIn("pa55word", " ".join(out + err for _rc, out, err in runs))
+        _git(self.vault, "config", "snapshot.remote", plain)
+        for folder in (self.vault, self.case / "back"):
+            for path in folder.rglob("*"):
+                if path.is_file():
+                    self.assertNotIn(b"pa55word", path.read_bytes(), path)
+
+
 class ADeletedFolderOfLargeFiles(_PayloadFixture):
     """A snapshot made the folder again and reported success; the library's trash then does not list the deleted one (review of the recovery drill's fixes, 2026-12-28)."""
 
@@ -1030,7 +1075,47 @@ class ADeletedFolderOfLargeFiles(_PayloadFixture):
         code, out, err = self.snapshot()
         self.assertEqual(code, 0, out + err)
 
-    def test_an_empty_folder_of_that_name_is_the_way_on_when_it_is_gone_for_good(self):
+    def test_one_that_nobody_needed_does_not_agree_to_a_later_deletion(self):
+        """Review of W635: it stayed, and the deletion of months later was taken for one the person had agreed to."""
+        self.assertEqual(self.snapshot()[0], 0)
+        self.stub.explicit_dirs = True
+        self.addCleanup(setattr, self.stub, "explicit_dirs", False)
+        (self.src / "new.bin").write_bytes(os.urandom(6000))
+        for every_file_is_here in (False, True):
+            if every_file_is_here:
+                self._delete(self.objects)
+            self.stub.dirs.setdefault(REPO_ID, set()).update({self.objects, f"{self.objects}/gone-for-good"})
+            self.stub.listing_cache.clear()
+            code, out, err = self.snapshot()
+            self.assertEqual(code, 0, out + err)
+            self.assertIn("nothing was missing", out + err)
+            self.assertNotIn(f"{self.objects}/gone-for-good", self.stub.dirs[REPO_ID])
+
+    def test_gone_for_good_is_said_once_for_all_of_them(self):
+        """W635: one run for each of up to 256 folders was refused, and a scheduled backup stopped again whenever a file fell into the next."""
+        for i in range(12):
+            (self.src / f"old{i}.bin").write_bytes(os.urandom(6000))
+        self.assertEqual(self.snapshot()[0], 0)
+        xx = hashlib.sha256((self.src / "old0.bin").read_bytes()).hexdigest()[:2]
+        for i in range(12):
+            (self.src / f"old{i}.bin").unlink()
+            data = next(data for data in (os.urandom(6000) for _ in range(1000)) if hashlib.sha256(data).hexdigest()[:2] != xx)
+            (self.src / f"new{i}.bin").write_bytes(data)
+        self._delete(self.objects)
+        code, out, err = self.snapshot()
+        self.assertNotEqual(code, 0)
+        self.assertIn(f"make an empty folder named gone-for-good in {self.objects})", out + err)
+        self.stub.dirs[REPO_ID].update({self.objects, f"{self.objects}/gone-for-good"})
+        for _ in range(2):
+            code, out, err = self.snapshot()
+            self.assertEqual(code, 0, out + err)
+            (self.src / "later.bin").write_bytes(next(data for data in (os.urandom(6000) for _ in range(100000)) if hashlib.sha256(data).hexdigest()[:2] == xx))
+        self.assertNotIn(f"{self.objects}/gone-for-good", self.stub.dirs[REPO_ID])
+        self._delete(self.objects)          # it was said of the ones before
+        (self.src / "later.bin").unlink()
+        self.assertNotEqual(self.snapshot()[0], 0)
+
+    def test_an_empty_folder_of_that_name_is_the_way_on_for_one(self):
         self.assertEqual(self.snapshot()[0], 0)
         (self.src / "big1.bin").unlink()
         (self.src / "new.bin").write_bytes(os.urandom(6000))

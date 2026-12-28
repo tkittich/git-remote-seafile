@@ -341,6 +341,11 @@ class TestDoctorChecksTheLogin(unittest.TestCase):
         code, out = self._run(self._answering(401))
         self.assertEqual(code, 1)
         self.assertIn("rejected the token (HTTP 401)", out)
+        for busy in (429, 500, 502, 503):          # says nothing about the token
+            code, out = self._run(self._answering(busy))
+            self.assertEqual(code, 1)
+            self.assertIn("busy or not working", out)
+            self.assertNotIn("login'", out)
         code, out = self._run({"side_effect": RuntimeError("Network error")})
         self.assertEqual(code, 1)
         self.assertIn("no usable login: Network error", out)

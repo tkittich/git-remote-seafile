@@ -94,7 +94,7 @@ cli.py:_cmd_upgrade | Error(bare) | stderr | this changes the repository for | x
 cli.py:_cmd_upgrade | Error(bare) | stderr | {}
 cli.py:_doctor | Hint | stdout | keep the file that holds
 cli.py:_doctor | Note | stdout | the repository's log cannot be
-cli.py:_doctor | Note | stdout | {}
+cli.py:_doctor | Note | stdout | {} | x2
 cli.py:_doctor | Warning | stdout | stopped after listing {} directories
 cli.py:_doctor | [FAIL] | stdout | {} Seafile conflict copy(ies) under
 cli.py:_doctor.fail | [FAIL] | stdout | {}
@@ -139,6 +139,7 @@ cli.py:_repair_format_2 | Error(bare) | stderr | {}
 cli.py:_restart_in_utf8_mode_if_needed | Warning | stderr | UTF-8 mode could not be
 cli.py:_restart_in_utf8_mode_if_needed | Warning | stderr | could not restart in UTF-8
 cli.py:_run_helper | Error | stderr | git-remote-seafile fatal error: {}
+cli.py:_run_helper | Error | stderr | git-remote-seafile: '{}' is no address
 cli.py:_unknown_command | Error | stderr | git-remote-seafile: unknown command '{}'
 cli.py:_upgrade_all | Error(bare) | stderr | this changes every repository of
 cli.py:_upgrade_all | Error(bare) | stderr | {}
@@ -172,6 +173,7 @@ gc2.py:_delete | Note | stdout | {} could not be deleted
 gc2.py:_delete_batches | Note | stdout | {} could not be listed
 gc2.py:_delete_batches | Note | stdout | {} file(s) of {} could
 gc2.py:_sweep_large_files | Note | stdout | the large-file indexes could not
+gc2.py:_sweep_large_files | Note | stdout | {}/{}/{} is in no list
 gc2.py:_sweep_lost_entries | Note | stdout | {} could not be listed
 gc2.py:_sweep_temporaries | Note | stdout | {} could not be listed
 gc2.py:forget | Note | stdout | a retired list could not
@@ -263,6 +265,7 @@ lfs_setup.py:run_lfs_setup | Warning | stdout | lfs.standalonetransferagent is '
 lfs_setup.py:run_lfs_setup | Warning | stdout | nothing is sent to Seafile
 lfs_setup.py:run_lfs_setup | Warning | stdout | the address was written so
 lfs_setup.py:run_lfs_setup | Warning | stdout | {}
+listing.py:make_again | Note | value | {}. That folder is taken
 login.py:_store_in_git | Error | stderr | git's credential store did not
 login.py:_store_in_git | Error | stderr | the token is in git's
 login.py:_store_in_git | Error | stderr | {}; nothing was saved.
@@ -333,6 +336,7 @@ snapshot/cli.py:run_command | Warning | stderr |
 snapshot/cli.py:run_command | Warning | stderr | pushing the source repo to
 snapshot/cli.py:run_command | Warning | stderr | this vault pushed branch '{}'
 snapshot/cli.py:run_command | Warning | stderr | {}
+snapshot/cli.py:run_command | Warning | stderr | {} is empty, so this
 snapshot/cli.py:run_command | Warning | stdout | these paths are embedded git
 snapshot/cli_args.py:<module> | Note | value | neither the source nor the
 snapshot/cli_checks.py:anchor_leading_slash | Note | value | this vault remembers {}, which
@@ -343,12 +347,15 @@ snapshot/cli_checks.py:resolve_snapshot_settings | Note | stdout | {} is inside 
 snapshot/cli_checks.py:take_remembered_remote | Note | stdout | --remote was not given, so
 snapshot/climb.py:env_workers | Warning | stderr | {}={} is not a whole
 snapshot/climb.py:run_climbing | Note | say | the server pushed back ({});
+snapshot/embedded.py:_changes_seen | Note | stdout | {} cannot be read ({}),
 snapshot/embedded.py:_tracked_of_nested | Warning | stderr | git cannot list what {}
 snapshot/embedded.py:_tracked_of_nested | Warning | stderr | git cannot read the repository
 snapshot/embedded.py:deeper_exclude_note | Note | lines.append | --exclude {} also left out
 snapshot/embedded.py:embedded_note | Note | value | these paths are embedded git
+snapshot/embedded.py:follow_the_disk | Warning | stderr | {} file(s) may have been
 snapshot/embedded.py:inline_embedded_repositories | Warning | stdout | {} folder(s) inside a nested
 snapshot/embedded.py:leave_out_unaddressable | Warning | stdout | {} path(s) have a name
+snapshot/embedded.py:say_junctions | Warning | stdout | {} path(s) are behind a
 snapshot/embedded.py:say_names_that_are_not_text | Warning | stdout | {} path(s) have names that
 snapshot/first_run.py:warn_about_secrets | Warning | stdout | {} captured path(s) look like
 snapshot/gitrun.py:_typed_seconds | Warning | stderr | {}={} is not a positive
@@ -402,6 +409,7 @@ snapshot/payload_restore.py:continue_restore | Note | stdout | an earlier run le
 snapshot/payload_restore.py:continue_restore | Note | stdout | this is the snapshot the
 snapshot/payload_restore.py:mark_restore_pending | Warning | stdout | could not mark this restore
 snapshot/payload_restore.py:portable_name_warning | Warning | value | {} payload path(s) cannot be
+snapshot/payload_upload.py:find_payload_files | Note | stderr | {} large file(s) have a
 snapshot/payload_upload.py:list_repaired_copies | Warning | stderr | a repaired copy of a
 snapshot/placement.py:placement_lines | Hint | lines.append | --payload-auto-ratio {} would move {}
 snapshot/profile.py:auto_incremental_repack | Note | stderr | incremental repack failed ({}); the
@@ -426,7 +434,7 @@ snapshot/runreport.py:run_reported | Error | stderr | interrupted by a signal
 snapshot/runreport.py:run_reported | Error | stderr | {}: {} | x2
 snapshot/runreport.py:run_reported | Error | subscript.removeprefix | 
 snapshot/stage.py:build_snapshot | Note | stdout | {} nested repositor{} left out
-snapshot/stage.py:build_snapshot | Warning | stdout | {} path(s) are behind a
+snapshot/stage.py:build_snapshot | Warning | stdout | {} path(s) are a named
 snapshot/stage.py:note_unmatched | Note | stdout | what was said about unmatched
 snapshot/stage.py:suggest_excludes | Note | stdout | what was advised about build
 snapshot/status.py:_status_kept | Warning | stderr | {} branch(es) that this vault
@@ -436,6 +444,7 @@ snapshot/status.py:status_command | Warning | stderr | the branch of this vault
 snapshot/status.py:status_command | Warning | stdout | {} director{} could not be
 snapshot/status.py:status_command | Warning | stdout | {} file(s) could not be
 snapshot/vault_store.py:_case_pair_note | Note | value | the folder {} holds both
+snapshot/vault_store.py:_case_pair_note | Note | value | the folder {} holds two
 snapshot/vault_store.py:note_case_rule_unapplied | Note | stderr | A real run sets core.ignorecase
 snapshot/vault_store.py:say_if_modes_are_lost | Warning | stderr | the volume the vault is
 still.py:line | Note | value | still working: {}.

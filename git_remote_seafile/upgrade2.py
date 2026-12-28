@@ -13,7 +13,6 @@ import json
 import os
 import re
 import sys
-import tempfile
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -981,7 +980,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             raise UpgradeError(f"not started: {short}")
     raw_head = file_of(client, repo_id, f"{base}/HEAD", max_bytes=MAX_TEXT_FILE_BYTES)
     head_text = raw_head.decode("utf-8", errors="replace").strip() if raw_head else None
-    tmp = Path(tempfile.mkdtemp(prefix="git-seaf-upgrade-"))
+    tmp = git_util.new_scratch("git-seaf-upgrade-")
     moved_before = [n for n in pre2 if seen_before[n]]          # an empty folder is no sign that the branches are aside
     facts = _Facts(refs_moved=bool(moved_before))          # what a refusal may say about lifting the lock-out follows from these facts
     if moved_before:          # a stopped run that moved the folders: its copy is there or it is not, and a refusal before the copy step must not say it is not (round 10 review, F3)
@@ -1185,7 +1184,7 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
     live = {p.name for p in head.state.packs}          # by what the log names, not by what the folder holds: a retired copy still in objects/pack2 is no part of the log (round 10, R10-1)
     new_packs = {n: s for n, s in old_packs.items() if n not in live}
     new_idx = {n: s for n, s in old_idx.items() if n[:-4] + ".pack" not in live}
-    tmp = Path(tempfile.mkdtemp(prefix="git-seaf-upgrade-"))
+    tmp = git_util.new_scratch("git-seaf-upgrade-")
     try:
         walk = _Walk(client, repo_id, tmp, head.state.object_format)
         known = {p.name: p.size for p in head.state.packs}

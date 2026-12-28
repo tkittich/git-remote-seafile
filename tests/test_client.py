@@ -8,6 +8,7 @@ import os
 import sqlite3
 import tempfile
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -2238,6 +2239,21 @@ class TestSeafileClientOperations(unittest.TestCase):
         with self.assertRaises(SeafileAPIError) as caught:
             client.dir_exists("r", "/x")
         self.assertNotIn("may not", str(caught.exception))
+
+    def test_a_refused_login_is_no_folder_permission_and_names_the_token_that_was_refused(self):
+        """W643: a token that ended during a `put` was told as a rights problem; and the advice for a refused SEAFILE_TOKEN was to log in, which it comes before."""
+        for source, says in (("SEAFILE_TOKEN", "change it, or unset it"), ("the token in a file", "log in again")):
+            client = SeafileClient(server_url="https://seafile.example.com", token="t", timeout=10)
+            client._token_source = source
+            client.session = types.SimpleNamespace(get=lambda *args, **kwargs: types.SimpleNamespace(status_code=401, text="Invalid token"))
+            with self.subTest(source=source):
+                with self.assertRaises(SeafilePermanentError) as caught:
+                    client.hidden_history_risk("r", lost_raises=True)
+                self.assertIn("HTTP 401", str(caught.exception))
+                self.assertIn(says, str(caught.exception))
+                with self.assertRaisesRegex(SeafilePermanentError, says):
+                    client.get_repo_id("code")
+                self.assertIsNotNone(client.hidden_history_risk("r"))          # a question with a safe default
 
     def test_the_hidden_history_risk_is_named_only_on_pro_for_a_non_owner(self):
         """ROADMAP B2.  CE has no folder permissions; on Pro the owner is never restricted,

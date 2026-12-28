@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from ..client import SeafileAPIError
+from ..url import shell_quote, without_password
 from .metacache import SCHEMA, MetaCache, store_key
 from .overlay_put import OverlayWriter
 from .store import Store, StoreError
@@ -50,11 +51,11 @@ class Access:
         base = address.rsplit("/", 1)[0]
         if not self.mine and self.owner:
             out.append(f"this library belongs to {self.owner} and is shared with you ({'read-only' if self.permission == 'r' else 'read-write'}); a name such as docs/a.txt is common to everyone who "
-                       f"uses this store; to keep yours apart use a folder of your own: sfblob init {base}/YOURFOLDER")
+                       f"uses this store; to keep yours apart use a folder of your own: sfblob init {shell_quote(f'{base}/YOURFOLDER')}")
         elif self.shared_with or self.shared_groups:
             who = " and ".join(x for x in (_n(self.shared_with, "other account") if self.shared_with else "", _n(self.shared_groups, "group") if self.shared_groups else "") if x)
             out.append(f"this library is shared with {who}; a name such as docs/a.txt is common to everyone who uses this store; "
-                       f"to keep yours apart use a folder of your own: sfblob init {base}/YOURFOLDER")
+                       f"to keep yours apart use a folder of your own: sfblob init {shell_quote(f'{base}/YOURFOLDER')}")
         return out
 
 
@@ -113,13 +114,19 @@ def load_config(m: Machine) -> "dict[str, Any]":
     path = m.config_dir / CONFIG_FILE
     hint = "repair it, or move it aside and run `sfblob init seafile://LIBRARY/FOLDER` for each store again"
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         return {"v": 1, "stores": {}}
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise Refusal("config", f"the list of stores {path} cannot be read ({exc})", hint) from None
     if not (isinstance(data, dict) and isinstance(data.get("stores"), dict)):
         raise Refusal("config", f"the list of stores {path} holds no stores", hint)
+    if data.get("v", 1) != 1:          # it was read, and written back as a file of this version
+        raise Refusal("config", f"the list of stores {path} was written by a later version of git-remote-seafile", "upgrade git-remote-seafile on this machine")
+    for name, entry in data["stores"].items():
+        if not (isinstance(entry, dict) and isinstance(entry.get("address"), str)):
+            raise Refusal("config", f"the list of stores {path} holds no address for {name}", hint)
+        entry["address"] = without_password(entry["address"])
     return data
 
 
@@ -216,9 +223,10 @@ def open_session(m: "Machine", given: "str | None") -> Session:
     stores = load_config(m)["stores"]
     name = given or m.env.get("SFBLOB_STORE")
     if not given and name and name.startswith("seafile://"):          # 0.11 reads the variable as the store's address: here it picks the store set up for that address
+        name = without_password(name)
         found = [n for n, e in stores.items() if e["address"] == name]
         if not found:
-            raise Refusal("unknown-store", f"SFBLOB_STORE names {name}, which is not set up on this machine", f"sfblob init {name}")
+            raise Refusal("unknown-store", f"SFBLOB_STORE names {name}, which is not set up on this machine", f"sfblob init {shell_quote(name)}")
         name = found[0]
     name = name or (next(iter(stores)) if len(stores) == 1 else None)
     if name is None:

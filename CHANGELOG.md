@@ -53,6 +53,25 @@ Coming from 0.10: this holds what 0.11 changed (see [0.11.0]) and what is listed
 - `sfblob put` waits longer for a store that another machine keeps changing before it refuses (W630); a backup drill that passed is no longer called failed because its temporary folder could not be deleted.
 - **One wrong "not found" from the server is no longer taken for a lost or damaged file** (W632): `upgrade` could record a large file that is there as lost, and `gc` and `sfblob status --verify --deep` could advise putting another file in place of a good one. They ask again, look in the folder, and say when it could not be told.
 - **A file on your computer that is damaged or in use is no longer taken for one that is not there** (W633): a snapshot leaves the lock of another machine alone, keeps your own rules in the vault, and says when it cannot tell. A login or a list of synced libraries is no longer read from a half-copied database of the Seafile app. A computer clock that is set while `gc` runs no longer changes what counts as old.
+- **After eight searches at once, 2026-12-29** (W634 to W664):
+  - **A snapshot on Windows sees a small file that was changed in place with its size and time kept**, and a rename that changes only upper and lower case. Before, the old content or the old name stayed in every later snapshot; for what may have been missed until now, run once with `--rebuild-index`.
+  - **A snapshot on Linux or macOS no longer stops at one file with a name git refuses** (`git~1`), or at a stored file that has become a named pipe: it leaves it out and names it.
+  - **Folders that link to each other on Windows (pnpm, lerna) no longer make a snapshot take minutes or never end.**
+  - A folder named `.git` that is no repository is always named, times that cannot be recorded are said, and a source folder that is suddenly empty is a warning.
+  - **A password typed in an address is no longer printed or kept** by `git seafile-snapshot` and `sfblob`. Leave it out of the address: it is never used.
+  - What a stopped command left behind is taken away by a later run: downloads in the temporary folder, the file with the token beside the login, a partial file of `sfblob get`. A failed `drill` keeps its folder until the next drill, half a day later or more.
+  - `gc` keeps an unfinished upload of a large file when the copy the repository lists is damaged.
+  - A lock file that a killed git left in the vault is named, with what to do, whichever it is.
+  - A full quota, a busy server, a refused `SEAFILE_TOKEN` and a login that ends half way each say what they are and what helps.
+  - **A token that ends in a line break is no longer printed** in an error, and a server address without `https://` is called that, not a network fault.
+  - **A vault whose settings are gone stops the snapshot** and says which options to give again; it used to forget what `--exclude` kept out.
+  - `git clone seafile::LIBRARY/PATH` (two colons) fails and says how the address is written; it made an empty clone and ended well.
+  - `sfblob undo NAME` refuses a name that means two deletes, and says how to name each. Every printed command can be pasted: names are quoted.
+  - `sfblob` without a login says so in words. It refuses a list of stores from a later version, and no longer says "already there" of a store whose marker is gone.
+  - A new `--branch` gets a name git can use later (`HEAD`, `refs/heads/x` and `a..b` are refused at the start); a vault's index that is damaged is made again with `--rebuild-index`.
+  - A person's own git settings (`push.gpgSign`, `diff.orderFile` and four more) no longer stop a snapshot.
+  - When a deleted folder of large files is in no trash, one empty folder named `gone-for-good` lets the next run make it again.
+- Removed since the release candidates: `sfblob free --max-time` (it stops after an hour and says to run it again), `sfblob status --paths` (`status` ends with where the settings and the cache are) and `sfblob ls --long` (`ls` always shows the time).
 - `sfblob` refuses an option that could not take effect (`undo --at` with paths, `ls --deleted` with filters), fails `root --remove` of an unknown name, and `status --verify` no longer passes a store holding records it cannot read.
 - `sfblob` says when its local cache cannot do its one safety job (noticing a reverted library), and `status --accept-revert` fails when it could not forget.
 - `doctor` no longer lists the lock settings as in force: one still set is named as unused since 0.12.

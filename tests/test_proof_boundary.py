@@ -93,18 +93,17 @@ def _fails(times: int) -> "tuple[list[int], object]":
 
 
 class Loops(unittest.TestCase):
-    def test_again_returns_the_first_proof_and_runs_between_only_before_a_further_try(self):
+    def test_again_returns_the_first_proof(self):
         calls, attempt = _fails(2)
-        between: "list[int]" = []
-        self.assertEqual(proof.again(attempt, 3, lambda: between.append(1)), "read")          # type: ignore[arg-type]
-        self.assertEqual((len(calls), len(between)), (3, 2))
+        with cooldown.faked_sleep():
+            self.assertEqual(proof.again(attempt, 3), "read")          # type: ignore[arg-type]
+        self.assertEqual(len(calls), 3)
 
     def test_again_lets_the_last_one_out(self):
         calls, attempt = _fails(9)
-        between: "list[int]" = []
-        with self.assertRaisesRegex(freshness.NotFresh, "try 3"):
-            proof.again(attempt, 3, lambda: between.append(1))                               # type: ignore[arg-type]
-        self.assertEqual(len(between), 2)
+        with cooldown.faked_sleep(), self.assertRaisesRegex(freshness.NotFresh, "try 3"):
+            proof.again(attempt, 3)                               # type: ignore[arg-type]
+        self.assertEqual(len(calls), 3)
 
     def test_again_waits_longer_each_time_and_as_often_as_the_other_loop(self):
         """W630: three tries without a pause fell into one commit of another writer, and two of 400 puts beside a housekeeper refused."""

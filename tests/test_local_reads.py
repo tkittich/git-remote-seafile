@@ -9,18 +9,20 @@ import contextlib
 import io
 import os
 import pathlib
+import re
 import socket
 import sqlite3
 import sys
 import tempfile
 import unittest
+from typing import Any, Iterator
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-from git_remote_seafile import client_credentials, git_util, sqlite_read  # noqa: E402
+from git_remote_seafile import client_credentials, git_util, login, seafile_paths, sqlite_read  # noqa: E402
 from git_remote_seafile.blob import cache, names, overlay_hk  # noqa: E402
-from git_remote_seafile.snapshot import branches, common, gitrun, lock, payload_manifest, stage, vault_store  # noqa: E402
+from git_remote_seafile.snapshot import branches, common, gitrun, lock, payload_guards, payload_manifest, restore_run, stage, vault_store  # noqa: E402
 
 PACKAGE = pathlib.Path(__file__).resolve().parent.parent / "git_remote_seafile"
 
@@ -55,6 +57,7 @@ READS = {
     "snapshot/branches.py:ref_is_there": "an error: \"no branch\" would start the history again",
     "snapshot/first_run.py:warn_about_secrets": "warned once more",
     "snapshot/gitrun.py:repository_at": "yes, there is one: git is asked, and says why",
+    "snapshot/embedded.py:_changes_seen": "every file is read again, and the run says so",
     "snapshot/lock.py:process_start_token": "no start time: a live pid keeps the lock",
     "snapshot/lock.py:read": "/proc, /etc: that part of the machine's name is left out",
     "snapshot/lock.py:_holder": "held by an unknown run",
@@ -78,6 +81,8 @@ READS = {
 CLOCK = {
     "blob/cache.py:sweep_partials": "the age of its own files; one in use is locked",
     "blob/cache.py:evict": "the age of its own files",
+    "git_util.py:drop_leftovers": "the age of a file of its own name; a wrong clock takes one of a run that goes on, and that run says its file was gone",
+    "git_util.py:stale_scratch": "the age of a scratch folder of its own whose process has ended",
     "blob/overlay_hk.py:forward_clock": "where the run's own count begins",
     "blob/overlay_hk.py:now": "how long a run has taken: never less than it has",
     "blob/overlay_ops.py:server_now": "a hint to try a run; the run decides by listed times",
@@ -120,6 +125,7 @@ def _sites(hit) -> "set[str]":          # type: ignore[no-untyped-def]
 
 #: function -> the same, for a file that is opened and read in pieces.  One without a reason here simply raises.
 OPENED = {
+    "snapshot/embedded.py:_can_be_read": "the file stays as git has it, the run says so, and the next one looks again",
     "blob/cache.py:_fsync_dir": "not flushed; the rename is there",
     "blob/cache.py:admit": "not flushed; it was read whole before",
     "blob/cache.py:_held": "held: its partial is kept",
@@ -222,6 +228,153 @@ class Folder(unittest.TestCase):
         stack.enter_context(mock.patch.object(pathlib.Path, "read_text", guard(text)))
         stack.enter_context(mock.patch.object(pathlib.Path, "read_bytes", guard(data)))
         return stack
+
+
+class APlaceThatCannotBeAsked(Folder):
+    """W636: ``Path.exists`` and ``is_file`` say "no" when the answer was an error, and what was decided on it was a cleanup, a new history, or writing over accounts."""
+
+    @contextlib.contextmanager
+    def not_asked(self, name: str) -> "Iterator[None]":
+        real = os.stat
+
+        def stat(path: "Any", *args: "Any", **kwargs: "Any") -> os.stat_result:
+            if str(path).endswith(name):
+                raise PermissionError(13, "refused", str(path))
+            return real(path, *args, **kwargs)
+        with mock.patch("os.stat", stat):
+            yield
+
+    def test_only_no_such_file_is_no(self):
+        self.assertFalse(git_util.is_there(self.at / "x"))
+        (self.at / "x").write_bytes(b"")
+        self.assertTrue(git_util.is_there(self.at / "x"))
+        self.assertFalse(git_util.is_there(self.at / "x" / "below"))
+        with self.not_asked("x"):
+            self.assertRaises(PermissionError, git_util.is_there, self.at / "x")
+            self.assertTrue(git_util.may_be_there(self.at / "x"))
+
+    def test_a_history_is_not_whole_because_nobody_could_say_that_it_is_not(self):
+        git_dir = vault_store.ensure_vault(self.at / "vault", "main")
+        payload_guards.require_complete_history(git_dir, walk=False)
+        with self.not_asked("shallow"), self.assertRaises(PermissionError):
+            payload_guards.require_complete_history(git_dir, walk=False)
+
+    def test_a_branch_is_not_missing_because_its_file_could_not_be_asked(self):
+        with self.not_asked("main"), self.assertRaises(PermissionError):
+            branches.ref_is_there(self.at, "main")
+        (self.at / "refs" / "heads" / "main").mkdir(parents=True)          # only ``main/x`` is there
+        self.assertFalse(branches.ref_is_there(self.at, "main"))
+
+    def test_the_accounts_in_a_file_that_cannot_be_opened_are_not_written_over(self):
+        path = self.at / ".git-seafile.json"
+        self.assertEqual(login._held(path), {})
+        path.write_text('{"server": "https://one.example", "token": "t"}', encoding="utf-8")
+        with mock.patch("pathlib.Path.is_file", return_value=False):          # what it says for a folder it may not look into
+            self.assertEqual(login._held(path).get("server"), "https://one.example")
+
+    def test_a_restore_is_not_half_deleted_because_it_could_not_be_asked(self):
+        vault_store.ensure_vault(self.at, "main")
+        own = restore_run._OwnClone(self.at)
+        self.assertFalse(own.half_deleted())
+        with self.not_asked("HEAD"):
+            self.assertFalse(own.half_deleted())
+        (self.at / ".git" / "HEAD").unlink()
+        self.assertTrue(own.half_deleted())
+
+    def test_a_setting_of_the_desktop_client_that_cannot_be_opened_is_said(self):
+        (self.at / "ccnet").mkdir()
+        (self.at / "ccnet" / "seafile.ini").write_text("x", encoding="utf-8")
+        err = io.StringIO()
+        with mock.patch("pathlib.Path.home", return_value=self.at), mock.patch("pathlib.Path.is_file", return_value=False), self.refusing("seafile.ini"), \
+                contextlib.redirect_stderr(err):
+            seafile_paths.get_seafile_data_dirs()
+        self.assertIn("may be missed by the safety check", err.getvalue())
+
+
+class WhatAKilledRunLeft(Folder):
+    """W639: nothing took a killed run's temporary files out of a person's own folders, and the one of `login` holds the token."""
+
+    def _left(self, name: str, *, old: bool = True) -> pathlib.Path:
+        path = self.at / name
+        path.write_bytes(b"x")
+        self.old.update({name} if old else ())
+        return path
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.old: "set[str]" = set()
+        git_util._LOOKED_FOR.clear()
+        # the later of two times counts, and one of them cannot be set: the clock is moved for the old ones
+        real = os.scandir
+
+        class Aged:
+            def __init__(self, entry: Any, old: bool) -> None:
+                self._entry, self._old, self.name, self.path = entry, old, entry.name, entry.path
+
+            def is_file(self, **kwargs: Any) -> bool:
+                return self._entry.is_file(**kwargs)
+
+            def stat(self, **kwargs: Any) -> Any:
+                found = self._entry.stat(**kwargs)
+                back = 2 * 86400 if self._old else 0
+                return mock.Mock(st_mtime=found.st_mtime - 2 * 86400, st_ctime=found.st_ctime - back)
+
+        @contextlib.contextmanager
+        def scandir(folder: Any) -> "Iterator[Any]":
+            with real(folder) as entries:
+                yield [Aged(e, e.name in self.old) for e in entries]
+        patcher = mock.patch("git_remote_seafile.git_util.os.scandir", scandir)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_next_write_takes_it_away(self):
+        mine = self._left("a.json.123.0123abcd.tmp")
+        others = [self._left("b.json.123.0123abcd.tmp"), self._left("a.json.tmp"), self._left("a.json.124.0123abcd.tmp", old=False)]
+        git_util.write_atomic(self.at / "a.json", b"new")
+        self.assertFalse(mine.exists())
+        self.assertTrue(all(path.exists() for path in others))
+
+    def test_a_token_goes_with_the_next_login(self):
+        left, young = self._left(".git-seafile-ab_12xyz.tmp"), self._left(".git-seafile-ab_12xyy.tmp", old=False)
+        login.save_credentials(self.at / ".git-seafile.json", "https://one.example", "t", "me@example.com")
+        self.assertEqual((left.exists(), young.exists()), (False, True))
+
+
+class AScratchFolderOfAKilledRun(Folder):
+    """W644: a killed `gc --full` left every pack of the repository in the temporary folder, for good."""
+
+    def test_the_next_run_takes_those_whose_process_has_ended(self):
+        gone, here = 2**32 - 1, os.getpid()
+        names = {f"git-seaf-full-{gone}-ab12cd_9": True, f"grs-zip-{gone}-ab12cd_9.tmp": True, f"git-seaf-full-{here}-ab12cd_9": False, f"grs-drill-{gone}-ab12cd_9": False,
+                 "git-seaf-full-ab12cd_9": False, f"other-{gone}-ab12cd_9": False, "grs-backup-2024-archives": False, f"grs-mine-{gone}-notes": False}
+        for name in names:
+            if name.endswith(".tmp"):
+                (self.at / name).write_bytes(b"x")
+            else:
+                (self.at / name).mkdir()
+                (self.at / name / "pack").write_bytes(b"x")
+                os.utime(self.at / name / "pack", (1, 1))
+            os.utime(self.at / name, (1, 1))
+        young = self.at / f"git-seaf-merge-{gone}-ab12cd_9"
+        young.mkdir()
+        elsewhere = self.at / f"git-seaf-repair-{gone}-ab12cd_9"          # the run of a container that shares the temporary folder: it writes below the folder, whose own time stays
+        elsewhere.mkdir()
+        (elsewhere / "pack").write_bytes(b"x")
+        os.utime(elsewhere, (1, 1))
+        with mock.patch.object(git_util, "_SWEPT", set()):
+            made = git_util.new_scratch("git-seaf-full-", self.at)
+        self.assertEqual({name: not (self.at / name).exists() for name in names}, names)
+        self.assertTrue(young.exists() and elsewhere.exists() and made.is_dir())
+        self.assertRegex(made.name, rf"^git-seaf-full-{here}-")
+        self.assertEqual([path.name for path in git_util.stale_scratch(self.at)], [f"grs-drill-{gone}-ab12cd_9"])
+
+    def test_every_scratch_is_made_the_one_way(self):
+        found = {f"{path.name}:{line.strip()[:60]}" for path in PACKAGE.rglob("*.py") for line in path.read_text(encoding="utf-8").splitlines()
+                 if "tempfile.mk" in line and path.name != "git_util.py" and "dir=" not in line and "scratch_name(" not in line}
+        self.assertEqual(found, set(), "use git_util.new_scratch")
+        made = {prefix for path in PACKAGE.rglob("*.py") for prefix in re.findall(r'(?:new_scratch|scratch_folder|scratch_name)\("([^"]+)"', path.read_text(encoding="utf-8"))}
+        self.assertEqual({prefix for prefix in made if not git_util._SCRATCH_NAME.fullmatch(f"{prefix}1-abcd1234")}, set(), "name it in git_util._SCRATCH_NAME, or it is never taken away")
+        self.assertGreater(len(made), 8)
 
 
 class AFileThatCannotBeRead(Folder):

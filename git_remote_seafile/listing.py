@@ -14,7 +14,7 @@ from collections.abc import Callable, Container, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from .client_base import ListedButUnreadableError, WrongSizeError
+from .client_base import ListedButUnreadableError, SeafileAPIError, WrongSizeError
 
 if TYPE_CHECKING:
     from .client import SeafileClient
@@ -110,6 +110,26 @@ def file_of(client: "SeafileClient", repo_id: str, path: str, *, max_bytes: "int
     if data or (data is not None and empty):
         return data
     raise ListedButUnreadableError(f"{path} is listed but could not be read: run the command again")
+
+
+#: A person makes a folder of this name to say that the deleted ones beside it will not come back.  Their empty parent does not say it: somebody may just have deleted all there was in it.
+GONE_FOR_GOOD = "gone-for-good"
+
+
+def if_gone_for_good(parent: str) -> str:
+    """The way on when the trash no longer has them, for the end of a refusal.  One thing to do, however many folders are gone: each was to be made by hand, and named by a run of its own (W635)."""
+    return f"if there is nothing left to restore, make an empty folder named {GONE_FOR_GOOD} in {parent}"
+
+
+def make_again(client: "SeafileClient", repo_id: str, parent: str, names: "set[str]", files: int) -> str:
+    """What the folder :data:`GONE_FOR_GOOD` in *parent* asks for: the folders *names* are there again, and it is taken away, so that the next folder somebody deletes is noticed.
+    Returns what to tell the person; *files* is how many stored files are given up with it."""
+    client.mkdir_many(repo_id, parent, sorted(names))
+    if entries_of(client, repo_id, f"{parent}/{GONE_FOR_GOOD}"):
+        raise SeafileAPIError(f"{parent}/{GONE_FOR_GOOD} is not empty: move what is in it elsewhere, then run the command again")
+    client.delete_entry(repo_id, f"{parent}/{GONE_FOR_GOOD}")
+    said = f"as the folder {parent}/{GONE_FOR_GOOD} asked, {len(names)} deleted folder(s) were made again and {files} file(s) that were in them are given up" if files else "nothing was missing"
+    return f"Note: {said}. That folder is taken away again"
 
 
 class CountingHash:

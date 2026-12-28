@@ -39,7 +39,7 @@ from .refs import (
 )
 from .report import shown
 from .safety import check_preflight_safety, SafetyError
-from .url import mask_url, parse_seafile_url, with_url
+from .url import mask_url, parse_seafile_url, shell_quote, with_url
 from .git_util import (
     c_unquote,
     get_git_config_bool,
@@ -825,7 +825,7 @@ class RemoteHelper:
         if get_git_config("seafile.autogc") and get_git_config_bool("seafile.autogc", False):
             sys.stderr.write(
                 "\nNotice: seafile.autogc was removed in 0.12: a push deletes nothing on the server. "
-                f"Run 'git-remote-seafile gc {mask_url(self.raw_url)}' to merge the small packs.\n\n"
+                f"Run 'git-remote-seafile gc {shell_quote(mask_url(self.raw_url))}' to merge the small packs.\n\n"
             )
             sys.stderr.flush()
         config = RemoteConfig.load(self.remote_name)
@@ -835,7 +835,7 @@ class RemoteHelper:
         sys.stderr.write(
             f"\nNotice: Remote repository has {len(small)} small packfiles (threshold: "
             f"{config.gc_threshold}), totaling {sum(small) / (1024**3):.1f} GiB.\n"
-            f"Tip: Run 'git-remote-seafile gc {mask_url(self.raw_url)}' to merge them.\n\n"
+            f"Tip: Run 'git-remote-seafile gc {shell_quote(mask_url(self.raw_url))}' to merge them.\n\n"
         )
         sys.stderr.flush()
 
@@ -919,7 +919,7 @@ class RemoteHelper:
             why = ("refusing to push from a shallow repository (git reports "
                    "--is-shallow-repository true): the pack would stop at the "
                    "shallow boundary and the ref would name commits the remote does "
-                   "not hold. Run 'git fetch --unshallow' and push again" if is_shallow_repository() else "")
+                   "not hold. Run 'git fetch --unshallow' and push again (a seafile:// remote cannot send the rest: get it from where this clone was made, or work in a new, whole clone)" if is_shallow_repository() else "")
         except GitError as exc:
             why = f"{exc}; a push from a shallow clone would leave the remote unreadable, so nothing was pushed. Push again"
         if why:

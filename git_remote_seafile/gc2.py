@@ -182,9 +182,9 @@ class _LastCopies:
             self._folders[folder] = {str(e.get("name")): e for e in entries_of(self.client, self.repo_id, folder)}
         return self._folders[folder].get(leaf)
 
-    def why_kept(self, name: str) -> "str | None":
+    def why_kept(self, name: str, *, if_whole: bool = False) -> "str | None":
         """What is wrong with the copy the repository lists, and what to do; or ``None`` when *name* may go: nothing lists the file any more, or the listed copy is the same file or is read and
-        found whole.  ``payload verify`` reads the newest snapshots only, so the way out is said here."""
+        found whole.  ``payload verify`` reads the newest snapshots only, so the way out is said here.  *if_whole*: *name* was never proved (a killed upload), so it may go too when it is damaged itself."""
         sha = name.rsplit("/", 1)[-1][:64]
         try:
             own = self._entry(f"{self.base}/{name}")
@@ -196,6 +196,8 @@ class _LastCopies:
             for path, entry in listed.items():
                 if entry is not None and hash_of(self.client, self.repo_id, path) == sha:
                     return None
+            if if_whole and hash_of(self.client, self.repo_id, f"{self.base}/{name}") != sha:
+                return None
         except (SeafileAPIError, OSError, RuntimeError, ValueError) as exc:          # not looked at is not "may go"
             return f"could not be looked at ({exc}): run gc again"
         path = next(iter(listed))
@@ -534,7 +536,8 @@ def _sweep_temporaries(client: SeafileClient, repo_id: str, base: str, floor: in
 def _sweep_large_files(client: SeafileClient, repo_id: str, base: str, state: "repolog.State", retired_names: "set[str]", report: Report, guard: int = 0, *, before: "Callable[[], None]") -> None:
     """Delete large-file uploads and index files that no entry names and that started below the floor (3.6.6)."""
     try:
-        named = {n for names in payload2.read_listing(client, repo_id, base, state.indexes).names.values() for n in names}
+        listing = payload2.read_listing(client, repo_id, base, state.indexes).names
+        named, copies = {n for names in listing.values() for n in names}, _LastCopies(client, repo_id, base, listing)
     except Exception as exc:           # an index that cannot be read proves nothing about what is named
         report.note(f"the large-file indexes could not be read ({exc}); no large-file upload was swept in this run")
         return
@@ -548,7 +551,12 @@ def _sweep_large_files(client: SeafileClient, repo_id: str, base: str, state: "r
             parsed = payload2.parse_name(numbering.original_of(name) or name)
             if parsed is None or name in named or f"{payload2.FOLDER}/{prefix}/{name}" in retired_names or entry.get("type") == "dir":
                 continue
-            if guard <= parsed[1] < state.floor and _delete(client, repo_id, f"{base}/{payload2.FOLDER}/{prefix}/{name}", report, before=before):
+            if not guard <= parsed[1] < state.floor:
+                continue
+            if why := copies.why_kept(f"{payload2.FOLDER}/{prefix}/{name}", if_whole=True):          # an upload that nothing names may be the only whole one of a file that is named (W640)
+                report.note(f"{payload2.FOLDER}/{prefix}/{name} is in no list and was kept, because the copy of it that the repository lists {why}")
+                continue
+            if _delete(client, repo_id, f"{base}/{payload2.FOLDER}/{prefix}/{name}", report, before=before):
                 report.swept += 1
     live_lists = {i.name for i in state.indexes} | {r.name for r in state.retired} | ({state.seen.name} if state.seen else set())          # a list file the head names (an index, any retired list) is never swept
     for entry in client.list_dir(repo_id, f"{base}/{lists2.FOLDER}", fresh=True):
@@ -572,8 +580,6 @@ def merge_small(client: SeafileClient, repo_id: str, repo_path: str, report: Rep
     The new pack is read back and compared by SHA-256, and holds as many objects as the union; one entry lists it and puts the old ones in a retired list of
     the *replaced* kind.  The old packs are deleted only by a later ``forget``.
     """
-    import tempfile
-    from pathlib import Path
 
     from . import push2, remote2
     from .git_util import remove_tree, run_git_checked
@@ -593,7 +599,7 @@ def merge_small(client: SeafileClient, repo_id: str, repo_path: str, report: Rep
     if short:
         report.note(f"nothing was merged: {short}")
         return
-    tmp = Path(tempfile.mkdtemp(prefix="git-seaf-merge-"))
+    tmp = git_util.new_scratch("git-seaf-merge-")
     try:
         walk = Walk(client, repo_id, tmp / "scratch", head.state.object_format)
         (tmp / "scratch").mkdir()
@@ -666,7 +672,6 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
     as *removed* (a month).  A ref already recorded as broken stays broken and is left out of the proof.
     """
     import shutil
-    import tempfile
     from pathlib import Path
 
     from . import push2, remote2
@@ -687,7 +692,7 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
     if short:
         report.note(f"nothing was moved: {short}")
         return
-    tmp = Path(tempfile.mkdtemp(prefix="git-seaf-full-"))
+    tmp = git_util.new_scratch("git-seaf-full-")
     try:
         walk = Walk(client, repo_id, tmp / "scratch", head.state.object_format)
         (tmp / "scratch").mkdir()

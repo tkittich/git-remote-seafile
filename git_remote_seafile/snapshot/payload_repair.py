@@ -4,11 +4,10 @@ from __future__ import annotations
 from . import climb
 from . import common
 from . import payload_upload
-from ..git_util import remove_tree
+from ..git_util import new_scratch, remove_tree
 
 import hashlib
 import shutil
-import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -38,7 +37,7 @@ def _scratch_copy(source: Path, rel: str, sha: str, size: int) -> "Path | None":
     only this copy, whose digest was just proven, is uploaded.  Needs one object of scratch space.
     """
     from . import payload_restore, remote_ops
-    folder = Path(tempfile.mkdtemp(prefix="grs-repair-"))
+    folder = new_scratch("grs-repair-")
     try:
         if shutil.disk_usage(folder).free < size + (64 << 20):
             raise common.SnapshotError(

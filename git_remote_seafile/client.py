@@ -32,6 +32,7 @@ from .client_files import _FileOpsMixin
 
 
 from .client_base import (  # noqa: F401  (re-exported: the rest of the package imports these from .client)
+    full_hint,
     _denied_hint,
     _LAYOUT_DIR_NAMES,
     _HEX2,
@@ -702,6 +703,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
         self.username = username
         self._git_credential_note = ""
         self._config_wants_git = False
+        self._token_source = ""          # where the token was found
         self._git_credential_username: str | None = None  # set only when the token came from git's store
         self._git_credential_confirmed = False
         self.timeout = timeout
@@ -746,6 +748,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
         # client installed but no reachable token.
         if not self.server_url or (require_credentials and not self.token):
             self._load_credentials(require_token=require_credentials)
+        self._require_usable_login()
 
         if self.token:
             self.session.headers.update({"Authorization": f"Token {self.token}"})
@@ -989,12 +992,21 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                 f"proxy's error page?): {self._said(getattr(resp, 'text', ''))}"
             ) from None
 
+    def _login_refused(self, what: str, resp: requests.Response) -> SeafilePermanentError:
+        hint = ("check or refresh your token with 'git-remote-seafile doctor' "
+                "or log in again with 'git-remote-seafile login' (or the Seafile desktop client).")
+        if self._token_source == "SEAFILE_TOKEN":          # it comes before a login, so a new login changed nothing (W643)
+            hint = "the token is the one in the environment variable SEAFILE_TOKEN, which comes before a saved login: change it, or unset it to use the login."
+        return SeafilePermanentError(f"{what}: HTTP {resp.status_code} ({self._said(resp.text) or 'Unauthorized'}).\nHint: {hint}", http_status=resp.status_code)
+
     def _json_or_none(self, path: str, *, lost_raises: bool = False) -> Any:
         """``GET <server><path>`` as JSON, or ``None`` for any failure (a question
         with a safe default, never a reason to stop on its own).  With *lost_raises* a lost connection is not an answer: it raises ``SeafileConnectionError``, so that the command
         ends with "run it again" and not with whatever the default would have said."""
         try:
             resp = self.session.get(f"{self.server_url}{path}", timeout=self.timeout)
+            if resp.status_code == 401 and lost_raises:          # read as "cannot tell", it was told as a folder permission, with the advice to make another store (W643)
+                raise self._login_refused("The server refused the login", resp)
             return resp.json() if resp.status_code == 200 else None
         except SeafileConnectionError:
             if lost_raises:
@@ -1091,13 +1103,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
             if resp.status_code == 401:
                 self._git_credential_failed()
             if resp.status_code in (401, 403):
-                detail = self._said(resp.text) or "Unauthorized"
-                raise SeafilePermanentError(
-                    f"Failed to list repos: HTTP {resp.status_code} ({detail}).\n"
-                    "Hint: check or refresh your token with 'git-remote-seafile doctor' "
-                    "or log in again with 'git-remote-seafile login' (or the Seafile desktop client).",
-                    http_status=resp.status_code,
-                )
+                raise self._login_refused("Failed to list repos", resp)
             raise SeafileAPIError(f"Failed to list repos: HTTP {resp.status_code} {self._said(resp.text)}", http_status=resp.status_code)
 
         repos = self._json_body(resp, "the library list")
@@ -1139,6 +1145,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
             # it from the listing we already fetched avoids a second request.
             self._repos_cache.pop(name_or_id, None)
             names = [r.get("name") for r in repos if r.get("name")]
+            shown = re.sub(r"^[^@]*:[^@]*@", "", name_or_id)          # ``user:password@files``, an address typed without its server
             suggestions = difflib.get_close_matches(name_or_id, names, n=3, cutoff=0.5)
             hint = f" Did you mean: {', '.join(suggestions)}?" if suggestions else ""
             available = f" Available libraries: {', '.join(sorted(names))}." if names else ""
@@ -1151,7 +1158,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                      "'git-remote-seafile doctor <seafile://url> --create-library'."
             )
             raise LibraryNotFoundError(
-                f"Seafile library not found: '{name_or_id}'.{hint}{available}{create}", says_how_to_create=bool(create)
+                f"Seafile library not found: '{shown}'.{hint}{available}{create}", says_how_to_create=bool(create)
             )
 
         if len(matches) == 1:
@@ -1801,7 +1808,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                     f"Failed to upload {filename} to {clean_parent}: "
                     f"HTTP {up_resp.status_code} "
                     f"(POST {self._error_origin(upload_url)}) "
-                    f"{self._said(up_resp.text, *self._link_secrets(upload_url))}",
+                    f"{self._said(up_resp.text, *self._link_secrets(upload_url))}{full_hint(up_resp.status_code)}",
                     http_status=up_resp.status_code,
                 )
             if wrong_last:
@@ -2021,7 +2028,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                 raise _upload_error(failure)(
                     f"Failed to upload {filename} to {parent_dir}: chunk bytes "
                     f"{offset}-{offset + length - 1} of {file_size}: {last_error} "
-                    f"(POST {self._error_origin(upload_url)})",
+                    f"(POST {self._error_origin(upload_url)}){full_hint(answered)}",
                     http_status=answered,
                 )
             offset += length

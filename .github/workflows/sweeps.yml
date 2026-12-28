@@ -1,6 +1,7 @@
 name: Sweeps
 
-# Every request and every git command of every command failed in turn (tests/failure_sweep.py), and a whole second command or a library
+# Every request, every git command and every change on the disk of every command failed or killed in turn (tests/failure_sweep.py), every command
+# in every situation, such as a full account or no git (tests/state_sweep.py), and a whole second command or a library
 # restore between each two requests (tests/two_writer_sweep.py), and long random histories of three machines with new
 # seeds in every run (tests/random_machines.py).  Then what used to be run by hand before a release: every guard taken out in turn,
 # the soaks and the deep models.  Hours on one machine, so shared out here.
@@ -45,7 +46,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        sweep: [failure_sweep, two_writer_sweep, random_machines, damage_sweep]
+        sweep: [failure_sweep, two_writer_sweep, random_machines, damage_sweep, state_sweep]
         share: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

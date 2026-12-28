@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .. import later
+from .. import git_util
 from ..client import MAX_TEXT_FILE_BYTES
 from ..listing import file_of
 from . import common
@@ -334,7 +335,7 @@ def require_complete_history(repo: Path, *, walk: bool) -> None:
     missing one refuses too (ROADMAP V7).
     """
     problems: list[str] = []
-    if (repo / "shallow").exists():
+    if git_util.is_there(repo / "shallow"):
         problems.append("it is a shallow repository")
     config = gitrun.git(repo, None, ["config", "--get-regexp", r"^(extensions\.partialclone|remote\..*\.promisor)$"],
                  cwd=repo, check=False)

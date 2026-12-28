@@ -206,9 +206,10 @@ def main(argv: "list[str]") -> int:
     parser = argparse.ArgumentParser(description=main.__doc__)
     parser.add_argument("-j", type=int, default=12, help="processes at once")
     parser.add_argument("--table", help="write what every command said to this file (JSON)")
+    parser.add_argument("--share", type=fs.share, default=(0, 1), metavar="N/OF", help="only every OF-th command, from the N-th (one runner of several)")
     parser.add_argument("only", nargs="*")
     args = parser.parse_args(argv)
-    jobs = [(kind, name) for kind, (_b, _w, commands) in ds.KINDS.items() for name in commands if not args.only or kind in args.only or f"{kind}/{name}" in args.only]
+    jobs = [(kind, name) for kind, (_b, _w, commands) in ds.KINDS.items() for name in commands if not args.only or kind in args.only or f"{kind}/{name}" in args.only][args.share[0]::args.share[1]]
     total, table = 0, {}
     with concurrent.futures.ProcessPoolExecutor(max_workers=args.j) as pool:
         for done in concurrent.futures.as_completed([pool.submit(one, job) for job in jobs]):

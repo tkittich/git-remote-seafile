@@ -24,6 +24,7 @@ from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import Literal
 
 from ..git_util import leads_elsewhere, write_atomic
+from ..url import shell_quote
 
 Flavor = Literal["windows", "posix"]
 
@@ -105,14 +106,17 @@ def check_root_name(name: str) -> None:
         raise NamesError(f"{name!r} is not a root name (letters, digits, '.', '_', '-'; at most 64)", "choose another: sfblob root work FOLDER")
 
 
-def parse_marker(text: str) -> str:
+def parse_marker(text: str, folder: object = "") -> str:
     """The root name a marker file says.  A marker that is not ours is an error (it would silently change names), never ignored."""
-    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    path = os.path.join(str(folder), MARKER)
+    place = shell_quote(str(folder) or "FOLDER")
+    hint = f"remove it, then write it again: sfblob root NAME {place}"
+    lines = [ln.strip() for ln in text.removeprefix("\ufeff").splitlines() if ln.strip()]          # Windows editors write a mark first
     if not lines or lines[0] != MARKER_HEAD:
-        raise NamesError(f"{MARKER} is not an sfblob root marker (it must start with {MARKER_HEAD!r})")
+        raise NamesError(f"{path} is not an sfblob root marker (it must start with {MARKER_HEAD!r})", hint)
     names = [ln[5:].strip() for ln in lines[1:] if ln.startswith("root:")]
     if len(names) != 1:
-        raise NamesError(f"{MARKER} must name exactly one root (a line 'root: NAME')")
+        raise NamesError(f"{path} must name exactly one root (a line 'root: NAME')", hint)
     check_root_name(names[0])
     return names[0]
 
@@ -141,17 +145,17 @@ def _marker_here(folder: str, name: str) -> "str | None":
     """The root ``folder/.sfblob`` names, ``None`` without that file.  Refused when it cannot be read or names another root than *name*: never written over."""
     path = Path(folder) / MARKER
     if path.is_dir():
-        raise NamesError(f"{path} is a folder where a root marker file belongs", f"rename or remove that folder, then: sfblob root {name} {folder}")
+        raise NamesError(f"{path} is a folder where a root marker file belongs", f"rename or remove that folder, then: sfblob root {name} {shell_quote(folder)}")
     try:
-        have = parse_marker(path.read_text(encoding="utf-8"))
+        have = parse_marker(path.read_text(encoding="utf-8"), folder)
     except UnicodeError:
-        raise NamesError(f"{path} is not a UTF-8 text file", f"remove it, then: sfblob root {name} {folder}") from None
+        raise NamesError(f"{path} is not a UTF-8 text file", f"remove it, then: sfblob root {name} {shell_quote(folder)}") from None
     except FileNotFoundError:
         have = None
     except OSError as exc:          # never write over a marker that was not read
-        raise NamesError(f"{path} cannot be read ({exc.strerror})", f"make it readable, or remove it, then: sfblob root {name} {folder}") from None
+        raise NamesError(f"{path} cannot be read ({exc.strerror})", f"make it readable, or remove it, then: sfblob root {name} {shell_quote(folder)}") from None
     if have is not None and have != name:
-        raise NamesError(f"{folder} is already the root {have!r}", f"remove {path} first, or use: sfblob root {have} {folder}")
+        raise NamesError(f"{folder} is already the root {have!r}", f"remove {path} first, or use: sfblob root {have} {shell_quote(folder)}")
     return have
 
 
@@ -173,7 +177,7 @@ class Roots:
     def load(self) -> "dict[str, str]":
         """Empty when there is no list yet.  A list that is there and cannot be read raises: the next save would drop every root in it."""
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
+            data = json.loads(self.path.read_text(encoding="utf-8-sig"))
         except FileNotFoundError:
             return {}
         except (OSError, ValueError) as exc:
@@ -188,7 +192,7 @@ class Roots:
         roots = self.load()
         old = roots.get(name)
         if old is not None and os.path.isdir(old) and not one_path(os.path.realpath(old), os.path.realpath(folder)):
-            raise NamesError(f'"{name}" is already the root of {old} on this machine', f"choose another name: sfblob root {name}2 {folder}   or forget it: sfblob root {name} --remove")
+            raise NamesError(f'"{name}" is already the root of {old} on this machine', f"choose another name: sfblob root {name}2 {shell_quote(folder)}   or, to give this folder the name, delete {os.path.join(old, MARKER)} and then: sfblob root {name} --remove")
         roots[name] = os.path.realpath(folder)
         self._save(roots)
 
@@ -290,7 +294,7 @@ def root_of(path: str, *, flavor: Flavor, read_marker: "Callable[[PurePath], str
     for folder in (p, *p.parents):
         text = read_marker(folder)
         if text is not None:
-            return parse_marker(text), folder
+            return parse_marker(text, folder), folder
     return None
 
 

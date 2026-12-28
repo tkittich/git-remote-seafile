@@ -55,6 +55,7 @@ INVENTORY: "dict[tuple[str, str, str], tuple[int, str, str, str]]" = {
     ("servertest.py", "_store_probe", "overwrite"): (1, "own", "safe", "the doctor's probe file"),
     ("client_files.py", "copy_entries", "copy_entries"): (1, "content", "safe", "itself, fifty names a request: what each caller asks for is that caller's row"),
     ("client_files.py", "move_entries", "move_entries"): (1, "content", "safe", "itself, fifty names a request: what each caller asks for is that caller's row"),
+    ("listing.py", "make_again", "delete_entry"): (1, "own", "safe", "the folder made to learn whether a deleted folder of that name can be made again, listed empty before it goes"),
     ("fence2.py", "take_lock_file", "overwrite"): (1, "shared", "residual", "a lock file of an old version whose lease has run out by the server's clock, replaced by the fence's and read back; an old push that takes it in between is found as a stray"),
     ("gc2.py", "_delete_batches", "batch_delete_files"): (1, "own", "safe", "names of a retired list that an entry read back as ours no longer names, a fresh listing showing each as a file, a folder at a time; what is gone is decided by a listing after, never by the answer"),
     ("gc2.py", "_delete", "delete_entry"): (1, "folder", "residual", "a refs.pre2- folder (the allowlist) named by a hash-checked retired list that an entry read back as ours no longer names; the name is never used again, so a late or repeated delete removes nothing newer (3.6)"),

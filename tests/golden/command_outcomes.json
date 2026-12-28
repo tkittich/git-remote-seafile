@@ -67,7 +67,7 @@
   "order": "o9",
   "rc": 0,
   "stderr": "",
-  "stdout": "[ ok ] logged in to http://<stub> as e2e@example.com\n[ ok ] seafile://testlib/nothing-here is read as: server http://<stub>, library 'testlib', path '/nothing-here'\n[ ok ] safety checks passed\nNote: there is no folder '/nothing-here' in library 'testlib'. Either nothing has been pushed to this address yet (the first push makes the repository), or the address is mistyped, or the repository's folder was deleted, renamed or moved in the web interface (then restore it from the library's trash before anyone pushes here)\n[ ok ] can write and delete in / (/nothing-here is not there; the first push makes it)\n[ ok ] the server keeps the first file under a name when told not to overwrite it (the repository log's rule)\nWarning: the library keeps its full history, so every pack that gc removes stays on the server's disk; run doctor with --set-history 30 (or Library settings -> History Setting in the web UI)\n[ ok ] no Seafile conflict copies under /nothing-here\nNext: git remote add origin seafile://testlib/nothing-here && git push -u origin <branch>\n"
+  "stdout": "[ ok ] logged in to http://<stub> as e2e@example.com\n[ ok ] seafile://testlib/nothing-here is read as: server http://<stub>, library 'testlib', path '/nothing-here'\n[ ok ] safety checks passed\nNote: there is no folder '/nothing-here' in library 'testlib'. Either nothing has been pushed to this address yet (the first push makes the repository), or the address is mistyped, or the repository's folder was deleted, renamed or moved in the web interface (then restore it from the library's trash before anyone pushes here)\n[ ok ] can write and delete in / (/nothing-here is not there; the first push makes it)\n[ ok ] the server keeps the first file under a name when told not to overwrite it (the repository log's rule)\nWarning: the library keeps its full history, so every pack that gc removes stays on the server's disk; run doctor with --set-history 30 (or Library settings -> History Setting in the web UI)\n[ ok ] no Seafile conflict copies under /nothing-here\nNext: git remote add origin seafile://testlib/nothing-here   and then: git push -u origin <branch>\n"
  },
  "test_doctor_with_a_bad_history_number": {
   "args": "doctor <url> --set-history x",
@@ -276,7 +276,7 @@
   "args": "repair <url>",
   "order": "e1",
   "rc": 1,
-  "stderr": "Error: this clone is shallow: it would repair with part of the history; run 'git fetch --unshallow' first\n",
+  "stderr": "Error: this clone is shallow: it would repair with part of the history; run 'git fetch --unshallow' first (a seafile:// remote cannot send the rest: get it from where this clone was made, or work in a new, whole clone)\n",
   "stdout": ""
  },
  "test_repair_of_a_healthy_repository": {

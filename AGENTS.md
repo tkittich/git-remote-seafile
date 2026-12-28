@@ -23,6 +23,8 @@ this file is the part that is easy to get wrong.
    (after a change to files on the person's own disk: `--modes held,full`, and `held` on Windows too) and
    `python tests/two_writer_sweep.py -j 12 <part of a pair>`, on a clone of the tree, before the commit. After a change to what is stored, to a message about damage or to a folder that is
    made: `python tests/damage_sweep.py -j 12 [kind/command ...]` (every stored file and folder deleted or damaged, then every command; about 15 minutes in full).
+   After a change to a message, a check at the start or what a stopped command leaves: `--modes killed,unsent,unheard` of the failure sweep (Linux) and `python tests/state_sweep.py -j 12 [kind/command ...]`.
+   Every kind of search, and which of them a release begins with, is in `SEARCHES.md` of the specs.
    **Before you write** a fix, list every caller of what you change and answer five questions, in the commit message or the find's row:
    **What worked before and can now stop or refuse** (a new error, a check now asked of a repository that never met it; run one such old repository: W517's first fix would have
    refused every upgrade with one unreadable file in an old commit)? **What else writes or deletes this** (every writer takes the rule, class S)?
@@ -288,7 +290,7 @@ real data**, even to test. Read-only commands (`payload verify`, report-only
   and the deep models overnight (`sweeps.yml`; on `main` by itself, every night after a change and every Sunday). Read the results first thing in the morning: a red night is the day's first work.
 - **So a release week finds nothing new:** the release repeats these checks on one commit, it does not run any of them for the first time.
 - **One big change per release**, its scope written down before the first line of code; an idea that comes up meanwhile goes to the next release. A restructure is a release of its own, without a change of behaviour.
-- **A new command, state or stored file is in the sweeps on its first day** (`failure_sweep`, `two_writer_sweep`, `random_machines`, `damage_sweep`), before the code that uses it is called done.
+- **A new command, state or stored file is in the sweeps on its first day** (`failure_sweep`, `two_writer_sweep`, `random_machines`, `damage_sweep`, `state_sweep`), before the code that uses it is called done.
 - **A mistake seen a second time is made impossible, not fixed again:** a type, one shared function or a test that finds the next site too. First in line: a read of the server answers "there", "not there" or "cannot tell".
 
 ## Review rounds

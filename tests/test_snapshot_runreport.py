@@ -429,6 +429,19 @@ class RestoreDrillTests(_ReportFixture):
         rc, out, err = self.drill("all")
         self.assertEqual(rc, 0, out + err)
 
+    def test_the_next_drill_takes_the_folder_of_a_failed_one(self):
+        """W644: a drill every night, over one damaged file, left the whole restored tree every night."""
+        self.assertEqual(self.snapshot()[0], 0)
+        left = self.case / "tmp" / f"grs-drill-{2**32 - 1}-ab12cd_9"
+        (left / "restore").mkdir(parents=True)
+        self.assertEqual(self.drill("1")[0], 0)
+        self.assertEqual(self.leftovers(), [left], "of today: still the evidence")
+        os.utime(left / "restore", (1, 1))
+        os.utime(left, (1, 1))
+        rc, out, err = self.drill("1")
+        self.assertEqual((rc, self.leftovers()), (0, []), out + err)
+        self.assertIn("removing the folder of an earlier drill", out)
+
     def test_a_damaged_object_fails_the_drill_and_keeps_the_directory(self):
         self.assertEqual(self.snapshot()[0], 0)
         key = self.object_key(self.big1)

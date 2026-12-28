@@ -219,7 +219,8 @@ def stageable_paths(
     and a pathspec naming a missing file makes ``git add`` fail outright ("did
     not match any files") rather than staging the deletion.
     """
-    listed = gitrun.git(git_dir, work_tree, ["ls-files", "-z", "-c", "-o"], cwd=work_tree)
+    from . import embedded
+    listed = gitrun.git(git_dir, work_tree, ["ls-files", "-z", "-c", *embedded.untracked(git_dir)], cwd=work_tree)
     listing = listed.stdout
     if warnings_out is not None:
         warnings_out.extend(unreadable_directories(listed.stderr))
@@ -298,7 +299,10 @@ def build_snapshot(
     # what the tree is.  Paths behind a junction are left out and reported; that
     # needs the candidate list, hence the filtered route on Windows.
     behind_junction = embedded._junction_filter(work_tree) if os.name == "nt" else None
-    folders_not_text = embedded.say_names_that_are_not_text(work_tree, excludes)
+    seen = embedded.look_over(work_tree, lambda path: is_left_out(path, excludes))
+    embedded.hide_junctions(git_dir, seen.junctions)
+    drop_from_index(git_dir, work_tree, embedded.follow_the_disk(git_dir, work_tree))
+    folders_not_text = embedded.say_names_that_are_not_text(seen.not_text)
     filtered = bool(excludes or skip_paths or reserved or probe_debris or behind_junction)
     excluded: list[str] = []
     unreadable: list[str] = prewrite.unstattable_entries(git_dir, work_tree)
@@ -331,7 +335,8 @@ def build_snapshot(
         except common.SnapshotError as exc:
             # A directory with its own .git and no commit cannot be recorded
             # as a commit id; the filtered route captures its files instead.
-            if "does not have a commit checked out" not in str(exc):
+            # So it does for a name git refuses (W402) and for a file that is a pipe now, which it names.
+            if not any(reason in str(exc) for reason in ("does not have a commit checked out", "invalid path", "can only add regular files")):
                 raise
             filtered = True
     if filtered:
@@ -348,13 +353,7 @@ def build_snapshot(
                 gone = set(dropped)
                 candidates = [p for p in candidates if p not in gone]
                 nested = [p for p in nested if p not in gone]
-                print(
-                    f"\nWarning: {len(dropped)} path(s) are behind a Windows junction and were not "
-                    f"captured (git would follow the junction, the payload walk does not, so "
-                    f"neither is done):\n  " + "\n  ".join(dropped[:10])
-                    + (f"\n  ... and {len(dropped) - 10} more" if len(dropped) > 10 else "")
-                    + "\nMove what they point at inside the tree, or --exclude the junction."
-                )
+            embedded.say_junctions([p for p in dict.fromkeys([*seen.junctions, *dropped]) if not is_left_out(p, excludes)])
         if os.name == "nt":
             candidates, nested = embedded.leave_out_unaddressable(candidates, nested, unreadable)
         from . import payload_restore
@@ -384,6 +383,10 @@ def build_snapshot(
         # rest of `kept` is already in the index, and listing it all made a run
         # on 222,000 files spend 22 minutes matching paths.
         to_stage = prewrite.paths_to_stage(git_dir, work_tree, kept) if kept else []
+        special = {path for path in to_stage if embedded._is_special_file(str(work_tree / path))}
+        if special:          # it was a file when it was stored: git named it in its list still, and could not add it, in this run and every later one (W649)
+            print(f"\nWarning: {len(special)} path(s) are a named pipe, a socket or a device now and are not in the snapshot: {', '.join(sorted(special)[:10])}")
+            to_stage, kept_set = [path for path in to_stage if path not in special], kept_set - special
         if kept:
             print(
                 f"staging: {len(to_stage)} of {len(kept)} path(s) are new or changed; "
@@ -478,7 +481,7 @@ def build_snapshot(
     embedded.handle_embedded_repositories(
         git_dir, work_tree, excludes, skip_paths,
         extra_dirs=extra_dirs, report=embedded_report,
-        unreadable=unreadable,
+        unreadable=unreadable, repositories=seen.repositories,
     )
 
     unreadable = [

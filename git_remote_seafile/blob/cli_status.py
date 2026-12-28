@@ -25,7 +25,7 @@ from .overlay_put import OverlayWriter
 from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
                               require_write, session_of)
 from .store import NotInStore, ReadBackMismatch, Store, StoreError, lost_connection
-from .cli_common import (EXIT_TRANSPORT, Machine, Printer, _SUBSET, _ask, _quote, _show_wait, _size, _what)
+from .cli_common import (EXIT_TRANSPORT, Machine, Printer, _SUBSET, _ask, _show_wait, _size, _what, undo_command)
 
 
 # ---- status -------------------------------------------------------------------------------------------------------------------------------------------
@@ -65,7 +65,7 @@ def _store_status(m: Machine, name: str, entry: "dict[str, Any]") -> "dict[str, 
     rows = []
     for d in live:
         row = by_record.get(d.id, {})
-        rows.append({"id": d.id, "target": _what(d), "cmd": f"sfblob undo --at {d.id[:12]}" if d.obj["path"] is None else f"sfblob undo {_quote(d.obj['path'])}", "deleted": d.mtime, "undo_until": d.mtime + d.obj["wait"] - ov.DRIFT, "space_back": row.get("space_back")})
+        rows.append({"id": d.id, "target": _what(d), "cmd": f"sfblob undo --at {d.id[:12]}" if d.obj["path"] is None else undo_command(d.obj['path']), "deleted": d.mtime, "undo_until": d.mtime + d.obj["wait"] - ov.DRIFT, "space_back": row.get("space_back")})
     keep, due_now = st.keep_set(int(now))                               # what a run would free now, from the records already read
     sizes = {h: size for layer in st.valid_layers() for h, size, _m, _x in ov.entries_of(layer).values()}
     due = {h: sizes[h] for h in due_now if h in sizes}
@@ -162,7 +162,7 @@ def _verify(m: Machine, p: Printer, doc: "dict[str, Any]", deep: bool, subset: "
                 if not isinstance(exc, (ReadBackMismatch, NotInStore)):          # a read that failed says nothing about the file: no advice to put another in its place
                     problems.append(f"{where[h]} ({h[:12]}) could not be read, so it is not known whether it is whole: {exc}. If every run says so, keep any copy you have, and {_the_earlier(h)}")
                     continue
-                problems.append(f"{where[h]} ({h[:12]}) does not read back right: {exc}. Keep any copy you have, and {_the_earlier(h)}")
+                problems.append(f"{where[h]} ({h[:12]}) does not read back right: {exc}. Keep any copy you have, and {_the_earlier(h)}; or, if you have the file, delete that object there and put the file again")
     part = f" (part {subset[0]} of {subset[1]})" if subset else ""
     looked = (f"verified {_n(len(objs), 'object')}{part} (their bytes too)" if deep else          # never "verified" for a look at the listing (walk-through 2026-12-25, find 13)
               f"checked {_n(len(objs), 'object')}{part}: names and sizes only, no bytes were read (`sfblob status --verify --deep` reads and hashes them)")

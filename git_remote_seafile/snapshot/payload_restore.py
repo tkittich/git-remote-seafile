@@ -6,6 +6,7 @@ import errno
 from .. import git_util, still
 from ..blob import store as blob_store
 from ..client_base import status_of
+from ..url import without_password
 
 import json
 import os
@@ -61,6 +62,15 @@ def below(path: str, root: "str | Path") -> str:
     return path[len(top):] if path.startswith(top) else os.path.relpath(path, root)
 
 
+def is_junction(path: "str | Path") -> bool:
+    """Whether the folder *path* is a junction or a mount point: a folder somewhere else, which no walk of the source enters."""
+    try:
+        st = os.lstat(extended_path(Path(path)))
+    except OSError:
+        return False
+    return git_util.leads_elsewhere(st) and not os.path.islink(extended_path(Path(path)))
+
+
 def walk_long(root: "Path | str", onerror: "Callable[[OSError], Any] | None" = None) -> Any:
     """``os.walk(root)``, but a directory past 260 characters is entered on every Windows.
 
@@ -69,6 +79,8 @@ def walk_long(root: "Path | str", onerror: "Callable[[OSError], Any] | None" = N
     (AA24).  The walk runs on the extended-length form and the prefix is taken off what
     it yields, so callers keep plain ``dirpath`` values (and still wrap a path in
     ``extended_path`` before a stat, as they did).  Elsewhere it is ``os.walk``.
+
+    A junction is yielded among the folders and never entered: the plain walk goes into one, past 260 characters without an end when two lead to each other (W650).
     """
     if os.name != "nt":
         yield from os.walk(root, onerror=onerror)
@@ -82,6 +94,7 @@ def walk_long(root: "Path | str", onerror: "Callable[[OSError], Any] | None" = N
         elif dirpath.startswith(prefix):
             dirpath = dirpath[len(prefix):]
         yield dirpath, dirnames, filenames
+        dirnames[:] = [name for name in dirnames if not is_junction(os.path.join(dirpath, name))]
 
 
 def _retries_a_held_placement() -> bool:
@@ -376,8 +389,8 @@ def _require_same_restore(remote: str, into: Path, sha: str, wanted: "str | None
                               "Restore into an empty folder instead.")
 
     origin = in_restored(into, "config", "--local", "--get", "remote.origin.url")
-    if origin != remote:
-        raise refuse(f"it was made from {origin!r}, not from {remote!r}")
+    if (made_from := without_password(origin or "")) != remote:
+        raise refuse(f"it was made from {made_from!r}, not from {remote!r}")
     if wanted and in_restored(into, "rev-parse", "--verify", f"{wanted}^{{commit}}") != sha:
         raise refuse(f"'{wanted}' is not that commit there")
     if in_restored(into, "rev-parse", "--verify", "HEAD") != sha:

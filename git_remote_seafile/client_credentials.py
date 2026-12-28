@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import threading
 from pathlib import Path
 import sys
@@ -50,6 +51,7 @@ class _CredentialsMixin(ClientHost):
         would train them to ignore the message.
         """
         self.token = token
+        self._token_source = source
         if not token or not self.server_url.lower().startswith("http://"):
             return
         host = (urlparse(self.server_url).hostname or "").lower()
@@ -60,6 +62,26 @@ class _CredentialsMixin(ClientHost):
             "where anything on the network path can read it. Use https:// instead.\n"
         )
         sys.stderr.flush()
+
+    def _require_usable_login(self) -> None:
+        """Refuse a server that is no address and a token that no header can carry, before anything is asked.
+
+        The library behind the requests names a header it cannot send in its error, value and all: a token
+        file that ended in a line break printed the token.  And an address without its ``https://`` read as
+        a network fault, which sent the person looking for one."""
+        self.server_url = re.sub(r"(?i)^(https?://)[^/?#]*@", r"\1", str(self.server_url).strip().rstrip("/"))          # a user name and password there are never used, and it is printed
+        try:
+            server = urlparse(self.server_url)
+            known = server.scheme in ("http", "https") and bool(server.hostname)
+        except ValueError:
+            known = False
+        if not known:
+            raise SeafileAuthError(f"'{self.server_url.rpartition('@')[2]}' is not the address of a Seafile server: one looks like https://seafile.example.com")
+        if self.token:
+            self.token = str(self.token).strip()
+            if not re.fullmatch("[!-~]+", self.token):
+                raise SeafileAuthError(f"{self._token_source or 'the token'} holds a character that is in no token (a space, a line break or a letter with an accent): "
+                                       "copy it again, or run 'git-remote-seafile login'")
 
     def _note_plaintext_token(self, config_path: Path) -> None:
         """Say once that a token kept in the config file is deprecated in favour of git's credential store.
@@ -165,7 +187,7 @@ class _CredentialsMixin(ClientHost):
             except Exception:
                 pass
         try:
-            cfg = json.loads(config_path.read_text(encoding="utf-8"))
+            cfg = json.loads(config_path.read_text(encoding="utf-8-sig"))          # Windows PowerShell writes a mark first
             cfg_server = cfg.get("server")
             cfg_token = cfg.get("token")
             cfg_user = cfg.get("username") or cfg.get("user")

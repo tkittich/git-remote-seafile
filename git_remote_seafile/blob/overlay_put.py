@@ -41,7 +41,7 @@ from typing import Any, Callable, Iterable
 from ..client import ListedButUnreadableError, SeafileAPIError, _server_reads, TransferAborted
 from ..numbering import copy_pattern
 from ..snapshot import climb
-from ..listing import file_of, Listing
+from ..listing import file_of, GONE_FOR_GOOD, if_gone_for_good, Listing, make_again
 from . import format_v1 as fmt, proof
 from . import freshness
 from . import overlay as ov
@@ -569,10 +569,10 @@ class OverlayWriter:
         pending file is the root every later decision descends from (PROTOCOL I9; round 18 D33: three roots were three witnesses and two of them witnessed nothing)."""
         return freshness._root(self.store)
 
-    def witness(self, w: Written) -> freshness.Listing:
+    def witness(self, w: Written, tries: int = proof.STALL_TRIES) -> freshness.Listing:
         """Prove the ``pending/`` listing fresh: the root's entry for ``pending`` must carry the id the folder's own listing sends, and the folder must show the file
         (any copy of it: the pending file *is* the witness).  **Returns the root listing that showed it**: ``stale_reads`` and ``proved_presence`` descend from that root
-        and from no other.  Raises ``freshness.NotFresh``."""
+        and from no other.  Raises ``freshness.NotFresh``.  *tries* is 1 for a caller that tries again itself (W634)."""
         mine = {c.rpartition("/")[2] for c in w.copies}
 
         def show() -> freshness.Listing:                       # another writer may change the folder between the two requests, or a replica lag: the root is taken again
@@ -582,7 +582,7 @@ class OverlayWriter:
             self.last_root, self.last_pending, self._pending_listing = root, w, folder
             return root
 
-        return proof.again(show)
+        return proof.again(show, tries)
 
     def descend(self, fn: "Callable[[freshness.Listing], Any]", root: "freshness.Listing | None" = None) -> Any:
         """Run *fn* on the root that showed the pending file.  When a folder under it no longer matches its entry (**another actor wrote** between the root and that listing, or a
@@ -590,12 +590,8 @@ class OverlayWriter:
         The one-root rule alone made two honest writers fail each other."""
         root = root if root is not None else self.last_root
         assert root is not None and self.last_pending is not None
-        pending, holder = self.last_pending, [root]
-
-        def witnessed_again() -> None:
-            holder[0] = self.witness(pending)
-
-        return proof.again(lambda: fn(holder[0]), between=witnessed_again)
+        pending, current = self.last_pending, [root]
+        return proof.again(lambda: fn(current.pop() if current else self.witness(pending, 1)))
 
     def stale_reads(self, st: ov.Store, root: "freshness.Listing | None" = None, folders: "tuple[str, ...]" = ("pending", "layers", "deletes", "settings"),
                     all_shards: bool = False, own: "frozenset[str]" = frozenset(), proved: "dict[str, freshness.Listing] | None" = None) -> "list[str]":
@@ -697,8 +693,8 @@ class OverlayWriter:
         root = root if root is not None else self.last_root
         pending = self.last_pending
         assert root is not None and pending is not None
-        return self.presence_folder_by_folder(objects, root, lambda: self.witness(pending), listed,
-                                              gave_up="another machine kept writing to the store while this put checked it: nothing was stored; run it again")
+        return self.presence_folder_by_folder(objects, root, lambda: self.witness(pending, 1), listed,
+                                              gave_up="the store kept changing while this put checked it: nothing was stored; run it again")
 
     def presence_folder_by_folder(self, objects: "list[str]", root: "freshness.Listing", new_root: "Callable[[], freshness.Listing]",
                                   listed: "dict[str, dict[str, dict[str, Any]]] | None" = None, folders: "dict[str, dict[str, int]] | None" = None, *, gave_up: str) -> "dict[str, int]":
@@ -724,10 +720,10 @@ class OverlayWriter:
         wanted = {d: n for _, d, n in hashed}
 
         def showing() -> freshness.Listing:
-            return proof.again(lambda: self._root_showing(layer))[0]
+            return self._root_showing(layer)[0]
 
         try:
-            root = self._after_root or showing()          # set only when it showed the layer
+            root = self._after_root or proof.again(showing)          # set only when it showed the layer
             changed = self._not_as_seen(root, wanted)
             present = self.presence_folder_by_folder(sorted(changed), root, showing, gave_up="the store kept changing while it was looked at") if changed else {}
         except (StoreError, SeafileAPIError) as exc:
@@ -768,24 +764,28 @@ class OverlayWriter:
         """Stop before a folder of ``blobs/`` is made again that somebody deleted with files of this store in it: the library's trash does not list a deleted folder once one of that name is there,
         and the put said "stored" (W615).  Nothing of ours deletes such a folder: ``free`` deletes the files in it.  What this put brings back itself is no reason to stop."""
         assert root is not None
-        if not going:
+        if not going and (self._seen_blobs is None or self._seen_blobs.entry(GONE_FOR_GOOD) is None):          # one that nobody needed must not agree to a later deletion
             return
         if root.entry("blobs") is None:
             blobs = None
         elif self._seen_blobs is not None and self._seen_blobs.oid == (root.entry("blobs") or {}).get("id"):
             blobs = self._seen_blobs
         else:
-            blobs = proof.again(lambda: self._blobs_folder(self.witness(pending)))
+            blobs = proof.again(lambda: self._blobs_folder(self.witness(pending, 1)))
+        given_up = blobs is not None and blobs.entry(GONE_FOR_GOOD) is not None
         folders = {d[:2] for d in going}
         named = {h for layer in st.valid_layers() for h, _size, _m, _x in ov.entries_of(layer).values()
-                 if h not in going and (blobs is None or (h[:2] in folders and blobs.entry(h[:2]) is None))}
+                 if h not in going and (blobs is None or ((given_up or h[:2] in folders) and blobs.entry(h[:2]) is None))}
+        if given_up:
+            self.notes.append(make_again(self.client, self.repo, f"{self.store.root}/{self.store.OBJECTS}", {h[:2] for h in named}, len(named)))
+            return
         if not named:          # the usual answer: a folder nothing was ever put into
             return
         named &= st.keep_set(pending.listed)[0]          # at the server's own time; what a cleanup was free to take is nobody's loss
         if named:
             gone = [f"{self.store.root}/blobs"] if blobs is None else [f"{self.store.root}/blobs/{xx}" for xx in sorted({h[:2] for h in named})]
             raise StoreError(f"the folder {gone[0]}{f' and {len(gone) - 1} more like it' if len(gone) > 1 else ''} was deleted, with {len(named)} stored file(s) this put does not have: nothing was put. "
-                             "Restore it from the library's trash (if it is gone for good, make an empty folder of that name), then put again")
+                             f"Restore it from the library's trash ({if_gone_for_good(f'{self.store.root}/{self.store.OBJECTS}')}), then put again")
 
     def _ensure_objects(self, hashed: "list[tuple[FileSpec, str, int]]", root: "freshness.Listing | None" = None, pending: "Written | None" = None, st: "ov.Store | None" = None) -> None:
         """Every object present on a proved listing, uploaded if absent (0.11's ``Store.put``: upload, commit, read-back).  The pending file already protects them.  There is **no renewal**

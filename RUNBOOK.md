@@ -122,7 +122,7 @@ Limits:
 
 - With no readable entry there are no names, only dangling commits.
 - Git LFS files are stored separately (`lfs/`): the push above does not carry them. An ordinary clone holds only the versions it has checked out: collect the rest (`git lfs fetch --all`, or the `lfs/` folder itself) before the old folder is given up, then `git lfs push --all <remote>` from that clone.
-- A snapshot vault with large files (`payload2/`): the push is refused, because the new path has none of them. Keep `recovered.git` and the old folder, and start a new vault at the new path with `git seafile-snapshot` from the source folder. For an older version, `git --git-dir=recovered.git show <commit>:.seafile-payload/manifest.json` gives each file's SHA-256, and its name in `payload2/` begins with it.
+- A snapshot vault with large files (`payload2/`): the push is refused, because the new path has none of them. Keep `recovered.git` and the old folder, and start a new vault at the new path with `git seafile-snapshot` from the source folder, giving every `--exclude` and other option again (a new vault knows none). For an older version, `git --git-dir=recovered.git show <commit>:.seafile-payload/manifest.json` gives each file's SHA-256, and its name in `payload2/` begins with it.
 
 ---
 

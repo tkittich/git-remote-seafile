@@ -27,6 +27,15 @@ class TheRules(unittest.TestCase):
         self.assertIsNone(c.dir("layers", "oid2"), "another id is another folder")
         self.assertIsNone(c.dir("layers", None))
 
+    def test_the_old_states_of_a_folder_go(self):
+        """W645: one state for each put of a listing that grows with each put: 1000 puts left about 100 MB."""
+        c = MetaCache(":memory:", "s1")
+        c.put_dir("deletes", "x", [{"name": "d"}])
+        for n in range(9):
+            c.put_dir("layers", f"oid{n}", [{"name": str(n)}])
+        self.assertEqual([n for n in range(9) if c.dir("layers", f"oid{n}")], [6, 7, 8])
+        self.assertIsNotNone(c.dir("deletes", "x"))
+
     def test_blobs_and_gc_are_never_held(self):
         c = MetaCache(":memory:", "s1")
         for path in ("blobs", "blobs/ab", "gc/runs"):

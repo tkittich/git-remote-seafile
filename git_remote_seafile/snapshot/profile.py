@@ -12,6 +12,7 @@ import zlib
 from pathlib import Path
 
 from .. import git_util
+from ..url import shell_quote
 from . import common
 from . import gitrun
 
@@ -317,7 +318,7 @@ def choose_profile(
             apply_large_payload_profile(vault, git_dir)
             print(f"{what}: storing objects uncompressed and skipping delta search for big "
                   f"blobs (core.compression=0, core.bigFileThreshold={_PROFILE_BIG_FILE_THRESHOLD}). "
-                  f"Undo with `git -C {vault} config --unset core.compression` and "
+                  f"Undo with `git -C {shell_quote(str(vault))} config --unset core.compression` and "
                   f"`--unset core.bigFileThreshold`.")
         else:
             _use_profile_for_this_process_only()

@@ -7,6 +7,7 @@ import json
 import os
 import pathlib
 import sys
+import time
 from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -639,6 +640,16 @@ class WhereToLook(_Cli):
         files = next(iter(self.stub.files.values()))
         return next(p for p in sorted(files) if f"/{folder}/" in p)
 
+    def test_the_partial_file_of_a_stopped_get_is_not_put_and_goes_with_a_later_get(self):
+        """W639: a whole file under a name of ours in the person's folder: the next `put` stored it."""
+        self.write("d/.sfblob-part-0123456789abcdef", b"alpha")
+        self.write("d/b.txt", b"beta")
+        self.assertIn("the temporary file of a `get`", self.ok("put", "d"))
+        self.assertNotIn("sfblob-part", self.ok("ls", "d"))
+        with patch("git_remote_seafile.git_util.time.time", return_value=time.time() + 2 * 86400):
+            self.ok("get", "a.txt", "-o", str(self.home / "d" / "a.txt"))
+        self.assertEqual(sorted(os.listdir(self.home / "d")), ["a.txt", "b.txt"])
+
     def test_a_missing_layer_is_named(self):
         self.write("b.txt", b"beta")
         self.ok("put", "b.txt")
@@ -668,15 +679,14 @@ class WhereToLook(_Cli):
         for dirs in self.stub.dirs.values():
             dirs.difference_update({d for d in dirs if f"{d}/".endswith(f"/{end}/") or f"/{end}/" in d})
         self.stub.listing_cache.clear()
+        self.store.client._known_dirs.clear()          # each command is a process of its own
         return gone
 
     def test_a_put_does_not_make_a_deleted_folder_of_files_again(self):
         """It said "stored", and the library's trash did not list the deleted folder any more (review of the drill's fixes, 2026-12-28)."""
-        import hashlib
         files = next(iter(self.stub.files.values()))
         xx = self._stored("blobs").split("/")[-2]
-        beside = next(data for data in (f"beside {i}".encode() for i in range(100000)) if hashlib.sha256(data).hexdigest()[:2] == xx)
-        self.write("b.txt", beside)
+        self.write("b.txt", self._beside(self._stored("blobs")))
         for end in ("blobs", f"blobs/{xx}"):
             gone = self._delete_folder(end)
             code, out, err = self.sf("put", "b.txt")
@@ -695,13 +705,43 @@ class WhereToLook(_Cli):
         self.ok("put", "a.txt", "b.txt")          # every file of the folder: it is mended
         self.ok("status", "--verify", "--deep")
 
+    @staticmethod
+    def _beside(stored: str) -> bytes:
+        """Contents that are stored in the same folder."""
+        return next(data for data in (f"beside {i}".encode() for i in range(100000)) if hashlib.sha256(data).hexdigest()[:2] == stored.split("/")[-2])
+
     def test_a_folder_that_is_gone_for_good_is_got_past_as_the_refusal_says(self):
         root = self._stored("blobs").partition("/blobs/")[0]
+        beside = self._beside(self._stored("blobs"))
+        self._delete_folder("blobs")
+        for i in range(12):
+            self.write(f"new/{i}.txt", f"beta {i}".encode())
+        code, out, err = self.sf("put", "new")
+        self.assertIn(f"make an empty folder named gone-for-good in {root}/blobs)", out + err)
+        self.stub.dirs.setdefault(next(iter(self.stub.files)), set()).add(f"{root}/blobs/gone-for-good")
+        self.ok("put", "new")          # at once, not one refusal for each folder below it (W635)
+        self.write("later.txt", beside)
+        self.ok("put", "later.txt")          # nor when a file first falls into one of them
+        self.ok("get", "new", "-o", str(self.home / "out"))
+        self.assertFalse([d for d in self.stub.dirs[next(iter(self.stub.files))] if "gone-for-good" in d])
+        self.stub.dirs[next(iter(self.stub.files))].add(f"{root}/blobs/gone-for-good")          # one that nobody needs must not agree to a later deletion (review of W635)
+        self.stub.listing_cache.clear()
+        self.write("another.txt", b"beta 0")          # stored already, under another name
+        code, out, err = self.sf("put", "another.txt")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("nothing was missing", out + err)
+        self.assertFalse([d for d in self.stub.dirs[next(iter(self.stub.files))] if "gone-for-good" in d])
+        self._delete_folder("blobs")          # it was said of the one before
+        self.write("c.txt", b"gamma")
+        self.assertNotEqual(self.sf("put", "c.txt")[0], 0)
+
+    def test_an_empty_parent_is_not_somebody_saying_it_is_gone_for_good(self):
+        """All that was in it may just have been deleted, and is in the trash."""
+        root, beside = self._stored("blobs").partition("/blobs/")[0], self._beside(self._stored("blobs"))
         self._delete_folder("blobs")
         self.stub.dirs.setdefault(next(iter(self.stub.files)), set()).add(f"{root}/blobs")
-        self.write("b.txt", b"beta")
-        self.ok("put", "b.txt")
-        self.ok("get", "b.txt", "-o", str(self.home / "out"))
+        self.write("b.txt", beside)
+        self.assertNotEqual(self.sf("put", "b.txt")[0], 0)
 
     def test_a_deleted_store_is_looked_for_in_the_trash(self):
         self.machine.cache_dir = self.work / "meta"          # what this machine remembers of the store

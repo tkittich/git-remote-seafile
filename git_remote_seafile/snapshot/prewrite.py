@@ -83,8 +83,9 @@ def _listed_changes(git_dir: Path, work_tree: Path) -> "dict[str, None]":
     exists.
     """
     found: dict[str, None] = {}
-    for flag in ("-o", "-m"):
-        listing = gitrun.git(git_dir, work_tree, ["ls-files", "-z", flag], cwd=work_tree).stdout
+    from . import embedded
+    for flags in (embedded.untracked(git_dir), ["-m"]):
+        listing = gitrun.git(git_dir, work_tree, ["ls-files", "-z", *flags], cwd=work_tree).stdout
         for entry in listing.split("\0"):
             if entry:
                 found[entry] = None

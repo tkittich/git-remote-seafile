@@ -135,6 +135,9 @@ class PortedCasePairTests(_Fixture):
         with unittest.mock.patch.object(snap.payload_restore, "walk_long", return_value=iter(listing)):
             self.assertIsNone(snap.folder_with_case_pair(self.src, ["X.txt"]), "an excluded pair is no pair")
         self.assertIn("A real run records both", snap._case_pair_note(("data", "x", "X"), preview=True))
+        said = snap._case_pair_note(("data", "caf\u00e9", "cafe\u0301"))
+        self.assertNotIn("only in case", said)
+        self.assertIn("A macOS folder cannot hold both", said)
 
 
 class ResumedRestoreTests(_Fixture):
@@ -665,7 +668,7 @@ class MachineGitConfigTests(_Fixture):
                 self.assertNotIn("GIT_GRAFT_FILE", os.environ)
                 hooks = subprocess.run(["git", "config", "core.hooksPath"], capture_output=True, text=True,
                                        cwd=self.case).stdout.strip()
-                self.assertEqual(os.listdir(hooks), [], hooks)      # a folder of the run's own, empty
+                self.assertTrue(os.path.isfile(hooks), hooks)      # nothing can be put in it
                 self.assertEqual(os.environ["GIT_NO_REPLACE_OBJECTS"], "1")
             self.assertEqual(dict(os.environ), before)
 
@@ -757,7 +760,7 @@ class CaptureTests(_Fixture):
         (self.src / "notes" / "keep.txt").write_text("kept\n", encoding="utf-8")
         rc, out, err = self.snapshot()
         self.assertEqual(rc, 0, out + err)
-        self.assertIn("Warning: notes/.git is a folder named .git that holds no repository", err)
+        self.assertIn("Warning: notes/.git is named .git and is no repository", err)
         self.assertIn("NOT in the snapshot", err)
         self.assertNotIn("embedded git repositories", out)
 

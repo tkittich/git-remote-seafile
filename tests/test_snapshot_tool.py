@@ -44,6 +44,7 @@ import unittest.mock
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "tools"))
 
 import seafile_snapshot as snap  # noqa: E402
+from git_remote_seafile import children  # noqa: E402
 
 try:
     from _helpers import FS_HOLDS_NON_ASCII, remove_tree, requires_non_ascii_names  # noqa: E402
@@ -2413,7 +2414,7 @@ class StaleLockTests(_SnapshotFixture):
         failing_kernel32.OpenProcess.return_value = None
         real_get_last_error = ctypes.get_last_error
         with unittest.mock.patch.object(
-            snap.lock, "_win_kernel32", return_value=failing_kernel32
+            children, "_win_kernel32", return_value=failing_kernel32
         ):
             with unittest.mock.patch.object(
                 ctypes, "get_last_error", return_value=5
@@ -3210,7 +3211,16 @@ class AnExcludeThatDidNothingTests(_SnapshotFixture):
     def test_a_memory_that_cannot_be_written_is_said(self):
         from unittest import mock
         self.assertEqual(self.snapshot("--no-push")[0], 0)
-        with mock.patch("git_remote_seafile.git_util.write_atomic", side_effect=PermissionError("denied")):
+        from git_remote_seafile import git_util
+        from git_remote_seafile.snapshot import stage
+        real = git_util.write_atomic
+
+        def denied(path, *args, **kwargs):
+            if path.name == stage._NOTED:
+                raise PermissionError("denied")
+            return real(path, *args, **kwargs)
+
+        with mock.patch("git_remote_seafile.git_util.write_atomic", denied):
             rc, out, err = self.snapshot("--exclude", "nothing-here", "--no-push")
         self.assertIn("what was said about unmatched excludes could not be remembered", out + err)
 
@@ -4026,7 +4036,7 @@ class StaleGitLockHintTests(unittest.TestCase):
             with self.assertRaises(snap.SnapshotError) as ctx:
                 snap.git(pathlib.Path("V/.git"), None, ["add", "-A"], cwd=pathlib.Path("."))
         self.assertIn("left its lock behind", str(ctx.exception))
-        self.assertIn("delete the lock file", str(ctx.exception))
+        self.assertIn("delete the file V/.git/index.lock and run again", str(ctx.exception))
 
     def test_a_file_rewritten_while_git_reads_it_is_explained_and_nothing_is_snapshotted(self):
         """Git's message names an object id, not the file or an action (reproduced
@@ -4077,6 +4087,9 @@ class StaleGitLockHintTests(unittest.TestCase):
         self.assertIn("Nothing was snapshotted", message)
         self.assertIn("--exclude 'mail/archive.pst'", message)
         self.assertNotIn("changed while git", message)
+        proc.stderr = 'error: open("e/x y"): Permission denied\nfatal: Unable to process path e/x y\n'          # ``update-index``: a file of a nested repository
+        with unittest.mock.patch.object(snap.gitrun, "_run", return_value=proc), self.assertRaisesRegex(snap.SnapshotError, "--exclude 'e/x y'"):
+            snap.git(pathlib.Path("V/.git"), None, ["update-index"], cwd=pathlib.Path("."))
 
 
 class ParallelStagingTests(_SnapshotFixture):
@@ -6042,7 +6055,7 @@ class GitCallBudgetTests(_SnapshotFixture):
         # so a link that became a file is released); before the caches 44, a dozen config.
         # The margin is for a call a later feature adds on purpose, which should then
         # raise these numbers.
-        self.assertLessEqual(len(started), 43, sorted(started))          # round 12: +2 for the default-excludes judge (one git question per candidate folder, here dist and node_modules) and the embedded-repository checks
+        self.assertLessEqual(len(started), 45, sorted(started))          # W646, W647: +2 for the look at the names and change times of the disk; round 12: +2 for the default-excludes judge (one git question per candidate folder, here dist and node_modules) and the embedded-repository checks
         self.assertLessEqual(started.count("config"), 8, sorted(started))
 
     def test_config_reads_see_a_write(self):
@@ -6628,6 +6641,32 @@ class AnUnreadableLockIsNotAnEmptyOne(_SnapshotFixture):
             self.assertIn("cannot be read", str(held._holder()), "somebody holds it; not nobody")
             self.assertFalse(held._reclaim_if_stale())
         self.assertTrue(lock.exists())
+
+
+class ASourceThatIsNotThere(_SnapshotFixture):
+    def test_an_empty_source_after_a_full_one_is_a_warning(self):
+        """W638: a drive that is not connected leaves its empty folder, and every file was recorded as deleted without a word."""
+        self.assertEqual(self.snapshot("--no-push")[0], 0)
+        kept = self.code.rename(self.code.with_name("elsewhere"))
+        self.code.mkdir()
+        rc, out, err = self.snapshot("--no-push")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("is empty, so this snapshot records every file as deleted", out + err)
+        self.code.rmdir()
+        kept.rename(self.code)
+        rc, out, err = self.snapshot("--no-push")
+        self.assertNotIn("is empty, so", out + err)
+
+    def test_a_file_where_a_folder_belongs_is_called_a_file(self):
+        self.vault.write_bytes(b"")
+        rc, out, err = self.snapshot("--no-push")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("the vault is a file, not a folder", out + err)
+        self.vault.unlink()
+        self.code.rename(self.code.with_name("elsewhere"))
+        self.code.write_bytes(b"")
+        rc, out, err = self.snapshot("--no-push")
+        self.assertIn("source is a file, not a folder", out + err)
 
 
 class AStandingJobIsQuietTheSecondTime(_SnapshotFixture):

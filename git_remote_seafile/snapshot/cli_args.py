@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from ..url import typed_address
 from . import common
 from . import mtimes
 from . import payload_cli
@@ -82,6 +83,7 @@ def add_options(out: Declared) -> None:
     out.add_argument(
         "--remote",
         default=None,
+        type=typed_address,
         help="Seafile remote URL, e.g. seafile://code/myproject-vault "
         "(snapshot: where to push; default: remembered, else derived from the source's own seafile:// "
         "remote; pass --no-push to snapshot locally instead; the commands that read a remote: the one the vault "

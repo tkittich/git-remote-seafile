@@ -349,9 +349,13 @@ def local_failure(exc: OSError) -> str:
     A full disk ended `upgrade`, `repair` and `restore` in a Python traceback (W624).  Every entry point asks here, so that a file operation added tomorrow is told too."""
     import requests          # not at the top: every command would pay for it
 
+    from .git_util import GitNotFound
+
+    if isinstance(exc, GitNotFound):          # it says all of it
+        return str(exc)
     again = "then run the same command again"
     if exc.filename is None and _reader_left(exc) and not isinstance(exc, requests.RequestException):          # our output (`| head`) or a git that ended, not the network
-        return f"the program that reads this command's output, or one that it started, ended too soon: {shown(str(exc))}. Let it run to its end, {again}"
+        return f"the program that reads this command's output, or one that it started, ended too soon, or a drive refused a write: {shown(str(exc))}. Let it run to its end, {again}"
     if isinstance(exc, (requests.RequestException, ConnectionError, TimeoutError)):
         return f"the connection failed: {shown(str(exc))}. Check your network connection, {again}"
     if exc.errno in (errno.ENOSPC, errno.EFBIG, getattr(errno, "EDQUOT", None)):

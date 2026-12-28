@@ -22,9 +22,9 @@ STALL_TRIES = 12
 STALL_PAUSE = 0.15
 
 
-def again(attempt: "Callable[[], T]", tries: int = STALL_TRIES, between: "Callable[[], None]" = lambda: None) -> T:
+def again(attempt: "Callable[[], T]", tries: int = STALL_TRIES) -> T:
     """*attempt* until it does not raise ``NotFresh``, at most *tries* times; the last ``NotFresh`` comes out.  The pause before each grows: without one, all of them fell
-    into the same commit of another writer (W630).  *between* runs before each further try, outside it: what it raises comes out."""
+    into the same commit of another writer (W630).  An *attempt* asks once: with tries of its own, a file that is gone for good was waited for two minutes, not ten seconds (W634)."""
     for left in range(tries - 1, -1, -1):
         try:
             return attempt()
@@ -32,7 +32,6 @@ def again(attempt: "Callable[[], T]", tries: int = STALL_TRIES, between: "Callab
             if not left:
                 raise
         time.sleep(STALL_PAUSE * (tries - left))
-        between()
     raise AssertionError("tries must be at least 1")
 
 

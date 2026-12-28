@@ -30,6 +30,7 @@ if TYPE_CHECKING:
         token: str | None
         username: str | None
         _git_credential_username: str | None
+        _token_source: str
         _git_credential_confirmed: bool
         _git_credential_note: str
         _config_wants_git: bool

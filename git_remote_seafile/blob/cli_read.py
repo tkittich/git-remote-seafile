@@ -13,7 +13,7 @@ from typing import Any
 
 from .. import still
 from ..client import SeafileAPIError, SeafileConnectionError
-from ..git_util import delete_scratch, with_execute_bits
+from ..git_util import delete_scratch, drop_leftovers, PARTIAL, with_execute_bits
 from . import names, overlay_ops, placement, recover, refs
 from . import overlay as ov
 from .names import NamesError
@@ -148,6 +148,7 @@ def _or_rescued(store: Store, p: Printer, what: str, h: str, size: "int | None",
 def _fetch(store: Store, p: Printer, stored: str, h: str, tpath: Path, overwrite: bool, size: "int | None" = None, finish: "Callable[[Path], None] | None" = None) -> None:
     """Download and prove *h* into *tpath*.  An existing file is replaced **only after** the new one is proved (``--overwrite`` used to unlink first and lose the file when the download failed)."""
     ref = refs.full(f"sha256:{h}")
+    drop_leftovers(tpath.parent, PARTIAL)
     dest = tpath
     if overwrite and (tpath.exists() or tpath.is_symlink()):
         dest = tpath.with_name(f".sfblob-new-{os.urandom(6).hex()}")
@@ -370,12 +371,12 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 raise Refusal("name", str(exc), exc.hint) from None
             if own is not None and tgt.name.startswith("+") and not os.path.isdir(own[0]):
                 first = tgt.name.split("/")[0]                          # a root whose registered folder is gone (moved or renamed): never recreate the old path
-                raise Refusal("root-moved", f"the folder this machine registered for {first} is not there ({own[0]})", f"sfblob root {first[1:]} NEWFOLDER   or   sfblob get {tgt.typed} -o DIR")
+                raise Refusal("root-moved", f"the folder this machine registered for {first} is not there ({own[0]})", f"sfblob root {first[1:]} NEWFOLDER   or   sfblob get {_quote(tgt.typed)} -o DIR")
             if own is None:
                 first = tgt.name.split("/")[0]
                 if first.startswith("+") and first != "+abs":
-                    raise Refusal("unknown-root", f"this machine has no folder for {first}", f"sfblob root {first[1:]} FOLDER   or   sfblob get {tgt.typed} -o DIR")
-                raise Refusal("needs-output", f"{tgt.name} is a name from outside your own place: it is not written anywhere by itself", f"sfblob get {tgt.typed} -o DIR")
+                    raise Refusal("unknown-root", f"this machine has no folder for {first}", f"sfblob root {first[1:]} FOLDER   or   sfblob get {_quote(tgt.typed)} -o DIR")
+                raise Refusal("needs-output", f"{tgt.name} is a name from outside your own place: it is not written anywhere by itself", f"sfblob get {_quote(tgt.typed)} -o DIR")
         matched = paths_under(view, tgt.name, home=not tgt.top)
         single = len(matched) == 1 and matched[0] == tgt.name
         if args.output and matched and not (single and len(args.paths) == 1) and os.path.isfile(os.path.join(m.cwd(), args.output)):

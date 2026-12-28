@@ -39,6 +39,7 @@ SITES: "dict[tuple[str, str], tuple[str, str]]" = {
     ("fence2.py", "put_back"): (GUARDED, "objects/ is not made while the log names packs; objects/pack alone and refs/heads hold nothing the log needs (W617)"),
     ("freshcopy.py", "copy_to_fresh_names"): (GUARDED, "a stage of its own; the target is payload2/ or objects/pack2, and the upgrade that copies there looked for both before its lock"),
     ("lfs.py", "handle_upload"): (LIMIT, "nothing lists what lfs/ held (W617)"),
+    ("listing.py", "make_again"): (GUARDED, "the person has made the folder gone-for-good, which says that the deleted ones will not come back"),
     ("lists2.py", "write_list"): (GUARDED, "every command that writes a list has read the ones the log names from the same folder; repair refuses when it is gone"),
     ("push2.py", "upload_pack"): (GUARDED, "repolog.require_nothing_gone: every packfile the log names is there; repair makes the folder on purpose, with all the refs need"),
     ("push2.py", "_server_tested"): (LIMIT, "the first push: a deleted repository looks like a new address to a machine that never saw it (W618)"),

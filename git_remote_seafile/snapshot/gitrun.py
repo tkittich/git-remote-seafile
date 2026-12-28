@@ -401,9 +401,8 @@ _REPO_ENV_VARS = (
 #: a global hook ran in the source and could fail every run, ``core.ignoreStat`` left edits out for
 #: good, a global fsmonitor started daemons inside the source (review r55).
 #: ``core.fsmonitor`` is empty, not "false": git before 2.36 would run a hook command of that name.
-#: ``core.hooksPath`` is added per run: an empty folder this run owns.  Never "/dev/null": on Windows
-#: that is a real path at the root of the drive, where another user could put programs (review r57).
 _PINNED_GIT_CONFIG = (
+    ("core.hooksPath", git_util.NO_HOOKS),
     ("core.fsmonitor", ""), ("core.untrackedCache", "false"),
     ("core.ignoreStat", "false"), ("core.checkStat", "default"),
     ("core.trustctime", "true"),          # off, a rewrite of the same size that kept its time was never read again (W373)
@@ -411,6 +410,8 @@ _PINNED_GIT_CONFIG = (
     # git tidies a repository after a fetch, since 2.54 after nearly every one, in a process of its own that goes on when the fetch has ended: it removed folders of the
     # object store under the next command (W536).  Here the fetch waits for it.
     ("maintenance.autoDetach", "false"), ("gc.autoDetach", "false"),
+    # a signed push the helper cannot take, a file of orders that is not there, and no reading of a repository on this computer: each stopped every snapshot
+    ("push.gpgSign", "false"), ("diff.orderFile", "/dev/null"), ("protocol.file.allow", "always"),
 )
 #: The environment the tool was started in, for the one command that is the user's own: the push of
 #: the source repository, whose hooks must run.
@@ -469,21 +470,18 @@ def pinned_git_environment() -> "Iterator[None]":
     saved = dict(os.environ)
     _CALLER_ENVIRONMENT.clear()
     _CALLER_ENVIRONMENT.update(saved, PATH=path_with_helper(saved.get("PATH", "")))
-    with git_util.scratch_folder("grs-no-hooks-", empty=True) as no_hooks:
-        settings = (("core.hooksPath", no_hooks.as_posix()), *_PINNED_GIT_CONFIG)
-        # Quoted as git's own sq_quote does: a user name with an apostrophe is in the temporary path.
-        pinned = " ".join("'" + f"{key}={value}".replace("'", "'\\''") + "'" for key, value in settings)
-        # Last wins, so these follow whatever the caller passed with ``git -c``.
-        os.environ["GIT_CONFIG_PARAMETERS"] = " ".join(filter(None, [saved.get("GIT_CONFIG_PARAMETERS"), pinned]))
-        os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
-        os.environ["PATH"] = _CALLER_ENVIRONMENT["PATH"]
-        for var in ("GIT_GRAFT_FILE", "GIT_SHALLOW_FILE", "GIT_REPLACE_REF_BASE"):
-            os.environ.pop(var, None)
-        try:
-            yield
-        finally:
-            os.environ.clear()
-            os.environ.update(saved)
+    pinned = " ".join(git_util.sq_quote(f"{key}={value}") for key, value in _PINNED_GIT_CONFIG)
+    # Last wins, so these follow whatever the caller passed with ``git -c``.
+    os.environ["GIT_CONFIG_PARAMETERS"] = " ".join(filter(None, [saved.get("GIT_CONFIG_PARAMETERS"), pinned]))
+    os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
+    os.environ["PATH"] = _CALLER_ENVIRONMENT["PATH"]
+    for var in ("GIT_GRAFT_FILE", "GIT_SHALLOW_FILE", "GIT_REPLACE_REF_BASE", "GIT_ICASE_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ATTR_SOURCE", "GIT_CONFIG"):
+        os.environ.pop(var, None)
+    try:
+        yield
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
 
 
 #: stale ``.git`` pointers already warned about, so that one is said once a run
@@ -607,6 +605,16 @@ def read_file(git_dir: Path, rev: str, path: str) -> "bytes | None":
     return shown.stdout
 
 
+def lock_hint(said: str) -> str:
+    """What to do about a lock file of git that git itself, killed, left in the vault: of the index, a branch, ``HEAD`` or the settings (W653).  Git names the
+    settings file, not its lock."""
+    found = re.search(r"Unable to create '(.+\.lock)': File exists|could not lock config file (.+): File exists", said)
+    if not found:
+        return ""
+    return (f"\nA git process left its lock behind (the earlier run was probably killed). If no git process is running on this vault, delete the file "
+            f"{found.group(1) or found.group(2) + '.lock'} and run again; the vault itself is not damaged.")
+
+
 def git(
     git_dir: Path,
     work_tree: Path | None,
@@ -708,13 +716,9 @@ def git(
         _refuse_ignored_paths(proc.stderr)
     if check and proc.returncode != 0:
         detail = (proc.stderr or proc.stdout).strip()
-        hint = ""
-        if "index.lock" in detail and "exist" in detail:
-            hint = (
-                "\nA git process left its lock behind (the earlier run was probably killed). "
-                "If no git process is running on this vault, delete the lock file named "
-                "above and re-run; the vault itself is not damaged."
-            )
+        hint = lock_hint(detail)
+        if re.search(r"index file (smaller than expected|corrupt)|bad (index file sha1 signature|signature 0x)|unknown index entry format", detail):
+            hint = "\nThe vault's index is damaged; the snapshots are not. Run the command again with --rebuild-index: it makes a new one and reads every git-stored file again."
         if "unstable object source data" in detail:
             hint = (
                 "\nA file was rewritten while git was reading it (git does not say which). "
@@ -736,7 +740,7 @@ def git(
             )
         # A file git could not open (on Windows one that another program holds open without sharing: a mail store, a password database, a SQLite file; on
         # Linux one nobody may read).  The sibling cases say what to do (an unreadable folder, ``sfblob put``'s hint): so does this (round 11b, Opus B3; class AB).
-        unopened = re.search(r"unable to index file '(.+)'$", detail, re.M)
+        unopened = re.search(r"(?:unable to index file '|Unable to process path )(.+?)'?$", detail, re.M)          # ``add`` and ``update-index``
         if unopened and not short and "unstable object source data" not in detail and re.search(r"open\(.*\): (Permission denied|Device or resource busy|Text file busy)", detail):
             hint = (
                 f"\n{unopened.group(1)} could not be opened: another program may hold it open, or this account may not read it. Nothing was snapshotted. "

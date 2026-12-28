@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import argparse
 import ipaddress
+import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from urllib.parse import ParseResult, unquote, urlparse
 
 # One DNS label: alphanumeric, may carry inner hyphens, 1-63 characters.
@@ -19,6 +21,15 @@ _LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
 _HOSTNAME_RE = re.compile(rf"(?:{_LABEL}\.)+[A-Za-z]{{2,63}}")
 
 
+def _cut_password(host: str, url: str) -> bool:
+    """Whether *host* may be ``user:the start of a password``, cut at a "/" in it: the "@" comes later in *url*."""
+    return "@" not in host and "@" in url
+
+
+def _perhaps_a_password(url: str) -> ValueError:
+    return ValueError(f"Invalid Seafile URL format: what stands before the first '/' is no host name and port (leave a user name and password out of the address): {mask_url(url)}")
+
+
 def _port_or_none(parsed: ParseResult, url: str) -> int | None:
     """Read ``parsed.port`` without letting urllib's raw error escape.
 
@@ -31,6 +42,8 @@ def _port_or_none(parsed: ParseResult, url: str) -> int | None:
     try:
         return parsed.port
     except ValueError:
+        if _cut_password(parsed.netloc, url):
+            raise _perhaps_a_password(url) from None
         host_part = parsed.netloc.rsplit("@", 1)[-1]          # no password in the message
         raise ValueError(
             f"Invalid Seafile URL format: invalid port in '{host_part}': {mask_url(url)}"
@@ -82,6 +95,48 @@ def _bracketed(host: str) -> str:
     return f"[{host}]" if ":" in host and not host.startswith("[") else host
 
 
+def _cut_to_the_last_at(url: str) -> str:
+    front, scheme, rest = url.rpartition("://")
+    return front + scheme + rest.rpartition("@")[2]
+
+
+def without_password(typed: str) -> str:
+    """An address as this tool keeps and prints it, taken where it is typed or read back: the user name and password in it are never used, and what is not kept is in no
+    message, no setting and no reflog (W641).  An address stays as it is when what is left would name another place: ``team@files`` is a library name too."""
+    if "://" not in typed or "@" not in typed:
+        return typed
+    def place(address: str) -> "SeafileURL | None":
+        try:
+            return replace(parse_seafile_url(address), raw_url="")
+        except ValueError:
+            return None
+
+    bare = mask_url(typed)
+    meant, left = place(typed), place(bare)
+    if meant is None:          # no address at all as it was typed: a "/" or "#" in the password
+        return bare if left is None or left.server_url else typed
+    if meant == left:
+        return bare
+    if meant.server_url is None:
+        return typed
+    path = re.sub("[%#?;\\x00-\\x1f]", lambda sign: f"%{ord(sign.group()):02X}", f"{meant.library_name}{meant.repo_path}")
+    return f"seafile://{meant.server_url}/{path}"          # ``me:pw@host/lib/path``: without the @, ``host`` alone would be a library
+
+
+def typed_address(typed: str) -> str:
+    """:func:`without_password` for the command line, where ``seafile://user:password@LIBRARY/PATH`` is refused: read as it stands, all before the ``/`` is the library's name, and it would be printed."""
+    address = without_password(typed)
+    if re.match(r"(?i)seafile://[^/@]*:[^/@]*@", address):
+        raise argparse.ArgumentTypeError("a user name and password do not belong in the address: leave out what is before the @ (`git-remote-seafile login` keeps the account). "
+                                         "For a library of that very name, name the server too: seafile://https://SERVER/LIBRARY/PATH")
+    return address
+
+
+def store_address(typed: str) -> str:
+    """:func:`typed_address` for ``sfblob``, which takes an address without its ``seafile://`` too (``--remote`` may be one of ssh, and stays)."""
+    return typed_address(typed if "://" in typed or "@" not in typed else f"seafile://{typed}")
+
+
 def mask_url(url: str) -> str:
     """Return *url* with any ``user:password@`` userinfo redacted.
 
@@ -104,8 +159,14 @@ def mask_url(url: str) -> str:
         body = url[10:]
     if "@" not in body:
         return url
-    parsed = urlparse(body if "://" in body else f"//{body}")
+    try:
+        parsed = urlparse(body if "://" in body else f"//{body}")
+    except ValueError:          # a "[" that opens no IPv6 address
+        return _cut_to_the_last_at(url)
     if not parsed.username and not parsed.password:
+        said = parsed.netloc.partition("]")[2] if parsed.netloc.startswith("[") else parsed.netloc
+        if "@" not in parsed.netloc and ":" in said and not said.partition(":")[2].isdigit():
+            return _cut_to_the_last_at(url)          # "user:pass/word@host": a "/", "?" or "#" in the password ends the host for the parser (W641)
         return url      # ``:secret@host`` has an empty user name and a password to redact
     host = _bracketed((parsed.hostname or "").lower())
     netloc = host
@@ -120,12 +181,26 @@ def mask_url(url: str) -> str:
     if port and not ((parsed.scheme == "https" and port == 443) or (parsed.scheme == "http" and port == 80)):
         netloc = f"{netloc}:{port}"
     rest = parsed.path or ""
+    if parsed.params:          # left out, the address was another folder's
+        rest = f"{rest};{parsed.params}"
     if parsed.query:
         rest = f"{rest}?{parsed.query}"
     if parsed.fragment:
         rest = f"{rest}#{parsed.fragment}"
     scheme = f"{parsed.scheme}://" if parsed.scheme else ""
     return f"{prefix}{scheme}{netloc}{rest}"
+
+
+def shell_quote(word: str) -> str:
+    """*word* as one word of a command that a message prints, for the shells people paste it into: bare when it is plain, in double quotes (read by ``cmd`` too) unless something in
+    it is read inside those."""
+    if re.fullmatch(r"[\w:/.@+~,=\[\]-]+", word):          # no backslash: Git Bash takes it out of a bare word
+        return word
+    if os.name != "nt":
+        return "'" + word.replace("'", "'\\''") + "'" if re.search(r"[$`\"!\\]", word) else f'"{word}"'
+    if word.endswith("\\"):          # it would take the closing quote with it
+        word += "\\"
+    return "'" + re.sub("(['\u2018-\u201b])", r"\1\1", word) + "'" if re.search('[$`"\u201c-\u201e]', word) else f'"{word}"'
 
 
 _ADVISED = re.compile(r"(git-remote-seafile [a-z][a-z-]* )<url>")
@@ -138,9 +213,7 @@ def with_url(text: str, url: str) -> str:
     it.  Only this tool's own commands are filled in: the ``<url>`` of ``git remote set-url`` is another address."""
     if not url:
         return text
-    shown = mask_url(url)
-    if not re.fullmatch(r"[\w:/.@%+~,=\[\]-]+", shown):          # a space, or anything a shell would read
-        shown = f'"{shown}"'
+    shown = shell_quote(mask_url(url))
     return _ADVISED.sub(lambda match: match.group(1) + shown, text)
 
 
@@ -298,9 +371,7 @@ class SeafileURL:
 
 
 def parse_seafile_url(url: str) -> SeafileURL:
-    """Parse a seafile:// URL into a structured SeafileURL dataclass.
-
-    Accepted forms:
+    """Parse a seafile:// URL into a structured SeafileURL dataclass.  Accepted forms:
 
       seafile://<library>/<path>                  server from credentials
       seafile://<library>/<sub>/<path>            ditto, nested path
@@ -315,8 +386,7 @@ def parse_seafile_url(url: str) -> SeafileURL:
     (`notes.v2`, `proj.2026`) stays a library, because a numeric final label is
     not something a hostname can have.
 
-    Some names read either way -- `my.lib`, `seafile.local` -- and are taken as
-    servers. The explicit-scheme form is how to say otherwise::
+    Some names read either way (`my.lib`) and are taken as servers, unless::
 
         seafile://my.lib/team/repo                  -> server my.lib
         seafile://https://server.example/my.lib/team/repo
@@ -350,7 +420,10 @@ def parse_seafile_url(url: str) -> SeafileURL:
     else:
         parts = _path_components(stripped, url)
         if len(parts) >= 3 and _looks_like_host(parts[0]):
-            server_url = _server_url_from_bare_host(parts[0])
+            try:
+                server_url = _server_url_from_bare_host(parts[0])
+            except ValueError as ex:
+                raise (_perhaps_a_password(url) if _cut_password(parts[0], url) else ex) from None
             path_parts = parts[1:]
         else:
             path_parts = parts

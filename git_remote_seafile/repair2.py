@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import tempfile
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Iterable
@@ -572,7 +571,7 @@ def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, run: _
     short = scratch_shortfall(scratch_needed(sum(p.size for p in state.packs)))
     if short and not dry_run:
         raise UpgradeError(f"not started: {short}")
-    tmp = Path(tempfile.mkdtemp(prefix="git-seaf-repair-"))
+    tmp = git_util.new_scratch("git-seaf-repair-")
     try:
         if folder_gone:
             bad = {p.name: "absent" for p in state.packs}
@@ -630,7 +629,7 @@ def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, run: _
                 raise UpgradeError("run this in a clone that has the missing objects (it is not inside a repository)") from exc
             git_dir = None
         if incomplete and git_util.is_shallow_repository():
-            raise UpgradeError("this clone is shallow: it would repair with part of the history; run 'git fetch --unshallow' first")
+            raise UpgradeError("this clone is shallow: it would repair with part of the history; run 'git fetch --unshallow' first (a seafile:// remote cannot send the rest: get it from where this clone was made, or work in a new, whole clone)")
         have = _scratch_objects(usable)
         repaired = [n for n in salvaged if n not in invalid]
         still: list[str] = []
@@ -650,7 +649,7 @@ def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, run: _
             raise CannotTell(f"{folder} was gone, and this clone does not have all of {', '.join(still[:3])}; nothing was changed: restore the folder from the library's trash, or run repair in a clone that has it")
         new_packs: list[repolog.Pack] = list(salvaged_packs)
         if needed - have:
-            staging = Path(tempfile.mkdtemp(prefix="grs-repair-", dir=str(git_dir)))
+            staging = git_util.new_scratch("grs-repair-", str(git_dir))
             try:
                 create_packfile(sorted(needed - have), staged_dir=staging, max_pack_bytes=max_pack_bytes)
                 new_packs += _store_packs(client, repo_id, base, sorted(staging.glob("pack-*.pack")), head.top + 1, folder_gone)

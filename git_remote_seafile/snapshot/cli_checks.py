@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..url import shell_quote
 from . import prewrite
 
 import argparse
@@ -42,7 +43,7 @@ def anchor_leading_slash(exclude: "list[str]", vault: Path, remembered: Any) -> 
         return exclude, False, (
             f"Note: this vault remembers {', '.join(repr(p) for p in old[:3])}, which has always meant every folder of that name at any depth. "
             "Git reads a leading '/' as the top folder only. To read it that way here (folders left out below the top will then be uploaded, "
-            f"so run with --dry-run first), run: git -C {vault} config snapshot.excludeanchor true")
+            f"so run with --dry-run first), run: git -C {shell_quote(str(vault))} config snapshot.excludeanchor true")
     out: list[str] = []
     for pattern in exclude:
         if _top_only(str(pattern)) and not isinstance(pattern, prewrite.AnchoredExclude):

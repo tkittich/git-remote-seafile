@@ -220,7 +220,8 @@ content a snapshot could store, and git skips them. They are one of two kinds
 of omission that are **not** reported (the other is an empty directory, which git does not
 store): the run's file count simply lacks them
 (measured on Debian: a FIFO and an AF_UNIX socket under the source were absent
-from the tree with no note). Everything else that is left out is named — excluded
+from the tree with no note). One that was an ordinary file in an earlier snapshot is
+named. Everything else that is left out is named — excluded
 paths by count, a nested `.git` as an embedded repository, junctions and
 unreadable directories by name.
 
@@ -653,9 +654,10 @@ What the tool did with the Linux-driver volumes:
   volume was 100% full until a `git gc --prune=now`).
 * **The payload re-read after a remount** now has its own Note (0.9.24, ROADMAP Z43): a file whose size and mtime match and whose inode differs is counted and named as the cause.
 
-**One blind spot both routes share, and always had.** A file whose bytes change
-while its size and modification time are put back is not seen: git trusts its stat
-cache. `--rebuild-index` is the remedy.
+**One blind spot both routes share.** A file whose bytes change while its size and
+modification time are put back is seen by its change time. Where the file system keeps
+none (FAT, exFAT, some shares), and for writes through a memory-mapped view on Windows,
+it is not seen: `--rebuild-index` is the remedy.
 
 **Upstream.** This has not been reported to the Git project; it is a known cost
 rather than a defect, and ROADMAP W5 holds a draft decision.

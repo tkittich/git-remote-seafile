@@ -140,10 +140,8 @@ def last_revert(client: SeafileClient, repo_id: str, since: "int | None" = None)
             raise HistoryUnanswered(f"the library's history gave no answer (page {page})")
         oldest: "int | None" = None
         for c in commits:
-            if not isinstance(c, dict):
-                continue
-            t = _commit_time(c)
-            if t is None and str(c.get("description", "")).startswith(REVERT_PREFIX):
+            t = _commit_time(c) if isinstance(c, dict) else None
+            if t is None and not (isinstance(c, dict) and isinstance(c.get("description"), str) and not c["description"].startswith(REVERT_PREFIX)):
                 raise HistoryUnanswered("a library restore in the history has a time that cannot be read, so whether a restore was lately made is not known (round 12, F9: it read as no restore)")
             if t is not None:
                 oldest = t if oldest is None else min(oldest, t)
@@ -162,7 +160,7 @@ def history_allows(days: "int | None", wait_seconds: int) -> "tuple[bool, str]":
         return True, ""
     need = -(-(wait_seconds + TRASH_FLOOR) // DAY)
     if days < need:
-        return False, f"the library keeps {days} day(s) of history and freeing needs {need} (the wait plus a week): bytes are not freed; raise the library's history in Seafile's settings (or `git-remote-seafile doctor SEAFILE-URL --set-history {need}`), or lower `sfblob config wait`"
+        return False, f"the library keeps {days} day(s) of history and freeing needs {need} (the wait plus a week): bytes are not freed; raise the library's history in Seafile's settings (or `git-remote-seafile doctor seafile://LIBRARY/FOLDER --set-history {need}`), or lower `sfblob config wait`"
     return True, ""
 
 

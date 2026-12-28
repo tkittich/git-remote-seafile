@@ -79,7 +79,7 @@ class PackageNamespaceTests(unittest.TestCase):
                     self.assertIs(getattr(snap, name), getattr(real, name))
 
     def test_lazy_exports_follow_their_owners(self):
-        for mod, key in [(snap.gitrun, "_OWNER_GIT_TIMEOUT"), (snap.lock, "_KERNEL32")]:
+        for mod, key in [(snap.gitrun, "_OWNER_GIT_TIMEOUT")]:
             value = object()
             with unittest.mock.patch.object(mod, key, value):
                 self.assertIs(getattr(snap, key), value)

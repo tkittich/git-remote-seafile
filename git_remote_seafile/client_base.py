@@ -12,8 +12,18 @@ from urllib3.util import parse_url as _urllib3_parse_url
 from .numbering import is_numbered_copy
 
 
+def full_hint(status: "int | None") -> str:
+    """What Seafile's own "443 Out of quota" means and what helps; empty for other statuses.  The cleanups here write before they delete, so they are no way out of an account that is full (W637)."""
+    if status != 443:
+        return ""
+    return (
+        ". The space of the account that owns the library is used up: delete something else of that account in the web interface, or ask the "
+        "server's administrator for more, then run this again. A cleanup (gc, sfblob free) needs a little space itself"
+    )
+
+
 def _denied_hint(resp: requests.Response, verb: str) -> str:
-    """What a 403 on a folder means, for the end of the error message; empty for other statuses.
+    """What a 403 on a folder means, for the end of the error message; :func:`full_hint` for a full account; empty for other statuses.
 
     A Pro folder permission (read-only, preview, cloud-edit, invisible) refuses with a bare
     ``Permission denied.``, and the message it surfaces in starts with whatever the helper was
@@ -21,7 +31,7 @@ def _denied_hint(resp: requests.Response, verb: str) -> str:
     the lock rather than at the folder's permissions.
     """
     if resp.status_code != 403:
-        return ""
+        return full_hint(resp.status_code)
     return (
         f". This account may not {verb} here: check the permissions on the library and on "
         "this folder (a folder permission applies to everything below it)"

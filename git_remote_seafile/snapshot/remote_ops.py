@@ -123,7 +123,8 @@ def check_remote_is_not_a_code_remote(source: Path, remote: str) -> None:
                 f"refusing to push the vault to '{remote}': {source} is a restored snapshot, and its "
                 f".git is the copy of the vault that a restore made.\n"
                 f"To go on backing up this folder, move that .git folder somewhere outside it and run "
-                f"the snapshot again. The earlier snapshots on the remote stay."
+                f"the snapshot again. The earlier snapshots on the remote stay. "
+                "Give every --exclude and other option of the backup again on that run: a restored folder knows none of them."
             )
         raise common.SnapshotError(
             f"refusing to push the vault to '{remote}': that is the same place "

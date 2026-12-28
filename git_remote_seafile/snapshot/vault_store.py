@@ -38,7 +38,7 @@ def resolve_paths(source: Path, vault: Path) -> tuple[Path, Path]:
     vault = expand_path(vault)
 
     if not source.is_dir():
-        raise common.SnapshotError(f"source directory does not exist: {source}")
+        raise common.SnapshotError(f"source is a file, not a folder: {source}" if source.is_file() else f"source directory does not exist: {source}")
     if vault == source:
         raise common.SnapshotError("vault and source must be different directories")
     if source in vault.parents:
@@ -64,6 +64,8 @@ def ensure_vault(vault: Path, branch: str) -> Path:
     if git_dir.is_dir():
         return git_dir
 
+    if vault.is_file():
+        raise common.SnapshotError(f"the vault is a file, not a folder: {vault}. Move that file elsewhere, or name another folder with --vault")
     vault.mkdir(parents=True, exist_ok=True)
     for attempt in (1, 2):
         proc = gitrun._run(
@@ -355,6 +357,14 @@ def _stored_with_another_size(git_dir: Path, source: Path) -> "tuple[list[str], 
     return found, all_seen
 
 
+def drop_index(git_dir: Path) -> None:
+    """Take the vault's index away; nothing may read it first, for a damaged one is a reason to ask for this."""
+    index = git_dir / "index"
+    if index.exists():
+        index.unlink()
+        print("rebuilding the vault index: every git-stored file is re-read")
+
+
 def rebuild_index_if_asked_or_due(vault: Path, git_dir: Path, source: Path, vault_config: "dict[str, list[str]]", *, asked: bool) -> None:
     """With ``--rebuild-index``, drop the vault's index, so that staging reads every file again: an edit that left the stat cache's fields untouched (a memory-mapped writer, a volume with
     no change time) is caught by the bytes.
@@ -364,10 +374,9 @@ def rebuild_index_if_asked_or_due(vault: Path, git_dir: Path, source: Path, vaul
     """
     from . import stage
 
+    if asked:
+        drop_index(git_dir)
     index = git_dir / "index"
-    if asked and index.exists():
-        index.unlink()
-        print("rebuilding the vault index: every git-stored file is re-read")
     if vault_config.get(INDEX_CHECKED_KEY):
         return
     again, all_seen = _stored_with_another_size(git_dir, source) if index.exists() else ([], True)
@@ -507,6 +516,10 @@ def _source_case_rule(source: Path, vault_config: dict[str, list[str]],
 
 def _case_pair_note(pair: "tuple[str, str, str]", preview: bool = False) -> str:
     folder, first, second = pair
+    from . import prewrite
+    if prewrite.ignorecase_key(first) != prewrite.ignorecase_key(second):          # a letter with its accent, stored in two ways
+        return (f"Note: the folder {folder!r} holds two files called {first!r}, which differ only in how the accents are stored. Both are recorded. "
+                "A macOS folder cannot hold both, so restore on Windows or Linux.")
     then = ("A real run records both, and the vault then keeps names apart by case. " if preview else
             "Both are recorded, and this vault keeps names apart by case from now on. ")
     return (f"Note: the folder {folder!r} holds both {first!r} and {second!r}, names that differ only "

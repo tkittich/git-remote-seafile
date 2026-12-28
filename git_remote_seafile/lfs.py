@@ -7,7 +7,6 @@ import hashlib
 import os
 import re
 import sys
-import tempfile
 import time
 import weakref
 from collections.abc import Callable
@@ -15,7 +14,7 @@ from pathlib import Path
 from typing import Any, TypeGuard
 
 from .client import CHUNKED_UPLOAD_MIN_BYTES, UPLOAD_RESTARTS, HashingReader, SeafileAPIError, SeafileClient, UploadCorruptedError
-from .git_util import remove_tree
+from .git_util import new_scratch, remove_tree
 from .listing import entries_of
 
 #: An upload lands under ``<oid>.part-<token>`` and is renamed onto ``<oid>``.
@@ -93,7 +92,7 @@ class LFSTransferAgent:
                 tmp_parent = candidate
             except Exception:
                 tmp_parent = None
-        self._temp_dir = Path(tempfile.mkdtemp(prefix="git-seaf-lfs-", dir=tmp_parent))
+        self._temp_dir = new_scratch("git-seaf-lfs-", tmp_parent)
         self.close = weakref.finalize(self, remove_tree, self._temp_dir)          # at the latest when the process ends (not TemporaryDirectory: git_util.scratch_folder)
 
     def _object_subpath(self, oid: str) -> tuple[str, str]:

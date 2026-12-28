@@ -52,7 +52,7 @@ class DoctorOnAnOldRepository(unittest.TestCase):
         self.stub.explicit_dirs = True          # as a real server: a folder is there once made, and stays when its last file goes
         url, done = self._doctor("fresh")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn(f"Next: git remote add origin {url} && git push -u origin <branch>", done.stdout)
+        self.assertIn(f"Next: git remote add origin {url}   and then: git push -u origin <branch>", done.stdout)
         self.assertNotIn("old format", done.stdout + done.stderr)
         self.assertIn("Note: there is no folder '/fresh' in library 'testlib'", done.stdout)
         self.assertIn("or the address is mistyped", done.stdout)

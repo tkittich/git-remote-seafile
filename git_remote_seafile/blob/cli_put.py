@@ -13,6 +13,7 @@ from typing import Any, TYPE_CHECKING
 
 
 from ..client import SeafileAPIError, SeafileConnectionError
+from ..git_util import PARTIAL
 from . import hashcache
 from . import progress
 from . import freshness, names, opening, overlay_ops
@@ -305,6 +306,9 @@ def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: 
                     sub = f"{here}/{f}" if here else f
                     if f == names.MARKER:
                         continue                                        # a root's marker belongs to this machine's folder: restoring it elsewhere would make that folder a root
+                    if PARTIAL.fullmatch(f):
+                        plan.lines.append(f"{sub}: left out, the temporary file of a `get` that was stopped or is running; if none is running, delete it")
+                        continue
                     if _excluded(patterns, sub[len(top) + 1:] if top else sub, sub, plan.matched):
                         plan.excluded.append(sub)
                         continue
@@ -390,7 +394,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             incomplete = st0.unreadable_names() or bool(st0.missing_layers() or st0.lost_layers())
             if incomplete:          # the shortcut would call a file stored on the word of an older version of it
                 p.note("Warning: the store view is incomplete, so this put stores what it was given instead of answering from the view. Run sfblob status")
-            if not incomplete and _already_there(view0, plan, known, st0.reading()[1]) and not _put_in_flight(store, st0) and _objects_listed(writer, view0, plan):
+            if not incomplete and store.marker and _already_there(view0, plan, known, st0.reading()[1]) and not _put_in_flight(store, st0) and _objects_listed(writer, view0, plan):
                 p.line(f"store {name}: already there: nothing new to store ({_n(len(plan.specs), 'file')}, {_size(plan.bytes)})")
                 p.result({"store": name, "files": len(plan.specs), "bytes": plan.bytes, "already_there": True, "layer": None, "skipped": plan.skipped})
                 return 0

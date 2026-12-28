@@ -18,8 +18,9 @@ from typing import Any, TextIO
 import requests
 
 from .. import __version__
-from ..client import SeafileAPIError, SeafileConnectionError
+from ..client import SeafileAPIError, SeafileAuthError, SeafileConnectionError
 from ..report import stderr_may_close
+from ..url import store_address
 from . import format_v1 as fmt
 from . import names
 from .names import NamesError
@@ -65,7 +66,7 @@ def _parser() -> argparse.ArgumentParser:
     _add_common(common, True)
     sub = ap.add_subparsers(dest="verb", required=True)
     a = sub.add_parser("init", parents=[common], help="set up a store on this machine (--remove forgets one here)")
-    a.add_argument("address", nargs="?", help="seafile://LIBRARY/FOLDER; with --remove the store's name will do")
+    a.add_argument("address", nargs="?", type=store_address, help="seafile://LIBRARY/FOLDER; with --remove the store's name will do")
     a.add_argument("--remove", action="store_true", help="forget the store on this machine; nothing in the library is changed")
     for verb, words in (("upgrade", "bring a store made by 0.11 up to date (names what it holds under migrated/; frees nothing)"),):
         a = sub.add_parser(verb, parents=[common], help=words)
@@ -225,6 +226,9 @@ def run(argv: "list[str]", m: Machine, out: "TextIO | None" = None, err: "TextIO
         return r.exit_code
     except NamesError as exc:
         p.refusal(Refusal("name", str(exc), exc.hint))
+        return EXIT_REFUSED
+    except SeafileAuthError as exc:          # it is no SeafileAPIError, and a new user's first command ended in a traceback
+        p.refusal(Refusal("login", str(exc), "git-remote-seafile login"))
         return EXIT_REFUSED
     except (SeafileConnectionError, StoreTransportError, requests.RequestException) as exc:
         p.refusal(Refusal("transport", f"the connection failed: {exc}", "check your network connection and run the same command again", EXIT_TRANSPORT))

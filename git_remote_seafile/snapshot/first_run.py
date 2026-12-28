@@ -66,7 +66,7 @@ def is_reproducible_directory(source: Path, rel: str) -> bool:
     if gitrun.repository_at(source):          # not ``(source / ".git").exists()``: a source that is a folder of a repository is in one too (round 8, R5-4a)
         proc = gitrun._run(
             ["git", "--literal-pathspecs", "-C", str(source), "ls-files", "-z", "-c", "-o",
-             "--exclude-standard", "--", rel],
+             "--exclude-standard", "--directory", "--no-empty-directory", "--", rel],          # one file is enough to know: not every file under every junction (W650)
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         )
         return proc.returncode == 0 and not proc.stdout.strip(b"\0")

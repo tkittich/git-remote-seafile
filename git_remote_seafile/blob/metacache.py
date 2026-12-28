@@ -25,6 +25,7 @@ import os
 import sqlite3
 from typing import Any
 
+STATES_KEPT = 3                               # of one folder: each put makes a new one, and an old one serves only a folder that went back to it (W645)
 MAX_DIRS = 2000                               # listings kept; the oldest written go first
 SCHEMA = 2
 
@@ -181,6 +182,8 @@ class MetaCache:
         rows = self._run("SELECT COALESCE(MAX(written), 0) + 1 FROM dirs WHERE store=?", (self.key,))
         self._run("INSERT OR REPLACE INTO dirs VALUES (?,?,?,?,?,?)", (self.key, rel, oid, text, _sha(text), int(rows[0][0]) if rows else 1))
         self._run("DELETE FROM dirs WHERE store=? AND written <= (SELECT COALESCE(MAX(written), 0) FROM dirs WHERE store=?) - ?", (self.key, self.key, MAX_DIRS))
+        self._run("DELETE FROM dirs WHERE store=? AND path=? AND written NOT IN (SELECT written FROM dirs WHERE store=? AND path=? ORDER BY written DESC LIMIT ?)",
+                  (self.key, rel, self.key, rel, STATES_KEPT))
 
     # ---- what the cache has seen of the layers ---------------------------------------------------------------------------------------------------------
     def _layers(self) -> "set[str] | None":

@@ -16,10 +16,12 @@ from typing import Any, TextIO
 
 from ..client import SeafileAPIError
 from ..git_util import write_atomic
+from ..url import shell_quote
 from ..units import parse_iso_time
 from . import names, overlay_ops, settings as settings_mod
 from . import overlay as ov
 from .names import Flavor, NamesError
+from .format_v1 import OUR_FOLDERS
 from .metacache import MetaCache
 from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
                               require_write, session_of)
@@ -219,7 +221,7 @@ def _store_made_by_011(store: Store) -> "str | None":
     Costs one or two listings; ``None`` for an overlay store, an empty store, or when the server does not answer."""
     try:
         names_here = {str(e.get("name")) for e in store._list(store.root)}
-        if "layers" in names_here or "pending" in names_here:
+        if names_here & set(OUR_FOLDERS):          # any of them: a 0.12 store whose ``layers`` somebody deleted was called a 0.11 one
             return None
         pins_here = [e for e in store._list(f"{store.root}/pins") if e.get("type") == "dir"]
         if pins_here:
@@ -232,8 +234,13 @@ def _store_made_by_011(store: Store) -> "str | None":
 
 
 def _quote(path: str) -> str:
-    """A path in a hint a person can paste: quoted when it holds a space."""
-    return f'"{path}"' if " " in path else path
+    """A path in a hint a person can paste."""
+    return shell_quote(path)
+
+
+def undo_command(name: str) -> str:
+    """``sfblob undo NAME`` as a person can paste it."""
+    return f"sfblob undo {'-- ' if name.startswith('-') else ''}{shell_quote(name)}"
 
 
 def _sha256(path: Path) -> str:

@@ -51,7 +51,7 @@ def _forget(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     del stores[name]
     _save(m, data)
     p.line(f"store {name} ({address}) is forgotten on this machine; nothing in the library was changed")
-    p.line(f"to set it up again: sfblob init {address} --store {name}")
+    p.line(f"to set it up again: sfblob init {_quote(address)} --store {name}")
     p.result({"store": name, "address": address, "removed": True})
     return 0
 

@@ -85,8 +85,8 @@ def a_change_in_place(world):
 
 def a_create_that_is_sent_again(world):
     """A fixed-name file written by ``client._upload`` (what the ticket, the fence marker and the run files are)."""
-    client, rid = failure_sweep._client(world)
-    return (lambda: _put(client, rid)), lambda: str(sorted(name for name in world.stub.files.get(rid, {}) if name.startswith("/fixed/")))
+    _client, rid = failure_sweep._client(world)          # a new client for each run: one that remembers its answers asks less, and the planned failure never comes
+    return (lambda: _put(*failure_sweep._client(world))), lambda: str(sorted(name for name in world.stub.files.get(rid, {}) if name.startswith("/fixed/")))
 
 
 def _put(client, rid) -> int:

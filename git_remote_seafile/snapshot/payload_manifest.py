@@ -698,7 +698,10 @@ def build_manifest(
             # scheduled run in steady state re-hashes nothing but an edit
             # inside the hour cannot hide.
             window = max(window, _UNPROBED_WINDOW_NS)
-            coarse.add(rel)
+            # On ext4 a file that was only written has two equal times as well, and the note called that disk FAT (W651).  The FAT family counts in steps of
+            # 10 ms at the finest.  A share that repeats a finer time cannot be told from ext4: it has the margin, without the note.
+            if ctime_ns <= 0 or mtime_ns % 10_000_000 == 0:
+                coarse.add(rel)
         trusted = (
             old.get("size") == size
             and old.get("mtime_ns") == mtime_ns

@@ -12,6 +12,7 @@ from __future__ import annotations
 import getpass
 import json
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -20,6 +21,7 @@ from urllib.parse import urlparse, urlsplit
 
 import requests
 
+from .git_util import drop_leftovers
 from .report import CommandReport, Usage
 from .url import is_loopback_host, normalize_netloc
 
@@ -150,10 +152,10 @@ def obtain_token(
 
 def _held(config_path: Path) -> "dict[str, Any]":
     """What the credentials file holds; ``LoginError`` for one that cannot be read: writing over it dropped the account it held without a word (review r61)."""
-    if not config_path.is_file():
-        return {}
     try:
-        loaded = json.loads(config_path.read_text(encoding="utf-8"))
+        loaded = json.loads(config_path.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:          # not ``is_file``: it is "no" for a folder that cannot be asked too, and the accounts in the file were written over (W636)
+        return {}
     except (OSError, ValueError) as ex:
         raise LoginError(f"{config_path} is not valid JSON, or cannot be read ({ex}); nothing was changed. Fix or remove it, "
                          "then sign in again") from None
@@ -183,6 +185,7 @@ def save_credentials(
     else:
         existing.pop("credential_store", None)          # a file token replaces a git-credential one: leaving both would keep a note that no token is in the file
         existing.update({"server": server, "token": token, "username": username})
+    drop_leftovers(config_path.parent, re.compile(r"\.git-seafile-[0-9a-z_]{8}\.tmp"))          # it holds a token
     fd, tmp_name = tempfile.mkstemp(prefix=".git-seafile-", suffix=".tmp", dir=str(config_path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
@@ -247,7 +250,7 @@ def _why_the_file(path: Path, server: str) -> "str | None":
     from . import gitcred
 
     try:
-        held = json.loads(path.read_text(encoding="utf-8"))
+        held = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         held = None
     if isinstance(held, dict) and held.get("token") and isinstance(held.get("server"), str) \

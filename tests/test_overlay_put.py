@@ -15,6 +15,8 @@ from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+import cooldown  # noqa: E402
+import e2e_harness  # noqa: E402
 from _helpers import requires_non_ascii_names  # noqa: E402
 from test_blob_store import StoreCase  # noqa: E402
 
@@ -69,6 +71,64 @@ class _WithAWriter(StoreCase):
         t = threading.Thread(target=lambda: out.update(r=fn()))
         t.start()
         return t, out
+
+
+class AFullAccount(_WithAWriter):
+    def test_the_refusal_says_what_helps(self):
+        """W637: "HTTP 443" and nothing else; and the cleanups need a little space themselves."""
+        real = e2e_harness._Handler.do_POST
+
+        def full(handler: "e2e_harness._Handler") -> None:
+            if "upload" not in handler.path:
+                return real(handler)
+            handler._drain()
+            handler.send_response(443)
+            handler.send_header("Content-Length", "26")
+            handler.end_headers()
+            handler.wfile.write(b'{"error": "Out of quota."}')
+            return None
+        with patch.object(e2e_harness._Handler, "do_POST", full), self.assertRaisesRegex(SeafileAPIError, "ask the server's administrator for more"):
+            self.store.client.upload_file(self.rid, "/x", "a.txt", b"alpha", replace=False)
+
+
+class APendingFileThatIsGone(_WithAWriter):
+    """W634: somebody clears ``pending/``, or the library is put back.  The tries for a slow server were made inside the tries for a busy one: two minutes for what ten seconds say."""
+
+    def _clear_pending_when(self, name: str) -> None:
+        real, done = getattr(self.writer, name), []
+
+        def first(*args, **kwargs):
+            if not done:
+                done.append(1)
+                for path in [p for p in self.stub.files[self.rid] if "/pending/" in p]:
+                    del self.stub.files[self.rid][path]
+                    self.stub.touch(self.rid, path)
+                path = f"/{self.store.root.strip('/')}/blobs/zz"
+                self.stub.files[self.rid][path] = b"x"
+                self.stub.touch(self.rid, path)
+            return real(*args, **kwargs)
+        setattr(self.writer, name, first)
+
+    def test_it_is_waited_for_once(self):
+        self.assertTrue(self.writer.put([self.second("first.txt", b"first")]).stored)
+        self._clear_pending_when("proved_presence")
+        with cooldown.faked_sleep() as slept, self.assertRaises(op.StoreError) as stopped:
+            self.writer.put([self.spec])
+        self.assertLess(sum(slept), 25)
+        self.assertNotIn("another machine", str(stopped.exception))
+
+    def test_nor_by_a_read_under_a_root_that_must_show_it(self):
+        self.writer.last_pending = self._a_pending_file()
+        self._clear_pending_when("fresh_root")
+
+        def moved(_root: freshness.Listing) -> None:
+            raise freshness.NotFresh("moved")
+        with cooldown.faked_sleep() as slept, self.assertRaises(freshness.NotFresh):
+            self.writer.descend(moved, freshness._root(self.store))
+        self.assertLess(sum(slept), 25)
+
+    def _a_pending_file(self) -> op.Written:
+        return self.writer.write_pending(1, {"a" * 64: 1}, 100, written=[])[0]
 
 
 class ThePutHappyPath(_WithAWriter):

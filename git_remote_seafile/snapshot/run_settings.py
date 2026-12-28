@@ -7,6 +7,8 @@ import subprocess
 from pathlib import Path
 from typing import TypedDict
 
+from .. import git_util
+from ..url import shell_quote, without_password
 from . import common
 from . import gitrun
 from . import guards
@@ -27,7 +29,7 @@ def write_vault_setting(vault: Path, key: str, value: str) -> None:
     )
     if proc.returncode != 0:
         raise common.SnapshotError(
-            f"could not update the vault's memory ({key}, rc={proc.returncode})\n{(proc.stderr or '').strip()}"
+            f"could not update the vault's memory ({key}, rc={proc.returncode})\n{(proc.stderr or '').strip()}{gitrun.lock_hint(proc.stderr or '')}"
         )
 
 
@@ -121,6 +123,22 @@ class _Remembered(TypedDict, total=False):
     exclude_anchor: bool
 
 
+def has_snapshots(git_dir: Path) -> bool:
+    """Whether the vault has a branch, loose or packed."""
+    return git_util.is_there(git_dir / "packed-refs") or any(path.is_file() for path in (git_dir / "refs" / "heads").rglob("*"))
+
+
+def options_to_repeat(vault: Path) -> str:
+    """What a new vault in the place of *vault* would not know, as a sentence: the folder is the only place that remembers it (W654)."""
+    config = _read_local_config_map(vault)
+    flags = [f"--exclude {shell_quote(value)}" for value in config.get("snapshot.exclude", []) if value]
+    flags += ["--default-excludes"] if config.get("snapshot.defaultexcludes") == ["true"] else []
+    flags += ["--no-payload"] if config.get("snapshot.payload") == ["0"] else []
+    flags += [f"--code-remote {shell_quote(value)}" for value in config.get("snapshot.coderemote", []) if value]
+    known = f" This one remembers: {' '.join(flags)}." if flags else ""
+    return f"A new vault knows none of the settings: give every --exclude and other option again on its first run, or it uploads what they kept out.{known}"
+
+
 def remembered_settings(vault: Path, source: Path) -> _Remembered:
     """What the vault remembers from its previous run, if anything.
 
@@ -159,10 +177,18 @@ def remembered_settings(vault: Path, source: Path) -> _Remembered:
                 f"its own --vault."
             )
 
+    elif not config.get("core.quotepath") and not any(key.startswith("remote.") for key in config) and has_snapshots(git_dir):
+        # every run writes that key before its snapshot, so the file was emptied or replaced; a `git clone`, which another machine may start its vault from, names its remote
+        raise common.SnapshotError(
+            f"the settings of the vault {vault} are gone: it holds snapshots, and {git_dir / 'config'} remembers nothing, not what --exclude kept out of the backup. Nothing was changed. "
+            f"Put that file back from a copy if there is one. If not, run: git -C {shell_quote(str(vault))} config snapshot.source {shell_quote(str(source.resolve()))} "
+            "and then this command once with every --exclude and other option this backup had"
+        )
+
     remembered: _Remembered = {}
     remote = first("snapshot.remote")
     if remote:
-        remembered["remote"] = remote
+        remembered["remote"] = without_password(remote)
     code_remote = first("snapshot.coderemote")
     if code_remote:
         remembered["code_remote"] = code_remote
@@ -215,7 +241,7 @@ def _vault_memory(vault: Path) -> "tuple[str, str] | None":
     remote = (config.get("snapshot.remote") or [""])[0]
     if not remote or not config.get("snapshot.source"):
         return None
-    return remote, (config.get("snapshot.branch") or [""])[0]
+    return without_password(remote), (config.get("snapshot.branch") or [""])[0]
 
 
 def remote_of_the_vault_here(named: "Path | None") -> "tuple[Path, str, str] | None":
@@ -329,7 +355,7 @@ def remember_settings(
             # them -- exactly the divergence the next bare run then trusts.
             raise common.SnapshotError(
                 f"could not update the vault's memory ({key}, "
-                f"rc={proc.returncode})\n{proc.stderr.strip()}"
+                f"rc={proc.returncode})\n{proc.stderr.strip()}{gitrun.lock_hint(proc.stderr)}"
             )
 
     # What a run adds is written before what it takes away, over all the keys: a run that is stopped in between leaves a vault that
@@ -376,6 +402,7 @@ def source_seafile_remote(source: Path) -> str | None:
     """
     found: list[str] = []
     for _name, url in remote_ops.source_remote_urls(source):
+        url = without_password(url)
         if url.lower().startswith("seafile://") and url not in found:
             found.append(url)
     if len(found) == 1:

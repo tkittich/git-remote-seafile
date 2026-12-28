@@ -305,6 +305,14 @@ def plan_payload(
     return min_size, payload_upload.find_payload_files(source, excludes, min_size, auto, ratio, survey, sampled), rule
 
 
+def _payload_mode_was_used(previous: "dict[str, Any]") -> str:
+    return ("this vault's last snapshot used payload mode, so its large files are not in git, and this run would stage them into git instead. Large files can be stored only on a remote "
+            "of the form seafile://LIBRARY/PATH: if you gave --remote, check it. "
+            f"If you gave no --remote, repeat the flag (--payload-min-size {'auto' if previous.get('rule') == 'auto' else previous.get('min_size', 'SIZE')}), or leave payload mode on "
+            "purpose with --no-payload (--payload-min-size 0). A --no-push snapshot has no server to store them on: for a local-only snapshot use --no-payload (the large files then go into git history, and a "
+            "later push publishes them; the vault keeps its payload setting)")
+
+
 def refuse_flagless_payload_vault(
     git_dir: Path, source: Path, branch: str, min_size: int | None
 ) -> None:
@@ -315,13 +323,7 @@ def refuse_flagless_payload_vault(
     tip = branches.current_tip(git_dir, source, branch)
     previous = payload_manifest.load_manifest(git_dir, source, tip)
     if previous is not None:
-        raise common.SnapshotError(
-            "this vault's last snapshot used payload mode, so its large files are not in "
-            "git; running without --payload-min-size would stage them into git instead. "
-            "Repeat the flag (--payload-min-size "
-            f"{'auto' if previous.get('rule') == 'auto' else previous.get('min_size', 'SIZE')}), "
-            "or pass --no-payload (--payload-min-size 0) to leave payload mode deliberately. A --no-push snapshot cannot use payload mode, since its files exist only on the server: for a local-only snapshot use --no-payload (the large files then go into git history, and a later push publishes them; the vault keeps its payload setting), or drop --no-push"
-        )
+        raise common.SnapshotError(_payload_mode_was_used(previous))
 
 
 #: Lines printed again as the last thing a successful run says, so a scheduler's
@@ -497,13 +499,7 @@ def run_payload_step(
     payload_guards.warn_if_newer_tool(git_dir, source, base)
     previous = payload_manifest.load_manifest(git_dir, source, base)
     if previous is not None and min_size is None:
-        raise common.SnapshotError(
-            "this vault's last snapshot used payload mode, so its large files are not "
-            "in git; running without --payload-min-size would stage them into git "
-            "instead. Repeat the flag (--payload-min-size "
-            f"{'auto' if previous.get('rule') == 'auto' else previous.get('min_size', 'SIZE')}), "
-            "or pass --no-payload (--payload-min-size 0) to leave payload mode deliberately. A --no-push snapshot cannot use payload mode, since its files exist only on the server: for a local-only snapshot use --no-payload (the large files then go into git history, and a later push publishes them; the vault keeps its payload setting), or drop --no-push"
-        )
+        raise common.SnapshotError(_payload_mode_was_used(previous))
     if not min_size:
         return None, (0, 0)
     if from_default and previous is not None and previous.get("rule") != "auto":

@@ -5,6 +5,7 @@ from __future__ import annotations
 from . import prewrite
 
 import argparse
+import os
 import json
 import socket
 import subprocess
@@ -166,6 +167,7 @@ def run_command(args: argparse.Namespace) -> int:
         if args.dry_run and remote:
             print(f"dry run -- would push the vault to {remote}")
 
+        branches.refuse_a_confusing_name(vault / ".git", branch)
         size_typed = args.payload_min_size is not None and not args.no_payload
         args.payload_min_size, payload_default = payload_cli.resolve_payload_value(
             args.payload_min_size, vault, remote=remote, no_push=args.no_push,
@@ -223,6 +225,9 @@ def run_command(args: argparse.Namespace) -> int:
             # Reads are harmless and still happen, so a dry run reports the
             # same settings a real run would apply.
             vault_store.ensure_identity(vault, source, vault_config=vault_config)
+            if args.rebuild_index:
+                with lock.VaultLock(git_dir):
+                    vault_store.drop_index(git_dir)
             vault_store.ensure_byte_exact(vault, git_dir, vault_config=vault_config)
             vault_store.ensure_case_rule(vault, git_dir, source, vault_config, exclude)
             vault_store.say_if_modes_are_lost(vault_config)
@@ -374,9 +379,9 @@ def run_command(args: argparse.Namespace) -> int:
             if embedded_report:
                 folders = embedded.not_repositories(source, embedded_report)
                 if folders:
-                    sys.stderr.write("Warning: " + ", ".join(f"{path}/.git" for path, _count in folders[:5]) + (" and more" if len(folders) > 5 else "")
-                                     + " is a folder named .git that holds no repository, and git never stores anything under a name like that: what is in it is NOT in the snapshot. "
-                                     "Rename the folder, or keep those files elsewhere.\n")
+                    sys.stderr.write("Warning: " + ", ".join(f"{path}/.git".lstrip("/") for path, _count in folders[:5]) + (" and more" if len(folders) > 5 else "")
+                                     + " is named .git and is no repository, and git never stores anything under a name like that: it, and what is in it, is NOT in the snapshot. "
+                                     "Rename it, or keep those files elsewhere.\n")
                     sys.stderr.flush()
                 shown = [item for item in embedded_report if item not in folders]
                 if shown:
@@ -427,6 +432,9 @@ def run_command(args: argparse.Namespace) -> int:
                     changed = True
             else:
                 changed = commit is not None
+            if base and changed and not os.listdir(source):          # a drive or share that is not connected leaves its empty folder; the run goes on: it may be meant, and the earlier snapshots stay
+                print(f"Warning: {source} is empty, so this snapshot records every file as deleted. If a drive or a share belongs there, connect it and run this again; "
+                      "the earlier snapshots still hold the files", file=sys.stderr, flush=True)
             if not changed:
                 print("no changes since the last snapshot")
             elif base:

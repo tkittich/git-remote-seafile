@@ -61,7 +61,7 @@ class TheRestoreRecord(_Auto):
         client = mock.Mock()
         client._json_or_none = lambda path, **_kw: {"data": [{"description": hk.REVERT_PREFIX + " x", "time": "2026-12-01T05:47:00+00:00"}, {"description": "other", "time": "garbage"}]}
         self.assertEqual(hk.last_revert(client, "r"), 1796104020)          # a commit that is not a restore and has no readable time says nothing
-        client._json_or_none = lambda path, **_kw: {"data": ["not a commit", {"description": hk.REVERT_PREFIX, "time": "2026-12-01T12:47:00+07:00"}]}
+        client._json_or_none = lambda path, **_kw: {"data": [{"description": "x"}, {"description": hk.REVERT_PREFIX, "time": "2026-12-01T12:47:00+07:00"}]}
         self.assertEqual(hk.last_revert(client, "r"), 1796104020)          # a time with a zone is that time, not the later of two readings
         client._json_or_none = lambda path, **_kw: {"data": [{"description": hk.REVERT_PREFIX, "time": "garbage"}]}
         with self.assertRaises(hk.HistoryUnanswered):          # round 12, F9: a RESTORE whose time cannot be read was skipped, which read as "no restore" and let freeing go on

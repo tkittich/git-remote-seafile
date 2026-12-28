@@ -10,7 +10,8 @@ import sys
 from pathlib import Path
 
 from .client_base import AmbiguousLibraryError, LibraryNotFoundError, status_of
-from .git_util import get_trusted_git_config_bool, run_git
+from .git_util import get_trusted_git_config_bool, may_be_there, run_git
+from .url import shell_quote
 from .seafile_paths import get_candidate_db_paths
 from .sqlite_read import open_live_sqlite_ro, read_repo_properties
 
@@ -113,7 +114,7 @@ def discover_local_synced_libraries() -> list[dict]:
     seen_ids = set()
 
     for rdb in candidates:
-        if not Path(rdb).is_file():
+        if not may_be_there(rdb):          # one that cannot be asked is read below, and named when that fails too (W636)
             # Most candidate locations do not exist on any one machine; there
             # is nothing to retry and nothing to warn about.
             continue
@@ -128,7 +129,7 @@ def discover_local_synced_libraries() -> list[dict]:
             open_fn=open_live_sqlite_ro,
         )
         if not readable:
-            if Path(rdb).is_file() and str(rdb) not in _UNREADABLE_WARNED:
+            if may_be_there(rdb) and str(rdb) not in _UNREADABLE_WARNED:
                 _UNREADABLE_WARNED.add(str(rdb))
                 sys.stderr.write(
                     f"Warning: could not read the Seafile client's database {rdb} (it may be "
@@ -144,7 +145,7 @@ def discover_local_synced_libraries() -> list[dict]:
             wt = kv.get("worktree")
             if wt:
                 wt_path = Path(wt).resolve()
-                if wt_path.is_dir():
+                if may_be_there(wt_path):
                     seen_ids.add(rid)
                     results.append({
                         "repo_id": rid,
@@ -356,10 +357,11 @@ def check_preflight_safety(
                     f"Pushing bare Git packfiles and refs here will overwrite and corrupt your active files!\n\n"
                     f"Recommended Solutions:\n"
                     f"  1. (Recommended) Push to a dedicated, unsynced library (e.g. 'code'):\n"
-                    f"     git remote set-url origin seafile://code/{Path(clean_repo_path).name}\n"
-                    f"  2. Push to an ignored subfolder within '{library_name}':\n"
-                    f"     git remote set-url origin seafile://{library_name}/seafile-git/{Path(clean_repo_path).name}\n"
-                    f"     (and add 'seafile-git/' to {worktree_path / 'seafile-ignore.txt'})"
+                    f"     git remote set-url origin {shell_quote(f'seafile://code/{Path(clean_repo_path).name}')}\n"
+                    + (f"  2. Push to an ignored subfolder within '{library_name}':\n"
+                       f"     git remote set-url origin {shell_quote(f'seafile://{library_name}/seafile-git/{Path(clean_repo_path).name}')}\n"
+                       f"     (and add 'seafile-git/' to {worktree_path / 'seafile-ignore.txt'})"
+                       if rel_posix not in ("", ".") else "")          # the whole library is the working tree: every place in it is inside
                 )
 
     # 5. Check Trap 2: Download Reflection Loop in Synced Library

@@ -965,6 +965,8 @@ class TheConfigInjectionIsScrubbedForScratchGitOnly(unittest.TestCase):
         with mock.patch.dict("os.environ", {"GIT_CONFIG_PARAMETERS": "'a=b'", "GIT_CONFIG_COUNT": "1"}):
             env = clean_git_env()
         self.assertNotIn("a=b", env["GIT_CONFIG_PARAMETERS"], "the caller's is dropped; only the no-hooks pin is set")
+        hooks = subprocess.run(["git", "config", "core.hooksPath"], env=env, capture_output=True, text=True, encoding="utf-8").stdout.strip()
+        self.assertTrue(os.path.isfile(hooks), f"{hooks}: a folder there, or one that can be made, is where a program of another user can be (W642)")
         self.assertNotIn("GIT_CONFIG_COUNT", env)
         self.assertNotIn("GIT_CONFIG_PARAMETERS", module._REPO_ENV_VARS)
         self.assertNotIn("GIT_CONFIG_COUNT", module._REPO_ENV_VARS)

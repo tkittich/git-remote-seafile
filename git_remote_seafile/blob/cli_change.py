@@ -10,7 +10,7 @@ from . import overlay_hk as hk_mod, overlay_ops
 from . import overlay as ov
 from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
                               require_write, session_of)
-from .cli_common import (EXIT_PARTIAL, Machine, Printer, _ask, _candidates, _show_wait, _size, _what)
+from .cli_common import (EXIT_PARTIAL, Machine, Printer, _ask, _candidates, _show_wait, _size, _what, undo_command)
 from .cli_put import (_is_place)
 from .cli_read import _resolve, paths_under, require_not_another_file
 
@@ -47,7 +47,7 @@ def _ask_to_delete(m: Machine, writer: OverlayWriter, view: "dict[str, Any]", pa
 def _say_deleted(p: Printer, d: "overlay_ops.Deleted") -> None:
     """One result of ``delete``, said: "deleted" only of what was proved to be hidden, and to hide nothing it was not asked to."""
     what = f"layer {d.target[:12]}" if d.layer else d.target
-    cmd = f"sfblob undo --at {d.target[:12]}" if d.layer else f"sfblob undo {d.target}"
+    cmd = f"sfblob undo --at {d.target[:12]}" if d.layer else undo_command(d.target)
     if not (d.hidden or d.tied) and d.part and d.still:
         why = "undid part of the delete" if d.undone else "changed what still shows"
         p.line(f"deleted in part: {_n(d.part, 'file')} of {what} {'is' if d.part == 1 else 'are'} hidden, and {_n(len(d.still), 'file')} still {'shows' if len(d.still) == 1 else 'show'} "
@@ -65,7 +65,7 @@ def _say_deleted(p: Printer, d: "overlay_ops.Deleted") -> None:
         p.line(f"NOT deleted: another machine changed {what} while this command ran, and what it stored was left as it is: run `sfblob ls`, and delete again if you meant what it still shows")
     if d.also:
         p.line(f"it also hides {_n(len(d.also), 'file')} that another machine stored or brought back while this command ran (first: {d.also[0]}): if you did not mean that, undo until "
-               f"{overlay_ops.iso(d.undo_until)}: sfblob undo {d.also[0]}")
+               f"{overlay_ops.iso(d.undo_until)}: {undo_command(d.also[0])}")
 
 
 def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
@@ -121,7 +121,7 @@ def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
 
 def _say_still(p: Printer, r: Any) -> None:
     if r.still:
-        p.note(f"Note: {_n(len(r.still), 'delete')} made under it earlier still stands (first: {r.still[0]}): `sfblob undo {r.still[0]}` brings that back")
+        p.note(f"Note: {_n(len(r.still), 'delete')} made under it earlier still stands (first: {r.still[0]}): `{undo_command(r.still[0])}` brings that back")
 
 
 def _say_undone(p: Printer, r: Any, returned: "set[str]") -> int:
@@ -178,14 +178,16 @@ def cmd_undo(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         for typed in args.paths:
             found: "list[tuple[Any, Any]]" = []
             cands = _candidates(m, entry, typed)
-            for cand in cands:
-                found = overlay_ops.targets_for(st, name=cand)
-                if found:
-                    break
+            hits = [(cand, records) for cand in cands if (records := overlay_ops.targets_for(st, name=cand))]
+            if len(hits) > 1 and {r.id for r, _ in hits[0][1]} != {r.id for r, _ in hits[1][1]}:          # `delete` prints the stored name, and in this folder that is another file's as well
+                raise Refusal("ambiguous-name", f"{typed} may mean {' or '.join(cand for cand, _ in hits)}: both were deleted",
+                              "   or   ".join(f"sfblob undo --at {records[-1][0].id[:12]}   (for {cand})" for cand, records in hits))
+            if hits:
+                found = hits[0][1]
             if not found:
                 under = [x for cand in cands for x in overlay_ops.below(st, cand)]
                 if under:
-                    raise Refusal("nothing", f"nothing was deleted at {typed} itself; deleted below it: {', '.join(under[:5])}", f"sfblob undo {under[0]}")
+                    raise Refusal("nothing", f"nothing was deleted at {typed} itself; deleted below it: {', '.join(under[:5])}", undo_command(under[0]))
                 raise Refusal("nothing", f"no delete can be undone for {typed}", "sfblob ls --deleted")
             targets.extend(found)
     if args.dry_run:

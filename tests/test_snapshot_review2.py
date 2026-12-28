@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import builtins
 import contextlib
+import dataclasses
 import errno
+import hashlib
 import json
 import os
 import pathlib
@@ -18,7 +20,7 @@ import unittest.mock
 
 import e2e_harness
 from _helpers import remove_tree
-from git_remote_seafile import children, gc2
+from git_remote_seafile import children, gc2, repolog
 from git_remote_seafile.client import SeafileClient
 from git_remote_seafile.snapshot import common, gitrun, mtimes, payload_restore, remote_ops, restore_run
 from test_snapshot_payload import REPO_ID, _git, _PayloadFixture, _sha
@@ -197,6 +199,32 @@ class OnlyACopyOutOfUseIsWhole(_PayloadFixture):
         self.assertNotIn("If they are not found again", err, "the server did not say that they are gone")
         self.assertEqual(self.restore("r")[0], 0)
         self.assertIn(old, self.files())
+
+
+class AnUploadInNoList(_PayloadFixture):
+    def test_the_only_whole_copy_is_not_swept(self):
+        """W640: a killed upload had sent the whole file, and the copy that is listed was damaged later."""
+        self.assertEqual(self.snapshot()[0], 0)
+        client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        rid = client.get_repo_id("testlib")
+        base = self.objects.rpartition("/")[0]
+        head = repolog.read_head(client, rid, base)
+        assert head is not None
+        files = self.stub.files[rid]
+        live = next(p for p in sorted(files) if f"/{hashlib.sha256(self.big1).hexdigest()}-" in p)
+        folder, _, leaf = live.rpartition("/")
+        sha, start, tail = leaf.split("-")
+        state = dataclasses.replace(head.state, floor=int(start) + 100)
+        unlisted = f"{folder}/{sha}-{start}-{'0' * len(tail)}"
+        whole, damaged = files[live], bytes([files[live][0] ^ 1]) + files[live][1:]
+        for listed, upload, kept in ((damaged, whole, True), (whole, whole, False), (damaged, whole[:-1], False)):
+            with self.subTest(kept=kept):
+                files[live], files[unlisted] = listed, upload
+                self.stub.listing_cache.clear()
+                report = gc2.Report()
+                gc2._sweep_large_files(client, rid, base, state, set(), report, before=lambda: None)
+                self.assertEqual((unlisted in files, "that the repository lists is gone or damaged" in str(report.notes)), (kept, kept))
+                files.pop(unlisted, None)
 
 
 class WhatTheCleanupReportCounts(_PayloadFixture):
@@ -542,7 +570,7 @@ class AFailedRestoreAndTheFolder(_PayloadFixture):
         with unittest.mock.patch.object(SeafileClient, "download_file_to", side_effect=OSError(errno.ENOSPC, "No space left on device")):
             rc, _out, err = self.run_tool("payload", "verify", "all", "--remote", self.remote)
             self.assertEqual(rc, 1)
-            self.assertRegex(err, r"the disk is full \(downloading into .*grs-payload-verify-\w+\)")
+            self.assertRegex(err, r"the disk is full \(downloading into .*grs-payload-verify-[\w-]+\)")
             err = self.restore("d")[2]
         self.assertIn(f"the disk is full (downloading into {(self.case / 'd' / '.git').resolve()}", err)
 

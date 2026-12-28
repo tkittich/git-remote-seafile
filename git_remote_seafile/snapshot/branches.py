@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .. import git_util
+from ..refs import is_valid_ref_name
 from . import common
 from . import gitrun
 
@@ -14,7 +16,8 @@ class BrokenBranch(common.SnapshotError):
 
 def ref_is_there(git_dir: Path, branch: str) -> bool:
     """Whether ``refs/heads/<branch>`` exists (loose or packed), whatever git makes of it."""
-    if (git_dir / "refs" / "heads" / branch).is_file():
+    loose = git_dir / "refs" / "heads" / branch
+    if git_util.is_there(loose) and not loose.is_dir():          # a folder: only branches below that name
         return True
     packed = git_dir / "packed-refs"
     try:
@@ -23,6 +26,14 @@ def ref_is_there(git_dir: Path, branch: str) -> bool:
         return False
     except OSError as exc:          # "no such branch" would start the history again beside the one that is there
         raise common.SnapshotError(f"{packed} cannot be read ({exc.strerror}), so whether the vault has a branch {branch} cannot be told: run again") from exc
+
+
+def refuse_a_confusing_name(git_dir: Path, branch: str) -> None:
+    """A new branch that git refuses at the end of the run, or that later commands read as something else (``HEAD``, ``refs/heads/x``).  One the vault has already goes on."""
+    if branch.startswith(("refs/", "-")) or branch in ("HEAD", "@") or not is_valid_ref_name(f"refs/heads/{branch}"):
+        if not ref_is_there(git_dir, branch):
+            short = branch.removeprefix("refs/heads/")
+            raise common.SnapshotError(f"--branch {branch}: that is no good name for a branch. " + (f"Give its short name: --branch {short}" if short != branch else "Use letters, digits and '-'"))
 
 
 def current_tip(git_dir: Path, work_tree: Path, branch: str) -> str | None:
@@ -34,7 +45,7 @@ def current_tip(git_dir: Path, work_tree: Path, branch: str) -> str | None:
     proc = gitrun.git(
         git_dir,
         work_tree,
-        ["rev-parse", "-q", "--verify", f"refs/heads/{branch}"],
+        ["rev-parse", "-q", "--verify", f"refs/heads/{branch}^{{commit}}"],          # its commit may be missing, or be a file
         cwd=work_tree,
         check=False,
     )
@@ -222,7 +233,8 @@ def reconcile_with_remote(
         return local
 
     if not _share_history(git_dir, work_tree, local, tip):
-        raise common.SnapshotError(UNRELATED_HELP)
+        from . import run_settings
+        raise common.SnapshotError(f"{UNRELATED_HELP}\n{run_settings.options_to_repeat(git_dir.parent)}")
     from . import payload_cli, runreport
 
     # Both sides have snapshots of their own: this machine's get a branch of their own, and nothing is dropped.

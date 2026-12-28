@@ -698,6 +698,18 @@ class TheStoresThisMachineKnows(_Cli):
                 self.assertEqual(self.known(), {"testlib": self.GOOD})
                 self.assertIn("nothing in the library was changed", out)
 
+    def test_a_password_in_the_address_is_not_kept_or_shown(self):
+        """W641: `init` and `status` printed it, and it was in the list of stores."""
+        typed = "seafile://https://me:pa55word@host.example/testlib/files"
+        self.machine.open_store = lambda address: self.make("/files")
+        said = "".join(self.sf("init", typed)[1:])
+        path = self.machine.config_dir / overlay_session.CONFIG_FILE
+        self.assertNotIn("pa55word", said + path.read_text(encoding="utf-8"))
+        path.write_text(path.read_text(encoding="utf-8").replace("https://host", "https://me:pa55word@host"), encoding="utf-8")          # one written by an earlier version
+        self.assertNotIn("pa55word", "".join(self.sf("status")[1:]) + str(self.known()))
+        self.machine.env["SFBLOB_STORE"] = typed
+        self.assertNotIn("pa55word", "".join(self.sf("status")[1:]))
+
     def test_forgetting_needs_to_be_told_which_and_a_dry_run_forgets_nothing(self):
         self.ok("init", self.GOOD)
         self.ok("init", self.TYPO)

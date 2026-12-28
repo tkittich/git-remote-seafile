@@ -23,6 +23,15 @@ from typing import Any, Callable
 
 from . import still
 
+class GitError(Exception):
+    pass
+
+
+class GitNotFound(GitError, FileNotFoundError):
+    """``git`` could not be started at all (not installed, or not on ``PATH``).  Both kinds, so a caller that catches ``OSError`` or ``GitError`` still does, and the words say what is missing
+    instead of a bare "[WinError 2]" (round 12, P5-13)."""
+
+
 #: How long a child may take to end by itself once it was asked to (Ctrl-C reaches it from the terminal; elsewhere it is sent SIGTERM).
 GRACE = 5.0
 #: How long the pipes are read on after the child has ended: what it wrote is in them already.
@@ -135,7 +144,13 @@ class Child:
         program = os.path.splitext(os.path.basename(str(cmd[0])))[0]
         self._told = None if kwargs.get("stderr") is None else still.doing(lambda seconds: f"{program} has been running for {seconds:.0f} s")          # else it speaks for itself
         self._own_group = os.name != "nt" and bool(kwargs.get("start_new_session"))
-        self.proc = subprocess.Popen(cmd, **kwargs)
+        try:
+            self.proc = subprocess.Popen(cmd, **kwargs)
+        except FileNotFoundError as exc:
+            where = kwargs.get("cwd")
+            if program != "git" or (where is not None and not os.path.isdir(where)):          # the folder to start it in is what is missing
+                raise
+            raise GitNotFound(f"{cmd[0]!r} could not be started: git is not installed, or is not on PATH ({exc}). Install git, or put its folder on PATH, and run the command again") from None
         self._fed: "OSError | None" = None
         self._out = self._reader(self.proc.stdout, None)
         self._err = self._reader(self.proc.stderr, each_error_line)
@@ -276,3 +291,93 @@ def run(cmd: "list[str]", *, input: Any = None, timeout: "float | None" = None, 
 
 
 __all__ = ["GRACE", "Child", "InputNotGiven", "run"]
+
+
+_KERNEL32: "object | None" = None
+
+
+def _win_kernel32() -> Any:
+    """Build (once) a properly prototyped kernel32 for the pid probe."""
+    global _KERNEL32
+    if _KERNEL32 is None:
+        import ctypes
+
+        kernel32 = getattr(ctypes, "WinDLL")("kernel32", use_last_error=True)          # noqa: B009 - Windows only, and unknown to a type checker elsewhere
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.OpenProcess.argtypes = (
+            ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong,
+        )
+        kernel32.GetExitCodeProcess.restype = ctypes.c_int
+        kernel32.GetExitCodeProcess.argtypes = (
+            ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong),
+        )
+        kernel32.CloseHandle.restype = ctypes.c_int
+        kernel32.CloseHandle.argtypes = (ctypes.c_void_p,)
+        kernel32.GetProcessTimes.restype = ctypes.c_int
+        kernel32.GetProcessTimes.argtypes = (
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_ulonglong),
+            ctypes.POINTER(ctypes.c_ulonglong),
+            ctypes.POINTER(ctypes.c_ulonglong),
+            ctypes.POINTER(ctypes.c_ulonglong),
+        )
+        _KERNEL32 = kernel32
+    return _KERNEL32
+
+
+def pid_is_alive(pid: int) -> bool:
+    """Whether ``pid`` is a running process *on this machine*.
+
+    ``os.kill(pid, 0)`` is the POSIX idiom, but on Windows ``os.kill`` is
+    ``TerminateProcess`` for every signal except the two console events -- so
+    probing a pid that way would *kill* it.  Windows goes through the documented
+    API instead, and treats "cannot tell" as alive so a lock is never stolen on
+    a guess.
+    """
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+
+        # Same prototype discipline as git_remote_seafile.lock._is_pid_alive:
+        # ctypes.windll.kernel32.GetLastError() can return a stale value
+        # (ctypes' own foreign calls may clobber the thread's last error
+        # between OpenProcess failing and this read), and without restype the
+        # 64-bit HANDLE truncates to c_int -- either defect can read a *live*
+        # lock holder as dead and let a concurrent run steal its lock.  Built
+        # and prototyped once at import, not per call (SNAP-10): every probe
+        # was paying the four function-pointer reconfigurations.
+        kernel32 = _win_kernel32()
+        process_query_limited_information = 0x1000
+        still_active = 259
+        error_invalid_parameter = 87
+        handle = kernel32.OpenProcess(
+            process_query_limited_information, False, pid
+        )
+        if not handle:
+            # A live process owned by another (elevated) user denies
+            # OpenProcess outright; treating that as "dead" would let a
+            # concurrent run steal its lock.  Only "no such process" proves
+            # death -- anything else reads as alive (see the docstring).
+            return ctypes.get_last_error() != error_invalid_parameter  # type: ignore[attr-defined,unused-ignore]
+        try:
+            code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return True
+            return code.value == still_active
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except (OverflowError, ValueError):
+        # A pid too large for the OS's pid_t (the stale-lock fixture uses
+        # 2**32-1 to mean "certainly dead") cannot name a live process.  This
+        # killed every POSIX CI run at v0.8.0 with an OverflowError before the
+        # reclaim could happen; Windows masked it, because OpenProcess takes a
+        # DWORD and simply fails for such a pid.
+        return False
+    return True

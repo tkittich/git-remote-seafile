@@ -21,7 +21,7 @@ from typing import Any, Iterable, Iterator
 
 from . import freshcopy, later, lists2, repolog
 from .client import _server_reads, SeafileAPIError, SeafileClient
-from .listing import entries_of, file_sizes, folder_is_there
+from .listing import entries_of, file_sizes, folder_is_there, GONE_FOR_GOOD, if_gone_for_good, make_again
 from .report import shown
 
 FOLDER = "payload2"
@@ -361,12 +361,16 @@ def deleted_folder(client: SeafileClient, repo_id: str, repo_path: str, named: "
 
     The library's trash does not list a deleted folder once one of that name exists again (F40), so the upload took the way back away and reported success.  What *adding* brings back itself is no
     reason to stop: a run that has every file of the folder mends it."""
-    others = named - adding
-    if not others:
+    if not named:
         return None
+    others = named - adding
     base = f"{repo_path.rstrip('/')}/{FOLDER}"
     if folder_is_there(client, repo_id, base):
         there = {str(e.get("name")) for e in entries_of(client, repo_id, base)}
+        if GONE_FOR_GOOD in there:          # looked for first: one that nobody needed stayed, and agreed to a deletion of months later (review of W635)
+            given_up = {sha for sha in others if sha[:2] not in there}
+            print(make_again(client, repo_id, base, {sha[:2] for sha in given_up}, len(given_up)), flush=True)
+            return None
         gone = {sha[:2] for sha in adding} - there
         others = {sha for sha in others if sha[:2] in gone}
         folders = [f"{base}/{prefix}" for prefix in sorted({sha[:2] for sha in others})]
@@ -375,7 +379,7 @@ def deleted_folder(client: SeafileClient, repo_id: str, repo_path: str, named: "
     if not others:
         return None
     return (f"the folder {folders[0]}{f' and {len(folders) - 1} more like it' if len(folders) > 1 else ''} was deleted, with {len(others)} large file(s) that snapshots here still name and this run does not have: "
-            "restore it from the library's trash (if it is gone for good, make an empty folder of that name)")
+            f"restore it from the library's trash ({if_gone_for_good(base)})")
 
 
 def not_there(client: SeafileClient, repo_id: str, repo_path: str, named: "Iterable[str]") -> "dict[str, str]":

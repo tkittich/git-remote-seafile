@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import argparse
 import unittest
 
-from git_remote_seafile.url import mask_url, normalize_netloc, parse_seafile_url
+from git_remote_seafile.url import mask_url, normalize_netloc, parse_seafile_url, typed_address, without_password
 
 
 class TestUrlParsingModule(unittest.TestCase):
@@ -320,6 +321,38 @@ class TestMaskUrl(unittest.TestCase):
         for url in ("seafile://host/lib/repo", "seafile://https://host/lib",
                     "plain"):
             self.assertEqual(mask_url(url), url)
+
+    def test_a_password_that_ends_the_host_for_the_parser(self):
+        """W641: a "/", "?" or "#" in it, and a "[", which ended in a traceback."""
+        for password in ("se/cret", "se?cret", "se#cret", "/secret", "#secret", "se[cret"):
+            with self.subTest(password=password):
+                self.assertEqual(mask_url(f"seafile://https://me:{password}@host/lib"), "seafile://https://host/lib")
+        for url in ("seafile://https://host:8443/lib/a@b", "seafile://https://host/lib/a@b", "seafile://lib/a@b", "seafile://https://[::1]:9/lib/a@b"):
+            self.assertEqual(mask_url(url), url)
+
+    def test_no_part_of_the_path_is_lost_with_the_password(self):
+        """Second review of W641: ``store;2`` became ``store``, another folder."""
+        self.assertEqual(without_password("seafile://https://me:pw@host.example.com/lib/store;2"), "seafile://https://host.example.com/lib/store;2")
+        self.assertEqual(parse_seafile_url(without_password("seafile://me:pw@host.example.com/lib/a\tb")).repo_path, "/a\tb")
+
+    def test_a_password_cut_at_its_slash_is_not_taken_for_a_port(self):
+        for address in ("seafile://me:pa/ss@host.example.com/lib/x", "seafile://https://me:pa/ss@host.example.com/lib/x"):
+            with self.assertRaises(ValueError) as caught:
+                parse_seafile_url(address)
+            self.assertNotRegex(str(caught.exception), "'?pa'?[^s]|ss@")
+
+    def test_what_is_typed_and_is_no_address_is_left_alone(self):
+        self.assertEqual(without_password("me@work"), "me@work")
+        self.assertEqual(without_password("seafile://me:pw@host/lib/pa%25th"), "seafile://https://host/lib/pa%25th")
+
+    def test_an_address_never_becomes_that_of_another_library(self):
+        """Review of W641: ``team@files`` was read as the library ``files``, and the backup went there."""
+        for address in ("seafile://team@files/vault", "seafile://Me@MyLib", "seafile://my:lib/foo@bar", "seafile://My Lib: old/x@y", "seafile://[abc/pro@x", "seafile://https://h.com/a@b/c@d"):
+            self.assertEqual(without_password(address), address)
+            self.assertEqual(typed_address(address), address)
+        with self.assertRaises(argparse.ArgumentTypeError) as refused:
+            typed_address("seafile://me:pa55@files/vault")
+        self.assertNotIn("pa55", str(refused.exception))
 
     def test_non_seafile_scheme_is_redacted_too(self):
         self.assertEqual(mask_url("https://user:pass@host/lib"), "https://host/lib")

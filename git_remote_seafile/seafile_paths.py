@@ -38,18 +38,19 @@ def get_seafile_data_dirs() -> list[Path]:
         Path.home() / "ccnet" / "seafile.ini",
         Path.home() / ".ccnet" / "seafile.ini",
     ):
-        if ini_path.is_file():
-            try:
-                raw = ini_path.read_text(encoding="utf-8", errors="replace").strip()
-                if raw:
-                    p = Path(raw)
-                    if p not in dirs:
-                        dirs.append(p)
-            except Exception as ex:
-                sys.stderr.write(
-                    f"Warning: {ini_path} could not be read ({ex}), so a synced folder it points "
-                    "to may be missed by the safety check.\n"
-                )
+        try:
+            raw = ini_path.read_text(encoding="utf-8", errors="replace").strip()
+            if raw:
+                p = Path(raw)
+                if p not in dirs:
+                    dirs.append(p)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except Exception as ex:          # one that is there and cannot be asked too: ``is_file`` called it "none", without a word (W636)
+            sys.stderr.write(
+                f"Warning: {ini_path} could not be read ({ex}), so a synced folder it points "
+                "to may be missed by the safety check.\n"
+            )
 
     standard_roots = [
         Path.home() / "ccnet",

@@ -12,7 +12,6 @@ import shutil
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 from typing import Any, Iterator
@@ -540,7 +539,10 @@ class _OwnClone:
 
     def half_deleted(self) -> bool:
         """Whether it is no repository any more: nothing in it can be continued, and git cannot be asked."""
-        return self._settings() is None or not (self._git / "HEAD").exists() or not (self._git / "objects").exists()
+        try:
+            return self._settings() is None or not git_util.is_there(self._git / "HEAD") or not git_util.is_there(self._git / "objects")
+        except OSError:          # cannot be told: it is not deleted for that (W636)
+            return False
 
     def is_there(self) -> bool:
         """Whether the ``.git`` that is there now, whole or half deleted, is this run's."""
@@ -935,7 +937,7 @@ def _restore(
         remote, into, allow_low_disk=allow_low_disk, sample=payload_sample,
         rev=verified_rev, only=selection,
     )
-    own.whole = True
+    own.whole = not (skipped or unholdable or names_differ)
 
     files = 0
     for _folder, dirs, names in payload_restore.walk_long(into):
@@ -982,10 +984,15 @@ def restore_drill(
     operator choosing a destination or cleaning up.  Everything a restore checks
     is checked (every file byte-for-byte, ``git fsck``); only the payload is
     sampled, since it is the part that costs hours.  A failure keeps the
-    directory (:func:`restore` names it): a restore that failed is the evidence.
+    directory (:func:`restore` names it): a restore that failed is the evidence,
+    until the first drill half a day later.
     """
     from . import guards, runreport
-    scratch = Path(tempfile.mkdtemp(prefix="grs-drill-"))
+    scratch = git_util.new_scratch("grs-drill-")
+    for left in git_util.stale_scratch(scratch.parent, 12 * 3600):          # one for each failed drill, and a drill every night filled the disk with them (W644)
+        if left.name.startswith("grs-drill-"):
+            print(f"removing the folder of an earlier drill that did not end well: {left}", flush=True)
+            _delete_drill(left)
     into = scratch / "restore"
     try:
         guards.check_paths_are_unsynced(("drill directory", scratch), allow_synced=allow_synced)

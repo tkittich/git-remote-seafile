@@ -202,7 +202,7 @@ def record_mtimes_in_index(git_dir: Path, work_tree: Path, parent: str | None) -
     found, unread = _looks_of_what_was_staged(git_dir, work_tree, wanted)
     for path, info in found.items():
         stamp = info.st_mtime_ns
-        early += stamp < 0
+        early += stamp != payload_upload.payload_mtime(stamp)
         if 0 <= stamp < payload_upload._MAX_MTIME_NS:
             times[path] = stamp
             if stat.S_ISREG(info.st_mode):
@@ -210,7 +210,7 @@ def record_mtimes_in_index(git_dir: Path, work_tree: Path, parent: str | None) -
     if unread:
         print(f"Warning: the time of {len(unread)} file(s) could not be read and is not recorded, for example {report.shown(unread[0])}: a restore gives them the time it wrote them.", file=sys.stderr, flush=True)
     if early:          # a restore gave them the time of the checkout, and nothing said so (W404)
-        print(f"Note: {early} file(s) have a time before 1970, which is not recorded: a restore gives them the time it wrote them.", file=sys.stderr, flush=True)
+        print(f"Note: {early} file(s) have a time before 1970 or after 2115, which is not recorded: a restore gives them the time it wrote them.", file=sys.stderr, flush=True)
     if not times:
         return 0
     record: dict[str, Any] = {"format": _MTIMES_FORMAT, "files": times}

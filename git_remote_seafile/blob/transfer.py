@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterable
 from urllib.parse import quote
 
-from ..git_util import delete_scratch
+from ..git_util import delete_scratch, scratch_name
 
 if TYPE_CHECKING:
     from ..client import SeafileClient
@@ -201,7 +201,7 @@ class Zip:
         # made every task of 48 records "too big", and 84% of the zip tasks of the first probes were retries)
         leaf = folder.rstrip("/").rpartition("/")[2]
         cap = expected + expected // 100 + sum(200 + 2 * len(f"{leaf}/{n}".encode("utf-8")) for n, _ in group) + 65536
-        fd, tmp = tempfile.mkstemp(prefix="grs-zip-", suffix=".tmp")
+        fd, tmp = tempfile.mkstemp(prefix=scratch_name("grs-zip-"), suffix=".tmp")
         try:
             with os.fdopen(fd, "wb") as fh:
                 state = self.client.zip_download(token, fh, cap, (repo_id, "/" + folder.strip("/") + "/" + group[0][0]))

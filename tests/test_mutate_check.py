@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import importlib.util
 import pathlib
+import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 _SPEC = importlib.util.spec_from_file_location("mutate_check", pathlib.Path(__file__).resolve().parent.parent / "tools" / "mutate_check.py")
 mc = importlib.util.module_from_spec(_SPEC)
@@ -73,6 +75,13 @@ class TheCorpusEdits(unittest.TestCase):
 
     def test_every_edit_is_killed_by_its_tests(self):
         """Round 19 (Gemini): only the renewal row was ever run, and two of the four shipped rows survived their own tests."""
+        tmp = tempfile.TemporaryDirectory(prefix="grs-corpus-", ignore_cleanup_errors=True)          # a copy: the suite runs other tests of these files at the same time (two failed for it on 2026-12-29)
+        self.addCleanup(tmp.cleanup)
+        for folder in ("git_remote_seafile", "tests", "tools"):
+            shutil.copytree(mc.ROOT / folder, pathlib.Path(tmp.name) / folder, ignore=shutil.ignore_patterns("__pycache__"))
+        patcher = mock.patch.object(mc, "ROOT", pathlib.Path(tmp.name))
+        patcher.start()
+        self.addCleanup(patcher.stop)
         for rule, (edits, tests) in self.pm.EDITS.items():
             with self.subTest(rule):
                 argv = [arg for e in edits for arg in ("--edit", *e)] + tests

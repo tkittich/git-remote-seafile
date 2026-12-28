@@ -37,9 +37,9 @@ class TheDesktopClientsAccount(test_gitcred_client._StoreCase):
         db.execute(f"CREATE TABLE Accounts ({columns})")
         for n, name in enumerate(names):
             if "username" in columns:
-                db.execute("INSERT INTO Accounts VALUES (?,?,?,?)", (URL, name, f"token of {name}", n))
+                db.execute("INSERT INTO Accounts VALUES (?,?,?,?)", (URL, name, f"token-of-{name}", n))
             else:
-                db.execute("INSERT INTO Accounts VALUES (?,?,?)", (URL, f"token {n}", n))
+                db.execute("INSERT INTO Accounts VALUES (?,?,?)", (URL, f"token-{n}", n))
         db.commit()
         db.close()
         patcher = patch("git_remote_seafile.client.get_candidate_db_paths", return_value=[path])
@@ -63,7 +63,7 @@ class TheDesktopClientsAccount(test_gitcred_client._StoreCase):
     def test_that_the_settings_name_is_found_behind_a_later_one(self) -> None:
         self.settings(username="Alice@x.org", credential_store="git")
         self.accounts("alice@x.org", "bob@x.org")
-        self.assertEqual(SeafileClient(URL).token, "token of alice@x.org")
+        self.assertEqual(SeafileClient(URL).token, "token-of-alice@x.org")
 
     def test_that_has_no_name_is_not_taken_for_the_one_the_settings_name(self) -> None:
         self.settings(username="alice@x.org", credential_store="git")
@@ -74,9 +74,9 @@ class TheDesktopClientsAccount(test_gitcred_client._StoreCase):
 
     def test_is_used_as_before_where_no_account_is_named(self) -> None:
         self.accounts("alice@x.org", "bob@x.org")
-        self.assertEqual(SeafileClient(URL).token, "token of bob@x.org")          # the last one visited
+        self.assertEqual(SeafileClient(URL).token, "token-of-bob@x.org")          # the last one visited
         self.accounts("x", columns="url TEXT, token TEXT, lastVisited INTEGER")
-        self.assertEqual(SeafileClient(URL).token, "token 0")
+        self.assertEqual(SeafileClient(URL).token, "token-0")
 
 
 class LfsSetup(test_lfs_setup._Repo):

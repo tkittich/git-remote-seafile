@@ -17,6 +17,7 @@ from typing import Any, Callable, NamedTuple, TYPE_CHECKING, TypeVar
 
 from git_remote_seafile.client import UPLOAD_RESTARTS, HashingReader, SeafileAPIError, UploadCorruptedError, UploadSourceChangedError, status_of
 
+from ..report import shown as shown_name
 from ..url import with_url
 from . import common
 from . import gitrun
@@ -274,6 +275,7 @@ def find_payload_files(
     found: dict[str, Candidate] = {}
     placeholders: list[str] = []
     reserved_by_git: list[str] = []
+    shifted: list[str] = []
     floor = _AUTO_LOWER if auto else min_size
     for size, rel in profile._walk_sizes(source, excludes):
         if payload_manifest.is_reserved_folder(rel):
@@ -311,9 +313,13 @@ def find_payload_files(
             survey["big"][0] += 1
             survey["big"][1] += size
         mode = "100755" if st.st_mode & stat.S_IXUSR else "100644"
+        if st.st_mtime_ns != payload_mtime(st.st_mtime_ns):
+            shifted.append(rel)
         found[rel] = (st.st_size, payload_mtime(st.st_mtime_ns), mode, st.st_ino, st.st_dev,
                       payload_guards.change_time_ns(source / rel, st))
     payload_manifest.say_reserved_by_git(reserved_by_git)
+    if shifted:
+        print(f"Note: {len(shifted)} large file(s) have a time before 1970 or after 2115, for example {shown_name(shifted[0])}: a restore gives them the nearest time that can be recorded.", file=sys.stderr, flush=True)
     if placeholders:
         shown = ", ".join(placeholders[:5]) + (" ..." if len(placeholders) > 5 else "")
         raise common.SnapshotError(
@@ -726,16 +732,15 @@ def _recover_retired(client: SeafileClient, rid: str, server_url: "str | None", 
     """Large files only a retired copy still holds: download each (checked against its hash and size) and upload it as a new object.
 
     Returns the hashes that are stored again.  Nothing here deletes anything; a copy that does not check out is left where it is."""
-    import tempfile
 
     from . import payload_restore
-    from ..git_util import remove_tree
+    from ..git_util import new_scratch, remove_tree
     from ..scratch import scratch_needed, scratch_shortfall
     todo: dict[str, dict[str, Any]] = {}
     short = scratch_shortfall(scratch_needed(sum(wanted.values()), max(wanted.values(), default=0)))          # every one is on this disk before the first is uploaded
     if short:
         raise common.SnapshotError(f"large files of retired copies cannot be brought back yet: {short}")
-    scratch = Path(tempfile.mkdtemp(prefix="grs-recover-"))
+    scratch = new_scratch("grs-recover-")
     try:
         listed_in_place: set[str] = set()
         for sha, size in wanted.items():

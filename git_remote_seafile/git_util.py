@@ -17,15 +17,7 @@ from typing import Any, Iterator
 from urllib.parse import quote
 
 from . import children
-
-
-class GitError(Exception):
-    pass
-
-
-class GitNotFound(GitError, FileNotFoundError):
-    """``git`` could not be started at all (not installed, or not on ``PATH``).  Both kinds, so a caller that catches ``OSError`` or ``GitError`` still does, and the words say what is missing
-    instead of a bare "[WinError 2]" (round 12, P5-13)."""
+from .children import GitError, GitNotFound  # noqa: F401  (its callers know them from here)
 
 
 #: Default ceiling, in seconds, for one git subprocess.  Generous enough for any
@@ -163,10 +155,7 @@ def _communicate(
     caller.  Callers decide what an overrun *means*: ``run_git`` reports a
     failure, ``filter_existing_objects`` degrades to "cannot tell".
     """
-    try:
-        done = children.run(cmd, input=input_bytes, timeout=timeout, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
-    except FileNotFoundError as exc:
-        raise GitNotFound(f"{cmd[0]!r} could not be started: git is not installed, or is not on PATH ({exc}). Install git, or put its folder on PATH, and run the command again") from None
+    done = children.run(cmd, input=input_bytes, timeout=timeout, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
     return done.stdout, done.stderr, done.returncode
 
 
@@ -268,8 +257,18 @@ def clean_git_env() -> dict[str, str]:
     # The user's hooks and templates are for their repositories: a global ``init.templateDir`` or ``core.hooksPath`` with a
     # ``reference-transaction`` hook stopped every ``gc``, ``repair`` and ``upgrade`` at ``git init``.
     env["GIT_TEMPLATE_DIR"] = ""
-    env["GIT_CONFIG_PARAMETERS"] = "'core.hookspath=/dev/null'"
+    env["GIT_CONFIG_PARAMETERS"] = sq_quote(f"core.hookspath={NO_HOOKS}")
     return env
+
+
+#: A hooks folder that is not there and that nobody can make: it is a file.  Not "/dev/null", which on Windows is a real path at the root of the drive, where any user of the
+#: computer may make folders and so programs that a ``gc`` of another would start (W642); and not an empty folder of the run's own, which a killed run left behind.
+NO_HOOKS = Path(__file__).resolve().as_posix()
+
+
+def sq_quote(text: str) -> str:
+    """*text* as git's own ``sq_quote`` writes it, for ``GIT_CONFIG_PARAMETERS``: a user name with an apostrophe is in many a path."""
+    return "'" + text.replace("'", "'\\''") + "'"
 
 
 def hash_env(env: "dict[str, str]", object_format: str) -> "dict[str, str]":
@@ -372,6 +371,70 @@ def delete_scratch(path: Path) -> None:
         print(f"Warning: could not delete the temporary file {path} ({exc.strerror}); delete it by hand", file=sys.stderr)
 
 
+#: The partial files of a ``get`` (:func:`drop_leftovers`): whole files under a name of ours, in a person's own folder.
+PARTIAL = re.compile(r"\.sfblob-(?:part|new)-[0-9a-f]{12,16}")
+_LOOKED_FOR: "set[tuple[str, str]]" = set()
+
+
+def drop_leftovers(folder: Path, name: "re.Pattern[str]") -> None:
+    """Delete the temporary files called *name* (whole names, with the random part) that a killed run left in *folder*, a person's own: nothing else ever would, and one held a login's token (W639).
+
+    Only those made more than a day ago: a younger one may be of a run that goes on.  By the later of the two times: a partial file is given the time of the file it becomes.  Once a run for each
+    folder."""
+    if (str(folder), name.pattern) in _LOOKED_FOR:
+        return
+    _LOOKED_FOR.add((str(folder), name.pattern))
+    with contextlib.suppress(OSError), os.scandir(folder) as found:          # a folder that cannot be listed: the next run looks again
+        for entry in found:
+            if name.fullmatch(entry.name) and entry.is_file(follow_symlinks=False):
+                made = entry.stat(follow_symlinks=False)
+                if max(made.st_mtime, made.st_ctime) < time.time() - 86400:
+                    delete_scratch(Path(entry.path))
+
+
+_SCRATCH_NAME = re.compile(r"(?:git-seaf-(?:merge|full|pack|lfs|repair|upgrade)|grs-(?:zip|repair|payload-gc|payload-verify|recover|drill|sqlite))-(\d+)-[0-9a-z_]{8}(?:\.tmp)?")
+_SWEPT: "set[Path]" = set()
+
+
+def new_scratch(prefix: str, parent: "Path | str | None" = None) -> Path:
+    """A new empty folder (*parent*: the temporary folder of the computer) whose name says which process made it, so that a later run can take away what a killed one left (W644):
+    it can hold every pack of a repository.  Once a run for each parent."""
+    folder = Path(tempfile.mkdtemp(prefix=scratch_name(prefix), dir=parent))
+    if folder.parent not in _SWEPT:
+        _SWEPT.add(folder.parent)
+        for left in stale_scratch(folder.parent):
+            if not left.name.startswith("grs-drill-"):          # a failed drill keeps its folder on purpose: the next drill takes it (``restore_drill``)
+                remove_tree(left) if left.is_dir() else delete_scratch(left)
+    return folder
+
+
+def scratch_name(prefix: str) -> str:
+    return f"{prefix}{os.getpid()}-"
+
+
+def _newest_in(folder: Path, newest: float) -> float:
+    """The newest modification time in and below *folder*, whose own is *newest*."""
+    for here, folders, files in os.walk(folder):
+        for name in (*folders, *files):
+            with contextlib.suppress(OSError):
+                newest = max(newest, os.lstat(os.path.join(here, name)).st_mtime)
+    return newest
+
+
+def stale_scratch(parent: Path, older_than: float = 86400) -> "list[Path]":
+    """The scratch files and folders of this tool in *parent* whose process has ended and in which nothing was written for *older_than* seconds (a process on another machine or in a container cannot be asked, and it goes on writing below the folder)."""
+    found = []
+    with contextlib.suppress(OSError), os.scandir(parent) as entries:
+        for entry in entries:
+            name = _SCRATCH_NAME.fullmatch(entry.name)
+            if name and not entry.is_symlink():
+                made = entry.stat(follow_symlinks=False)
+                mine = not hasattr(os, "getuid") or made.st_uid == os.getuid()          # the temporary folder of Linux is everybody's
+                if mine and not children.pid_is_alive(int(name.group(1))) and _newest_in(Path(entry.path), made.st_mtime) < time.time() - older_than:
+                    found.append(Path(entry.path))
+    return found
+
+
 @contextlib.contextmanager
 def scratch_folder(prefix: str, parent: "Path | str | None" = None, *, empty: bool = False) -> "Iterator[Path]":
     """A temporary folder for the length of a ``with``, deleted by :func:`remove_tree`.
@@ -379,7 +442,7 @@ def scratch_folder(prefix: str, parent: "Path | str | None" = None, *, empty: bo
     Not ``tempfile.TemporaryDirectory``: while another program holds the folder (Windows), or it may not be removed, that one calls itself until Python gives up
     (``RecursionError``), and a run that was finished ended in a traceback (W625).  *empty*: nothing is put into it, so one that stays is not worth a word.
     """
-    folder = Path(tempfile.mkdtemp(prefix=prefix, dir=parent))
+    folder = new_scratch(prefix, parent)
     try:
         yield folder
     finally:
@@ -694,12 +757,31 @@ def read_advertised_refs(remote: str, url: str) -> list[str]:
     return [line for line in lines[1:] if line.startswith("refs/")]
 
 
+def may_be_there(path: "Path | str") -> bool:
+    """:func:`is_there` for a caller that says so itself when it cannot read what is there: "yes" when it cannot be told."""
+    try:
+        return is_there(path)
+    except OSError:
+        return True
+
+
+def is_there(path: "Path | str") -> bool:
+    """Whether there is something at *path*.  Not ``Path.exists``, for a decision: that says "no" for a place that could not be asked (refused, a drive that dropped out) as well; here that is
+    the ``OSError`` it was (W636)."""
+    try:
+        os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return True
+
+
 def write_atomic(path: Path, data: bytes) -> None:
     """Write *path* through a temporary file of this write's own and rename it over: two processes never share one, and a reader sees the old bytes or the new.
 
     What a link at *path* leads to is written, not the link replaced, and the file keeps its permissions."""
     if path.is_symlink() and os.path.isdir(os.path.dirname(os.path.realpath(path))):
         path = Path(os.path.realpath(path))
+    drop_leftovers(path.parent, re.compile(re.escape(path.name) + r"\.\d+\.[0-9a-f]{8}\.tmp"))
     temp = path.with_name(f"{path.name}.{os.getpid()}.{os.urandom(4).hex()}.tmp")
     try:
         temp.write_bytes(data)
