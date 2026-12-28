@@ -297,7 +297,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `blob.cli_put` | `put`: the plan, the "already there" check and the write | cli_common, freshness, hashcache, names, opening, overlay, overlay_ops, overlay_put, overlay_session, progress, store, client, snapshot.prewrite, snapshot.stage |
 | `blob.cli_read` | `get` and `ls` | cli_common, names, overlay, overlay_ops, overlay_session, placement, recover, refs, store, client, git_util, snapshot.payload_restore, still |
 | `blob.cli_setup` | `init`, `migrate`, `root`, `config` and `free` | backup, cli_common, freshness, gcreport, names, overlay, overlay_hk, overlay_migrate, overlay_ops, overlay_put, overlay_session, pins, record, refs, settings, store, client, library_setup, upgrade2, url |
-| `blob.cli_status` | `status`, with `--verify`, `--repair` and `--paths` | appdirs, batch_put, cache, cli_common, format_v1, metacache, overlay, overlay_hk, overlay_ops, overlay_put, overlay_session, pins, recover, refs, runs, settings, store, client, listing, snapshot.payload_guards |
+| `blob.cli_status` | `status`, with `--verify` and `--repair` | batch_put, cache, cli_common, format_v1, metacache, overlay, overlay_hk, overlay_ops, overlay_put, overlay_session, pins, recover, refs, runs, settings, store, client, listing, snapshot.payload_guards |
 | `blob.format_v1` | The overlay store's format v1: every file kind, serialised and parsed | later |
 | `blob.freshness` | The freshness proof `gc` needs before it decides anything from a listing | store, client, listing |
 | `blob.gcreport` | `gc` in this version: a report, and nothing else | pins, store |

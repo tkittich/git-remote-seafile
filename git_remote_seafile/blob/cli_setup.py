@@ -390,14 +390,17 @@ def _stop_and_name_again(p: Printer, store: Store, sess: Any, args: argparse.Nam
 
 
 # ---- free ----------------------------------------------------------------------------------------------------------------------------------------------
+#: how long one ``sfblob free`` starts new runs: a scheduled one ends before the next begins
+FREE_FOR = 3600
+
+
 def cmd_free(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     """``sfblob free``, the one command that frees space: run after run until nothing is due.  Each run is bounded by its time budget, keeps every guard, and a run that dies is
-    adopted by the next.  It stops when nothing is due, when a run makes no progress (and says why), at ``--max-time``, or at Ctrl-C."""
+    adopted by the next.  It stops when nothing is due, when a run makes no progress (and says why), once ``FREE_FOR`` is over, or at Ctrl-C."""
     sess = open_session(m, args.store)
     sess.require_write()
     store, writer = sess.store, sess.writer
     store.check_root(create=False)
-    limit = parse_duration(args.max_time)
     clock = m.now or time.time
     started = clock()
     runs: "list[dict[str, Any]]" = []
@@ -428,17 +431,17 @@ def cmd_free(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             if report.disagreement:
                 why, ended = "the run doubted its own bookkeeping and freed nothing: see the notes above", "stopped"
                 break
-            progress = deleted + moved          # what was deleted, or newly set aside: taking back its own leftovers is not progress (round 12, F1: a refused delete looped to --max-time and exited 0)
+            progress = deleted + moved          # what was deleted, or newly set aside: taking back its own leftovers is not progress (round 12, F1: a refused delete looped until its time was up and exited 0)
             if not report.due and not progress:
                 why, ended = _left_aside(report)
-                if ended == "stopped" and _worth_another_look(report, runs) and clock() - started < limit:
+                if ended == "stopped" and _worth_another_look(report, runs) and clock() - started < FREE_FOR:
                     continue
                 break
             if progress == 0:
                 why, ended = "a run made no progress: see the notes above", "stopped"
                 break
-            if clock() - started >= limit:
-                why, ended = f"--max-time {args.max_time} reached; run `sfblob free` again for the rest", "time"
+            if clock() - started >= FREE_FOR:
+                why, ended = "stopped after an hour; run `sfblob free` again for the rest", "time"
                 break
     except KeyboardInterrupt:
         why, ended = "interrupted: what a run had set aside is freed by a `sfblob free` in an hour or more", "interrupted"

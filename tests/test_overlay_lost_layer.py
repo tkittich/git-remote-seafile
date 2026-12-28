@@ -242,6 +242,11 @@ class LostLayer(_Cli):
         self.assertIn("nothing is freed", out)
         self.assertNotIn("quota back", self.ok("status"))
 
+    def test_ls_of_a_file_says_no_space_that_a_delete_would_not_free(self):
+        self.cut_the_newest()
+        kept = sorted(self.writer.read_store().view_entries())[0]
+        self.assertNotIn("frees", self.ok("ls", kept))
+
     def test_a_repair_run_again_does_not_ask_for_a_recorded_layer_to_be_put_again(self):
         data = self.files()[self.middle][:-1]
         self.files()[self.middle] = data

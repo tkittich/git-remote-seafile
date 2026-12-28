@@ -568,12 +568,13 @@ def cmd_ls(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                     p.line(f"... and {len(hits) - 200} more: type more of the name")
                 p.result({"store": name, "matched": hits[:200], "more": max(0, len(hits) - 200)})
                 return 0
+    says_freed = args.path is not None and not args.at and not p.view_incomplete and not st.lost_layers()          # nothing is freed while a layer is lost, and a delete acts on what is there now
     kids: dict[str, str | None] = {}
     pre = base + "/" if base else ""
     if base and base in view:
         h, size, mtime_ns, _x = view[base]
-        p.line(f"{base}  {_size(size)}" + (f"  {overlay_ops.iso(mtime_ns / 1e9)}" if args.long else ""))
-        if args.long and not p.view_incomplete:
+        p.line(f"{base}  {_size(size)}" + f"  {overlay_ops.iso(mtime_ns / 1e9)}")
+        if says_freed:
             freed = overlay_ops.freed_by(st, [base], [], overlay_ops.store_wait(st))
             p.line(f"deleting it frees {_size(freed)} of the library's quota once its wait is over; the server's disk follows its own history expiry")
         p.result({"store": name, "entries": [base]})
@@ -592,12 +593,10 @@ def cmd_ls(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     for k, child in sorted(kids.items()):
         if child is None:
             p.line(f"{k}/")
-        elif args.long:
+        else:
             _h, size, mtime_ns, _x = view[child]
             p.line(f"{k}  {_size(size)}  {overlay_ops.iso(mtime_ns / 1e9)}")
-        else:
-            p.line(f"{k}  {_size(view[child][1])}")
-    if base and args.long and not p.view_incomplete:
+    if base and says_freed:
         freed = overlay_ops.freed_by(st, [base], [], overlay_ops.store_wait(st))
         p.line(f"deleting {base} frees {_size(freed)} of the library's quota once its wait is over; the server's disk follows its own history expiry")
     _say_outside_home(p, known, shown=bool(base or top))

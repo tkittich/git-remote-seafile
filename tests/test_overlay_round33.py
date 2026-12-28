@@ -117,7 +117,7 @@ class PinsStopFreeing(_Old):
 
         with unittest.mock.patch.object(overlay_hk.Housekeeper, "pins_held", pin_then_look), \
                 unittest.mock.patch.object(overlay_hk.Housekeeper, "free", slow_report):
-            code, out, err = self.sf("free", "--max-time", "1h", "--json")
+            code, out, err = self.sf("free", "--json")
         self.assertGreaterEqual(len(calls), 2, "the run must have reached its re-read")
         self.assertIn(h, self.objects())
         self.assertEqual(code, 1, out + err)

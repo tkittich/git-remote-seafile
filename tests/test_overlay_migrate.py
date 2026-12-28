@@ -557,7 +557,7 @@ class TheRound27Findings(_Old):
         self.unlock()
         two = self.old_put("two.txt", b"second")
         self.ok("upgrade", "--record", str(self.record_for("sub/a.txt", two, 6)))
-        self.assertIn("a.txt  5 bytes", self.ok("ls", "migrated/_unpinned/sub", "--long"), "the first file keeps the name it has (it was replaced by the second before)")
+        self.assertIn("a.txt  5 bytes", self.ok("ls", "migrated/_unpinned/sub"), "the first file keeps the name it has (it was replaced by the second before)")
         self.assertIn(f"sha256-{two[:12]}", self.ok("ls", "migrated/_unpinned"), "the second took its hash name")
 
     def test_a_second_run_without_the_record_keeps_the_names(self):

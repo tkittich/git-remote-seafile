@@ -182,7 +182,7 @@ class OptionsOnlyBecomeFewer(unittest.TestCase):
     """Ease of use is goal 3 of PRINCIPLES.md: few options, and a default that is right for nearly everyone.
 
     A new option is the maintainer's decision.  Look first for a default, or for something the tool can find out itself."""
-    LIMITS = {"the main command": 11, "sfblob": 32, "git seafile-snapshot": 33}
+    LIMITS = {"the main command": 11, "sfblob": 29, "git seafile-snapshot": 33}
 
     @staticmethod
     def declared(source: str) -> int:

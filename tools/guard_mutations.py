@@ -1155,6 +1155,9 @@ M = [
     ('git_remote_seafile/upgrade2.py', '                if size == 0:\n', '                if False:\n', 'tests.test_upgrade2.RerunTests.test_a_damaged_packfile_that_a_stopped_run_left_is_said_and_left_out'),
     ('git_remote_seafile/upgrade2.py', '_packs(client, repo_id, f"{base}/{PACK2}", say)', '_packs(client, repo_id, f"{base}/{PACK2}")', 'tests.test_upgrade2.RerunTests.test_a_damaged_packfile_that_a_stopped_run_left_is_said_and_left_out'),
     ('git_remote_seafile/blob/cli_change.py', 'machine=m.label, shown=view)', 'machine=m.label)', 'tests.test_overlay_cli_delete.TheProvedDelete.test_names_a_file_stored_after_the_plan_was_printed'),
+    ('git_remote_seafile/blob/cli_read.py', 'args.path is not None and not args.at and', 'args.path is not None and', 'tests.test_overlay_cli_r25.TheReadings.test_ls_shows_time_and_what_deleting_frees'),
+    ('git_remote_seafile/blob/cli_read.py', ' and not st.lost_layers()          # nothing is freed', '          # nothing is freed', 'tests.test_overlay_lost_layer.LostLayer.test_ls_of_a_file_says_no_space_that_a_delete_would_not_free'),
+    ('git_remote_seafile/blob/cli_setup.py', '            if clock() - started >= FREE_FOR:', '            if False:', 'tests.test_overlay_cli_r27.TheFreeVerb.test_free_with_json_whose_hour_is_over_stops_after_one_run'),
 ]
 
 def main() -> None:

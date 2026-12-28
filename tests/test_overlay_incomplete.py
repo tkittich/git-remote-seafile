@@ -78,10 +78,10 @@ class IncompleteHistory(_Cli):
     def test_unreadable_delete_is_partial_in_every_listing(self):
         self.ok("delete", "docs/a", "--yes")
         self.cut("deletes")
-        for args in (("docs",), ("docs/a", "--long"), ("ocs",), ("--deleted",), ("--history", "docs/a")):
+        for args in (("docs",), ("docs/a",), ("ocs",), ("--deleted",), ("--history", "docs/a")):
             with self.subTest(args=args):
                 self.partial("ls", *args)
-        rc, out, _ = self.sf("ls", "--long", "docs/a")
+        rc, out, _ = self.sf("ls", "docs/a")
         self.assertEqual(rc, 4)
         self.assertNotIn("deleting it frees", out)
         self.assertEqual(self.partial("get", "docs/a")["already_there"], 1)

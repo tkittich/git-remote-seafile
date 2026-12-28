@@ -29,7 +29,7 @@ Flavor = Literal["windows", "posix"]
 
 MARKER = ".sfblob"
 #: An advised command that takes ``--store``: at the start of a text or after words that introduce one.  A stored name that merely holds these words is data and is left alone.
-_ADVISED = re.compile(r"((?:^|[`'(]|: |\. |; |\b(?:[Rr]un|or|and|example) )\s*sfblob (?:put|get|delete|undo|config|free|status|ls|upgrade|cat))(?![\w-])(?!(?:(?!sfblob |`).)*--(?:store|paths)\b)")
+_ADVISED = re.compile(r"((?:^|[`'(]|: |\. |; |\b(?:[Rr]un|or|and|example) )\s*sfblob (?:put|get|delete|undo|config|free|status|ls|upgrade|cat))(?![\w-])(?!(?:(?!sfblob |`).)*--store\b)")
 
 
 def with_store(text: str, store: str) -> str:

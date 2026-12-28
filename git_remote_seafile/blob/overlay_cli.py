@@ -97,15 +97,13 @@ def _parser() -> argparse.ArgumentParser:
     a = sub.add_parser("config", parents=[common], help="show or change a setting of a store")
     a.add_argument("name", nargs="?")
     a.add_argument("value", nargs="?")
-    a = sub.add_parser("free", parents=[common], help="free the space of what is deleted, now (run after run)")
-    a.add_argument("--max-time", metavar="DURATION", default="1h", help="stop after this long (default 1h; 30min, 2h)")
+    sub.add_parser("free", parents=[common], help="free the space of what is deleted, now (run after run)")
     a = sub.add_parser("status", parents=[common], help="how every store is, and what to do next")
     a.add_argument("--verify", action="store_true", help="is every stored object listed at its size? (no bytes are read)")
     a.add_argument("--deep", action="store_true", help="also read the bytes of every object and hash them")
     a.add_argument("--subset", metavar="K/N", default=None, help="verify only the K-th of N parts of the objects (a big store: one part a day)")
     a.add_argument("--repair", action="store_true")
     a.add_argument("--accept-revert", action="store_true")
-    a.add_argument("--paths", action="store_true", help="where this machine keeps its settings and caches")
     a.add_argument("--yes", action="store_true")
     a = sub.add_parser("cat", parents=[common], help="write one stored file to standard output (the same as get NAME -o -)")
     a.add_argument("paths", nargs="+", help="a path, a stored name or a sha256:HEX reference")
@@ -113,7 +111,6 @@ def _parser() -> argparse.ArgumentParser:
     a = sub.add_parser("ls", parents=[common], help="list what is stored")
     a.add_argument("path", nargs="?")
     a.add_argument("--deleted", action="store_true")
-    a.add_argument("--long", action="store_true")
     a.add_argument("--history", action="store_true")
     a.add_argument("--at", metavar="ID|AGE|DATE", default=None)
     return ap
@@ -157,8 +154,7 @@ def _hashes(args: argparse.Namespace) -> bool:
 #: ``(verb, when, the options that then do nothing, what to say)``: a typed option that cannot take effect is refused, in one place (scan G6: each was accepted and dropped).
 NOT_WITH: "tuple[tuple[str, Callable[[argparse.Namespace], Any], tuple[str, ...], str], ...]" = (
     ("undo", lambda a: a.at, ("paths",), "--at ID undoes that delete, so it takes no {}: give one or the other"),
-    ("ls", lambda a: a.deleted, ("path", "history", "at", "long"), "--deleted lists what can still be undone, and takes no {}"),
-    ("status", lambda a: a.paths, ("store", "verify", "deep", "subset", "repair", "accept_revert"), "--paths only says where this machine keeps its files, and takes no {}"),
+    ("ls", lambda a: a.deleted, ("path", "history", "at"), "--deleted lists what can still be undone, and takes no {}"),
     ("get", _hashes, ("at", "overwrite"), "a sha256: reference names the bytes themselves, and takes no {}"),
     ("cat", _hashes, ("at",), "a sha256: reference names the bytes themselves, and takes no {}"),
 )

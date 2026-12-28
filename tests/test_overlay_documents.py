@@ -36,7 +36,7 @@ class EveryCommandAnswersADocument(_Cli):
             (("put", "d"), {"store": "lib", "files": 1, "bytes": 5}),
             (("put", "d"), {"store": "lib", "files": 1, "bytes": 5, "already_there": True, "layer": None}),
             (("ls",), {"store": "lib", "entries": ["d"]}),
-            (("ls", "d/a.txt", "--long"), {"entries": ["d/a.txt"]}),
+            (("ls", "d/a.txt"), {"entries": ["d/a.txt"]}),
             (("get", "d", "--dry-run", "-o", folder), {"restored": 0, "failed": 0}),
             (("get", "d", "-o", folder), {"restored": 1, "already_there": 0, "failed": 0, "bytes": 5}),
             (("get", "d", "-o", folder), {"restored": 0, "already_there": 1, "failed": 0}),
@@ -116,7 +116,7 @@ class EveryCommandAnswersADocument(_Cli):
         self.assertEqual(self.doc("undo", "d", "--dry-run")["records"], [gone["record"]])
         [back] = self.doc("undo", "d")["undone"]
         self.assertEqual((back["target"], back["back"], back["late"]), ("d", ["d/a.txt"], False))
-        self.assertEqual(set(self.doc("status", "--paths")["paths"]), {"config", "cache", "objects", "credentials"})
+        self.assertEqual(set(self.doc("status")["paths"]), {"config", "cache", "objects"})
         self.machine.libraries = lambda: ["one", "two"]
         self.assertEqual(self.doc("init")["libraries"], ["one", "two"])
 

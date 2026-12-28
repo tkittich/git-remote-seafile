@@ -577,13 +577,16 @@ class TheRound28Cli(_Cli):
         self.assertIn("would forget", out)
         self.assertIn("work", self.machine.roots.load())
 
-    def test_status_paths_shows_the_object_cache_that_sfblob_cache_moves(self):
+    def test_status_shows_the_settings_and_the_object_cache_that_sfblob_cache_moves(self):
         import os
         old = os.environ.get("SFBLOB_CACHE")
         os.environ["SFBLOB_CACHE"] = str(self.work / "objects-here")
         self.addCleanup(lambda: os.environ.pop("SFBLOB_CACHE") if old is None else os.environ.__setitem__("SFBLOB_CACHE", old))
-        out = self.ok("status", "--paths")
-        self.assertIn("objects-here", out)
+        for _set_up in (False, True):
+            out = self.ok("status")
+            self.assertIn("objects-here", out)
+            self.assertIn(f"settings: {self.machine.config_dir}", out)
+            self.ok("init", ADDRESS)
 
     def test_the_same_note_is_said_once(self):
         import io as _io
@@ -623,7 +626,7 @@ class TheFreeVerb(_Cli):
         self.assertNotIn("due to free", self.ok("status"))
 
     def test_free_whose_every_delete_is_refused_stops_and_does_not_exit_0(self):
-        """Round 12, F1: re-adopting its own leftovers counted as progress, so the loop ran to --max-time and exited 0 with nothing freed."""
+        """Round 12, F1: re-adopting its own leftovers counted as progress, so the loop ran until its time was up and exited 0 with nothing freed."""
         from unittest.mock import patch
         from git_remote_seafile.client import SeafileAPIError, SeafileClient
         self._deleted_folder(5)
@@ -632,14 +635,14 @@ class TheFreeVerb(_Cli):
             raise SeafileAPIError("HTTP 403 Forbidden: permission denied (injected)")
 
         with patch.object(SeafileClient, "batch_delete_files", refuse):
-            code, out, err = self.sf("free", "--max-time", "1h")
+            code, out, err = self.sf("free")
         runs = [line for line in out.splitlines() if line.startswith("run ")]
         self.assertLess(len(runs), 6, out)
         self.assertEqual(code, 1, out + err)
         self.assertIn("freed 0 objects", out.splitlines()[-1])
 
     def test_free_that_made_progress_and_hit_its_time_with_a_delete_refused_does_not_exit_0(self):
-        """Round 12, P5-14 (F1 survived): a run that freed something, was refused for the rest and then reached ``--max-time`` exited 0."""
+        """Round 12, P5-14 (F1 survived): a run that freed something, was refused for the rest and then reached its time limit exited 0."""
         from unittest.mock import patch
         from git_remote_seafile.blob import overlay_hk as hk_mod
         from git_remote_seafile.client import SeafileAPIError, SeafileClient
@@ -660,11 +663,11 @@ class TheFreeVerb(_Cli):
             return out
 
         with patch.object(SeafileClient, "batch_delete_files", first_goes_the_rest_is_refused), patch.object(hk_mod.Housekeeper, "free", slow_report):
-            code, out, err = self.sf("free", "--max-time", "1h")
+            code, out, err = self.sf("free")
         self.assertGreaterEqual(len(calls), 2, "the refusal was not met")
         self.assertEqual(code, 1, out + err)
 
-    def test_free_with_json_and_a_max_time_that_is_already_over_stops_after_one_run(self):
+    def test_free_with_json_whose_hour_is_over_stops_after_one_run(self):
         import json
         self._deleted_folder(30)
         self._with_a_limit(10)
@@ -677,8 +680,8 @@ class TheFreeVerb(_Cli):
             return out
         hk_mod.Housekeeper.free = slow_report                          # type: ignore[method-assign]
         self.addCleanup(setattr, hk_mod.Housekeeper, "free", real_report)
-        code, out, err = self.sf("free", "--max-time", "1h", "--json")
+        code, out, err = self.sf("free", "--json")
         doc = json.loads(out)
         self.assertEqual(len(doc["runs"]), 1)
-        self.assertIn("--max-time", doc["stopped"])
+        self.assertIn("stopped after an hour", doc["stopped"])
         self.assertEqual(code, 0)

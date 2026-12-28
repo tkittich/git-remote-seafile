@@ -1,4 +1,4 @@
-"""``status``, with ``--verify``, ``--repair`` and ``--paths``."""
+"""``status``, with ``--verify`` and ``--repair``."""
 
 from __future__ import annotations
 
@@ -379,18 +379,12 @@ def _is_garbage(data: bytes) -> bool:
     return not (isinstance(body, dict) and isinstance(body.get("kind"), str)) or (type(body.get("v")) is int and body["v"] == fmt.V)
 
 
-def _paths(m: Machine, p: Printer) -> int:
-    """``status --paths``: where this machine keeps what it needs (``git_remote_seafile/appdirs.py``)."""
-    from .. import appdirs
-    rows = [("config", str(m.config_dir), "the list of stores and the named roots; worth backing up"),
-            ("cache", str(m.cache_dir) if m.cache_dir else "", "the record cache; disposable"),
-            ("objects", str(m.objects_dir or cache_mod.default_dir()), "the object cache and the put log (the raw commands); disposable; $SFBLOB_CACHE moves it"),
-            ("credentials", appdirs.describe()[2][1], "")]
-    for what, where, note in rows:
-        p.line(f"{what:12s} {where}" + (f"   ({note})" if note else ""))
-    p.line("override: GIT_REMOTE_SEAFILE_HOME (both, as config/ and cache/ under it), GIT_REMOTE_SEAFILE_CONFIG_DIR, GIT_REMOTE_SEAFILE_CACHE_DIR")
-    p.result({"paths": {what: where for what, where, _n2 in rows}})
-    return 0
+def _paths(m: Machine, p: Printer) -> "dict[str, str]":
+    """Say where this machine keeps what it needs (``git_remote_seafile/appdirs.py``)."""
+    where = {"config": str(m.config_dir), "cache": str(m.cache_dir) if m.cache_dir else "", "objects": str(m.objects_dir or cache_mod.default_dir())}
+    p.line(f"settings: {where['config']}")
+    p.line(f"cache, can be deleted: {', '.join(dict.fromkeys(x for x in (where['cache'], where['objects']) if x))}")
+    return where
 
 
 def _address_011(m: Machine) -> "str | None":
@@ -402,8 +396,6 @@ def _address_011(m: Machine) -> "str | None":
 
 
 def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
-    if args.paths:
-        return _paths(m, p)
     stores = load_config(m)["stores"]
     if args.store and args.store not in stores:
         raise Refusal("unknown-store", f"no store named {args.store!r} on this machine", "use one of: " + ", ".join(sorted(stores)) if stores else "sfblob init seafile://LIBRARY/FOLDER")
@@ -414,7 +406,7 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         if old:
             p.line(f"0.11's commands use {old}: set the new ones up with that address, then `sfblob upgrade` names what it holds")
         p.line("next: sfblob init seafile://LIBRARY/FOLDER" if not old else "next: `sfblob init` with that address")
-        p.result({"stores": [], "roots": m.roots.load()})
+        p.result({"stores": [], "roots": m.roots.load(), "paths": _paths(m, p)})
         return 0
     problem = False
     lost: "list[str]" = []                       # stores this run could not reach
@@ -528,5 +520,5 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     roots = m.roots.load()
     if roots:
         p.line("roots on this machine: " + ", ".join(f"+{k} -> {v}" for k, v in sorted(roots.items())))
-    p.result({"stores": docs, "roots": roots})
+    p.result({"stores": docs, "roots": roots, "paths": _paths(m, p)})
     return EXIT_TRANSPORT if lost else EXIT_REFUSED if problem else 0

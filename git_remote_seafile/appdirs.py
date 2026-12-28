@@ -103,11 +103,3 @@ def adopt_legacy_config(new: Path, legacy: "list[Path]") -> "str | None":
             return None                                                  # not writable: keep reading the old place's files by hand; the commands say what they cannot find
         return f"copied the settings of the blob commands from {old} to {new} (the old folder is left as it was; nothing else moved)"
     return None
-
-
-def describe(env: "Mapping[str, str] | None" = None, platform: "str | None" = None, home: "Path | None" = None) -> "list[tuple[str, str]]":
-    """``(what, where)`` rows for ``sfblob status --paths``."""
-    env = os.environ if env is None else env
-    return [("config", str(config_dir(env, platform, home))),
-            ("cache", str(cache_dir(env, platform, home))),
-            ("credentials", "SEAFILE_TOKEN, else ~/.git-seafile.json, else the Seafile desktop client's account (not moved by anything here)")]

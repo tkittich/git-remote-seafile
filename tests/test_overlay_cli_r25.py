@@ -1,4 +1,4 @@
-"""The last commands of the batch: ``--at``, ``ls --long``/``--history``, ``init`` with no address, "already there", the put warnings.  Run with ``unittest``."""
+"""The last commands of the batch: ``--at``, ``ls PATH``/``--history``, ``init`` with no address, "already there", the put warnings.  Run with ``unittest``."""
 
 from __future__ import annotations
 
@@ -36,9 +36,13 @@ class TheReadings(_Cli):
         self.assertEqual(code, 1)
         self.assertIn("an age is 30d", err)
 
-    def test_ls_long_shows_time_and_what_deleting_frees(self):
-        out = self.ok("ls", "a.txt", "--long")
+    def test_ls_shows_time_and_what_deleting_frees(self):
+        out = self.ok("ls", "a.txt")
         self.assertIn("deleting it frees", out)
+        self.assertRegex(out, r"a\.txt  7 bytes  \d{4}-\d\d-\d\d")
+        self.assertRegex(self.ok("ls"), r"a\.txt  7 bytes  \d{4}-\d\d-\d\d")
+        self.assertNotIn("frees", self.ok("ls"), "said of what was named only")
+        self.assertNotIn("frees", self.ok("ls", "a.txt", "--at", self.first[:8]), "a delete acts on what is there now")
 
     def test_history_lists_both_layers_newest_first(self):
         out = self.ok("ls", "--history", "a.txt")

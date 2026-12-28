@@ -48,7 +48,7 @@ sfblob get photos/a.jpg --at 2d     # as it was two days ago (an age, a date or 
 - `put FOLDER` stores the folder **as a whole**: a file you removed from the folder since the last put is no longer in the view. The earlier version is still in the history (`get --at`, `ls --history`).
 - `--dry-run` shows what would happen and writes nothing. `--exclude PATTERN` leaves files out of a folder put, by the same rules as `git seafile-snapshot`: a bare name is a file or folder of that name at any depth, a path is a prefix, a pattern with `*` or `?` is matched against the whole path (`cache*` is the top only; `*/cache*` any depth), case does not matter, and a leading `/` means the top of the folder being put.
 - `get` never overwrites: a file that differs is reported and left; `--overwrite` replaces it. A bare name that is a file in the current folder, not stored, while the store has another file of that name, is refused by `get --overwrite` and by `delete`: run it in the folder the stored one belongs to. Every file it writes is checked against its hash before it is handed over. `get NAME -o DIR --overwrite` is refused too where it would land on that file, and `cat` says which of the two it shows.
-- `ls PATH --long` adds the time of each entry and, for a folder, what deleting it (with its older versions) would free; `ls --history PATH` lists the versions of one path; `ls --deleted` lists what a delete hid and until when `undo` works.
+- `ls` shows the size and the time of each file; `ls PATH` also says what deleting that file or folder (with its older versions) would free; `ls --history PATH` lists the versions of one path; `ls --deleted` lists what a delete hid and until when `undo` works.
 
 **Folders.** `put` of a folder also records the time of every folder in it and keeps empty folders. `get` makes them and sets the times after everything else, only on folders it made or wrote into; one it cannot set is a `Note:`. A single file put alone does not update its folder's time: put the folder. A change to a folder's time alone (an editor's lock file coming and going is enough) is stored, with no upload.
 
@@ -80,7 +80,7 @@ After a delete the tool reads the store again. `deleted` means the file is hidde
 
 `delete` frees nothing at once. The files vanish from `ls`, and for the **wait** (7 days by default) `undo` brings them back.
 
-**Only `sfblob free` frees space.** No other command deletes anything from the library. After the wait, `status` says how much is `due to free now`, and `sfblob free` frees it, run after run until nothing is due (it stops after an hour by default: `--max-time 2h` to go on longer, `--max-time 20min` to stop sooner, Ctrl-C any time; a delete the server refuses ends it with exit 1; a run that is cut short is taken over by the next). A script or a scheduled task can run `sfblob free --max-time 20min` every day.
+**Only `sfblob free` frees space.** No other command deletes anything from the library. After the wait, `status` says how much is `due to free now`, and `sfblob free` frees it, run after run until nothing is due (it stops after an hour, and says so when more is due: run it again; Ctrl-C any time; a delete the server refuses ends it with exit 1; a run that is cut short is taken over by the next). A script or a scheduled task can run `sfblob free` every day.
 
 A run renames the due objects aside, reads everything again, **brings back any object something now names**, and only then deletes what is left, by exact name. The deleted file goes to the **library's trash**: that is your safety net. The trash lists it by its hash name with a suffix (`<sha>.gc-...`), not by the name you gave it, so do not restore it by hand there: `sfblob get NAME` or `sfblob status --verify` brings it back for you. `get` and `status --verify` look in the trash and restore an object that `free` deleted, and check it against its hash first. An object deleted by hand in the web interface, or as damaged, they do not restore: they say so, and you restore it there (`blobs/<first two letters of the hash>/`), then run `sfblob status --verify --deep`.
 
@@ -178,7 +178,7 @@ Seafile limits an account to 3,000 requests a minute across all its machines (a 
 
 ## Where this machine keeps its files
 
-Two kinds, in the places your operating system keeps them, under a folder called `git-remote-seafile`: **config** (the list of stores and your named roots: small, worth backing up) and **cache** (records and objects that can be fetched again: disposable, can be large, not worth backing up). `sfblob status --paths` prints both.
+Two kinds, in the places your operating system keeps them, under a folder called `git-remote-seafile`: **config** (the list of stores and your named roots: small, worth backing up) and **cache** (records and objects that can be fetched again: disposable, can be large, not worth backing up). `sfblob status` ends with where both are.
 
 | | config | cache |
 |---|---|---|
@@ -257,11 +257,11 @@ What the tool does not do, or does only within bounds. Where a number is given i
 | `root NAME [FOLDER]` | make a folder a root: one name on every machine (`--remove` forgets it here) |
 | `put PATH...` | store files and folders (`--exclude`, `--dry-run`, `--rehash`) |
 | `get PATH...` | restore (`-o DIR`, `--overwrite`, `--at ID\|AGE\|DATE`); `get NAME -o -` or `cat NAME` writes one file to standard output |
-| `ls [PATH]` | list (`--long`, `--history`, `--deleted`, `--at`) |
+| `ls [PATH]` | list (`--history`, `--deleted`, `--at`) |
 | `delete [PATH...]` | hide now, free after the wait (`--at ID` removes one layer; `--yes`) |
 | `undo [PATH...]` | bring back what `delete` hid (`--at ID`) |
-| `free` | free the space of what is deleted and past its wait: the only command that does (`--max-time DURATION`) |
-| `status` | how every store is (`--verify`, `--deep`, `--subset K/N`, `--repair`, `--accept-revert`, `--paths`) |
+| `free` | free the space of what is deleted and past its wait: the only command that does |
+| `status` | how every store is (`--verify`, `--deep`, `--subset K/N`, `--repair`, `--accept-revert`) |
 | `config [NAME [VALUE]]` | `wait` |
 | `upgrade` | name what a 0.11 store holds (`--record FILE`, `--dry-run`, `--name-all` to name every object nothing names yet, when the last naming pass did not finish) |
 

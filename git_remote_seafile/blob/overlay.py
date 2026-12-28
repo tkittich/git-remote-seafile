@@ -354,7 +354,7 @@ class Store:
 
     def fates(self, *, drift: int = DRIFT) -> "dict[str, float]":
         """**The free date of every object**: the latest date among all its namings (``entry_dates``), ``math.inf`` while any naming still keeps it.  An object is a
-        candidate at ``now`` when ``now >= fates[h]``.  ``keep_set``, the rows ``_dates`` prints and ``ls --long`` read this one table, so the date a person is told is the date the
+        candidate at ``now`` when ``now >= fates[h]``.  ``keep_set``, the rows ``_dates`` prints and ``ls PATH`` read this one table, so the date a person is told is the date the
         keep set acts on (GLM, round 21: a row's date came from its own records and ignored a second name a later delete hid)."""
         out: "dict[str, float]" = {}
         for h, _kind, _key, t in self.entry_dates(drift=drift):

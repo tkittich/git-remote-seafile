@@ -132,7 +132,6 @@ class TheStores(_Cli):
                 ("Run sfblob status", "Run sfblob status --store s"),
                 ("A -o DIR   or   sfblob get x -o DIR", "A -o DIR   or   sfblob get --store s x -o DIR"),
                 ("`sfblob ls p --store s` and `sfblob get p`", "`sfblob ls p --store s` and `sfblob get --store s p`"),
-                ("`sfblob status --paths`", "`sfblob status --paths`"),
                 ("`sfblob init --remove`; sfblob root work F", "`sfblob init --remove`; sfblob root work F"),
                 ("the sfblob status page", "the sfblob status page"),
                 ('`sfblob get "x --paths y" --at ID`', '`sfblob get --store s "x --paths y" --at ID`'),
@@ -254,7 +253,9 @@ class ThePutAndGet(_Cli):
         self.write("docs/a.txt", b"12345")
         self.write("docs/sub/b.txt", b"1")
         self.ok("put", "docs")
-        self.assertEqual(self.ok("ls", "docs").split("\n")[:2], ["a.txt  5 bytes", "sub/"])
+        first, second = self.ok("ls", "docs").split("\n")[:2]
+        self.assertRegex(first, r"^a\.txt  5 bytes  \d{4}-\d\d-\d\dT\d\d:\d\d\S*$")
+        self.assertEqual(second, "sub/")
         out = self.ok("ls", "b.txt")
         self.assertIn("no path b.txt; names containing it:", out)
         self.assertIn("docs/sub/b.txt", out)
@@ -433,8 +434,8 @@ class WhatCannotTakeEffectIsRefused(_Cli):
         self.ok("put", "keep.txt")
 
     def test_each_combination_in_the_table_is_refused_with_its_options_named(self):
-        for argv, named in ((("undo", "keep.txt", "--at", "abc123"), "paths"), (("ls", "keep.txt", "--deleted", "--long"), "path, --long"),
-                            (("status", "--paths", "--verify"), "--verify"), (("get", "sha256:abcdef12", "-o", "x", "--overwrite"), "--overwrite"),
+        for argv, named in ((("undo", "keep.txt", "--at", "abc123"), "paths"), (("ls", "keep.txt", "--deleted", "--history"), "path, --history"),
+                            (("get", "sha256:abcdef12", "-o", "x", "--overwrite"), "--overwrite"),
                             (("cat", "sha256:abcdef12", "--at", "1d"), "--at")):
             with self.subTest(argv=argv):
                 code, out, err = self.sf(*argv)
