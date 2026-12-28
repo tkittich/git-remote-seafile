@@ -458,6 +458,19 @@ class HiddenFromMember(str):
     """:meth:`SeafileClient.hidden_history_risk` for a library that a named person owns: that person sees all of it and can run the command."""
 
 
+#: the methods that write nothing
+_READS = frozenset(("GET", "HEAD", "OPTIONS"))
+
+
+def _refuse_a_page(method: str, answer: requests.Response) -> None:
+    """Seafile answers a write with JSON or nothing.  A web page with a status that says "done" is a proxy's or a sign-in page, and the write never reached Seafile (W589)."""
+    body = getattr(answer, "content", b"")
+    if 200 <= answer.status_code < 300 and isinstance(body, bytes) and body[:200].lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"<"):
+        from urllib.parse import urlsplit
+        raise SeafileAPIError(f"{method.upper()} {urlsplit(str(answer.url or '')).path} was answered with a web page and not by Seafile (HTTP {answer.status_code}), so it cannot be told as done: "
+                              "a proxy or a sign-in page stands in front of the server", http_status=answer.status_code)
+
+
 class _ScopedSession(_Session):
     """A session whose ``Authorization`` header never leaves the Seafile server's URL.
 
@@ -483,7 +496,10 @@ class _ScopedSession(_Session):
         """
         _refuse_write(self, method, str(url))
         try:
-            return super().request(method, url, *args, **kwargs)
+            answer = super().request(method, url, *args, **kwargs)
+            if str(method).upper() not in _READS and not kwargs.get("stream"):
+                _refuse_a_page(str(method), answer)
+            return answer
         except SeafileConnectionError:
             raise
         except requests.RequestException as ex:
@@ -501,12 +517,15 @@ class _ScopedSession(_Session):
         return super().resolve_redirects(*args, **kwargs)
 
     def rebuild_method(self, prepared_request: Any, response: Any) -> None:
-        """A redirect turns a write into a GET, whose 200 (a sign-in page) read as "done" though nothing was written (W585): it is an error instead."""
+        """A redirected write is an error (W585): turned into a GET, or sent as it is (307, 308) to a sign-in page, its 200 read as "done" though nothing was written (W589).
+
+        Only the same request at the same server is followed: ``http`` to ``https``, or a slash at the end."""
+        from urllib.parse import urlsplit
         asked = prepared_request.method
         super().rebuild_method(prepared_request, response)
-        if prepared_request.method != asked:
-            from urllib.parse import urlsplit
-            to = urlsplit(str(prepared_request.url or ""))
+        came, to = urlsplit(str(response.url or "")), urlsplit(str(prepared_request.url or ""))
+        same = (to.hostname, to.path.rstrip("/")) == (came.hostname, came.path.rstrip("/"))
+        if prepared_request.method != asked or (asked not in _READS and not same):
             raise SeafileAPIError(
                 f"the server answered {asked} {urlsplit(str(response.url or '')).path} with a redirect to {to.scheme}://{to.hostname}{to.path} "
                 f"(HTTP {response.status_code}), so nothing was written: check the server's address (http or https), or whether the sign-in has expired",

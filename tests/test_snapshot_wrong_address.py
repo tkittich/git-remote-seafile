@@ -141,9 +141,18 @@ class NothingAtTheAddress(_PayloadFixture):
         into = self.case / "new" / "back"
         (into / ".git").mkdir(parents=True)
         (into / "kept.txt").write_bytes(b"x")
-        self.assertFalse(snap.restore_run._take_back(into, self.case / "new"))
+        self.assertFalse(snap.restore_run._take_back(into, self.case / "new", mine=True))
         self.assertTrue((into / ".git").is_dir())
         self.assertTrue((into / "kept.txt").is_file())
+
+    def test_a_git_folder_of_another_run_is_not_taken_back(self):
+        """W606."""
+        into = self.case / "new"
+        (into / ".git").mkdir(parents=True)
+        self.assertFalse(snap.restore_run._take_back(into, None, mine=False))
+        self.assertTrue((into / ".git").is_dir())
+        self.assertTrue(snap.restore_run._take_back(into, None, mine=True))
+        self.assertFalse((into / ".git").exists())
 
 
 class ARestoreWhoseSnapshotIsGone(_PayloadFixture):

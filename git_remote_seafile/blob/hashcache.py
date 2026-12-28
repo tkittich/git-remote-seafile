@@ -66,21 +66,22 @@ def _candidate(path: Path) -> "tuple[Any, ...] | None":
     return (st.st_size, payload_upload.payload_mtime(st.st_mtime_ns), mode, st.st_ino, st.st_dev, payload_guards.change_time_ns(path, st))
 
 
-def hasher(cache_file: "Path | None", rehash: bool, plain: "Callable[[Path], tuple[str, int]]") -> "Callable[[list[Path]], dict[Path, tuple[str, int]]]":
-    """A function from source paths to ``{path: (sha256, size)}``; *plain* reads and hashes one file."""
+def hasher(cache_file: "Path | None", rehash: bool, plain: "Callable[[Path], tuple[str, int]]") -> "Callable[[list[Path]], dict[str, tuple[str, int]]]":
+    """A function from source paths to ``{str(path): (sha256, size)}``; *plain* reads and hashes one file.  **By the text, never by the ``Path``**: on Windows two ``Path``s are equal when
+    Python's own lower case makes them so, and ``STRA\u1e9eE`` got the hash of ``stra\u00dfe``, another file beside it (W596)."""
 
-    def hash_all(paths: "list[Path]") -> "dict[Path, tuple[str, int]]":
-        out: "dict[Path, tuple[str, int]]" = {}
-        unique = list(dict.fromkeys(paths))
+    def hash_all(paths: "list[Path]") -> "dict[str, tuple[str, int]]":
+        out: "dict[str, tuple[str, int]]" = {}
+        unique = list({str(path): path for path in paths}.values())
         cache = {} if cache_file is None else _load(cache_file)
         groups: "dict[str, dict[str, tuple[Any, ...]]]" = {}
-        network: "dict[Path, bool]" = {}
+        network: "dict[str, bool]" = {}
         for path in unique:
             absolute = Path(os.path.abspath(path))
             parent = absolute.parent
-            if parent not in network:
-                network[parent] = payload_manifest._is_network_fs(parent)
-            found = None if network[parent] else _candidate(absolute)
+            if str(parent) not in network:
+                network[str(parent)] = payload_manifest._is_network_fs(parent)
+            found = None if network[str(parent)] else _candidate(absolute)
             if found is not None and absolute.anchor:
                 groups.setdefault(absolute.anchor, {})[absolute.relative_to(absolute.anchor).as_posix()] = found
         current = frozenset(anchor + rel for anchor, candidates in groups.items() for rel in candidates)
@@ -101,14 +102,14 @@ def hasher(cache_file: "Path | None", rehash: bool, plain: "Callable[[Path], tup
                 if now is None or now != candidates[rel]:          # every field of the key
                     cache.pop(anchor + rel, None)                    # changed under us: read again below, and not cached
                     continue
-                out[path] = (str(entry["sha256"]), int(entry["size"]))
+                out[str(path)] = (str(entry["sha256"]), int(entry["size"]))
                 cache[anchor + rel] = fresh[rel]
         if cache_file is not None:
             _save(cache_file, cache, current)
-        result: "dict[Path, tuple[str, int]]" = {}
+        result: "dict[str, tuple[str, int]]" = {}
         for path in unique:
-            absolute = Path(os.path.abspath(path))
-            result[path] = out[absolute] if absolute in out else plain(path)
+            key = str(Path(os.path.abspath(path)))
+            result[str(path)] = out[key] if key in out else plain(path)
         return result
 
     return hash_all

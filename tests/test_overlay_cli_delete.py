@@ -8,6 +8,7 @@ import json
 import pathlib
 import sys
 import unittest
+from collections.abc import Callable
 from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -340,26 +341,110 @@ class TheProvedDelete(_Cli):
         self.assertIn("deleted a.txt", out)
         self.assertEqual(len(self.writer.read_store().deletes), 1)
 
-    def test_a_stale_read_gets_a_second_record_and_the_path_is_hidden(self):
+    def test_a_path_another_machine_stored_meanwhile_is_left_and_deleting_again_hides_it(self):
+        """A second record written unasked hid, and later freed, what another machine had been told is stored (W592)."""
         self.ok("init", ADDRESS)
         self.write("a.txt", b"one")
         self.ok("put", "a.txt")
         self._stale(1)
-        out = self.ok("delete", "a.txt", "--yes")
-        self.assertIn("deleted a.txt", out)
-        self.assertEqual(len(self.writer.read_store().deletes), 2, "the first record hid nothing of the newer layer; the second does")
-        self.assertNotIn("a.txt", self.writer.read_store().view())
-
-    def test_a_delete_that_cannot_hide_the_path_says_so_and_exits_1(self):
-        self.ok("init", ADDRESS)
-        self.write("a.txt", b"one")
-        self.ok("put", "a.txt")
-        self._stale(2)                                                   # both records are stale
         code, out, err = self.sf("delete", "a.txt", "--yes")
         self.assertEqual(code, 1, out + err)
-        self.assertIn("NOT deleted: a.txt", out)
+        self.assertIn("NOT deleted: another machine changed a.txt while this command ran", out)
         self.assertNotIn("deleted a.txt;", out)
         self.assertIn("a.txt", self.writer.read_store().view())
+        self.assertEqual(len(self.writer.read_store().deletes), 1)
+        self.stub.clock += 5
+        self.assertIn("deleted a.txt;", self.ok("delete", "a.txt", "--yes"))
+        self.assertNotIn("a.txt", self.writer.read_store().view())
+
+    def _while_it_runs(self, act: "Callable[[], object]", *extra: str, before: bool) -> "tuple[int, str]":
+        """``delete d`` and what it says; another machine does *act* right before its record is written, or right after."""
+        real = type(self.writer).write_record
+
+        def write(w, kind, rec):
+            if kind != "delete":
+                return real(w, kind, rec)
+            self.stub.clock += 5
+            if before:
+                act()
+                self.stub.clock += 5
+            done = real(w, kind, rec)
+            if not before:
+                self.stub.clock += 5
+                act()
+            return done
+        with patch.object(type(self.writer), "write_record", write):
+            code, out, err = self.sf("delete", "d", "--yes", *extra)
+        self.stub.clock += 5
+        return code, err + out
+
+    def test_of_a_folder_of_which_part_still_shows_says_that_the_rest_is_hidden(self):
+        """"NOT deleted" of a folder all of whose other files were hidden, and freed a week later."""
+        other = op.OverlayWriter(self.store, "m2")
+        src = self.work / "other"
+
+        def put(times: int, data: bytes = b"x") -> None:
+            for n in range(times):
+                src.write_bytes(data + b" %d" % n)
+                self.assertTrue(other.put([op.FileSpec("d/f0.txt", src, 1)]).stored)
+        for before, act, why in ((True, lambda: put(2), "changed what still shows"), (False, lambda: self.sf("undo", "d/f0.txt"), "undid part of the delete")):
+            with self.subTest(why):
+                self.setUp()
+                other = op.OverlayWriter(self.store, "m2")
+                src = self.work / "other"
+                self.ok("init", ADDRESS)
+                for n in range(3):
+                    self.write(f"d/f{n}.txt", b"%d" % n)
+                self.ok("put", "d")
+                code, out = self._while_it_runs(act, before=before)
+                self.assertEqual(code, 1, out)
+                self.assertIn("deleted in part: 2 files of d are hidden, and 1 file still shows (first: d/f0.txt)", out)
+                self.assertIn(why, out)
+                self.assertIn("sfblob undo d", out)
+                self.assertNotIn("NOT deleted", out)
+                self.assertEqual(set(self.writer.read_store().view()), {"d/f0.txt"})
+                self.ok("undo", "d")
+                self.assertEqual(len(self.writer.read_store().view()), 3)
+        code, out = self._while_it_runs(lambda: self.sf("undo", "d/f0.txt"), "--json", before=False)
+        said, = json.loads(out)["deleted"]
+        self.assertEqual((code, said["still_shown"], said["also_hidden"]), (1, ["d/f0.txt"], []))
+
+    def test_names_a_file_stored_after_the_plan_was_printed(self):
+        self.ok("init", ADDRESS)
+        self.write("d/a.txt", b"old")
+        self.ok("put", "d")
+        other, src, real = op.OverlayWriter(self.store, "m2"), self.work / "other", overlay_ops.delete
+
+        def late(*args, **kw):
+            self.stub.clock += 5
+            src.write_bytes(b"precious")
+            self.assertTrue(other.put([op.FileSpec("d/x.txt", src, 1)]).stored)
+            self.stub.clock += 5
+            return real(*args, **kw)
+        with patch.object(overlay_ops, "delete", late):
+            code, out, err = self.sf("delete", "d", "--yes")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("it also hides 1 file that another machine stored or brought back while this command ran (first: d/x.txt)", out)
+
+    def test_that_hides_what_another_machine_stored_meanwhile_says_which(self):
+        self.ok("init", ADDRESS)
+        other, src = op.OverlayWriter(self.store, "m2"), self.work / "other"
+        for n in range(40):          # the ids decide which of the two wins
+            self.write("d/a.txt", b"old %d" % n)
+            self.ok("put", "d")
+
+            def act(n: int = n) -> None:
+                src.write_bytes(b"new %d" % n)
+                self.assertTrue(other.put([op.FileSpec("d/a.txt", src, 1)]).stored)
+            code, out = self._while_it_runs(act, before=True)
+            self.assertEqual(code, 1, out)
+            if "it also hides" in out:
+                break
+            self.assertIn("NOT deleted: another machine changed d", out)
+        self.assertIn("it also hides 1 file that another machine stored or brought back while this command ran (first: d/a.txt)", out)
+        self.assertIn("sfblob undo d/a.txt", out)
+        self.ok("undo", "d/a.txt")
+        self.assertEqual(self.writer.read_store().view()["d/a.txt"], hashlib.sha256(b"new %d" % n).hexdigest())
 
     def test_another_machines_later_put_is_not_deleted_again(self):
         self.ok("init", ADDRESS)

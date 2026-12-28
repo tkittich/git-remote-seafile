@@ -47,6 +47,7 @@ from .git_util import (
     filter_existing_objects,
     install_packfile,
     is_shallow_repository,
+    lacks_objects_on_purpose,
     objects_may_be_incomplete,
     advertised_record_path,
     read_advertised_refs,
@@ -962,9 +963,9 @@ class RemoteHelper:
         return len(existing) == len(set(shas))
 
     def _served(self, shas: list[str]) -> bool:
-        """Whether *shas* are here with everything they reach; of a clone that is incomplete on purpose (shallow, partial) only that they are here.
+        """Whether *shas* are here with everything they reach; a partial clone of another server has done without what that server promised.
         A history too long to walk in the time a git command gets counts as whole: "cannot tell" must not download every pack again."""
-        return self._objects_present(shas) and (objects_may_be_incomplete() or not tips_lack_history(shas))
+        return self._objects_present(shas) and not tips_lack_history(shas, promised=lacks_objects_on_purpose())
 
     def _remote_packs(self) -> "tuple[str, dict[str, dict[str, Any]], dict[str, str]]":
         """``(folder, {name: listing entry}, {name: recorded sha256})`` of the packs to fetch: the log's list in format 2, the folder's listing otherwise."""

@@ -228,7 +228,7 @@ class ResumedRestoreTests(_Fixture):
         way = snap.payload_restore._what_is_in_the_way
         self.assertEqual(way(here / "folder", {}, "folder"), "a folder")
         self.assertIn("a file with other content", way(here / "mine.bin", {}, "mine.bin"))
-        self.assertEqual(way(here / "mine.bin", {here: {"MINE.bin", "other"}}, "mine.bin"), "this filesystem treats the name as the same as MINE.bin")
+        self.assertEqual(way(here / "mine.bin", {str(here): {"MINE.bin", "other"}}, "mine.bin"), "this filesystem treats the name as the same as MINE.bin")
 
     def test_a_continued_restore_that_cannot_compare_does_not_call_itself_complete(self):
         self._failed_restore()

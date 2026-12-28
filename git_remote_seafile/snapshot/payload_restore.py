@@ -88,6 +88,27 @@ def _retries_a_held_placement() -> bool:
     return os.name == "nt"
 
 
+def _plain(path: Path) -> str:
+    """*path* as a person writes it, without the prefix Windows wants for long ones."""
+    from . import mtimes
+    return mtimes._without_extended_prefix(str(path))
+
+
+def live_paths(client: SeafileClient, rid: str, base: str, sha: str) -> "list[str]":
+    """The names the repository says hold the object: those its index lists, or the old layout's place for a repository with no log.  Any other copy is on its way out: ``gc`` deletes it (W600)."""
+    from git_remote_seafile import payload2
+    run = payload_upload._session(client, rid, base)
+    if run.head is None:
+        return [f"{base}/objects/{sha[:2]}/{sha}"]
+    return [payload2.object_path(payload_upload.repo_of(base), name) for name in run.names_for(sha)]
+
+
+def unless_unread(client: SeafileClient, rid: str, base: str, why: "str | None") -> "str | None":
+    """*why* an object was not fetched, as no answer while a retired list that may name another copy could not be read.  Whoever acts on a failure after ``candidate_paths`` asks here (W601)."""
+    unread = None if why is None or isinstance(why, NotFetched) else payload_upload._session(client, rid, base).unread
+    return NotFetched(f"{why}; and a retired list, which may name another copy, could not be read: {next(iter(unread.values()))}") if unread else why
+
+
 def candidate_paths(client: SeafileClient, rid: str, base: str, sha: str) -> "list[str]":
     """Where a copy of the object may be: every live name of it in the repository's index, and the old layout's place for a repository with no log.
 
@@ -159,7 +180,7 @@ class ObjectsNotThere(common.SnapshotError):
 
 def _download_verified(
     client: SeafileClient, rid: str, source_paths: "list[str]", dest: Path, item: dict[str, Any], scratch: Path,
-    wrong: "list[str] | None" = None,
+    wrong: "list[str] | None" = None, took: "list[str] | None" = None,
 ) -> str | None:
     """Fetch one object to ``dest`` via a temporary file; ``None`` on success, else why not.
 
@@ -174,7 +195,7 @@ def _download_verified(
 
     What is returned for a failure is an answer only when it is not ``NotFetched``: then every copy was read whole
     from byte 0 and has other bytes, or the folder lists it with another size, or neither the server nor the folder has it.  A large file can be recorded as lost on that answer.
-    *wrong* receives the names of the damaged copies.
+    *wrong* receives the names of the damaged copies, also of those passed over before a good one; *took* the name of the copy that was good.
     """
     stem = f"{item['sha256']}.{os.getpid()}"
     parts = [scratch / (f"{stem}.{n}.part" if n else f"{stem}.part") for n in range(max(1, len(source_paths)))]
@@ -232,13 +253,15 @@ def _download_verified(
                     why = read(part, source_path)
                 except Exception as exc:  # noqa: BLE001 - a copy that cannot be fetched is not the end while another is named; a dropped transfer is waited out and continued
                     if getattr(exc, "errno", None) == errno.ENOSPC:
-                        raise common.SnapshotError(f"the disk is full while downloading into {scratch.parent.parent}") from None
+                        raise common.SnapshotError(f"the disk is full (downloading into {_plain(scratch)})") from None
                     said = str(exc) if isinstance(exc, common.SnapshotError) else f"{type(exc).__name__}: {exc}"
                     unread[source_path] = NotFetched(said)
                     passing = passing or _may_pass(exc)
                     continue
                 if why == "":
                     verified = True
+                    if took is not None:
+                        took.append(source_path)
                     break
                 if why is None:
                     unread[source_path] = None
@@ -249,6 +272,7 @@ def _download_verified(
                 break          # a refusal, and a copy that was read whole, answer the same every time (round 11b, Opus B6: four rounds of a 4 GiB object)
     finally:
         remove([each for each in parts if not (verified and each == part)])
+    wrong += damaged
     if verified:
         # Placing the file is not the transfer: a name this volume refuses or a read-only folder fails
         # the same way every time, and trying again re-downloads the whole object (fable-S3-6).
@@ -269,7 +293,6 @@ def _download_verified(
                 last = f"could not place the downloaded file: {type(exc).__name__}: {exc}"
                 break
         return NotFetched(last)          # fetched and right, but not placed here
-    wrong += damaged
     unsettled = _settled(client, rid, unread, item["size"], wrong)
     if unsettled is not None:
         return unsettled
@@ -503,7 +526,7 @@ def _claim(owners: dict[tuple[int, int], str], dest: Path, rel: str) -> str | No
     return None if first == rel else first
 
 
-def _spelled_differently(listings: "dict[Path, set[str]]", dest: Path, rel: str) -> str | None:
+def _spelled_differently(listings: "dict[str, set[str]]", dest: Path, rel: str) -> str | None:
     """The name a file already in place goes by, when it is not the manifest's spelling.
 
     The files git checked out are not in ``owners``, so on a folding volume a manifest name that differs
@@ -511,13 +534,13 @@ def _spelled_differently(listings: "dict[Path, set[str]]", dest: Path, rel: str)
     verified while only the other spelling sat on disk (review c305b0a gemini-S3-5 a).  The directory's own
     listing says which spelling the disk holds; a rerun into the same directory sees the manifest's own.
     """
-    names = listings.get(dest.parent)
+    names = listings.get(str(dest.parent))
     if names is None:
         try:
             names = {unicodedata.normalize("NFC", name) for name in os.listdir(dest.parent)}
         except OSError:
             names = set()
-        listings[dest.parent] = names
+        listings[str(dest.parent)] = names
     wanted = unicodedata.normalize("NFC", dest.name)
     if not names or wanted in names:
         return None
@@ -525,7 +548,7 @@ def _spelled_differently(listings: "dict[Path, set[str]]", dest: Path, rel: str)
     return next((name for name in sorted(names) if name.casefold() == folded), "another file")
 
 
-def _what_is_in_the_way(dest: Path, listings: "dict[Path, set[str]]", rel: str) -> str:
+def _what_is_in_the_way(dest: Path, listings: "dict[str, set[str]]", rel: str) -> str:
     """What stands at *dest*, said from what it is (round 11b, Opus B4: a file edited since the first run was called a case collision; class AC)."""
     if dest.is_symlink():
         return "a link"
@@ -542,6 +565,7 @@ def _restore_payload_files(
 ) -> int:
     from . import remote_ops, restore_names
     problems: list[str] = []
+    going: list[str] = []          # restored whole, from a copy that is out of use (W600)
     unset: list[str] = []          # restored whole, but its time or executable bit could not be set
     unholdable: list[str] = []
     done = 0
@@ -551,7 +575,7 @@ def _restore_payload_files(
     #: a folding volume maps to one file must not both count as restored (review dfd2269,
     #: gemini-4-hydrogen-2-G1.1: identical bytes made the second one "verified" in silence).
     owners: dict[tuple[int, int], str] = {}
-    listings: dict[Path, set[str]] = {}
+    listings: dict[str, set[str]] = {}
     # What the volume under *into* refuses, on every platform: a FAT volume mounted on Linux drops a trailing
     # dot (the file then sat under another name and was reported verified) or refuses a colon after the whole
     # object was downloaded (review c305b0a gemini-S3-5 b).  Windows keeps its fixed rules.
@@ -595,7 +619,8 @@ def _restore_payload_files(
             continue
         print(f"downloading [{index}/{len(files)}] {rel} ({remote_ops.human_bytes(item['size'])})", flush=True)
         tried = candidate_paths(client, rid, base, sha)
-        why = _download_verified(client, rid, tried, dest, item, scratch)
+        took: "list[str]" = []
+        why = unless_unread(client, rid, base, _download_verified(client, rid, tried, dest, item, scratch, took=took))
         answered = why == _NOT_THERE and not isinstance(why, NotFetched)          # by every name asked first: a failure there is not undone by an answer for the names that are new
         if why is not None:
             # The names were read once, at the start; a cleanup or a repair since then may have moved the object to a name this run does not
@@ -604,7 +629,7 @@ def _restore_payload_files(
             payload2.reset()
             again = [path for path in candidate_paths(client, rid, base, sha) if path not in tried]
             if again:
-                why = _download_verified(client, rid, again, dest, item, scratch)
+                why = unless_unread(client, rid, base, _download_verified(client, rid, again, dest, item, scratch, took=took))
         if why is not None:
             not_there += answered and why == _NOT_THERE and not isinstance(why, NotFetched)
             if lost is None:
@@ -613,6 +638,8 @@ def _restore_payload_files(
                     print(payload_guards.lost_note(client, rid, base), flush=True)
             problems.append(f"{rel}: recorded as lost by the repository; no copy exists ({why})" if sha in lost else f"{rel}: {why}")
             continue
+        if took and took[0] not in live_paths(client, rid, base, sha):
+            going.append(rel)
         if not dest.is_file():       # a placement that reported success must have left the file (round 4, DeepSeek N4)
             problems.append(f"{rel}: downloaded and verified, but the file is not in place")
             continue
@@ -629,6 +656,9 @@ def _restore_payload_files(
               "restored:\n  " + "\n  ".join(unholdable[:20])
               + (f"\n  ... and {len(unholdable) - 20} more" if len(unholdable) > 20 else "")
               + "\nRestore onto a Linux or macOS file system to get them.", flush=True)
+    if going:
+        print(f"Warning: {len(going)} large file(s) were restored from a copy that is out of use, e.g. {going[0]}. The copy that the "
+              "repository lists is gone, damaged or could not be read: run 'git seafile-snapshot payload verify all' to see what to do", file=sys.stderr, flush=True)
     if unset:
         print(f"Warning: {len(unset)} large file(s) were restored, but the time or the executable bit of each could not be set, e.g. {unset[0]}", file=sys.stderr, flush=True)
     if problems:

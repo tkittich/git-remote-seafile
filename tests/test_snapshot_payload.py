@@ -2155,7 +2155,7 @@ class PayloadRetentionTests(_PayloadFixture):
         self.stub.files[REPO_ID][key] = b"in flight"
         rc, out, err = self.gc("--payload-delete")
         self.assertEqual(rc, 0, out + err)
-        self.assertIn("unnamed: 1 upload(s)", out)
+        self.assertIn("unnamed: 1 file(s)", out)
         self.assertIn(key, self.server_files())
         self.forget(31)
         self.assertIn(key, self.server_files())
@@ -2170,7 +2170,7 @@ class PayloadRetentionTests(_PayloadFixture):
         self._log(lambda state: repolog.State(**{**state.__dict__, "indexes": state.indexes + (listed,)}))
         notes = self.forget(31).notes or []
         self.assertIn(orphan, self.server_files(), "a name an index lists is never deleted")
-        self.assertTrue([n for n in notes if n.endswith(f"{name} is left alone: it is named by an index, or the indexes could not be read")], notes)
+        self.assertTrue([n for n in notes if n.endswith(f"{name} is left alone: it is named by an index")], notes)
         self.assertFalse([r for r in self.head().state.retired if r.kind == "deleting"], "a name left alone on purpose keeps its list for ever")
 
     def test_a_server_whose_date_header_runs_ahead_of_its_listed_times_deletes_nothing_early(self):
@@ -2644,7 +2644,7 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertIn(stranger, self.server_files())
         self.assertIn(part, self.server_files())
         rc, out, err = self.gc()
-        self.assertIn("unnamed: 2 upload(s)", out)
+        self.assertIn("unnamed: 2 file(s)", out)
         self.assertIn("unused : 0 object(s)", out)
 
     def test_gc_refuses_when_a_ref_is_a_conflict_copy(self):
@@ -2895,7 +2895,8 @@ class PayloadRetentionTests(_PayloadFixture):
         with unittest.mock.patch.object(SeafileClient, "list_dir", liar):
             rc_gc, out_gc, err_gc = self.gc()
         self.assertNotIn("Traceback", err_gc)
-        self.assertEqual(rc_gc, 0, out_gc + err_gc)
+        self.assertEqual(rc_gc, 1, out_gc + err_gc)          # W605: whether they are whole cannot be told
+        self.assertIn("without a size, so it cannot be told whether it is whole", err_gc)
 
     def test_gc_protects_a_snapshot_reachable_only_from_a_local_tag(self):
         self.assertEqual(self.snapshot()[0], 0)
@@ -3344,7 +3345,7 @@ class PayloadRetentionTests(_PayloadFixture):
         real = snap.payload_restore._download_verified
         done = {}
 
-        def move_then_download(client, rid, paths, dest, item, scratch):
+        def move_then_download(client, rid, paths, dest, item, scratch, **kw):
             if not done and item["sha256"] == sha:
                 done["x"] = True                              # the object moves after this run read the names
                 new_name = f"{sha}-5-0badc0de"
@@ -3355,7 +3356,7 @@ class PayloadRetentionTests(_PayloadFixture):
                 others = [n for ns in payload2.read_listing(client2, rid2, repo, self.head().state.indexes).names.values() for n in ns if n != old_name]
                 listed = payload2.write_index(client2, rid2, repo, 5, sorted(others + [new_name]))
                 self._log(lambda state: repolog.State(**{**state.__dict__, "indexes": (listed,)}))
-            return real(client, rid, paths, dest, item, scratch)
+            return real(client, rid, paths, dest, item, scratch, **kw)
 
         with unittest.mock.patch.object(snap.payload_restore, "_download_verified", move_then_download):
             rc, out, err, into = self.restore("reread")

@@ -726,8 +726,8 @@ def tracked_remote_names(remote: str) -> set[str]:
     return names
 
 
-def has_promisor_remote() -> bool:
-    """True if any remote is a promisor -- i.e. a partial or blobless clone.
+def _promisor_remotes() -> "list[str]":
+    """The remotes git may fetch a missing object from -- there is one in a partial or blobless clone.
 
     ``git clone --filter=blob:none`` records the remote it may lazily fetch
     from as ``remote.<name>.promisor = true``.  That is the durable marker of a
@@ -736,14 +736,28 @@ def has_promisor_remote() -> bool:
     """
     out, err, code = _repo_git("config", "--get-regexp", r"^remote\..*\.promisor$")
     if code == 1:
-        return False
+        return []
     if code != 0:
         raise GitError(f"git could not say whether this is a partial clone: {err.decode('utf-8', 'replace').strip()}")
-    for line in out.decode("utf-8", errors="replace").splitlines():
-        parts = line.split(None, 1)
-        if len(parts) == 2 and parts[1].strip().lower() == "true":
-            return True
-    return False
+    parts = [line.rsplit(None, 1) for line in lines(out.decode("utf-8", errors="replace"))]
+    return [p[0][len("remote."):-len(".promisor")] for p in parts if len(p) == 2 and p[1].lower() == "true"]
+
+
+def has_promisor_remote() -> bool:
+    return bool(_promisor_remotes())
+
+
+def lacks_objects_on_purpose() -> bool:
+    """True for a partial clone of a server that is not ours, or when that cannot be told: a plain walk there ends at the first object left on that server.  A ``--filter`` given to a clone from
+    Seafile marks it too, and leaves nothing out (the helper downloads every object); a shallow clone's walk ends at its boundary, and a borrowing one's goes on in the other store (W598)."""
+    try:
+        for remote in _promisor_remotes():
+            out, _err, code = _repo_git("config", "--get", f"remote.{remote}.url")
+            if code != 0 or not out.strip().startswith(b"seafile://"):
+                return True
+        return False
+    except (GitError, OSError):
+        return True
 
 
 def leads_elsewhere(st: "os.stat_result") -> bool:
@@ -787,10 +801,12 @@ def objects_may_be_incomplete() -> bool:
         return True
 
 
-def tips_lack_history(shas: "list[str]") -> bool:
-    """True when git walked from *shas* and ended with an error, which is what a missing object gives.  A walk that took too long, or could not start, proves nothing."""
+def tips_lack_history(shas: "list[str]", *, promised: bool = False) -> bool:
+    """True when git walked from *shas* and ended with an error, which is what a missing object gives.  A walk that took too long, or could not start, proves nothing.
+    *promised*: what the server of a partial clone promised to have is not missing."""
     try:
-        return run_git(["rev-list", "--objects", "--quiet", "--stdin"], input_bytes=("\n".join(dict.fromkeys(shas)) + "\n").encode("ascii"))[2] != 0
+        return run_git(["rev-list", "--objects", "--quiet", *(["--exclude-promisor-objects"] if promised else []), "--stdin"], input_bytes=("\n".join(dict.fromkeys(shas)) + "\n").encode("ascii"),
+                       env={**os.environ, "GIT_NO_LAZY_FETCH": "1"})[2] != 0          # the question is what is here: git is not to go and get it (from 2.44)
     except GitError:
         return False
 

@@ -79,9 +79,28 @@ def what_the_shell_changes(args: str) -> "str | None":
     return url if re.search(r"[$`]" if quoted else r"[$`&;'()<>|*?#{}!\"\s]", url) else None
 
 
+_WORDS = (re.compile(r"""(?:"[^"]*"|'[^']*'|[^"\s])+"""), re.compile(r"""(?:"[^"]*"|[^"\s])+"""))          # the second for a lone ' in a name (O'Brien)
+
+_SPACE = re.compile(r"\s*")
+
+
+def _command_of(args: str) -> "tuple[str, str] | None":
+    """``(what stands before it, the address)`` of an ``args`` value that names ``lfs-transfer``; ``None`` for one that does not.
+    Something stands before it where ``path`` was set by hand to a program that starts this one: ``-m git_remote_seafile`` for a Python (W588).  The word inside quotes is part of an address or a path."""
+    args = args.strip()
+    for words in _WORDS:
+        at = 0
+        while word := words.match(args, at):          # word by word, so that no odd value takes long
+            if word[0] == "lfs-transfer" and (word.end() == len(args) or args[word.end()].isspace()):
+                return args[:at], args[word.end():].lstrip()
+            at = _SPACE.match(args, word.end()).end()          # type: ignore[union-attr]
+    return None
+
+
 def url_from_args(args: str) -> str:
     """The URL an ``args`` value written by :func:`agent_args` (or by hand) names."""
-    rest = args[len("lfs-transfer "):].strip() if args.startswith("lfs-transfer ") else args.strip()
+    command = _command_of(args)
+    rest = (command[1] if command else args).strip()
     if len(rest) >= 2 and rest[0] == rest[-1] == '"':
         rest = rest[1:-1]
     return rest
@@ -118,7 +137,7 @@ def stale_lfs_destination() -> tuple[str, list[str]] | None:
     if code != 0:
         return None
     args, code = _git("config", "--local", "--get", f"{AGENT}.args")
-    if code != 0 or not args.startswith("lfs-transfer "):
+    if code != 0 or _command_of(args) is None:
         return None
     configured = url_from_args(args)
     remotes = sorted({url for _n, url in repository_remotes() if url.lower().startswith("seafile://")})
@@ -130,7 +149,7 @@ def stale_lfs_destination() -> tuple[str, list[str]] | None:
 def broken_lfs_address() -> "str | None":
     """The address this repository's LFS agent is given in a form the shell changes (see :func:`what_the_shell_changes`)."""
     args, code = _git("config", "--local", "--get", f"{AGENT}.args")
-    return what_the_shell_changes(args) if code == 0 and args.startswith("lfs-transfer ") else None
+    return what_the_shell_changes(args) if code == 0 and _command_of(args) else None
 
 
 def run_lfs_setup(rest: list[str]) -> int:
@@ -175,17 +194,27 @@ def run_lfs_setup(rest: list[str]) -> int:
                                   "cannot be handed intact."))
 
     previous, _ = _git("config", "--local", "--get", f"{AGENT}.args")
+    before = ""
     try:
-        # A path set by hand (an install that is not on PATH) is kept.
+        # A path set by hand (an install that is not on PATH) is kept, and so is what its arguments start with.
         own_path, _ = _git("config", "--local", "--get", f"{AGENT}.path")
         if own_path and own_path != "git-remote-seafile":
             report.note(f"keeping {AGENT}.path = {own_path}")
+            command = _command_of(previous)
+            if previous and command is None:
+                report.error(f"{AGENT}.path is {own_path}, set by hand, and {AGENT}.args is '{mask_url(previous)}', which does not say where the address goes. "
+                             f"Nothing was changed. Either end the arguments with 'lfs-transfer {_shell_safe(url)}', or let lfs-setup write both: "
+                             f"run 'git config --local --remove-section {AGENT}' and lfs-setup again")
+                return report.finish()
+            before = command[0] if command else ""
+            if before:
+                report.note(f"keeping what {AGENT}.args starts with: {before.strip()}")
         own_direction, _ = _git("config", "--local", "--get", f"{AGENT}.direction")          # a direction set by hand is kept, as the path is (round 8, W167 row 9)
         if own_direction and own_direction != "both":
             report.note(f"keeping {AGENT}.direction = {own_direction}")
         changed = [
             _set(f"{AGENT}.path", own_path or "git-remote-seafile"),
-            _set(f"{AGENT}.args", agent_args(url)),
+            _set(f"{AGENT}.args", before + agent_args(url)),
             _set(f"{AGENT}.direction", own_direction or "both"),
         ]
         ours = sorted({n for n, u in remotes if u.lower().startswith("seafile://")})

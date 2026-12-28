@@ -10,7 +10,7 @@ import unittest
 BLOB = pathlib.Path(__file__).resolve().parent.parent / "git_remote_seafile" / "blob"
 LONG = 60       # lines of one function
 
-LIMITS = {"long functions": 11, "private names of another module": 183, "catch-all handlers": 15}
+LIMITS = {"long functions": 11, "private names of another module": 180, "catch-all handlers": 15}
 
 
 def count(source: str) -> "dict[str, int]":
@@ -119,7 +119,7 @@ ROOT = BLOB.parent.parent
 #: the writes of the server client: a test double that defines or fakes one of these stands in for it
 WRITES = {"upload_file", "mkdir_p", "delete_entry", "delete_file_checked", "batch_delete_files", "remove_leftover", "move_entries", "copy_entries", "rename_entry", "rename_dir"}
 #: the whole package, and the tests' stand-ins for the client.  Only down.
-PACKAGE_LIMITS = {"splitlines on text": 30, "one not-found read as an empty folder": 1, "catch-all handlers": 133, "client typed as Any": 0, "functions over 80 lines": 49, "hand-made fake writes in tests": 28, "MagicMock clients in tests": 210}
+PACKAGE_LIMITS = {"splitlines on text": 29, "one not-found read as an empty folder": 1, "catch-all handlers": 133, "client typed as Any": 0, "functions over 80 lines": 49, "hand-made fake writes in tests": 28, "MagicMock clients in tests": 210}
 
 
 def count_package(source: str) -> "dict[str, int]":

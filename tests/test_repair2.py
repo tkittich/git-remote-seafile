@@ -518,6 +518,28 @@ class Repair2Tests(unittest.TestCase):
         self.repair()
         self.assertEqual(len(payload2.read_listing(self.client, self.rid, REPO, self.head().state.indexes).names[a]), 1)
 
+    def test_an_old_large_file_on_its_way_out_is_not_listed_again(self):
+        """W599 takes in what only the old folder holds; what a list there has retired is what a cleanup or the upgrade is done with."""
+        from dataclasses import replace
+        from git_remote_seafile import lists2, payload2
+        a, b = "ab" * 32, "cd" * 32
+        self.damaged_index_over((f"{b}-1-cafebabe", b"bbbb"))
+        self.client.mkdir_p(self.rid, f"{REPO}/payload/objects/ab")
+        self.client.upload_file(self.rid, f"{REPO}/payload/objects/ab", a, b"aaaa", replace=False)
+        retired = lists2.retired(lists2.write_lists(self.client, self.rid, REPO, "retired", 0, [f"payload/objects/ab/{a}"]), "removed", 0)
+        repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, retired=state.retired + retired), started_from=None)
+        self.repair()
+        self.assertEqual(sorted(payload2.read_listing(self.client, self.rid, REPO, self.head().state.indexes).names), [b])
+
+    def test_two_copies_of_one_name_and_size_with_different_contents_are_both_listed(self):
+        """W608: one is damaged.  The one left out of the index was swept a month later, and it could be the whole one."""
+        from git_remote_seafile import payload2
+        a = "ab" * 32
+        self.damaged_index_over((f"{a}-1-deadbeef", b"aaaa"), (f"{a}-9-0badc0de", b"aaxa"))
+        self.repair()
+        names = payload2.read_listing(self.client, self.rid, REPO, self.head().state.indexes).names[a]
+        self.assertEqual({self.files[payload2.object_path(REPO, name)] for name in names}, {b"aaaa", b"aaxa"})
+
     def test_an_index_is_rebuilt_over_copies_under_new_names_and_the_old_objects_are_untouched(self):
         """Second review round A3: a repair never names a file that exists but that no entry names (its delete may be on its way)."""
         from git_remote_seafile import payload2

@@ -7,7 +7,6 @@ import json
 import os
 import re
 import socket
-import sys
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -243,28 +242,6 @@ def _sha256(path: Path) -> str:
         for block in iter(lambda: f.read(1 << 20), b""):
             h.update(block)
     return h.hexdigest()
-
-
-def _folds_case(m: Machine, directory: "str | None" = None) -> bool:
-    """Whether names that differ only in case are one file where *directory* lies.  Probed with a throwaway file in the nearest folder that exists and can be written (a USB stick or a
-    share does not follow the machine's usual rule); without that, the platform's usual answer."""
-    usual = m.flavor == "windows" or sys.platform == "darwin"
-    if directory is None:
-        return usual
-    at = Path(directory)
-    while not at.is_dir() and at != at.parent:
-        at = at.parent
-    probe = at / f".sfblob-case-{os.urandom(6).hex()}"
-    try:
-        before = at.stat()
-        probe.write_bytes(b"")
-        try:
-            return (at / probe.name.upper()).exists()
-        finally:
-            probe.unlink(missing_ok=True)
-            os.utime(at, ns=(before.st_atime_ns, before.st_mtime_ns))          # the probe must not change a folder time a get is about to keep or restore
-    except OSError:
-        return usual
 
 
 def _pure(flavor: Flavor) -> "type[PurePath]":

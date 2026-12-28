@@ -225,7 +225,7 @@ class OverlayWriter:
         self._held: "list[tuple[str, str | None, int, bytes]]" = []       # bodies read cold and decoded, not yet in the cache: admitted when their folder is listed again and is unchanged
         self._bodies: "dict[tuple[str, object, object], bytes]" = {}   # record bodies this writer has read, by (path, listed size): the after-read and a retry read only what is new
         self._pending_listing: "freshness.Listing | None" = None   # the ``pending/`` listing the witness proved through ``last_root`` (reused by the stale-read check, D77)
-        self.hasher: "Callable[[list[Path]], dict[Path, tuple[str, int]]] | None" = None    # the sources' hashes, with a cache of what cannot have changed (BACKLOG 11n); ``None``: read every file
+        self.hasher: "Callable[[list[Path]], dict[str, tuple[str, int]]] | None" = None    # the sources' hashes, with a cache of what cannot have changed (BACKLOG 11n); ``None``: read every file
         self.notes: "list[str]" = []                          # what the person should be told after the put
         self._said_no_layers = False
         self.new_objects: "dict[str, int]" = {}               # digest -> size of what this put found absent and stored
@@ -887,7 +887,7 @@ class OverlayWriter:
                     raise StoreError(f"{spec.path}: a file without a source needs its hash and size")
                 hashed.append((spec, spec.digest, spec.size))
                 continue
-            digest, size = known[spec.source] if spec.source in known else sha256_file(spec.source)
+            digest, size = known[str(spec.source)] if str(spec.source) in known else sha256_file(spec.source)
             hashed.append((spec, digest, size))
         objects = [d for _, d, _ in hashed]
         tree = tree_of(hashed, comp, {unicodedata.normalize("NFC", k): v for k, v in (folders or {}).items()})

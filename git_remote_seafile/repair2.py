@@ -255,10 +255,12 @@ def _fan_out_folders(client: SeafileClient, repo_id: str, base: str) -> "list[st
     return [f"{n:02x}" for n in range(256) if f"{n:02x}" in there]
 
 
-def _one_of_each(names: "dict[str, int]") -> "dict[str, int]":
-    """One name for each content and size: a rebuild that was killed left its copies beside the originals, and copying both doubled them every time, until the quota refused (W379)."""
-    kept = {(payload2.parse_name(name)[0], size): name for name, size in sorted(names.items())}          # type: ignore[index]
-    return {name: size for (_sha, size), name in kept.items()}
+def _one_of_each(names: "dict[str, int]", ids: "dict[str, Any]") -> "dict[str, int]":
+    """One name for each content: a rebuild that was killed left its copies beside the originals, and copying both doubled them every time, until the quota refused (W379).
+
+    The same hash and size in the name is not the same content: one of two may be damaged, and the other, left out of the index, would be swept.  The server's id of the file tells (W608)."""
+    kept = {(name[:64], size, ids.get(name)): name for name, size in sorted(names.items())}
+    return {name: size for (_sha, size, _id), name in kept.items()}
 
 
 def _rebuild_indexes(client: SeafileClient, repo_id: str, base: str, head: repolog.Head, bad: "list[repolog.Listed]") -> repolog.Head:
@@ -269,7 +271,8 @@ def _rebuild_indexes(client: SeafileClient, repo_id: str, base: str, head: repol
     folder of this run, renamed there to ``<sha>-<this entry's number>-<random>``, and moved into its fan-out folder; only the copies that a fresh
     listing shows at the original's size are named.  A delete that lands on the old name later does not matter.  Sizes are what is checked
     (``payload verify`` reads the bytes).  Adds only: the damaged list files move to a retired list of kind *damaged*, and no object is touched.
-    What a retired list still names is not copied (it is on its way out)."""
+    What a retired list still names is not copied (it is on its way out).  A file that only the old layout's folder holds is taken in with them: the lost index can be a take-in's own (a
+    library put back to just before its entry), and nothing else would list that file again (W599)."""
     retired_now: "set[str]" = set()
     for item in head.state.retired:
         try:
@@ -279,18 +282,27 @@ def _rebuild_indexes(client: SeafileClient, repo_id: str, base: str, head: repol
                 raise _Moved from exc
             raise UpgradeError(f"the retired list {item.name} cannot be read ({exc}), so the index is not rebuilt now: nothing it names may be adopted unread; run repair again") from exc
     candidates: "dict[str, dict[str, int]]" = {}          # fan-out folder -> {name: size}
+    ids: "dict[str, Any]" = {}
     for prefix in _fan_out_folders(client, repo_id, base):
         for entry in _listed_folder(client, repo_id, f"{base}/{payload2.FOLDER}/{prefix}"):
             name = entry.get("name", "") if isinstance(entry, dict) else ""
             parsed = payload2.parse_name(name) if isinstance(name, str) else None
             if parsed is not None and entry.get("type") != "dir" and f"{payload2.FOLDER}/{prefix}/{name}" not in retired_now:
+                ids[name] = entry.get("id")
                 candidates.setdefault(prefix, {})[name] = listed_size(entry)          # a listing without a size stops the rebuild: an object left out of the new index is one `gc` takes for named by nothing (round 10, R10-11)
-    candidates = {prefix: _one_of_each(names) for prefix, names in candidates.items()}
-    short = upgrade2.quota_short(client, sum(size for names in candidates.values() for size in names.values()))          # the take-in asks before it copies (round 11, O5); the rebuild copied every object with no look (round 12, P2-9)
+    candidates = {prefix: _one_of_each(names, ids) for prefix, names in candidates.items()}
+    held = {name[:64] for names in candidates.values() for name in names}
+    late = {prefix: {n: size for n, size in names.items() if n[:64] not in held and f"payload/objects/{prefix}/{n}" not in retired_now}
+            for prefix, names in upgrade2._old_objects(client, repo_id, base).items()}
+    late = {prefix: names for prefix, names in late.items() if names}
+    short = upgrade2.quota_short(client, sum(size for found in (candidates, late) for names in found.values() for size in names.values()))          # the take-in asks before it copies (round 11, O5); the rebuild copied every object with no look (round 12, P2-9)
     if short:
         raise UpgradeError(f"not started: {short.replace('the upgrade copies', 'the rebuild copies')}. Free space first; nothing was changed")
     start = head.top + 1
     adopted, skipped = payload2.copy_under_new_names(client, repo_id, base, f"{base}/{payload2.FOLDER}", candidates, start)
+    if not skipped:
+        more, skipped = payload2.copy_under_new_names(client, repo_id, base, f"{base}/payload/objects", late, start)
+        adopted += more
     if skipped:          # an index rebuilt without them would be readable, so no later run would look again, and `gc` would delete them as named by nothing
         raise UpgradeError(f"{skipped} large-file object(s) could not be copied to a new name, so the index was not rebuilt and nothing was changed; run repair again")
     new_indexes = payload2.write_indexes(client, repo_id, base, start, sorted(adopted))

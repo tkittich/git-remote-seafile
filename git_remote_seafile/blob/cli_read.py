@@ -21,7 +21,7 @@ from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Sessio
                               require_write, session_of)
 from .store import NotInStore, ReadBackMismatch, Store, StoreError, StoreTransportError
 from .names import is_link_or_junction
-from .cli_common import (EXIT_PARTIAL, EXIT_TRANSPORT, Machine, Printer, _candidates, _folds_case, _pure, _quote, _sha256, _size, reading_at, _what, _who_wrote)
+from .cli_common import (EXIT_PARTIAL, EXIT_TRANSPORT, Machine, Printer, _candidates, _pure, _quote, _sha256, _size, reading_at, _what, _who_wrote)
 
 
 # ---- reading a name -----------------------------------------------------------------------------------------------------------------------------------
@@ -69,18 +69,35 @@ def _one_entry(a: str, b: str) -> bool:
         return False
 
 
-def require_not_another_file(m: Machine, tgt: _Target) -> None:
-    """For a command that replaces or hides: a word that names a file in the current folder and, only because that one is not stored, was taken for a stored name
-    means one file to the person and another to the store.  ``get x --overwrite`` replaced the ``x`` under home, ``delete x`` hid it (W580)."""
-    typed = os.path.join(m.cwd(), tgt.typed.rstrip("/\\"))
+def _typed_place(m: Machine, tgt: _Target) -> str:
+    return os.path.join(m.cwd(), tgt.typed.rstrip("/\\"))
+
+
+def _two_files(m: Machine, tgt: _Target) -> "tuple[bool, tuple[PurePath, list[str]] | None]":
+    """Whether the typed word names one file in the current folder and another in the store, and the stored one's own place here."""
+    typed = _typed_place(m, tgt)
     if tgt.route != "name" or tgt.top or not os.path.lexists(typed):
-        return
+        return False, None
     try:
         own = names.own_base(tgt.name, flavor=m.flavor, home=m.realpath(m.home), roots=m.roots.load())
     except NamesError:
         own = None
-    if own is not None and _one_entry(typed, str(own[0].joinpath(*own[1]))):
-        return          # the stored name's own place: a link there now, or a name whose case changed
+    return not (own is not None and _one_entry(typed, str(own[0].joinpath(*own[1])))), own          # its own place: a link there now, or a name whose case changed
+
+
+def _lands_on_the_typed_file(m: Machine, tgt: _Target, output: str) -> bool:
+    """Whether ``-o`` *output* puts what *tgt* names in the place of the file or folder typed: ``get x -o .`` in a folder with an ``x`` of its own (W595)."""
+    out = m.realpath(os.path.join(m.cwd(), output))
+    into = os.path.isdir(out) or output.endswith(("/", "\\"))
+    return _one_entry(_typed_place(m, tgt), os.path.join(out, tgt.name.split("/")[-1]) if into and not tgt.contents else out)
+
+
+def require_not_another_file(m: Machine, tgt: _Target) -> None:
+    """For a command that replaces or hides: a word that names a file in the current folder and, only because that one is not stored, was taken for a stored name
+    means one file to the person and another to the store.  ``get x --overwrite`` replaced the ``x`` under home, ``delete x`` hid it (W580)."""
+    two, own = _two_files(m, tgt)
+    if not two:
+        return
     where = f"run the command in {_quote(str(own[0]))}, for {_quote(tgt.typed)} alone" if own is not None else "run it in a folder that has nothing of that name"
     raise Refusal("two-files", f"{tgt.typed} here is not in the store, and the store has another file or folder of that name ({tgt.name}); nothing was changed", f"for the stored one, {where}")
 
@@ -267,6 +284,8 @@ def _get_to_stdout(m: Machine, p: Printer, args: argparse.Namespace, sess: Any) 
         if matched != [tgt.name]:
             raise Refusal("one-file", f"{typed} is {'a folder' if matched else 'not stored'}: -o - writes one file", "sfblob ls " + _quote(typed))
         ref = refs.full(f"sha256:{view[tgt.name][0]}")
+        if _two_files(m, tgt)[0]:
+            p.note(f"Note: this is the stored file {tgt.name}; the {typed} in this folder is another one and is not in the store")
     if not args.dry_run:
         p.out.flush()
         _or_rescued(store, p, typed, ref.hex, None, lambda: store.cat(ref, still.OnTheScreen(stream) if p.out.isatty() else stream))
@@ -290,7 +309,7 @@ def _finisher(p: Printer, stored: str, mtime_ns: int, runnable: bool) -> "Callab
 
 
 def _one_file(a: str, b: Path) -> bool:
-    """Whether two names are one file here.  Asked of the volume for names that only full Unicode folding makes equal (``stra\u00dfe``, ``strasse``): Windows keeps them apart, another may not."""
+    """Whether two names are one file here, asked of the volume: no table of ours is the volume's own (``stra\u00dfe`` and ``STRA\u1e9eE`` are two files on Windows, W596)."""
     try:
         return os.path.samefile(a, b)
     except OSError:
@@ -325,12 +344,12 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     problems: "list[str]" = []
     results: "list[dict[str, Any]]" = []
     folded: "dict[str, list[tuple[str, str]]]" = {}          # case-folded destination -> every (stored name, destination) under it
-    folds: "dict[str, bool]" = {}                                              # per destination folder: its volume decides whether two names are one
     times = _FolderTimes()
     plans = [(typed, _resolve(m, entry, known, typed, args.at)) for typed in args.paths]           # every typed word is resolved before anything is written
-    if args.overwrite and not args.output:
+    if args.overwrite:
         for _typed, tgt in plans:
-            require_not_another_file(m, tgt)
+            if not args.output or _lands_on_the_typed_file(m, tgt, args.output):
+                require_not_another_file(m, tgt)
     place: "placement.Placement | None" = None
     apart_count: "dict[str, int]" = {}
     me = placement.account(store)                                                            # who wrote what is worked out for every get: -o DIR chooses the place, never the execute bit
@@ -395,12 +414,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 p.line("would " + line)
                 continue
             key = str(tpath).casefold()                                               # the volume is asked only when two stored names differ in nothing but case
-            clash = ""
-            others = [x for x in folded.get(key, []) if x[0] != stored]
-            if others:
-                if dest_root not in folds:
-                    folds[dest_root] = _folds_case(m, None if args.dry_run else dest_root)
-                clash = next((name for name, other in others if other == str(tpath) or (folds[dest_root] if names.fold(other) == names.fold(str(tpath)) else _one_file(other, tpath))), "")
+            clash = next((name for name, other in folded.get(key, []) if name != stored and (other == str(tpath) or _one_file(other, tpath))), "")
             if clash:
                 problems.append(f"{stored}: would replace {clash} (the names differ only by case and this volume does not tell them apart): -o DIR puts it elsewhere")
                 failed += 1

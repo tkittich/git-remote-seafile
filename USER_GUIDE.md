@@ -500,7 +500,9 @@ git remote add origin seafile://code/myproject
    account URL already includes the path, and nothing needs typing: `git remote add origin
    seafile://code/myproject` finds it. A URL that names only the host
    (`seafile://https://corp.example.com/code/myproject`) also picks the path up from the account
-   or from `SEAFILE_SERVER`, because both name the same host and port.
+   or from `SEAFILE_SERVER`, because both name the same host and port. Where your settings name
+   an account (`username`, or one in the address), the client's login is used only when it is that
+   account's: otherwise the command stops and names who is signed in there.
 
 What the path changes, and what it does not:
 
@@ -755,7 +757,7 @@ A push that stores a file over 100 MiB in git itself (not through LFS) says so a
 **Keep an independently verified copy.** An upload can reuse an object with the expected name and size without reading it back. A damaged object of the same size can therefore survive a successful push. Downloads check the content hash. For a recovery check, fetch the affected objects into a separate empty LFS cache and compare the bytes with the expected object IDs. If they differ, preserve the good local copy and the damaged store. Recover from verified backup data or use a separate destination. Repeating the push may skip the same object again.
 
 ### 11.1 Configure Git LFS in Your Repository
-**The easy way:** in the repository, run `git-remote-seafile lfs-setup`. It reads the library from the repository's `seafile://` remote (or from a URL you pass), writes the settings below, and is safe to run again, which is also how you repoint LFS after the remote moves. If the repository has other remotes it selects the agent for the `seafile://` ones only (see the warning below); `git config lfs.standalonetransferagent seafile` sends the large files of every remote to Seafile, if you mean that. It also warns when `git-remote-seafile` is not on `PATH` or Git LFS is not installed, and `doctor`, run inside the repository, warns when the LFS settings still name a library the repository's remote no longer does.
+**The easy way:** in the repository, run `git-remote-seafile lfs-setup`. It reads the library from the repository's `seafile://` remote (or from a URL you pass), writes the settings below, and is safe to run again, which is also how you repoint LFS after the remote moves. An agent `path` you set by hand is kept, with what its `args` hold before `lfs-transfer`. If the repository has other remotes it selects the agent for the `seafile://` ones only (see the warning below); `git config lfs.standalonetransferagent seafile` sends the large files of every remote to Seafile, if you mean that. It also warns when `git-remote-seafile` is not on `PATH` or Git LFS is not installed, and `doctor`, run inside the repository, warns when the LFS settings still name a library the repository's remote no longer does.
 
 By hand, in your local repository:
 ```bash

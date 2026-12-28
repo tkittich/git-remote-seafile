@@ -5,6 +5,7 @@ import argparse
 import contextlib
 import os
 import re
+import secrets
 import shutil
 import stat
 import subprocess
@@ -31,6 +32,9 @@ from . import restore_only
 #: and a checkout roughly doubles the cloned bytes, so this is a floor, not
 #: an estimate.
 _CLONE_FLOOR_BYTES = 1024 ** 3
+
+#: Set by the clone of a restore, with a value of that run alone: a failed run removes only a ``.git`` that carries it.
+_RUN_MARK = "seafilesnapshot.restorerun"
 
 
 def _unrepresentable_paths(repo: Path, rev: str) -> list[str]:
@@ -473,13 +477,31 @@ def _first_missing(path: Path) -> "Path | None":
     return missing
 
 
-def _take_back(into: Path, first_new: "Path | None") -> bool:
+def _an_earlier_restore(into: Path) -> str:
+    """What to add about a folder that is not empty, when a restore made it.  One that was stopped before its large files were begun leaves no mark that says so, and cannot be continued."""
+    try:
+        made = payload_restore.in_restored(into, "config", "--local", "--get-regexp", f"^({remote_ops._RESTORED_MARK}|{_RUN_MARK})$") is not None
+    except common.SnapshotError:
+        made = False
+    return ". An earlier restore made it: if that one did not finish, delete the folder first, or restore into another one" if made else ""
+
+
+def _made_by(into: Path, run: str) -> bool:
+    """Whether the ``.git`` in *into* was begun by this run's own clone: git writes the settings named on its command line before it asks the remote for anything."""
+    try:
+        return run in Path(payload_restore.extended_path(into / ".git" / "config")).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+
+
+def _take_back(into: Path, first_new: "Path | None", *, mine: bool) -> bool:
     """Remove what a failed run made, when that is no more than the clone's ``.git`` and folders with nothing in them: True when nothing of it is left.
 
-    Only for an *into* that was missing or empty when the run began, so its ``.git`` is this run's.  A folder is removed only while empty.
+    Only for an *into* that was missing or empty when the run began.  Its ``.git`` is removed only when this run's own clone made it (*mine*): another restore or a
+    person's clone may have begun in between, and git then refuses the folder (W606).  A folder is removed only while empty.
     """
     if into.is_dir():
-        if [entry.name for entry in into.iterdir()] not in ([], [".git"]):
+        if [entry.name for entry in into.iterdir()] not in ([], [".git"] if mine else []):
             return False
         try:
             if (into / ".git").is_dir():
@@ -587,10 +609,17 @@ def restore(
             raise common.SnapshotError(f"{exc}\n{_how_to_go_on(remote, into, exc)}") from exc
     was_empty = not into.exists() or not any(into.iterdir())
     first_new = _first_missing(into)
+    run = secrets.token_hex(16)
     try:
         return _restore(remote, into, branch, ref, verify, branch_explicit, allow_low_disk,
-                        payload_sample, only)
+                        payload_sample, only, run)
     except common.SnapshotError as exc:
+        mine = _made_by(into, run)
+        if not mine and into.is_dir() and any(into.iterdir()):          # before "pending" is asked: that mark would be another run's
+            if not was_empty:
+                raise
+            raise common.SnapshotError(f"{exc}\n{into} was empty when this run began and holds files that this run did not make, so it was left as it is. "
+                                       "Another restore or clone may be at work there: choose another folder.") from exc
         try:
             pending = resumable and payload_restore.pending_restore(into)
         except common.SnapshotError as unread:
@@ -598,7 +627,7 @@ def restore(
                                        "and delete the folder only if that says it is not empty.") from exc
         if pending:
             raise common.SnapshotError(f"{exc}\n{_how_to_go_on(remote, into, exc)}") from exc
-        if was_empty and _take_back(into, first_new):
+        if was_empty and _take_back(into, first_new, mine=mine):
             raise common.SnapshotError(f"{exc}\nNothing was written to {into}.") from exc
         if was_empty and into.exists() and any(into.iterdir()):
             raise common.SnapshotError(
@@ -618,6 +647,7 @@ def _restore(
     allow_low_disk: bool = False,
     payload_sample: int | None = None,
     only: "list[str] | None" = None,
+    run: str = "",
 ) -> bool:
     """Materialise a snapshot into a new directory, byte-for-byte; True when not every file or name could be.
 
@@ -639,7 +669,7 @@ def _restore(
     if into.exists() and not into.is_dir():
         raise common.SnapshotError(f"restore destination is not a directory: {into}")
     if into.exists() and any(into.iterdir()):
-        raise common.SnapshotError(f"restore destination is not empty: {into}")
+        raise common.SnapshotError(f"restore destination is not empty: {into}" + _an_earlier_restore(into))
 
     # The payload's need is measured before its download (D13); the git half
     # cannot be — the vault's packed size is unknowable before the transfer —
@@ -664,7 +694,7 @@ def _restore(
     # hours, and git's "Receiving objects" progress goes to the terminal only
     # when it is not being piped.  The watchdog adds one line per minute on top.
     proc = gitrun._run(
-        ["git", "-c", "core.longpaths=true", "clone", "--no-checkout", remote, str(into)],
+        ["git", "-c", "core.longpaths=true", "clone", "-c", f"{_RUN_MARK}={run}", "--no-checkout", remote, str(into)],
         text=True,
         encoding="utf-8",
         errors="replace",

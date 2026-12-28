@@ -143,6 +143,17 @@ def _status_pushed(
     return False, None
 
 
+def _status_kept(git_dir: Path, source: Path, branch: str, remote: "str | None") -> "list[str] | None":
+    """The set-aside branches that were not sent: said, for the pushed line speaks of the vault's own branch only, and their snapshots can be nowhere else (W602)."""
+    if not remote:
+        return None
+    names = [name for name, _tip in remote_ops.kept_not_sent(git_dir, source, remote, branch)]
+    if names:
+        print(f"Warning: {len(names)} branch(es) that this vault set aside are not recorded as sent to the remote, so their snapshots may be only here: {', '.join(names[:5])}"
+              f"{' and others' if len(names) > 5 else ''}. The next run that pushes sends them", file=sys.stderr, flush=True)
+    return names
+
+
 def _status_unknown(tip: str | None, **extra: Any) -> dict[str, Any]:
     """The ``--json`` result when nothing can be compared: every key present, the counts null.
 
@@ -161,6 +172,7 @@ def _status_unknown(tip: str | None, **extra: Any) -> dict[str, Any]:
         "uncompared": None,
         "pushed": None,
         "unpushed": None,
+        "kept_unpushed": None,
         **extra,
     }
 
@@ -239,6 +251,7 @@ def status_command(
     print(f"  git-stored  : {stored_count:,} file(s), {remote_ops.human_bytes(stored_bytes)}")
 
     pushed, unpushed = _status_pushed(git_dir, source, branch, tip, remote)
+    kept = _status_kept(git_dir, source, branch, remote)
     manifest = payload_manifest.load_manifest(git_dir, source, tip)
     payload_by_path: dict[str, dict[str, Any]] = {}
     if manifest is not None:
@@ -262,7 +275,7 @@ def status_command(
             "older tool, or with --no-record-mtimes and no payload), so what changed "
             "since it cannot be compared; the next snapshot re-establishes them"
         )
-        runreport.RUN_FACTS.update(status=_status_unknown(tip))
+        runreport.RUN_FACTS.update(status=_status_unknown(tip, kept_unpushed=kept))
         return 0
 
     inventory, _nested, unreadable_dirs = _status_inventory(git_dir, source, exclude)
@@ -356,5 +369,6 @@ def status_command(
         "uncompared": uncompared,
         "pushed": pushed,
         "unpushed": unpushed,
+        "kept_unpushed": kept,
     })
     return 0

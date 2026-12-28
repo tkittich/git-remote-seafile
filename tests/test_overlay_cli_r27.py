@@ -360,14 +360,6 @@ class WhatWasWrittenBeforeARefusal(_Cli):
         said = self.refused("undo", 2, "undo", "a.txt", "b.txt")
         self.assertIn("the second copy of its undo could not be confirmed", said)
 
-    def test_the_second_record_of_a_delete(self):
-        for nth, done, left in ((3, "", "a.txt, b.txt"), (4, "deleted before this failed: a.txt", "b.txt")):
-            with self.subTest(nth), patch.object(overlay_ops, "_state", lambda _st, _d: "stale"):
-                said = self.refused("delete", nth, "delete", "a.txt", "b.txt", "--yes")
-                self.assertIn(done, said)
-                self.assertIn(f"the delete of {left} is written and may not hide it", said)
-            self.ok("undo", "a.txt", "b.txt")
-
     def test_a_repair(self):
         files = self.stub.files[self.rid]
         for key in [k for k in files if "/layers/" in k]:

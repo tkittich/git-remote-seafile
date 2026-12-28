@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import tempfile
 import unicodedata
 from collections.abc import Callable, Mapping
@@ -180,7 +181,7 @@ class Roots:
         check_root_name(name)
         roots = self.load()
         old = roots.get(name)
-        if old is not None and os.path.isdir(old) and os.path.normcase(os.path.realpath(old)) != os.path.normcase(os.path.realpath(folder)):
+        if old is not None and os.path.isdir(old) and not one_path(os.path.realpath(old), os.path.realpath(folder)):
             raise NamesError(f'"{name}" is already the root of {old} on this machine', f"choose another name: sfblob root {name}2 {folder}   or forget it: sfblob root {name} --remove")
         roots[name] = os.path.realpath(folder)
         self._save(roots)
@@ -235,6 +236,31 @@ def fold(name: str) -> str:
     """The key under which two names are one on a volume that ignores case: NFC, lower case.  Not ``str.casefold``, which also makes the sharp s ``ss``: Windows keeps
     ``stra\u00dfe`` and ``strasse`` apart, and a folder holding both could not be stored (W581; ROADMAP Y1 is the same mistake in the snapshot tool)."""
     return "".join(c.lower() for c in unicodedata.normalize("NFC", name))          # letter by letter: lower() of a whole word turns a last capital sigma into another letter
+
+
+def one_on_windows(a: str, b: str) -> bool:
+    """Whether Windows takes two names :func:`fold` calls equal for one.  Asked of Windows where this runs on it: its table has no pair for some 200 letters whose lower case Unicode
+    added later (the capital sharp s, the Georgian capitals), and a folder that held both could not be stored (W596).  Elsewhere the wider answer stands."""
+    return _windows_reads_as_one(unicodedata.normalize("NFC", a), unicodedata.normalize("NFC", b))
+
+
+def _windows_reads_as_one(a: str, b: str) -> bool:
+    if sys.platform != "win32":
+        return True
+    import ctypes
+    return bool(ctypes.windll.kernel32.CompareStringOrdinal(ctypes.c_wchar_p(a), -1, ctypes.c_wchar_p(b), -1, True) not in (1, 3))          # less, greater; 2 is equal, and 0 "cannot tell" is read as one name
+
+
+def one_path(a: str, b: str) -> bool:
+    """Whether two full paths on this machine are one.  ``os.path.normcase`` has more pairs than the volume, and a folder can be told to keep capitals apart (``fsutil``, WSL): of two files
+    typed by name one was silently not stored (W596)."""
+    if a == b or sys.platform != "win32" or not _windows_reads_as_one(a, b):
+        return a == b
+    try:
+        found = os.stat(long_path(a))
+        return os.path.samestat(found, os.stat(long_path(b))) and found.st_nlink < 2          # two names of one file (hard links) are two files to store
+    except OSError:          # one of them is not there now
+        return True
 
 
 # ---- a path's name -----------------------------------------------------------------------------------------------------------------------------------

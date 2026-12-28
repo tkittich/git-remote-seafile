@@ -157,7 +157,8 @@ def _run(action: str, fields: dict[str, str], timeout: float) -> tuple[int | Non
     try:
         done = children.run(
             ["git", *_QUIET_ARGS, "credential", action],
-            input=payload, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=_env(), text=True, timeout=timeout, **kwargs,
+            input=payload, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=_env(), timeout=timeout,
+            encoding="utf-8", errors="surrogateescape", **kwargs,          # git's own encoding: the machine's could not hold every user name (W591)
         )
     except (OSError, subprocess.TimeoutExpired):
         return None, ""
@@ -243,7 +244,7 @@ def reject(server_url: str, username: str, timeout: float = TIMEOUT) -> bool:
 def forgets_by_itself() -> bool:
     """True when git's credential helper keeps a token only in memory (``cache``: 15 minutes by default)."""
     try:
-        proc = subprocess.run(["git", "config", "--get-all", "credential.helper"], capture_output=True, text=True,
+        proc = subprocess.run(["git", "config", "--get-all", "credential.helper"], capture_output=True, encoding="utf-8", errors="surrogateescape",
                               timeout=TIMEOUT, env=_env())
     except (OSError, subprocess.SubprocessError):
         return False

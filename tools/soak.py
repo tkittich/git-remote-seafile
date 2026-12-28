@@ -145,7 +145,7 @@ class Soak(_WithAStore):
     def must_exist(self, state, now: int) -> "dict[str, str]":
         """**The rule re-derived from the record bodies, without `Store.fates`**: an object must exist when some
         naming of it still keeps it.  A naming is a layer entry (hidden by a live delete record: kept until
-        max(record's listed time, layer's listed time) + the record's wait + drift), a layer removed by
+        max(record's listed time, layer's listed time) + the record's wait + drift, by the earliest such record), a layer removed by
         ``delete --at`` (kept the same way), or a live pending file (kept until its expires + drift)."""
         from git_remote_seafile.blob import overlay as ov
         from git_remote_seafile.blob import settings as st_settings
@@ -160,8 +160,9 @@ class Soak(_WithAStore):
                     keep[h] = f"named by layer {layer.id[:8]}:{path}"
                     continue
                 dates = [max(d.mtime, layer.mtime) + int(d.obj["wait"]) + st_settings.DRIFT for d in recs]
-                if max(dates) > now:
-                    keep[h] = f"named by layer {layer.id[:8]}:{path}, hidden by a record whose bytes may go at {max(dates)}"
+                # the earliest: past it no undo brings these bytes back, and a later delete of the same path is of what was put since (from day 34 a path is deleted twice)
+                if min(dates) > now:
+                    keep[h] = f"named by layer {layer.id[:8]}:{path}, hidden by a record whose bytes may go at {min(dates)}"
         for p in state.pending:
             if p.mtime + int(p.obj["ttl"]) + st_settings.DRIFT > now:
                 for h in p.obj["objects"]:

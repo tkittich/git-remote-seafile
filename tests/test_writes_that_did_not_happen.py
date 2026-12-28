@@ -56,21 +56,21 @@ class AWrite(UpgradeCase):
     def test_answered_with_a_redirect_is_an_error_and_not_done(self):
         self.files["/x/f"] = b"1"
         real_get = Handler._do_get
-        for status in (301, 302, 303):
-            def to_login(h, status=status):
+        for status, to in ((301, "/login/"), (302, "/login/"), (303, "/login/"), (303, "")):          # "": to its own address, as a GET
+            def to_login(h, status=status, to=to):
                 h._drain()
                 h.send_response(status)
-                h.send_header("Location", "/login/")
+                h.send_header("Location", to or h.path)
                 h.send_header("Content-Length", "0")
                 h.end_headers()
 
-            def get(h, *a, **k):
-                return h._send(200, b'{"commit_id": "1"}', "application/json") if h.path.startswith("/login/") else real_get(h, *a, **k)
+            def get(h, *a, to=to, **k):
+                return h._send(200, b'{"commit_id": "1"}', "application/json") if not to or h.path.startswith("/login/") else real_get(h, *a, **k)
             writes = {"POST": lambda: self.client.create_library("new")}
             if status != 301:          # a 301 keeps the method of any other request
                 writes.update(PUT=lambda: self.client.set_history_limit(self.rid, 30), DELETE=lambda: self.client.delete_entry(self.rid, "/x/f"))
             for method, write in writes.items():
-                with self.subTest((status, method)), unittest.mock.patch.object(Handler, f"do_{method}", to_login), unittest.mock.patch.object(Handler, "_do_get", get):
+                with self.subTest((status, to, method)), unittest.mock.patch.object(Handler, f"do_{method}", to_login), unittest.mock.patch.object(Handler, "_do_get", get):
                     with self.assertRaises(SeafileAPIError) as caught:
                         write()
                     self.assertIn("nothing was written", str(caught.exception))

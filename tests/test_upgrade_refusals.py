@@ -41,6 +41,8 @@ TABLE: "dict[tuple[str, str], tuple[str, str]]" = {
     ("_packs", "/"): ("concurrent", _SAME_READ),
     ("_refs_of", "does not hold a branch or tag the helper"): ("concurrent", _SAME_READ + "; fix the ref, run again"),
     ("_refs_of", "is a copy Seafile numbered when two writ"): ("concurrent", _SAME_READ + "; keep the right file, delete the other, run again"),
+    ("_from_a_stopped_run", "not started:"): (f"before:{_BEFORE}.ACorruptOldTicket.test_the_dry_run_and_the_real_run_refuse_before_the_ticket", "part of `_survey`: free space, run again"),
+    ("_whole", "payload2/"): ("concurrent", _SAME_READ + "; run again"),
     ("_from_aside", ":"): ("concurrent", "the disk filled meanwhile: free space, run again"),
     ("_needed_and_lost", "a payload manifest in the history could "): ("concurrent", _SAME_READ + "; `doctor`"),
     ("_names_with_sizes", "UpgradeError(str(exc))"): ("concurrent", "a listing without a size: run again"),
@@ -70,6 +72,7 @@ TABLE: "dict[tuple[str, str], tuple[str, str]]" = {
     ("_needed_by_taken_in", "a payload manifest in the history could "): ("rerun", "nothing was copied or recorded as lost; `doctor`"),
     ("_needed_by_taken_in", "what an older version pushed cannot be t"): ("rerun", "nothing was copied; a newer version finishes it, or its folder is moved out: test_later_versions.AnOlderClientPushedALaterManifest"),
     ("_take_in_old_payload", "could not be listed ("): ("rerun", "nothing was recorded as lost; run again"),
+    ("_take_in_payload", "large file(s) could not be copied to a n"): ("rerun", "copies again under new names; the originals are untouched, the staging folder is swept later"),
     ("_take_in_old_payload", "large file(s) could not be copied, so no"): ("rerun", "nothing was taken in or recorded as lost; run again"),
 }
 

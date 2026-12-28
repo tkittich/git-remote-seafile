@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import functools
 import shlex
+import sys
 
 import argparse
 import hashlib
@@ -16,7 +17,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from .. import fence2, git_util
 from ..client import SeafileAPIError
-from ..listing import entries_of
+from ..listing import entries_of, listed_size
 from ..refs import is_conflict_copy, is_numbered_copy
 from ..report import shown
 from . import common
@@ -410,21 +411,27 @@ def payload_verify(
     bad: list[str] = []          # a copy is wrong and none could be right: said with the names to delete
     missing: list[str] = []
     unread: list[str] = []          # could not be asked for: nothing is known of them (W577)
+    going: list[str] = []          # whole only in a copy that is out of use (W600)
+    loose: list[str] = []          # the same, and no index lists the object, so `gc` deletes that copy
     total_bytes = sum(sizes[sha] for sha in chosen)
     checked = 0
     started = last_pulse = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="grs-payload-verify-") as td:
         for index, sha in enumerate(chosen, 1):
             wrong: list[str] = []
-            paths = payload_restore.candidate_paths(client, rid, base, sha)
-            why = payload_restore._download_verified(
-                client, rid, paths, Path(td) / sha,
-                {"size": sizes[sha], "sha256": sha}, Path(td), wrong,
-            )
-            (Path(td) / sha).unlink(missing_ok=True)
-            if why is not None:
+            why, kept = _verify_one(client, rid, base, {"size": sizes[sha], "sha256": sha}, Path(td), wrong)
+            damaged = "".join(f"\n    damaged: {path}" for path in wrong)
+            if kept:
+                live = [path for path in payload_restore.live_paths(client, rid, base, sha) if path not in wrong]
+                if isinstance(why, payload_restore.NotFetched):
+                    damaged += "".join(f"\n    not readable: {path}" for path in live)
+                live = live or payload_restore.live_paths(client, rid, base, sha)
+                (going if live else loose).append(f"{sha}: {why}{damaged}\n    whole: {kept}" + (f"\n    its name should be: {live[0]}" if live else ""))
+            elif why is not None:
                 kind = unread if isinstance(why, payload_restore.NotFetched) else bad if wrong else missing
-                kind.append(f"{sha}: {why}" + "".join(f"\n    damaged: {path}" for path in wrong))
+                kind.append(f"{sha}: {why}{damaged}")
+            elif wrong:
+                print(f"Warning: a copy of {sha} is damaged, and another copy that the repository lists is whole, so nothing is missing:{damaged}", file=sys.stderr, flush=True)
             checked += sizes[sha]
             now = time.monotonic()
             if index % 10 == 0 or index == len(chosen):
@@ -436,6 +443,11 @@ def payload_verify(
     for found, what, advice in (
         (bad, "are damaged", "If the source still has these files, delete the files named here in the web interface, then take a new snapshot: it uploads them again."),
         (missing, "are not on the server", "If the source still has these files, take a new snapshot: it uploads them again."),
+        (going, "were found whole only in a copy that is out of use",
+         "In the web interface: if a file of the name it should have is there, add .old to that file's name. Then move the whole one into the folder it should be in, and give it "
+         "that name. Then run this again. (Where one was only not readable, run this again first: the server may have been busy.)"),
+        (loose, "were found whole only in a copy that is out of use and that the repository no longer lists, so gc deletes it about a month after a cleanup took it out",
+         "Restore the files you need now. Then take a new snapshot of a folder that holds them: it uploads them again."),
         (unread, "have a copy that could not be read, which says nothing about it", "Run it again."),
     ):
         if found:
@@ -447,6 +459,29 @@ def payload_verify(
     payload_guards.record_verification(client, rid, base, len(chosen), len(shas))
     runreport.RUN_FACTS.update(checked=len(chosen), objects=len(shas), damaged=0)
     return 0
+
+
+def _verify_one(client: SeafileClient, rid: str, base: str, item: "dict[str, Any]", folder: Path, wrong: "list[str]") -> "tuple[str | None, str | None]":
+    """Why no copy that the repository lists is this object (``None`` when one is), and the copy out of use that still is.  A restore takes that one too, so only this look can tell that its days are counted."""
+    from . import payload_restore
+    sha, live = item["sha256"], payload_restore.live_paths(client, rid, base, item["sha256"])
+    dest = folder / sha
+
+    def fetch(paths: "list[str]", bad: "list[str]", took: "list[str]") -> "str | None":
+        try:
+            return payload_restore._download_verified(client, rid, paths, dest, item, folder, bad, took)
+        finally:
+            dest.unlink(missing_ok=True)
+    why = fetch(live, wrong, [])
+    if why is None:
+        return None, None
+    others, took = [path for path in payload_restore.candidate_paths(client, rid, base, sha) if path not in live], []          # type: ignore[var-annotated]
+    second = fetch(others, [], took) if others else why
+    if second is None and took:
+        return why, took[0]
+    if isinstance(why, payload_restore.NotFetched):
+        return why, None
+    return payload_restore.unless_unread(client, rid, base, second if isinstance(second, payload_restore.NotFetched) else why), None
 
 
 def history_fetch_space_problem(
@@ -497,6 +532,18 @@ def _require_room_for_history(client: SeafileClient, rid: str, repo_path: str, a
     )
     if problem:
         raise common.SnapshotError(problem)
+
+
+def _refs_not_in(git_dir: Path, refs: "dict[str, str]") -> "list[str]":
+    """The refs whose snapshot no branch or tag of the repository *git_dir* contains, so that its history says nothing of what they need."""
+    have = set(gitrun.git(git_dir, None, ["rev-list", "--all"], cwd=git_dir).stdout.split())
+    away = []
+    for ref, tip in sorted(refs.items()):
+        if tip not in have:
+            peeled = gitrun.git(git_dir, None, ["rev-parse", "--verify", "--quiet", f"{tip}^{{commit}}"], cwd=git_dir, check=False)          # a tag with a message is an object of its own
+            if peeled.returncode != 0 or peeled.stdout.strip() not in have:
+                away.append(ref)
+    return away
 
 
 def payload_gc(
@@ -565,9 +612,8 @@ def payload_gc(
             name = entry.get("name", "")
             if entry.get("type") == "dir" or not isinstance(name, str):
                 continue
-            size = entry.get("size", 0)
             if name in named:
-                stored[name] = size if isinstance(size, int) and not isinstance(size, bool) else 0
+                stored[name] = payload_upload._api(functools.partial(listed_size, entry), f"listing {repo_path}/{payload2.FOLDER}/{prefix}")
             else:
                 unnamed += 1
     history = _hashes_in_history(None if from_vault else remote, vault, keep, seen, wanted=state.refs)
@@ -576,6 +622,7 @@ def payload_gc(
         raise common.SnapshotError("the history fetched for cleanup differs from the repository's starting refs. Nothing was taken out of use. Run again")
     sizes_by_hash, commits, manifests = history.hashes, history.commits, history.manifests
     referenced = set(sizes_by_hash)
+    not_here = _refs_not_in(vault / ".git", state.refs) if from_vault and vault is not None else []          # another machine's branch: what it needs is not known here (W604)
     if keep is not None:
         print(f"--payload-keep {keep}: only the newest {keep} snapshot(s) of each branch and "
               f"tag count as using objects; {history.expired} older snapshot(s) become "
@@ -598,27 +645,35 @@ def payload_gc(
     # stale or short listing (or a 404 read as empty) must never take a referenced object out of its index (class D).
     gone = {name for name in named if name not in stored}
     gone_unused = {name for name in gone if payload2.parse_name(name)[0] not in referenced}      # type: ignore[index]
-    held_hashes = {payload2.parse_name(name)[0] for name in stored if payload2.parse_name(name)}   # type: ignore[index]
+    # Held is a file at the size the manifest gives: a file of another size is damaged, and a restore refuses it (W605).
+    held_hashes = {name[:64] for name, size in stored.items() if payload2.parse_name(name) and size == sizes_by_hash.get(name[:64], size)}
     gone_used = {name for name in gone - gone_unused if payload2.parse_name(name)[0] not in held_hashes}      # type: ignore[index]  # another copy is there: nothing is missing
     missing = referenced - held_hashes - set(state.lost)
     listed = {payload2.parse_name(name)[0] for name in gone_used} & missing      # type: ignore[index]
+    short = sorted(name for name in stored if name[:64] in missing)
 
     def total(names: Any) -> str:
         return remote_ops.human_bytes(sum(stored[n] for n in names))
 
     print(f"stored : {len(stored)} object(s), {total(stored)} under {repo_path}/{payload2.FOLDER}")
-    print(f"in use : {len(stored) - len(unused)} object(s), {total(set(stored) - unused)}")
-    print(f"unused : {len(unused)} object(s), {total(unused)}")
+    print(f"in use : {len(stored) - len(unused)} object(s), {total(set(stored) - unused)}" + (" by the snapshots this vault has" if not_here else ""))
+    if not_here:
+        print(f"unused : not counted: this vault does not have the snapshots of {len(not_here)} branch(es) or tag(s) of the remote ({', '.join(shown(ref) for ref in not_here[:3])}"
+              f"{' and others' if len(not_here) > 3 else ''}); 'git seafile-snapshot payload gc' reads them all")
+        unused, gone_unused = set(), set()
+    else:
+        print(f"unused : {len(unused)} object(s), {total(unused)}")
     if gone_unused:
         print(f"{len(gone_unused)} object(s) the index lists are not on the server and no snapshot needs them; --payload-delete drops them from the index")
     if gone_used:
         print(f"Warning: {len(gone_used)} object(s) the index lists are not on the server, and snapshots need them (first: {sorted(gone_used)[0][:20]}...); "
               "they stay listed, so a restore tries them")
     if unnamed:
-        print(f"unnamed: {unnamed} upload(s) that no index lists (a killed run's); `gc` sweeps them once they are old enough")
+        print(f"unnamed: {unnamed} file(s) that no index lists: copies taken out of use, or uploads of a killed run; `gc` deletes them once they are old enough")
     if missing:
-        print(f"Warning: {len(missing)} object(s) named by a manifest are NOT on the server; "
-              f"the snapshots that need them cannot be restored. A snapshot of a folder that holds those files as they were uploads them again, whatever its branch, if they count as large files there (--payload-min-size)"
+        print(f"Warning: {len(missing)} object(s) named by a manifest are NOT on the server"
+              + (f", or are there with another size, which is damage (such files: {len(short)}, first: {short[0][:20]}...)" if short else "") + "; "
+              "the snapshots that need them cannot be restored, unless 'git seafile-snapshot payload verify all' names a copy out of use that is still whole. A snapshot of a folder that holds those files as they were uploads them again, whatever its branch, if they count as large files there (--payload-min-size)"
               # Only for one an index still lists: another is an upload nobody knows, which `gc` sweeps.
               + (f". The library's history or trash may still hold {len(listed)} of them, under {repo_path}/{payload2.FOLDER}: put back there under the same name, they are found again" if listed else ""))
     newest = _hashes_in_history(None if from_vault else remote, vault, keep=1, want_lost=False, newest=True, wanted=state.refs, say_where=True) if missing else None

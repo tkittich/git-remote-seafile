@@ -1486,7 +1486,7 @@ class TestInstalledPackState(unittest.TestCase):
                 encoding="utf-8",
             )
             sha = "b" * 40
-            with patch("git_remote_seafile.helper.objects_may_be_incomplete", return_value=True):
+            with patch("git_remote_seafile.helper.tips_lack_history", return_value=False):
                 with patch(
                     "git_remote_seafile.helper.filter_existing_objects", return_value=[sha]
                 ):

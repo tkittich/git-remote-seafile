@@ -25,9 +25,14 @@ def link_text_equal(blob: bytes, actual: bytes, *, windows: "bool | None" = None
     if windows is None:
         windows = os.name == "nt"
     if windows:
-        actual = actual.removeprefix(b"\\\\?\\").replace(b"\\", b"/")
+        actual = portable_link_text(actual)
         blob = blob.replace(b"\\", b"/")
     return blob == actual
+
+
+def portable_link_text(actual: bytes) -> bytes:
+    """A link's target as Git for Windows stores it, from what ``os.readlink`` gives there."""
+    return actual.removeprefix(b"\\\\?\\").replace(b"\\", b"/")
 
 
 

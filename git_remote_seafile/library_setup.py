@@ -57,9 +57,9 @@ def way_back(days: "int | None") -> "tuple[str, str]":
 
 
 def history_finding(days: int | None) -> tuple[str, str]:
-    """``(level, text)`` for a library's history setting; level is ``ok``, ``warn`` or ``skip``."""
+    """``(level, text)`` for a library's history setting; level is ``ok``, ``warn`` or ``skip`` (it could not be read)."""
     if not isinstance(days, int) or isinstance(days, bool):
-        return "skip", ""
+        return "skip", "how long the library keeps its history was not checked: the server does not tell this account (only the library's owner can read it)"
     if days < 0:
         return "warn", (
             "the library keeps its full history, so every pack that gc "

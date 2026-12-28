@@ -345,7 +345,7 @@ def check_rule(need: "set[str]", listed: "set[str]", lost: "tuple[str, ...]") ->
     if missing:
         raise PayloadNotListed(
             f"{len(missing)} large file(s) of this push are not in the repository's payload index ({missing[0][:12]}...): "
-            "push with 'git seafile-snapshot', which uploads them first"
+            "push with 'git seafile-snapshot', which uploads them first; if that is what pushed, a cleanup or a repair took them out of the index while it ran: run it again"
         )
 
 

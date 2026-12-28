@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from .overlay_put import OverlayWriter
 
 
-def replaced_versions(store: Store, st: Any, specs: "list[FileSpec]", me: "str | None", limit: int = 5, known: "dict[Path, tuple[str, int]] | None" = None) -> "list[str]":
+def replaced_versions(store: Store, st: Any, specs: "list[FileSpec]", me: "str | None", limit: int = 5, known: "dict[str, tuple[str, int]] | None" = None) -> "list[str]":
     """Warnings for the paths this put replaces whose newest stored version another account wrote (a shared library is one namespace: told, not blocked; history keeps both).
     The layer that gave each path its current version is found in **one pass** over the layers, and the server is asked once per such layer, never once per path."""
     if me is None:
@@ -39,7 +39,7 @@ def replaced_versions(store: Store, st: Any, specs: "list[FileSpec]", me: "str |
     for spec in specs:
         old = view.get(spec.path)
         if old is None or (spec.source is not None and old[1] == spec.source.stat().st_size and old[2] == spec.mtime_ns
-                           and (known[spec.source][0] if known and spec.source in known else _sha256(spec.source)) == old[0]):      # the put's own hash: not read again
+                           and (known[str(spec.source)][0] if known and str(spec.source) in known else _sha256(spec.source)) == old[0]):      # the put's own hash: not read again
             continue                                                    # new, or the same file again (size, time and bytes: round 27, Gemini 6.1, the sibling of A1): nothing is replaced
         changed[spec.path] = old[0]
     if not changed:
@@ -126,13 +126,13 @@ def _cannot_list(exc: OSError) -> None:
     raise Refusal("unreadable", f"{exc.filename or 'a folder'} cannot be listed ({exc.strerror or exc}); nothing was uploaded", "fix its permissions or leave it out with --exclude, then run it again")
 
 
-def _already_there(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan", known: "dict[Path, tuple[str, int]]", folders: "dict[str, int]") -> bool:
+def _already_there(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan", known: "dict[str, tuple[str, int]]", folders: "dict[str, int]") -> bool:
     """The view already holds exactly what this put would store (the same size, time and executable bit for every file, and nothing more under a folder it is complete for): no layer is written."""
     for sp in plan.specs:
         v = view.get(sp.path)
         if sp.source is None or v is None or v[1] != sp.source.stat().st_size or v[2] != sp.mtime_ns or v[3] != sp.executable:
             return False
-        if (known[sp.source][0] if sp.source in known else _sha256(sp.source)) != v[0]:          # size and time can agree for different bytes
+        if (known[str(sp.source)][0] if str(sp.source) in known else _sha256(sp.source)) != v[0]:          # size and time can agree for different bytes
             return False
     for c in set(plan.complete):
         stored = {x for x in view if x == c or x.startswith(c + "/")}
@@ -191,8 +191,7 @@ def _volume_folds_case(m: Any, sources: "list[Path | None] | None" = None) -> bo
 
     Looked at, without writing anything into the person's folders: a file whose name has letters is asked for again under the other case; if
     that name is there and is not a second entry of its own folder, the volume folds (an exFAT or CIFS share under Linux does, a case-sensitive
-    APFS volume does not).  ``sfblob get`` probes the volume the same way (``cli_common._folds_case``: one rule for the one question, round 11b,
-    Opus B8).  With nothing to look at, the platform's usual answer: Windows and macOS fold (round 10, R10-12)."""
+    APFS volume does not).  ``sfblob get`` asks the volume about the two names themselves (``cli_read._one_file``).  With nothing to look at, the platform's usual answer: Windows and macOS fold (round 10, R10-12)."""
     usual = bool(m.flavor == "windows" or sys.platform == "darwin")
     for source in [s for s in (sources or []) if s is not None][:20]:
         try:
@@ -244,16 +243,17 @@ def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: 
         raise Refusal("missing", f"{missing[0]} does not exist" + (f" (and {len(missing) - 1} more)" if len(missing) > 1 else ""), "check the path; nothing was uploaded")
     exec_bits = m.flavor == "posix"
     roots_seen: "dict[str, str]" = {}
-    done: "set[str]" = set()
+    done: "dict[str, list[str]]" = {}
     for t in typed:
         path = os.path.join(m.cwd(), t)
         if os.path.islink(path) or is_link_or_junction(Path(path)):
             target = os.path.realpath(path)
             raise Refusal("symlink", f"{t} is a symlink to {_quote(target)}", f"sfblob put {_quote(target)}" if os.path.exists(target) else "sfblob put PATH   (the link points at nothing)")
         real = m.realpath(path)
-        if os.path.normcase(real) in done:
+        same = done.setdefault(names.fold(real), [])
+        if any(names.one_path(x, real) for x in same):
             continue                                                    # the same path typed twice is one path
-        done.add(os.path.normcase(real))
+        same.append(real)
         top = _name_of(m, entry, real)
         try:
             found_root = names.root_of(real, flavor=m.flavor)
@@ -261,7 +261,7 @@ def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: 
             raise Refusal("marker", str(exc), exc.hint) from None
         if found_root is not None:
             old = roots_seen.setdefault(found_root[0], str(found_root[1]))
-            if os.path.normcase(old) != os.path.normcase(str(found_root[1])):
+            if not names.one_path(old, str(found_root[1])):
                 raise Refusal("same-root-name", f"{old} and {found_root[1]} are both the root +{found_root[0]}", f"put them one at a time, or give one another name: sfblob root OTHER {_quote(str(found_root[1]))}")
         if os.path.isdir(real):
             own_root = found_root
@@ -331,18 +331,14 @@ def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: 
             plan.bytes += st.st_size
             plan.specs.append(FileSpec(top, Path(real), st.st_mtime_ns, bool(exec_bits and st.st_mode & stat.S_IXUSR)))
             plan.lines.append(f"{t}: {top}")
-    seen: "dict[str, str]" = {}
+    seen: "dict[str, list[str]]" = {}
     fold = m.flavor == "windows"
-    for s in plan.specs:
-        key = names.fold(s.path) if fold else _nfc(s.path)
-        if key in seen and seen[key] != s.path:
-            raise Refusal("name-clash", f"{seen[key]} and {s.path} would have one stored name", "rename one of them; nothing was uploaded")
-        seen[key] = s.path
-    for f in plan.folders:
-        key = names.fold(f) if fold else _nfc(f)
-        if key in seen and seen[key] != f:
-            raise Refusal("name-clash", f"{seen[key]} and {f} would have one stored name", "rename one of them; nothing was uploaded")
-        seen[key] = f
+    for path in (*(s.path for s in plan.specs), *plan.folders):
+        same = seen.setdefault(names.fold(path) if fold else _nfc(path), [])
+        clash = next((x for x in same if x != path and (not fold or names.one_on_windows(x, path))), None)
+        if clash is not None:
+            raise Refusal("name-clash", f"{clash} and {path} would have one stored name", "rename one of them; nothing was uploaded")
+        same.append(path)
     return plan
 
 
@@ -379,7 +375,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             p.note(warning)
     # each source is hashed once, from the cache where it cannot have changed (BACKLOG 11n): the "already there" check and the put share the answers
     hash_all = hashcache.hasher(m.cache_dir / hashcache.CACHE_NAME if m.cache_dir else None, bool(getattr(args, "rehash", False)), sha256_file)
-    known: "dict[Path, tuple[str, int]]" = {}
+    known: "dict[str, tuple[str, int]]" = {}
     with progress.Heartbeat(p.progress) as beat:
         try:
             st0 = writer.read_store()
@@ -412,7 +408,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         beat.set(f"storing {_n(len(plan.specs), 'file')}")
         writer.status = beat.set
         try:
-            writer.hasher = (lambda paths: {path: known[path] if path in known else hash_all([path])[path] for path in paths}) if known else hash_all
+            writer.hasher = (lambda paths: {str(path): known[str(path)] if str(path) in known else hash_all([path])[str(path)] for path in paths}) if known else hash_all
             result = writer.put(plan.specs, complete=tuple(sorted(set(plan.complete))), skipped=tuple(plan.skipped), folders=plan.folders)
         except (SeafileConnectionError, StoreTransportError):
             full = _quota_full(store)

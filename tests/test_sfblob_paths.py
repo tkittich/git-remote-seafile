@@ -13,7 +13,6 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
-from git_remote_seafile.blob import cli_common  # noqa: E402
 
 
 class Paths(_Cli):
@@ -52,14 +51,6 @@ class Paths(_Cli):
         self.assertEqual(code, 0, out + err)
         with open(extended_path(target), "rb") as fh:
             self.assertEqual(fh.read(), b"deep down")
-
-    def test_the_case_rule_is_probed_on_the_folder_written_to_and_a_dry_run_writes_nothing(self):
-        probed = cli_common._folds_case(self.machine, str(self.home / "new" / "folder"))
-        self.assertIsInstance(probed, bool)
-        self.assertEqual([p for p in self.home.iterdir() if p.name.startswith(".sfblob-case-")], [])
-        if os.name == "nt":
-            self.assertTrue(probed)
-        self.assertEqual(cli_common._folds_case(self.machine), self.machine.flavor == "windows" or sys.platform == "darwin")
 
     @unittest.skipIf(os.name == "nt", "needs a volume that keeps two names apart by case")
     def test_two_names_that_differ_only_in_case_are_both_restored_where_the_volume_keeps_them_apart(self):

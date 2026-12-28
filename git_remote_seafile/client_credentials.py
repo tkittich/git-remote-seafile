@@ -261,28 +261,25 @@ class _CredentialsMixin(ClientHost):
         """The ``(url, token, username)`` row to use from an open accounts.db.
 
         With a server URL known, the most recently visited account on that
-        server; without one, the most recently visited account.  Older clients'
-        schema has no ``username`` column, so a failing three-column query falls
-        back to two.  ``LookupError`` means neither query ran.
+        server; without one, the most recently visited account.  Where the settings
+        name the account, only that one: a push as somebody else went into their
+        library of the same name (W587).  Older clients' schema has no ``username``
+        column, so a failing three-column query falls back to two.  ``LookupError``
+        means neither query ran.
         """
         target = normalize_netloc(self.server_url) if self.server_url else None
         for cols in ("url, token, username", "url, token"):
             try:
-                if target:
-                    rows = con.execute(
-                        f"SELECT {cols} FROM Accounts ORDER BY lastVisited DESC"
-                    ).fetchall()
-                    row = next((r for r in rows if r[0] and normalize_netloc(r[0]) == target), None)
-                else:
-                    row = con.execute(
-                        f"SELECT {cols} FROM Accounts ORDER BY lastVisited DESC LIMIT 1"
-                    ).fetchone()
+                rows = con.execute(f"SELECT {cols} FROM Accounts ORDER BY lastVisited DESC").fetchall()
+                there = [(*r, None)[:3] for r in rows if not target or (r[0] and normalize_netloc(r[0]) == target)]
             except Exception:
                 continue
-            if row is None:
-                return None
-            padded = tuple(row) + (None,) * (3 - len(row))
-            return padded[0], padded[1], padded[2]
+            named = [r for r in there if not self.username or str(r[2] or "").casefold() == self.username.casefold()]
+            if there and not named:
+                others = ", ".join(sorted({str(r[2] or "an account it does not name") for r in there}))
+                self._accounts_db_note = (f"the Seafile client on this machine is signed in there as {others}, not as {self.username}, the account "
+                                          "the settings name, so its login was not used")
+            return named[0] if named else None
         raise LookupError("accounts.db could not be queried")
 
     def _credentials_from_accounts_db(self, require_token: bool) -> bool:

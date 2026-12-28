@@ -148,6 +148,20 @@ def obtain_token(
     raise LoginError(f"{server} answered the login with HTTP {resp.status_code}")
 
 
+def _held(config_path: Path) -> "dict[str, Any]":
+    """What the credentials file holds; ``LoginError`` for one that cannot be read: writing over it dropped the account it held without a word (review r61)."""
+    if not config_path.is_file():
+        return {}
+    try:
+        loaded = json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as ex:
+        raise LoginError(f"{config_path} is not valid JSON, or cannot be read ({ex}); nothing was changed. Fix or remove it, "
+                         "then sign in again") from None
+    if not isinstance(loaded, dict):
+        raise LoginError(f"{config_path} does not hold settings (a JSON object); nothing was changed. Fix or remove it, then sign in again")
+    return loaded
+
+
 def save_credentials(
     config_path: Path, server: str, token: str | None, username: str, *, credential_store: str | None = None
 ) -> str | None:
@@ -159,20 +173,10 @@ def save_credentials(
     any ``token`` key left by an earlier plaintext login is removed (it would
     outrank the store), and the file says where to look.
     """
-    existing: dict[str, Any] = {}
-    note = None
-    if config_path.is_file():
-        try:
-            loaded = json.loads(config_path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                existing = loaded
-        except ValueError as ex:
-            # Writing over it dropped the account it held without a word (review r61).
-            raise LoginError(f"{config_path} is not valid JSON ({ex}); nothing was changed. Fix or remove it, "
-                             "then sign in again") from None
-        old = existing.get("server")
-        if isinstance(old, str) and old and normalize_netloc(old) != normalize_netloc(server):
-            note = f"the file held an account for {old}; it now holds {server} (one account per file)"
+    existing, note = _held(config_path), None
+    old = existing.get("server")
+    if isinstance(old, str) and old and normalize_netloc(old) != normalize_netloc(server):
+        note = f"the file held an account for {old}; it now holds {server} (one account per file)"
     if credential_store:
         existing.pop("token", None)
         existing.update({"server": server, "username": username, "credential_store": credential_store})
@@ -223,8 +227,8 @@ def _store_in_git(path: Path, server: str, token: str, username: str, *, require
         return report.finish()
     try:
         note = save_credentials(path, server, None, username, credential_store="git")
-    except OSError as ex:
-        report.error(f"the config file {path} could not be written: {ex}")
+    except (LoginError, OSError) as ex:
+        report.error(f"the token is in git's credential store as '{name}', but {path} could not be written, so it is not used yet: {ex}")
         return report.finish()
     if note:
         report.note(f"{note}.")
@@ -303,7 +307,9 @@ def run_login(
             "SEAFILE_SERVER and SEAFILE_TOKEN instead (User Guide section 6)."
         )
         return report.finish()
+    path = config_path or Path.home() / CONFIG_NAME
     try:
+        _held(path)          # judged before a password is asked for and a token stored (W590)
         default = known_server or ""
         raw = server_arg or ask(f"Seafile server{f' [{default}]' if default else ''}: ").strip() or default
         server = normalise_server(raw)
@@ -321,7 +327,6 @@ def run_login(
         sys.stderr.write("\n")
         report.error("login cancelled; nothing was saved.")
         return report.finish()
-    path = config_path or Path.home() / CONFIG_NAME
     if store is None and (why := _why_the_file(path, server)):
         report.note(f"{why}, so the token goes into {path} (`--store credential` chooses git's store).")
     elif store != "file":

@@ -72,7 +72,7 @@ change records but never pushed):
 ```json
 {"error": null, "exit_code": 0, "mode": "status",
  "result": {"status": {"changed": 0, "comparable": true, "deleted": 0,
-   "last_snapshot": "2026-10-31T22:04:50+07:00", "new": 0, "pushed": null,
+   "kept_unpushed": null, "last_snapshot": "2026-10-31T22:04:50+07:00", "new": 0, "pushed": null,
    "tip": "757f42b37a79dcfad7f509043f5a3003e1a98cfc", "uncompared": 0,
    "unpushed": null, "unreadable": 0}},
  "schema": 1, "seconds": 0.3, "status": "ok",

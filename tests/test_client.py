@@ -2675,9 +2675,12 @@ class TestServerUnderAPath(unittest.TestCase):
                 con.close()
                 with patch.dict("os.environ", {}, clear=True), patch("pathlib.Path.home", return_value=home):
                     client = SeafileClient(server_url=typed)
-                    named = SeafileClient(server_url=typed, username="typed")
+                    if row[2]:
+                        named = SeafileClient(server_url=typed, username="Me@Example.com")
+                        self.assertEqual((named.token, named.username), ("db-tok", "Me@Example.com"))
+                    with self.assertRaisesRegex(SeafileAuthError, "not as typed"):          # another person's login is not used (W587)
+                        SeafileClient(server_url=self.PREFIXED, username="typed")
                 self.assertEqual((client.server_url, client.token, client.username), want)
-                self.assertEqual((named.token, named.username), ("db-tok", "typed"))
 
     def test_the_message_names_only_what_was_there_and_not_used(self):
         for env, named in (({}, None), ({"SEAFILE_TOKEN": "tok"}, "SEAFILE_TOKEN was set without SEAFILE_SERVER"), ({"SEAFILE_SERVER": self.PREFIXED}, None),

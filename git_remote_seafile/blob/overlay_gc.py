@@ -34,7 +34,7 @@ import re
 import threading
 from contextlib import suppress
 from dataclasses import dataclass, field
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import TYPE_CHECKING, Any, NewType
 
 from ..client import SeafileAPIError, _server_writes
@@ -128,7 +128,7 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
 
     # ---- the expired pending files (what a finished run quarantined is adopted below, round 26: there is no grace to wait for any more) -----------------------------------
     if not report.blocked and not report.disagreement:
-        _delete_expired_pending(hk, st, out, now, set(report.due), share_clock(1 / 6))      # at most a sixth of the budget
+        _delete_expired_pending(hk, st, out, now, set(report.due), report.keep, share_clock(1 / 6))      # at most a sixth of the budget
         _sweep_staging(hk, out, share_clock(1 / 6))
     elif not report.blocked:                  # (a blocked run's reason is already a note: said once, round 28, Gemini 5.1)
         out.notes.append("this run frees nothing: the run's own check of its work found something wrong")
@@ -478,12 +478,41 @@ def _sweep_due(hk: "Housekeeper", report: "Report", now: int) -> bool:
     return True
 
 
-def _delete_expired_pending(hk: "Housekeeper", st: "Any", out: Outcome, now: int, due: "set[str]", out_of_time: "Callable[[], bool]") -> None:
+def _blob_folders(hk: "Housekeeper") -> "dict[str, Any] | None":
+    """The fan-out folders a fresh listing of ``blobs/`` shows, with their ids; ``None`` when there is no ``blobs/`` (its parent does not list it either)."""
+    blobs = hk.store._listing(f"{hk.store.root}/blobs", fresh=True)
+    return None if blobs is None else {str(e["name"]): e.get("id") for e in blobs.entries if e.get("type") == "dir" and _FOLDER.match(str(e.get("name", "")))}
+
+
+class _StillThere:
+    """Whether any file of an object is in ``blobs/``, under its own name or another; a folder that cannot be told counts as holding it.  Each folder is listed once."""
+
+    def __init__(self, hk: "Housekeeper") -> None:
+        self.hk = hk
+        self.folders: "dict[str, Any] | None" = None
+        self.held: "dict[str, set[str] | None]" = {}
+
+    def __call__(self, sha: str) -> bool:
+        if self.folders is None:
+            self.folders = _blob_folders(self.hk) or {}
+        xx = sha[:2]
+        if xx not in self.folders:
+            return False
+        if xx not in self.held:
+            listing, agrees = _sweep_listing(self.hk, xx, self.folders[xx])
+            self.held[xx] = {str(e.get("name"))[:64] for e in listing.entries} if listing is not None and agrees else None
+        there = self.held[xx]
+        return there is None or sha in there
+
+
+def _delete_expired_pending(hk: "Housekeeper", st: "Any", out: Outcome, now: int, due: "set[str]", keep: "Collection[str]", out_of_time: "Callable[[], bool]") -> None:
     """**Slice 3b: delete by exact name the pending files of puts that ended long ago** (``expires + drift + PENDING_MARGIN`` past the file's listed time).  A pending file past its expiry plus
     the drift protects nothing, and every later put reads it; the margin is for a put that was still unlisted when it ended.  The run's time budget bounds it.  **A pending file stays while any
     object it names is still due** (listed under its own name and a candidate, not quarantined yet): it is what makes the object a candidate (nothing else names it), and the time budget
-    may quarantine a large dead put over several runs."""
+    may quarantine a large dead put over several runs.  **It stays too while a file of such an object is there under any name**: a tombstone of a dead run is not due, and a run that renamed
+    it back after its pending file was gone left bytes no run ever called a candidate, with "nothing is due" (W593)."""
     store = hk.store
+    still_there = _StillThere(hk)
     for pf in sorted(st.pending, key=lambda r: r.mtime):
         if (BATCH_OBJECTS is not None and len(out.pending_deleted) >= BATCH_OBJECTS) or out_of_time():
             return
@@ -491,6 +520,8 @@ def _delete_expired_pending(hk: "Housekeeper", st: "Any", out: Outcome, now: int
             continue
         if due.intersection(pf.obj["objects"]):
             continue                                                    # some of its objects are still waiting for a run to quarantine them
+        if any(still_there(h) for h in pf.obj["objects"] if h not in keep):
+            continue
         try:
             hk.client.delete_file_checked(store.repo_id, f"{store.root}/{pf.path}")
         except SeafileAPIError as exc:
@@ -545,18 +576,23 @@ def _collect_copies(hk: "Housekeeper", report: "Report", out: "Outcome", invento
       name** when ``<sha>`` is listed with the same file id, or when ``<sha>`` is downloaded and hashes right; it is renamed back onto ``<sha>`` when that name is gone and its own bytes hash
       right; in every other case it stays and the run says so.  A rename that lands late is found by the next run, which decides it the same way.
 
-    ``False`` when a folder was not looked at to the end (time, no fresh root, a failed request): the sweep is then not done."""
+    ``False`` when a folder was not looked at to the end (time, no fresh root, a failed request): the sweep is then not done.  Each run starts at another folder and no kind goes
+    first: one large damaged object used up the time of every run, and no folder after it was ever looked at (W594)."""
     folders = sorted(xx for xx, names in inventory.items() if any(_COPY.fullmatch(n) or _DUP.fullmatch(n) for n in names))
+    first = int(report.run, 16) % len(folders) if folders else 0
+    folders = folders[first:] + folders[:first]
     restored = freed = 0
     freed_bytes = 0
     spare: "list[str]" = []
     kept: "list[str]" = []
     complete = True
     counter = 0
+    looked = 0
     for xx in folders:
         if out_of_time():
             complete = False
             break
+        looked += 1
         try:
             # a root of its own for every folder: our own rename changes the ids above it
             entries = hk.writer.proved_entries(_witnessed_root(hk, report.run), xx)
@@ -579,6 +615,8 @@ def _collect_copies(hk: "Housekeeper", report: "Report", out: "Outcome", invento
             complete = False
             break
     _say_copies(out, restored, freed, freed_bytes, kept, spare)
+    if not complete and not report.refused and out_of_time():          # not of a copy too large to check, which has a line of its own
+        out.notes.append(f"numbered copies in blobs/: this run's time ended at folder {looked} of {len(folders)} that hold some; the next `sfblob free` goes on with the others")
     return complete
 
 
@@ -942,15 +980,13 @@ def _sweep_listing(hk: "Housekeeper", xx: str, parent_id: Any) -> "tuple[freshne
 def _inventory_whole(hk: "Housekeeper", folders: "list[str] | None", unlisted: "set[str] | None" = None) -> "tuple[dict[str, dict[str, dict[str, Any]]], bool]":
     """The names listed in these fan-out folders (``None``: every one), by a fresh listing of ``blobs/`` and then each folder.  **Not proved**: it only drives the rescue and the adoption;
     a folder whose id no longer matches is listed once more, and none of it can free a byte.  *unlisted* gets the folders ``blobs/`` shows that would not list."""
-    store = hk.store
-    blobs = store._listing(f"{store.root}/blobs", fresh=True)
-    if blobs is None:
+    present = _blob_folders(hk)
+    if present is None:
         return {}, False
-    present = {str(e["name"]): e for e in blobs.entries if e.get("type") == "dir" and _FOLDER.match(str(e.get("name", "")))}
     out: "dict[str, dict[str, dict[str, Any]]]" = {}
     whole = True
     for xx in (sorted(present) if folders is None else [f for f in folders if f in present]):
-        listing, agrees = _sweep_listing(hk, xx, present[xx].get("id"))
+        listing, agrees = _sweep_listing(hk, xx, present[xx])
         whole = whole and agrees
         if listing is not None:
             out[xx] = {str(e.get("name")): e for e in listing.entries}

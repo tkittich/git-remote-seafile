@@ -142,7 +142,7 @@ class TheExpiredPendingFiles(_Auto):
         self.dead_put()
         self.stub.clock += 100 + hk.ov.DRIFT + hk.GRACE + 10
         for due, left in (({"c" * 64}, 1), ({"d" * 64}, 0)):
-            gc._delete_expired_pending(self.hk, self.writer.read_store(), gc.Outcome(), int(self.stub.clock), due, lambda: False)
+            gc._delete_expired_pending(self.hk, self.writer.read_store(), gc.Outcome(), int(self.stub.clock), due, set(), lambda: False)
             self.assertEqual(len(self.pending_names()), left, due)
 
     def test_a_pending_file_stays_while_an_object_it_names_is_still_waiting_to_be_quarantined(self):

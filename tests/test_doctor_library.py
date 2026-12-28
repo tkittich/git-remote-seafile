@@ -167,7 +167,9 @@ class TestHistory(unittest.TestCase):
         self.assertIn("keeps its full history", history_finding(-1)[1])
         self.assertEqual(history_finding(0)[0], "warn")
         self.assertIn("keeps no history", history_finding(0)[1])
-        self.assertEqual(history_finding(None), ("skip", ""))
+        state, why = history_finding(None)
+        self.assertEqual(state, "skip")
+        self.assertIn("was not checked", why)
 
     def test_doctor_reports_the_history_it_reads(self):
         code, out, _ = run_doctor(_Helper(exists=True, history=-1))
@@ -188,7 +190,7 @@ class TestHistory(unittest.TestCase):
         helper.client.set_history_limit.side_effect = SeafileAPIError("HTTP 500")
         code, out, _ = run_doctor(helper, "--set-history", "7")
         self.assertEqual(code, 1, out)
-        self.assertIn("the server did not accept a history of 7 days", out)
+        self.assertIn("the library's history was not set to 7 days", out)
 
     def test_set_history_rejects_a_silly_number(self):
         with patch.object(sys, "argv", ["git-remote-seafile", "doctor", "seafile://l/x",
@@ -278,13 +280,13 @@ class TestClientLibraryCalls(unittest.TestCase):
     def test_history_limit_round_trip_and_unreadable_cases(self):
         self.client.session.get.return_value = MagicMock(status_code=200, json=lambda: {"keep_days": 30})
         self.assertEqual(self.client.get_history_limit("rid"), 30)
+        self.client.session.put.return_value = MagicMock(status_code=200)
+        self.client.set_history_limit("rid", 30)          # and reads it back
+        self.assertEqual(self.client.session.put.call_args.kwargs["data"], {"keep_days": "30"})
         self.client.session.get.return_value = MagicMock(status_code=404, json=lambda: {})
         self.assertIsNone(self.client.get_history_limit("rid"))
         self.client.session.get.return_value = MagicMock(status_code=200, json=lambda: {"keep_days": True})
         self.assertIsNone(self.client.get_history_limit("rid"))
-        self.client.session.put.return_value = MagicMock(status_code=200)
-        self.client.set_history_limit("rid", 30)
-        self.assertEqual(self.client.session.put.call_args.kwargs["data"], {"keep_days": "30"})
         self.client.session.put.return_value = MagicMock(status_code=403)
         with self.assertRaises(SeafileAPIError):
             self.client.set_history_limit("rid", 30)

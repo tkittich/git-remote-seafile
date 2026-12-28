@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import pathlib
 import sys
@@ -422,6 +424,248 @@ class RerunTests(UpgradeCase):
         self.assertEqual(self.head().state.lost, ())
         self.assertEqual(len(self.head().state.indexes), 1)
 
+    def _stopped_once_everything_is_copied(self) -> None:
+        with patch.object(upgrade2.lists2, "write_lists", side_effect=upgrade2.UpgradeError("stopped")), self.assertRaises(upgrade2.UpgradeError):
+            upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None)
+
+    def _listed(self) -> "dict[str, bytes]":
+        state = self.head().state
+        listing = payload2.read_listing(self.client, self.rid, REPO, state.indexes)
+        return {sha: self.files[payload2.object_path(REPO, n)] for sha, names in listing.names.items() for n in names}
+
+    def test_a_large_file_mended_since_a_stopped_run_copied_it_is_copied_again(self):
+        """W597: the damaged copy had the size, or not, and either way its name.  Listed, it let ``gc`` delete the mended original; at another size every run after it failed."""
+        good = b"g" * 1400
+        sha = hashlib.sha256(good).hexdigest()
+        original = f"{REPO}/payload/objects/{sha[:2]}/{sha}"
+        self._vault_with([good, b"another"], [good, b"another"])
+        before = self.stub.snapshot()
+        for damaged in (b"x" * 1400, b"short"):
+            for numbered in (0, 1):          # what the server does with a copy onto a taken name
+                with self.subTest(len(damaged), numbered=numbered):
+                    self.stub.reset()
+                    self.stub.files[self.rid] = self.files = dict(before["files"][self.rid])
+                    self.stub.faults["copy_duplicate"] = numbered
+                    self.files[original] = damaged
+                    self._stopped_once_everything_is_copied()
+                    self.files[original] = good
+                    self.assertIn("Upgraded", upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None))
+                    self.assertIn(good, self._copies(sha))
+                    self.assertEqual(self._listed()[hashlib.sha256(b"another").hexdigest()], b"another")
+                    self.assertEqual(self.head().state.lost, ())
+
+    def _copies(self, sha: str) -> "list[bytes]":
+        """The bytes of every copy the log lists of the large file *sha*."""
+        return [self.files[payload2.object_path(REPO, n)] for n in payload2.read_listing(self.client, self.rid, REPO, self.head().state.indexes).names[sha]]
+
+    def test_a_large_file_damaged_since_a_stopped_run_copied_it_keeps_the_whole_copy(self):
+        """The other way round: the good copy was named by nothing, and ``gc`` deleted it."""
+        good = b"g" * 1400
+        sha = hashlib.sha256(good).hexdigest()
+        self._vault_with([good], [good])
+        before = self.stub.snapshot()
+        for damaged in (b"x" * 1400, b""):
+            with self.subTest(len(damaged)):
+                self.stub.reset()
+                self.stub.files[self.rid] = self.files = dict(before["files"][self.rid])
+                self._stopped_once_everything_is_copied()
+                self.files[f"{REPO}/payload/objects/{sha[:2]}/{sha}"] = damaged
+                self.assertIn("Upgraded", upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None))
+                for days in (40, 140, 240, 340):
+                    gc2.gc(self.client, self.rid, REPO, now=time.time() + days * 86400)
+                self.assertIn(good, self._copies(sha))
+
+    def test_a_copy_that_only_a_stopped_run_left_is_listed(self):
+        """W610: only names of the old folder were looked at.  Its large file was called lost, and ``gc`` deleted the copy."""
+        good = b"g" * 1400
+        sha = hashlib.sha256(good).hexdigest()
+        original = f"{REPO}/payload/objects/{sha[:2]}/{sha}"
+        self._vault_with([good, b"another"], [good, b"another"])
+        before = self.stub.snapshot()
+        for runs in ((good, None), (b"x" * 1400, good, b"y" * 1400), (good, b"x" * 1400, good), (b"x" * 1400, good, good)):
+            with self.subTest([r and r[:1] for r in runs]):
+                self.stub.reset()
+                self.stub.files[self.rid] = self.files = dict(before["files"][self.rid])
+                for n, data in enumerate(runs):
+                    if data is None:
+                        del self.files[original]
+                    else:
+                        self.files[original] = data
+                    if n < len(runs) - 1:
+                        self._stopped_once_everything_is_copied()
+                said: "list[str]" = []
+                self.assertIn("Upgraded", upgrade2.upgrade(self.client, self.rid, REPO, say=said.append))
+                self.assertEqual([x for x in said if "recorded as lost" in x], [])
+                self.assertEqual(self.head().state.lost, ())
+                self.assertIn(good, self._copies(sha))
+                self.assertEqual(len(self._copies(sha)), len(set(self._copies(sha))), "one name for one file")
+                for days in (40, 140, 240, 340):
+                    gc2.gc(self.client, self.rid, REPO, now=time.time() + days * 86400)
+                self.assertIn(good, self._copies(sha))
+
+    def test_a_damaged_copy_that_only_a_stopped_run_left_is_not_listed(self):
+        """The file is lost, and must be said and recorded as that."""
+        good = b"g" * 1400
+        sha = hashlib.sha256(good).hexdigest()
+        self._vault_with([good, b"another"], [good, b"another"])
+        before = self.stub.snapshot()
+        for others in (True, False):
+            for left in (b"", good[:700], b"x" * 1400):
+                with self.subTest(len(left), others=others):
+                    self.stub.reset()
+                    self.stub.files[self.rid] = self.files = dict(before["files"][self.rid])
+                    self._stopped_once_everything_is_copied()
+                    for name in [n for n in self.files if n.startswith(f"{REPO}/payload/objects/") and (sha in n or not others)]:
+                        del self.files[name]
+                    if not others:
+                        for name in [n for n in self.files if n.startswith(f"{REPO}/payload2/") and sha not in n]:
+                            del self.files[name]
+                    self.files[f"{REPO}/payload2/{sha[:2]}/{sha}"] = left
+                    said: "list[str]" = []
+                    self.assertIn("Upgraded", upgrade2.upgrade(self.client, self.rid, REPO, say=said.append))
+                    self.assertEqual(len([x for x in said if "recorded as lost" in x]), 1)
+                    self.assertIn(sha, self.head().state.lost)
+                    self.assertEqual("another" in str(self._listed()), others)
+
+    def test_all_that_is_left_of_the_large_files_can_be_what_a_stopped_run_copied(self):
+        good = b"g" * 1400
+        self._vault_with([good], [good])
+        self._stopped_once_everything_is_copied()
+        for name in [n for n in self.files if n.startswith(f"{REPO}/payload/")]:
+            del self.files[name]
+        self.assertIn("Upgraded", upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None))
+        self.assertEqual(self._listed(), {hashlib.sha256(good).hexdigest(): good})
+
+    def test_a_packfile_that_only_a_stopped_run_left_is_taken(self):
+        """W610: the refusal said to move the damaged one away, and then the branch was recorded as broken beside its whole packfile."""
+        self._pack_left_by_a_stopped_run(also=False)
+
+    def test_a_damaged_packfile_that_a_stopped_run_left_is_said_and_left_out(self):
+        self._pack_left_by_a_stopped_run(also=True)
+
+    def _pack_left_by_a_stopped_run(self, *, also: bool) -> None:
+        self._stopped_once_everything_is_copied()
+        copies = sorted(n for n in self.files if "/objects/pack2/" in n and n.endswith(".pack"))
+        self.assertGreater(len(copies), 1)
+        pack = copies[0].replace("/pack2/", "/pack/")
+        self.files[pack] = b"x" * len(self.files[pack])
+        refused = self.upgrade(check=False)
+        self.assertIn("move it out of the folder", refused.stdout + refused.stderr)
+        del self.files[pack], self.files[f"{pack[:-5]}.idx"]
+        if also:          # one that is no use is said and left out
+            self.files[f"{REPO}/objects/pack2/pack-{'e' * 40}.pack"] = b"no pack"
+            self.files[f"{REPO}/objects/pack2/pack-{'e' * 40}.idx"] = b"no index"
+            self.files[f"{REPO}/objects/pack2/pack-{'d' * 40}.pack"] = b""
+            self.files[f"{REPO}/objects/pack2/pack-{'c' * 40} (1).pack"] = b"numbered by the server"
+        done = self.upgrade(check=False)
+        self.assertIn("Upgraded", done.stdout + done.stderr)
+        self.assertNotIn("recorded as broken, and", done.stdout + done.stderr)
+        self.assertEqual(self.head().state.broken, ())
+        self._packs_are_what_the_log_says()
+        clone = self.work / f"left-{self.tag}"
+        run_git(["clone", URL, str(clone)], self.work, self.env)
+        run_git(["fsck", "--full"], clone, self.env)
+
+    def test_the_room_counts_a_packfile_whose_copy_is_not_the_originals(self):
+        everything = upgrade2.room_needed(self.client, self.rid, REPO, True)
+        self._stopped_once_everything_is_copied()
+        self.assertEqual(upgrade2.room_needed(self.client, self.rid, REPO, True), 0)
+        for name in [n for n in self.files if "/objects/pack2/" in n]:
+            self.files[name] = b"x" * len(self.files[name])
+        self.assertEqual(upgrade2.room_needed(self.client, self.rid, REPO, True), everything)
+
+    def test_the_new_copy_of_a_large_file_is_asked_for_before_the_first_entry(self):
+        """A library put back in between can take the copy away again; the entry must not name it."""
+        good = b"g" * 1400
+        sha = hashlib.sha256(good).hexdigest()
+        original = f"{REPO}/payload/objects/{sha[:2]}/{sha}"
+        self._vault_with([good], [good])
+        self.files[original] = b"x" * 1400
+        self._stopped_once_everything_is_copied()
+        self.files[original] = good
+        real = upgrade2.repolog.commit
+
+        def commit(*args, **kw):
+            for name in [n for n in self.files if "/payload2/" in n and self.files[n] == good]:
+                del self.files[name]
+            return real(*args, **kw)
+        with patch.object(upgrade2.repolog, "commit", commit), self.assertRaises(Exception):          # noqa: B017 - whatever its kind
+            upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None)
+        self.assertIsNone(repolog.read_head(self.client, self.rid, REPO))
+
+    def _also_aside(self, pack: str, data: bytes) -> None:
+        """*data* in ``objects/aside`` under the name of the packfile *pack*, and a branch whose objects are nowhere, so that the set-aside packs are looked at."""
+        leaf = pack.rsplit("/", 1)[1]
+        self.files[f"{REPO}/objects/aside/{leaf}"] = data
+        self.files[f"{REPO}/objects/aside/{leaf[:-5]}.idx"] = self.files[f"{pack[:-5]}.idx"]
+        self.files[f"{REPO}/refs/heads/gone"] = b"1" * 40 + b"\n"
+
+    def _packs_are_what_the_log_says(self) -> None:
+        for pack in self.head().state.packs:
+            self.assertEqual(hashlib.sha256(self.files[f"{REPO}/objects/pack2/{pack.name}"]).hexdigest(), pack.sha256)
+
+    def test_a_damaged_set_aside_pack_does_not_take_the_place_of_the_whole_one(self):
+        """W609."""
+        pack = min(p for p in self.files if p.startswith(f"{REPO}/objects/pack/") and p.endswith(".pack"))
+        data = self.files[pack]
+        before = self.stub.snapshot()
+        for bad in (data[:-30] + bytes([data[-30] ^ 1]) + data[-29:], data[:-5]):
+            with self.subTest(len(bad)):
+                self.stub.reset()
+                self.stub.files[self.rid] = self.files = dict(before["files"][self.rid])
+                self._also_aside(pack, bad)
+                self.assertIn("Upgraded", self.upgrade(check=False).stdout)
+                self._packs_are_what_the_log_says()
+
+    def test_a_set_aside_pack_that_only_the_folder_beside_it_holds_is_taken(self):
+        packs = sorted(p for p in self.files if p.startswith(f"{REPO}/objects/pack/") and p.endswith(".pack"))
+        self._also_aside(packs[0], self.files[packs[0]])
+        del self.files[packs[0]], self.files[f"{packs[0][:-5]}.idx"]
+        self._stopped_once_everything_is_copied()
+        copy = f"{REPO}/objects/pack2/{packs[0].rsplit('/', 1)[1]}"
+        self.files[copy] = b"x" * len(self.files[copy])          # that copy is damaged: the new one is what the log must name
+        self.assertIn("Upgraded", self.upgrade(check=False).stdout)
+        self._packs_are_what_the_log_says()
+
+    def test_a_push_of_an_older_version_whose_pack_is_also_set_aside_is_taken_in(self):
+        """W609: a traceback at every run, and nobody could push."""
+        self.upgrade()
+        before = {p for p in self.files if "/objects/pack/" in p}
+        commit_file(self.src, "late", "late\n", "late", self.env)
+        format1.push(self.client, self.rid, REPO, self.src, self.env, ["refs/heads/main"])
+        pack = next(p for p in self.files if "/objects/pack/" in p and p not in before and p.endswith(".pack"))
+        self._also_aside(pack, self.files[pack])
+        done = run_helper(["upgrade", URL, "--yes"], self.src, self.env, check=False)
+        self.assertIn("Taken in", done.stdout + done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
+        self._packs_are_what_the_log_says()
+        self.assertEqual(run_git(["push", "origin", "main:refs/heads/new"], self.src, self.env, check=False).returncode, 0)
+
+    def test_a_damaged_set_aside_pack_does_not_stop_a_take_in(self):
+        """W610: nobody could push until it was moved away, for a branch that was broken in any case."""
+        self.upgrade()
+        self.files[f"{REPO}/refs/heads/gone"] = b"1" * 40 + b"\n"
+        self.files[f"{REPO}/objects/aside/pack-{'d' * 40}.pack"] = b""
+        for suffix in ("pack", "idx"):
+            self.files[f"{REPO}/objects/aside/pack-{'e' * 40}.{suffix}"] = b"no pack"
+        done = self.upgrade(check=False)
+        self.assertIn("Taken in", done.stdout + done.stderr)
+        self.assertIn("It is left where it is", done.stdout + done.stderr)
+        commit_file(self.src, "late", "late\n", "late", self.env)
+        self.assertEqual(run_git(["push", "origin", "main"], self.src, self.env, check=False).returncode, 0)
+
+    def test_a_packfile_that_is_not_the_originals_copy_is_copied_again(self):
+        """The same cause in ``objects/pack2``: the log then named a pack by the hash of the original and held other bytes."""
+        self._stopped_once_everything_is_copied()
+        copies = sorted(n for n in self.files if "/objects/pack2/" in n and n.endswith(".pack"))
+        self.files[copies[0]] = b"x" * len(self.files[copies[0]])
+        self.assertIn("Upgraded", self.upgrade().stdout)
+        for pack in self.head().state.packs:
+            self.assertEqual(hashlib.sha256(self.files[f"{REPO}/objects/pack2/{pack.name}"]).hexdigest(), pack.sha256)
+        clone = self.work / f"clone-{self.tag}"
+        run_git(["clone", URL, str(clone)], self.work, self.env)
+        run_git(["fsck", "--full"], clone, self.env)
+
     def test_two_upgrades_leave_one_log_and_the_second_says_so(self):
         say = lambda text: None  # noqa: E731
         first = upgrade2.upgrade(self.client, self.rid, REPO, say=say)
@@ -501,6 +745,41 @@ class TakeInTests(UpgradeCase):
         self.assertEqual(len(removed), 1, "one list, written in the take-in's own entry")
         body = lists2.read_list(self.client, self.rid, REPO, removed[0].name, removed[0].sha256)
         self.assertTrue(any(n.startswith("refs.pre2-") for n in body), body)
+
+
+class ALibraryPutBackDuringATakeIn(UpgradeCase):
+    def test_repair_lists_the_large_file_whose_only_list_went(self):
+        """W599: the entry landed and named an index that the restore had taken; ``repair`` listed again what ``payload2`` held, which was not this file, and ``upgrade`` had nothing to do."""
+        self._vault_with([b"first"], [b"first"])
+        self.upgrade()
+        late, sha = b"stored by the old client", hashlib.sha256(b"stored by the old client").hexdigest()
+        self.files[f"{REPO}/payload/objects/{sha[:2]}/{sha}"] = late
+        first = hashlib.sha256(b"first").hexdigest()
+        self.files[f"{REPO}/payload/objects/{first[:2]}/{first}"] = b"FIRST"          # taken over by the upgrade, so on its way out: never listed again
+        before = set(self.files)
+        files = [{"path": "late.bin", "sha256": sha, "size": len(late), "mode": "100644", "mtime_ns": 1}]
+        commit_file(self.src, ".seafile-payload/manifest.json", json.dumps({"format": 2, "files": files}), "late snap", self.env)
+        packs = {p for p in self.files if "/objects/pack/" in p}
+        format1.push(self.client, self.rid, REPO, self.src, self.env, ["refs/heads/main"])
+        self.assertTrue({p for p in self.files if "/objects/pack/" in p} - packs, "setup: an old client pushed")
+        real = repolog._new_list_not_there
+
+        def put_back(*args, **kw):          # the last look before the entry is sent
+            found = real(*args, **kw)
+            for name in [n for n in self.files if n not in before and ("/payload2/" in n or f"/{lists2.FOLDER}/" in n)]:
+                del self.files[name]
+            return found
+
+        with patch.object(repolog, "_new_list_not_there", put_back):
+            try:
+                upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None, sleep=lambda s: None)
+            except upgrade2.UpgradeError:
+                pass
+        self.assertTrue([i for i in self.head().state.indexes if not any(n.endswith(i.name) for n in self.files)], "setup: the log names an index that is not there")
+        repair2.repair(self.client, self.rid, REPO)
+        listed = payload2.read_listing(self.client, self.rid, REPO, self.head().state.indexes).names
+        self.assertEqual({h: {self.files[payload2.object_path(REPO, n)] for n in names} for h, names in listed.items()}, {sha: {late}, first: {b"first"}})
+        self.assertNotIn(sha, self.head().state.lost)
 
 
 class DamagedPacks(UpgradeCase):

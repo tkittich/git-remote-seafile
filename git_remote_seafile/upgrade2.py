@@ -22,7 +22,7 @@ from typing import Any, Callable, Iterable
 from . import backup, fence2, freshcopy, git_util, lists2, payload2, repolog, still
 from .client import MAX_TEXT_FILE_BYTES, HiddenFromMember, ListedButUnreadableError, SeafileAPIError, SeafileClient, read_listed_text
 from .diagnose import find_conflict_copies
-from .listing import entries_of, file_of, file_sizes, folder_is_there, judged, listed_size
+from .listing import entries_of, file_of, file_sizes, folder_is_there, judged, listed_size, same_file
 from .scratch import fetch_and_verify_pack_pair, init_scratch, scratch_needed, scratch_shortfall
 from .git_util import HEX_SHA_RE, clean_git_env, lines as git_lines, remove_tree, run_git_checked
 from .packs import is_valid_pack_name
@@ -111,8 +111,8 @@ def _refs_of(tree: "dict[str, str]") -> "dict[str, str]":
     return refs
 
 
-def _packs(client: SeafileClient, repo_id: str, folder: str) -> "tuple[dict[str, int], dict[str, int]]":
-    """``({pack name: size}, {index name: size})`` of the folder, without the placeholder."""
+def _packs(client: SeafileClient, repo_id: str, folder: str, say: "Callable[[str], None] | None" = None) -> "tuple[dict[str, int], dict[str, int]]":
+    """``({pack name: size}, {index name: size})`` of the folder, without the placeholder.  A name that is no pack's stops the upgrade, or with *say* is said and left out."""
     packs: dict[str, int] = {}
     idx: dict[str, int] = {}
     for entry in _listed(client, repo_id, folder):
@@ -121,6 +121,9 @@ def _packs(client: SeafileClient, repo_id: str, folder: str) -> "tuple[dict[str,
             continue
         if name.endswith(".pack"):
             if not is_valid_pack_name(name):
+                if say is not None:          # a copy whose answer was lost and that was asked for again is numbered by the server
+                    say(f"Note: {folder.strip('/')}/{name} is not a name this tool writes, and is left where it is.")
+                    continue
                 raise UpgradeError(f"{folder}/{name} is not a name this tool writes")
             packs[name] = _listed_size(entry)
         elif name.endswith(".idx"):
@@ -141,6 +144,7 @@ class _Walk:
         self.bare: "Path | None" = None
         self.local: "Path | None" = None
         self.hashes: dict[str, str] = {}
+        self.whole: "dict[tuple[str, str], bool]" = {}          # large files a stopped run left, by name and server id: read once
 
     def add(self, folder: str, packs: "dict[str, int]", idx: "dict[str, int]") -> None:
         import hashlib
@@ -152,6 +156,8 @@ class _Walk:
             if name in self.hashes:
                 continue
             try:
+                if size == 0:
+                    raise RuntimeError("it has no bytes")
                 problem = fetch_and_verify_pack_pair(
                     self.client, self.repo_id, folder, name, size, idx.get(name[:-5] + ".idx"), self.local, self.bare, self.env,
                     lambda done, total: None)
@@ -370,19 +376,39 @@ ASIDE = "objects/aside"
 
 
 def _from_aside(client: SeafileClient, repo_id: str, base: str, walk: "_Walk", wanted: "dict[str, str]", allow_low_disk: bool,
-                stopped: str = "not started") -> "tuple[dict[str, int], dict[str, int]]":
+                stopped: str = "not started", say: "Callable[[str], None] | None" = None) -> "tuple[dict[str, int], dict[str, int]]":
     """The packs 0.10's cleanup set aside, all of them, when a branch or tag in *wanted* is incomplete without them; else nothing.  Once they are in *walk* they are taken: what the
-    walk judges complete must be what the log names."""
+    walk judges complete must be what the log names.  Not one whose name was read elsewhere already: it has the same objects, and its bytes were not looked at (W609).
+    A damaged one stops an upgrade that has not started; with *say* it is named and left out, as one in ``objects/pack`` is: a take-in that stops holds up every push."""
     if not walk.incomplete(wanted):
         return {}, {}
     packs, idx = _packs(client, repo_id, f"{base}/{ASIDE}")
+    packs = {n: s for n, s in packs.items() if n not in walk.hashes}
+    idx = {n: s for n, s in idx.items() if n[:-4] + ".pack" in packs}
     if not packs:
         return {}, {}
     short = None if allow_low_disk else scratch_shortfall(scratch_needed(sum(packs.values()) + sum(idx.values())))
     if short:
         raise UpgradeError(f"{stopped}: {short}")
-    walk.add(f"{base}/{ASIDE}", packs, idx)
+    if say is None:
+        walk.add(f"{base}/{ASIDE}", packs, idx)
+    else:
+        _add_what_reads(walk, f"{base}/{ASIDE}", packs, idx, say)
     return packs, idx
+
+
+def _from_a_stopped_run(client: SeafileClient, repo_id: str, base: str, walk: "_Walk", wanted: "dict[str, str]", allow_low_disk: bool, say: Callable[[str], None]) -> "dict[str, int]":
+    """The packs only ``objects/pack2`` still holds, when a branch or tag in *wanted* is incomplete without them: copies a stopped run made of ones that were damaged, or moved away as the
+    refusal said, since then.  No log names them yet, so they were taken for nothing, and the branch was recorded as broken beside its own packfile."""
+    if not walk.incomplete(wanted):
+        return {}
+    packs, idx = _packs(client, repo_id, f"{base}/{PACK2}", say)
+    packs = {n: s for n, s in packs.items() if n not in walk.hashes}
+    short = None if allow_low_disk or not packs else scratch_shortfall(scratch_needed(sum(packs.values()) + sum(idx.values())))
+    if short:
+        raise UpgradeError(f"not started: {short}")
+    _add_what_reads(walk, f"{base}/{PACK2}", packs, idx, say)
+    return packs
 
 
 #: a push younger than this is mentioned before anybody is locked out
@@ -429,27 +455,39 @@ def _machines(walk: "_Walk", tips: "list[str]") -> "str | None":
     return "Machines that take snapshots here, update each before it runs again: " + "; ".join(list(seen.values())[:20])
 
 
-def _copy_and_check(client: SeafileClient, repo_id: str, base: str, source: str, target: str, wanted: "dict[str, int]", what: str) -> None:
+def _copy_and_check(client: SeafileClient, repo_id: str, base: str, source: str, target: str, wanted: "dict[str, int]", what: str) -> "set[str]":
     """Copy the files *wanted* (name to size) from *source* to *target* on the server (metadata only) under the names they have, and check that each landed at its size.  Those a stopped run
-    copied are not copied again.  *what* names one of them for the person."""
+    copied are not copied again.  *what* names one of them for the person.
+
+    Returns those whose name in *target* holds **something else than the original does now**: a stopped run copied a damaged file and the original was mended since, or the other way round.  The caller
+    gives them a copy under a new name.  By size alone the damaged copy was listed, and the mended original deleted a month later (W597)."""
     into = f"{base}/{target}"
     client.mkdir_p(repo_id, into)
-    have = _names_with_sizes(client, repo_id, into)
-    todo = sorted(n for n, size in wanted.items() if have.get(n) != size)
+    there = {str(e.get("name")): e for e in _listed(client, repo_id, into)}
+    todo = sorted(n for n in wanted if n not in there)
+    taken = [n for n in wanted if n in there]
+    now = {str(e.get("name")): e for e in _listed(client, repo_id, f"{base}/{source}")} if taken else {}
+    other = {n for n in taken if not same_file(there[n], now.get(n))}
     for i in range(0, len(todo), freshcopy.BATCH):
         try:
             client.copy_entries(repo_id, f"{base}/{source}", todo[i:i + freshcopy.BATCH], into)
         except SeafileAPIError as exc:
             raise UpgradeError(f"could not copy the {what}s on the server ({exc}); nothing has been lost, run the upgrade again") from exc
     have = _names_with_sizes(client, repo_id, into)
-    missing = [n for n, size in wanted.items() if have.get(n) != size]
+    missing = [n for n, size in wanted.items() if n not in other and have.get(n) != size]
     if missing:
         raise UpgradeError(f"{len(missing)} copied {what}(s) are not in {target} at their size (for example {missing[0]}); run the upgrade again")
+    return other
 
 
-def _copy_packs(client: SeafileClient, repo_id: str, base: str, packs: "dict[str, int]", idx: "dict[str, int]", folder: str = "objects/pack") -> None:
-    """Copy the old packs and indexes into ``objects/pack2``."""
-    _copy_and_check(client, repo_id, base, folder, PACK2, {**packs, **idx}, "packfile")
+def _copy_packs(client: SeafileClient, repo_id: str, base: str, packs: "dict[str, int]", idx: "dict[str, int]", folder: str = "objects/pack") -> "dict[str, str]":
+    """Copy the old packs and indexes into ``objects/pack2``; ``{old name: new name}`` of the packs that could not keep theirs."""
+    other = _copy_and_check(client, repo_id, base, folder, PACK2, {**packs, **idx}, "packfile")
+    if not other:
+        return {}
+    stems = {n.rsplit(".", 1)[0] for n in other}          # a pack and its index have one name
+    renamed, _packs_made, _idx_made = _copy_packs_under_new_names(client, repo_id, base, {n: s for n, s in packs.items() if n[:-5] in stems}, idx, start=0, folder=folder)
+    return {old: new for old, new in renamed.items() if old.endswith(".pack")}
 
 
 def _copy_packs_under_new_names(client: SeafileClient, repo_id: str, base: str, packs: "dict[str, int]", idx: "dict[str, int]", *, start: int,
@@ -496,6 +534,31 @@ def _old_objects(client: SeafileClient, repo_id: str, base: str) -> "dict[str, d
     return found
 
 
+def _in_payload2(client: SeafileClient, repo_id: str, base: str) -> "dict[str, dict[str, Any]]":
+    """``{name: listing entry}`` of every large file in ``payload2``.  Before the first entry of the log nothing there is out of use: it is what a stopped run copied."""
+    found: "dict[str, dict[str, Any]]" = {}
+    for folder in _listed(client, repo_id, f"{base}/payload2"):
+        if folder.get("type") == "dir" and re.fullmatch(r"[0-9a-f]{2}", str(folder.get("name"))):
+            found.update({str(e["name"]): e for e in _listed(client, repo_id, f"{base}/payload2/{folder['name']}")
+                          if e.get("type") != "dir" and str(e.get("name"))[:2] == folder["name"] and payload2.parse_name(str(e.get("name")))})
+    return found
+
+
+def _whole(client: SeafileClient, repo_id: str, base: str, walk: "_Walk", entry: "dict[str, Any]") -> bool:
+    """Whether a large file that only a stopped run left is what its name says.  Its original is gone or differs, so it is read: a damaged one listed would hide that the file is lost."""
+    name = str(entry["name"])
+    key = (name, str(entry.get("id")))
+    if key not in walk.whole:
+        import hashlib
+        digest = hashlib.sha256()
+        try:
+            there = client.download_file_to(repo_id, payload2.object_path(base, name), os.devnull, hasher=digest)
+        except SeafileAPIError as exc:
+            raise UpgradeError(f"payload2/{name[:2]}/{name}, a copy that a stopped upgrade made, could not be read ({exc}); nothing has been lost, run the upgrade again") from exc
+        walk.whole[key] = there and digest.hexdigest() == name[:64]
+    return walk.whole[key]
+
+
 def _old_payload_sizes(client: SeafileClient, repo_id: str, base: str) -> "dict[str, int]":
     """``{name: size}`` of the same, for the preview before the lock; empty when there are none."""
     return {name: size for names in _old_objects(client, repo_id, base).values() for name, size in names.items()}
@@ -519,11 +582,16 @@ def _needed_and_lost(walk: "_Walk", tips: "list[str]", held: "set[str]", unreada
     return tuple(sorted(needed - held))
 
 
+def _still_to_copy(client: SeafileClient, repo_id: str, base: str, packs: "dict[str, int]", folder: str = "objects/pack") -> int:
+    """The bytes of *packs* (and indexes) of *folder* whose copy in ``objects/pack2`` is not there, or is of other bytes than the original's now, and so is made again."""
+    there, now = ({str(e.get("name")): e for e in _listed(client, repo_id, f"{base}/{f}")} for f in (PACK2, folder))
+    return sum(size for name, size in packs.items() if not same_file(there.get(name), now.get(name)))
+
+
 def room_needed(client: SeafileClient, repo_id: str, base: str, no_backup: bool) -> int:
     """The bytes an upgrade of *base* still copies inside the library: the packs and large files not copied yet, and the backup unless a stopped run already moved on from it."""
     packs, idx = _packs(client, repo_id, f"{base}/objects/pack")
-    copied = _names_with_sizes(client, repo_id, f"{base}/{PACK2}")
-    needed = sum(s for n, s in {**packs, **idx}.items() if copied.get(n) != s)
+    needed = _still_to_copy(client, repo_id, base, {**packs, **idx})
     root = _names(client, repo_id, base)
     if "payload" in root:
         needed += sum(_old_payload_sizes(client, repo_id, base).values())
@@ -565,25 +633,40 @@ def _old_cleanup_record(client: SeafileClient, repo_id: str, base: str) -> "tupl
 
 
 def _take_in_payload(client: SeafileClient, repo_id: str, base: str, walk: "_Walk", tips: "list[str]",
-                     say: Callable[[str], None]) -> "tuple[tuple[repolog.Listed, ...], tuple[str, ...], list[str]]":
+                     say: Callable[[str], None]) -> "tuple[tuple[repolog.Listed, ...], tuple[str, ...], list[str], list[str]]":
     """Copy a vault's large files (``payload/objects``, set-aside ``.gc-`` copies too) into ``payload2`` inside the library, and list them.
 
-    Returns ``(index, hashes the manifests name that the old layout does not hold, the old files)``.  Objects keep their old names, which
-    nothing new ever takes (3.4).  Reruns skip what is already there at its size; a copy that did not land stops the upgrade.
+    Returns ``(index, hashes the manifests name that the old layout does not hold, the old files, the names listed)``.  Objects keep their old names, which
+    nothing new ever takes (3.4).  Reruns skip what is already there and is the original's copy; one that is not is listed beside a new copy, for
+    nobody has read either and a reader takes the one whose hash is right.  So is every other copy a stopped run left, unless it is the same file as one listed: its original may be
+    damaged since, or gone.  A copy that did not land stops the upgrade.
     """
     found = _old_objects(client, repo_id, base)
-    if not found:          # nothing to copy; what the history names is lost all the same, and a push is refused for a file that is neither listed nor recorded as lost (W517)
-        return (), _needed_and_lost(walk, tips, set(), []), []
     total = sum(len(v) for v in found.values())
-    say(f"Copying {total} large file(s) inside the library (no data is sent)...")
+    if total:
+        say(f"Copying {total} large file(s) inside the library (no data is sent)...")
+    again: "dict[str, dict[str, int]]" = {}
     for prefix, names in sorted(found.items()):
-        _copy_and_check(client, repo_id, base, f"payload/objects/{prefix}", f"payload2/{prefix}", names, "large file")
-    listed_names = sorted(n for names in found.values() for n in names)
+        other = _copy_and_check(client, repo_id, base, f"payload/objects/{prefix}", f"payload2/{prefix}", names, "large file")
+        if other:
+            again[prefix] = {n: names[n] for n in other}
+    fresh, skipped = payload2.copy_under_new_names(client, repo_id, base, f"{base}/payload/objects", again, 0)
+    if skipped:
+        raise UpgradeError(f"{skipped} large file(s) could not be copied to a new name inside payload2; nothing has been lost, run the upgrade again")
+    chosen: "dict[str, list[str]]" = {}
+    held, first = _in_payload2(client, repo_id, base), {n for names in found.values() for n in names} | set(fresh)
+    for name in sorted(held, key=lambda n: (n not in first, n)):
+        same = chosen.setdefault(name[:64], [])
+        if name in first or not any(same_file(held[name], held[other]) for other in same) and _whole(client, repo_id, base, walk, held[name]):
+            same.append(name)
+    listed_names = sorted(n for names in chosen.values() for n in names)
+    if not listed_names:          # nothing to copy; what the history names is lost all the same, and a push is refused for a file that is neither listed nor recorded as lost (W517)
+        return (), _needed_and_lost(walk, tips, set(), []), [], []
     indexes = tuple(payload2.write_indexes(client, repo_id, base, 0, listed_names))
     present = {n[:64] for n in listed_names}
     lost = _needed_and_lost(walk, tips, present, [])          # what cannot be read was said before the lock
     old_files = sorted(f"payload/objects/{prefix}/{n}" for prefix, names in found.items() for n in names)
-    return indexes, lost, old_files
+    return indexes, lost, old_files, listed_names
 
 
 def _listed_size(entry: "dict[str, Any]") -> int:
@@ -782,6 +865,7 @@ class _Survey:
     warnings: "list[str]"
     backup_bytes: int
     old_payload: "dict[str, int]"
+    stopped: "dict[str, int]"
 
 
 def _survey(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[str], None], allow_low_disk: bool, no_backup: bool, root: "dict[str, str]", pre2: "list[str]",
@@ -791,6 +875,9 @@ def _survey(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[st
     say("Reading every packfile and checking every branch...")
     walk.add(f"{base}/objects/pack", packs, idx)
     seen_refs, seen_side = _merge_sources(sources, walk)
+    stopped = _from_a_stopped_run(client, repo_id, base, walk, {**seen_refs, **seen_side}, allow_low_disk, say)
+    if stopped:
+        say("Some branches are missing objects: the packs that a stopped upgrade had copied already are looked at too.")
     aside, aside_idx = _from_aside(client, repo_id, base, walk, {**seen_refs, **seen_side}, allow_low_disk)
     if aside:
         say("Some branches are missing objects: the packs that the cleanup of an older version had set aside are taken back with the others.")
@@ -811,19 +898,21 @@ def _survey(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[st
         backup_bytes = backup.total(backup.tree(client, repo_id, base, (fence2.TICKET_FOLDER, fence2.LOCK_FILE)))
     if missing:
         shown = ", ".join(missing[:5]) + (f" and {len(missing) - 5} more" if len(missing) > 5 else "")
-        warnings.append(f"{len(missing)} branch(es) or tag(s) are already missing objects ({shown}); they will be recorded as broken, and nothing can bring the objects back")
+        warnings.append(f"{len(missing)} branch(es) or tag(s) are already missing objects ({shown}); they will be recorded as broken, and nothing in this repository can bring the objects back")
     old_payload = _old_payload_sizes(client, repo_id, base) if "payload" in root else {}
     if "payload" in root and _old_cleanup_record(client, repo_id, base)[1]:          # read before the lock as well: `--dry-run` says it, and nobody is locked out by surprise
         warnings.append("payload/gc-seen.json (what the last large-file cleanup saw) cannot be read: the first cleanup will ask before it takes anything out of use")
     sound_tips = sorted({v for n, v in {**seen_refs, **seen_side}.items() if n not in missing})
     unreadable: "list[str]" = []
-    gone = _needed_and_lost(walk, sound_tips, {name[:64] for name in old_payload}, unreadable)
+    there = {name[:64] for name in old_payload}
+    left = {name[:64] for name, entry in _in_payload2(client, repo_id, base).items() if name[:64] not in there and _whole(client, repo_id, base, walk, entry)}
+    gone = _needed_and_lost(walk, sound_tips, there | left, unreadable)
     if unreadable:
         warnings.append(f"{len(unreadable)} list(s) of large files in old commits cannot be read ({unreadable[0]}); a large file that only they name, and that is not in this repository, will not be recorded as lost")
     if gone:
         warnings.append(f"{len(gone)} large file(s) that old snapshots name are not in this repository ({gone[0][:12]}{' ...' if len(gone) > 1 else ''}); they will be recorded as lost here (if another vault holds them, nothing is lost there)")
-    copied_before = _names_with_sizes(client, repo_id, f"{base}/{PACK2}")          # a run again copies only what is not there yet
-    short_quota = quota_short(client, backup_bytes + sum(s for n, s in {**packs, **idx, **aside, **aside_idx}.items() if copied_before.get(n) != s) + sum(old_payload.values()))
+    short_quota = quota_short(client, backup_bytes + _still_to_copy(client, repo_id, base, {**packs, **idx}) + (_still_to_copy(client, repo_id, base, {**aside, **aside_idx}, ASIDE) if aside else 0)
+                              + sum(old_payload.values()))
     if short_quota:          # before the lock: a copy refused half way leaves the repository half converted
         raise UpgradeError(f"not started: {short_quota}. Free space first" + ("" if no_backup or pre2 else ", or add --no-backup (no backup copy is made then)"))
     stuck = fence2.old_locks(client, repo_id, base).problem          # before the ticket, which does not run out: and `--dry-run` must say it too
@@ -831,7 +920,7 @@ def _survey(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[st
         raise UpgradeError(f"not started: {stuck}")
     if packs and not (seen_refs or seen_side):          # the same refusal as after the rename, said before the ticket: it locked everyone out, made a backup copy each run, and then stopped (review of the classes A, B, C, S, X)
         raise UpgradeError("not started: the repository has packfiles and no branch or tag, which the upgrade cannot judge; run 'git-remote-seafile doctor <url>'. Nothing was changed.")
-    return _Survey(walk, seen_refs, seen_side, aside, aside_idx, warnings, backup_bytes, old_payload)
+    return _Survey(walk, seen_refs, seen_side, aside, aside_idx, warnings, backup_bytes, old_payload, stopped)
 
 
 def _require_whole_view(client: SeafileClient, repo_id: str, *, say: Callable[[str], None], confirm: "Callable[[str], bool] | None", check_only: bool) -> None:
@@ -902,7 +991,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
     try:
         survey = _survey(client, repo_id, base, say=say, allow_low_disk=allow_low_disk, no_backup=no_backup, root=root, pre2=moved_before, packs=packs, idx=idx, sources=list(seen_before.values()), tmp=tmp)
         walk, seen_refs, seen_side, aside, aside_idx = survey.walk, survey.seen_refs, survey.seen_side, survey.aside, survey.aside_idx
-        warnings, backup_bytes, old_payload = survey.warnings, survey.backup_bytes, survey.old_payload
+        warnings, backup_bytes, old_payload, stopped = survey.warnings, survey.backup_bytes, survey.old_payload, survey.stopped
         if check_only:
             for warning in warnings:
                 say(f"Warning: {warning}.")
@@ -969,15 +1058,15 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             if packs:
                 raise UpgradeError("the repository has packfiles and no branch or tag: this is not an upgrade the helper can judge; run 'git-remote-seafile doctor <url>'.")
         say("Copying the packfiles inside the library (no data is sent)...")
-        _copy_packs(client, repo_id, base, packs, idx)
+        renamed = _copy_packs(client, repo_id, base, packs, idx)
         refs, side = _merge_sources(sources, walk)
         if not aside:          # a branch moved during the lock may need them too
             aside, aside_idx = _from_aside(client, repo_id, base, walk, {**refs, **side}, allow_low_disk, "stopped, run it again")
         if aside:
-            _copy_packs(client, repo_id, base, aside, aside_idx, ASIDE)
+            renamed.update(_copy_packs(client, repo_id, base, aside, aside_idx, ASIDE))
             refs, side = _merge_sources(sources, walk)
         broken = sorted(set(walk.incomplete({**refs, **side})) | set(walk.not_a_commit({**refs, **side})))
-        payload_indexes, payload_lost, payload_old = _take_in_payload(client, repo_id, base, walk, sorted({v for n, v in {**refs, **side}.items() if n not in broken}), say)          # a broken ref's history cannot be walked
+        payload_indexes, payload_lost, payload_old, payload_names = _take_in_payload(client, repo_id, base, walk, sorted({v for n, v in {**refs, **side}.items() if n not in broken}), say)          # a broken ref's history cannot be walked
         old_files = sorted([f"objects/pack/{n}" for n in (*packs, *idx)] + [f"{f}/" for f in folders] + payload_old)
         retired = lists2.retired(lists2.write_lists(client, repo_id, base, "retired", 0, old_files), "removed", 0)
         head_ref = head_text.split(":", 1)[1].strip() if head_text and head_text.startswith("ref:") else "refs/heads/main"
@@ -991,7 +1080,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         entry = repolog.State(
             refs={**refs, **side}, head=head_ref if is_valid_ref_name(head_ref) else "refs/heads/main",
             object_format=_object_format(refs, packs),
-            packs=tuple(repolog.Pack(n, {**packs, **aside}[n], walk.hashes[n]) for n in sorted({**packs, **aside})),
+            packs=tuple(repolog.Pack(renamed.get(n, n), {**packs, **aside, **stopped}[n], walk.hashes[n]) for n in sorted({**packs, **aside, **stopped})),
             indexes=payload_indexes, lost=payload_lost,
             retired=retired, broken=tuple(broken), taken_in=tuple(folders), seen=seen)
         aside_left = "aside" in _names(client, repo_id, f"{base}/objects")          # asked now: after the commit nothing asks the server anything
@@ -1000,7 +1089,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             if parent is not None:
                 raise _AlreadyUpgraded()                # another machine wrote a good entry first
             _check_sources(client, repo_id, base, folders, sources)
-            payload2.require_still_there(client, repo_id, base, [p.rsplit("/", 1)[-1] for p in payload_old], 0)
+            payload2.require_still_there(client, repo_id, base, payload_names, 0)
             return replace(entry, retired=tuple(replace(r, since=seq) for r in entry.retired))          # number 1 when entry 0 was stored damaged: `at` is stamped on a record of this entry's number
 
         try:
@@ -1010,7 +1099,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         except repolog.LogError as exc:          # entry 0 may be there, or a newer version's: nothing to restore or delete before a look at the log (round 10 review, F1; an unknown outcome is one of these)
             raise _NoNote(f"{exc}; run `git-remote-seafile doctor <url>` to see where the repository stands, and run the upgrade again only if it says entry 0 was not written") from exc
         # The commit point is behind us: what follows only makes the sentence.  A request here that failed was reported as an upgrade that stopped, with advice that split the history (upgrade review 2026-12-25, 1).
-        text = f"Upgraded: {len(refs)} branch(es) and tag(s), {len({**packs, **aside})} packfile(s); older versions are locked out."
+        text = f"Upgraded: {len(refs)} branch(es) and tag(s), {len({**packs, **aside, **stopped})} packfile(s); older versions are locked out."
         if side:
             text += f" {len(side)} differing value(s) were kept as {', '.join(sorted(side))}."
         if payload_indexes:
@@ -1106,7 +1195,7 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
         if again and walk.incomplete(added):
             _add_what_reads(walk, f"{base}/objects/pack", again, again_idx, say)
             new_packs, new_idx = {**new_packs, **again}, {**new_idx, **again_idx}
-        aside, aside_idx = _from_aside(client, repo_id, base, walk, added, allow_low_disk, "stopped, run it again")
+        aside, aside_idx = _from_aside(client, repo_id, base, walk, added, allow_low_disk, "stopped, run it again", say)
         incomplete = set(walk.incomplete(added))
         branches = {f"refs/heads/{sha}": sha for name, sha in originals if name.startswith("refs/heads/")}
         wrong_kind = {branches[name] for name in walk.not_a_commit(branches)}

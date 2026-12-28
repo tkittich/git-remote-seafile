@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 
 import argparse
+import hashlib
 import json
 import os
 import stat
@@ -164,7 +165,7 @@ def record_mtimes_in_index(git_dir: Path, work_tree: Path, parent: str | None) -
     time, which could sort it *before* an object built from the version it
     replaced, so ``make`` kept the stale object.
     """
-    from . import payload_upload, payload_restore
+    from . import payload_upload
     listing = gitrun.git(git_dir, work_tree, ["ls-files", "-s", "-z"], cwd=work_tree).stdout
     current: dict[str, str] = {}
     for entry in listing.split("\0"):
@@ -196,15 +197,8 @@ def record_mtimes_in_index(git_dir: Path, work_tree: Path, parent: str | None) -
     times: dict[str, int] = {}
     sizes: dict[str, int] = {}
     early = 0
-    unread: "list[str]" = []
-    for path in wanted:
-        try:
-            info = os.lstat(payload_restore.extended_path(work_tree / path))
-        except (FileNotFoundError, NotADirectoryError):          # deleted since it was read
-            continue
-        except OSError as exc:
-            unread.append(f"{path} ({exc.strerror})")
-            continue
+    found, unread = _looks_of_what_was_staged(git_dir, work_tree, wanted)
+    for path, info in found.items():
         stamp = info.st_mtime_ns
         early += stamp < 0
         if 0 <= stamp < payload_upload._MAX_MTIME_NS:
@@ -233,6 +227,61 @@ def record_mtimes_in_index(git_dir: Path, work_tree: Path, parent: str | None) -
         cwd=work_tree,
     )
     return len(times)
+
+
+def _looks_of_what_was_staged(git_dir: Path, work_tree: Path, wanted: "dict[str, str]") -> "tuple[dict[str, os.stat_result], list[str]]":
+    """The ``lstat`` of each staged file that still is what was staged, and the files whose time could not be read."""
+    from . import payload_restore
+    found: "dict[str, os.stat_result]" = {}
+    unread: "list[str]" = []
+    for path in wanted:
+        try:
+            found[path] = os.lstat(payload_restore.extended_path(work_tree / path))
+        except (FileNotFoundError, NotADirectoryError):          # deleted since it was read
+            continue
+        except OSError as exc:
+            unread.append(f"{path} ({exc.strerror})")
+    moved = _changed_since_staged(git_dir, work_tree, wanted, found)
+    if moved:
+        print(f"Note: {len(moved)} file(s) changed after they were read, for example {report.shown(moved[0])}. The snapshot holds what was read, without a time for them; the next run takes them "
+              "as they are then.", file=sys.stderr, flush=True)
+    for path in moved:
+        del found[path]
+    return found, unread
+
+
+def _changed_since_staged(git_dir: Path, work_tree: Path, wanted: "dict[str, str]", found: "dict[str, os.stat_result]") -> "list[str]":
+    """The files whose look in *found* is not of the bytes that were staged: its time beside the staged bytes made `status` say "unchanged" of a change that no snapshot holds (W603).
+
+    The looks come first and git compares its index with the files after them, so a file git finds as it staged it was so at the look too.  The others are read: git also names a file whose
+    attributes changed, or that was staged without a look."""
+    from . import payload_restore, restore_names
+    fields = gitrun.git(git_dir, work_tree, ["diff-files", "--name-status", "--no-renames", "--ignore-submodules=all", "-z"], cwd=work_tree).stdout.split("\0")
+    listed = dict(zip(fields[1::2], fields[::2], strict=False))
+    moved = []
+    for path in sorted(listed.keys() & found.keys()):
+        info, blob = found[path], wanted[path]
+        link = stat.S_ISLNK(info.st_mode)
+        if listed[path] == "T" or not (link or stat.S_ISREG(info.st_mode)):          # a link in the place of a file, or the other way round, or a folder
+            moved.append(path)
+            continue
+        try:
+            if link:
+                target = os.readlink(payload_restore.extended_path(work_tree / path)).encode("utf-8", errors="surrogateescape")
+                target = restore_names.portable_link_text(target) if os.name == "nt" else target
+                digest = hashlib.new("sha1" if len(blob) == 40 else "sha256", b"blob %d\0" % len(target) + target)
+            else:
+                digest = hashlib.new("sha1" if len(blob) == 40 else "sha256", b"blob %d\0" % info.st_size)
+                with open(payload_restore.extended_path(work_tree / path), "rb") as handle:
+                    while block := handle.read(1 << 20):
+                        digest.update(block)
+            after = os.lstat(payload_restore.extended_path(work_tree / path))
+        except (OSError, UnicodeError):          # gone or held now, or a link's target that is no text: what was staged cannot be told from what is there
+            moved.append(path)
+            continue
+        if digest.hexdigest() != blob or (after.st_mtime_ns, after.st_size) != (info.st_mtime_ns, info.st_size):
+            moved.append(path)
+    return moved
 
 
 def _without_extended_prefix(text: str) -> str:

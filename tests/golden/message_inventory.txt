@@ -18,6 +18,7 @@ blob/cli_put.py:cmd_put | Warning | p.note | the store view is incomplete,
 blob/cli_put.py:cmd_put | Warning | p.note | {} | x2
 blob/cli_read.py:_finisher.finish | Note | p.note | {}: it could not be
 blob/cli_read.py:_finisher.finish | Note | p.note | {}: its stored time is
+blob/cli_read.py:_get_to_stdout | Note | p.note | this is the stored file
 blob/cli_read.py:_or_rescued | Note | p.note | {}:
 blob/cli_read.py:_view_warning | Warning | p.note | a layer of this store
 blob/cli_read.py:_view_warning | Warning | p.note | the store view is incomplete.
@@ -100,7 +101,8 @@ cli.py:_doctor.ok | [ok] | stdout | {}
 cli.py:_doctor_format_2 | Warning | stdout | {}
 cli.py:_doctor_format_2 | [FAIL] | stdout | {}
 cli.py:_doctor_format_2 | [ok] | stdout | {}
-cli.py:_doctor_history | Warning | stdout | the server did not accept
+cli.py:_doctor_history | Note | stdout | {}
+cli.py:_doctor_history | Warning | stdout | the library's history was not
 cli.py:_doctor_history | Warning | stdout | {}
 cli.py:_doctor_history | [ok] | stdout | the library now keeps {}
 cli.py:_doctor_history | [ok] | stdout | {}
@@ -114,6 +116,7 @@ cli.py:_ensure_library | Warning | stdout | the history of '{}' could
 cli.py:_ensure_library | [ok] | stdout | created library '{}'
 cli.py:_error | Error(bare) | stderr | {}
 cli.py:_gc_format_2 | Error(bare) | stderr | gc failed: {}
+cli.py:_gc_format_2 | Note | stdout | {}
 cli.py:_gc_format_2 | Note | stdout | {}: what gc deletes can
 cli.py:_gc_format_2 | Note | stdout | {}; this run deletes no
 cli.py:_gc_format_2 | Warning | stdout | {}
@@ -179,6 +182,7 @@ gc2.py:forget | Note | stdout | {} | x2
 gc2.py:forget | Note | stdout | {} is in a retired
 gc2.py:forget | Note | stdout | {} is left alone: it
 gc2.py:forget | Note | stdout | {} is named by the | x2
+gc2.py:forget | Note | stdout | {} is out of use
 gc2.py:forget | Note | stdout | {}{} could not be deleted;
 gc2.py:forget.present | Note | stdout | {} could not be listed
 gc2.py:full | Note | stdout | a packfile could not be
@@ -242,6 +246,8 @@ lfs_setup.py:run_lfs_setup | Error | stderr | the URL {} contains a
 lfs_setup.py:run_lfs_setup | Error | stderr | this repository has no seafile://
 lfs_setup.py:run_lfs_setup | Error | stderr | this repository has several seafile://
 lfs_setup.py:run_lfs_setup | Error | stderr | {} | x2
+lfs_setup.py:run_lfs_setup | Error | stderr | {}.path is {}, set by
+lfs_setup.py:run_lfs_setup | Note | stdout | keeping what {}.args starts with:
 lfs_setup.py:run_lfs_setup | Note | stdout | keeping {}.direction = {}
 lfs_setup.py:run_lfs_setup | Note | stdout | keeping {}.path = {}
 lfs_setup.py:run_lfs_setup | Note | stdout | lfs.standalonetransferagent was {}; it is
@@ -255,7 +261,7 @@ lfs_setup.py:run_lfs_setup | Warning | stdout | nothing is sent to Seafile
 lfs_setup.py:run_lfs_setup | Warning | stdout | the address was written so
 lfs_setup.py:run_lfs_setup | Warning | stdout | {}
 login.py:_store_in_git | Error | stderr | git's credential store did not
-login.py:_store_in_git | Error | stderr | the config file {} could
+login.py:_store_in_git | Error | stderr | the token is in git's
 login.py:_store_in_git | Error | stderr | {}; nothing was saved.
 login.py:_store_in_git | Note | stderr | {}.
 login.py:run_login | Error | stderr | login asks for your password,
@@ -348,6 +354,7 @@ snapshot/guards.py:check_paths_are_unsynced | Note | stderr | {} ({}) is inside 
 snapshot/guards.py:check_paths_are_unsynced | Warning | stderr | --allow-synced overrides the synced-folder guard
 snapshot/guards.py:matched_synced_libraries | Warning | stderr | could not check for Seafile-synced
 snapshot/mtimes.py:_is_another_format | Warning | stderr | the record of file times
+snapshot/mtimes.py:_looks_of_what_was_staged | Note | stderr | {} file(s) changed after they
 snapshot/mtimes.py:apply_recorded_mtimes | Warning | stderr | the record of file times
 snapshot/mtimes.py:record_mtimes_in_index | Note | stderr | {} file(s) have a time
 snapshot/mtimes.py:record_mtimes_in_index | Warning | stderr | the time of {} file(s)
@@ -364,6 +371,7 @@ snapshot/payload_gc_run.py:payload_gc | Warning | stdout | the newest snapshot o
 snapshot/payload_gc_run.py:payload_gc | Warning | stdout | the remote's history changed since
 snapshot/payload_gc_run.py:payload_gc | Warning | stdout | {} object(s) named by a
 snapshot/payload_gc_run.py:payload_gc | Warning | stdout | {} object(s) the index lists
+snapshot/payload_gc_run.py:payload_verify | Warning | stderr | a copy of {} is
 snapshot/payload_guards.py:_require_whole_history | Note | stdout | {}. This report may count
 snapshot/payload_guards.py:_write_json_marker | Warning | stderr | could not write {}: {}:
 snapshot/payload_guards.py:_write_json_marker | Warning | stderr | {} did not read back
@@ -383,6 +391,7 @@ snapshot/payload_restore.py:_end_continued_restore | Warning | stdout | could no
 snapshot/payload_restore.py:_end_continued_restore | Warning | stdout | the first run could not
 snapshot/payload_restore.py:_end_continued_restore | Warning | stdout | the first run wrote {}.
 snapshot/payload_restore.py:_end_continued_restore | Warning | stdout | {} file(s) differ from the
+snapshot/payload_restore.py:_restore_payload_files | Warning | stderr | {} large file(s) were restored
 snapshot/payload_restore.py:_restore_payload_files | Warning | stderr | {} large file(s) were restored,
 snapshot/payload_restore.py:_restore_payload_files | Warning | stdout | {} payload file(s) have names
 snapshot/payload_restore.py:clear_restore_pending | Warning | stdout | could not clear {} in
@@ -416,6 +425,7 @@ snapshot/stage.py:build_snapshot | Note | stdout | {} nested repositor{} left ou
 snapshot/stage.py:build_snapshot | Warning | stdout | {} path(s) are behind a
 snapshot/stage.py:note_unmatched | Note | stdout | what was said about unmatched
 snapshot/stage.py:suggest_excludes | Note | stdout | what was advised about build
+snapshot/status.py:_status_kept | Warning | stderr | {} branch(es) that this vault
 snapshot/status.py:_status_pushed | Warning | stderr | the newest snapshot is not
 snapshot/status.py:status_command | Note | stdout | the counts below are a
 snapshot/status.py:status_command | Warning | stderr | the branch of this vault
@@ -426,6 +436,7 @@ snapshot/vault_store.py:note_case_rule_unapplied | Note | stderr | A real run se
 snapshot/vault_store.py:say_if_modes_are_lost | Warning | stderr | the volume the vault is
 still.py:line | Note | value | still working: {}.
 upgrade2.py:_add_what_reads | Note | say | {}. It is left where
+upgrade2.py:_packs | Note | say | {}/{} is not a name
 upgrade2.py:_require_whole_view | Warning | say | {}.
 upgrade2.py:_take_in | Warning | value | {} large file(s) they need
 upgrade2.py:_take_in | Warning | value | {} of them are missing

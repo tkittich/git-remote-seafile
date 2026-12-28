@@ -68,6 +68,11 @@ def file_sizes(entries: "Iterable[dict[str, Any]]", wanted: "Container[str] | No
     return {name: listed_size(e) for name, e in files if wanted is None or name in wanted}
 
 
+def same_file(a: "dict[str, Any] | None", b: "dict[str, Any] | None") -> bool:
+    """Whether two entries are files of one content: the same size and the server's own id of the bytes, which a copy inside the library keeps.  An entry without an id proves nothing."""
+    return bool(a and b and a.get("type") != "dir" and b.get("type") != "dir" and a.get("id") and a.get("id") == b.get("id") and listed_size(a) == listed_size(b))
+
+
 def folder_is_there(client: "_DirectoryMixin", repo_id: str, path: str) -> bool:
     """Whether the folder *path* exists: one "not found" is checked against its parent's listing."""
     parent, _, name = ("/" + path.strip("/")).rpartition("/")

@@ -393,16 +393,21 @@ class _FileOpsMixin(ClientHost):
     def get_history_limit(self, repo_id: str) -> int | None:
         """How many days of history the library keeps (-1 all, 0 none), or None if unreadable."""
         try:
-            resp = self.session.get(
-                f"{self.server_url}/api2/repos/{repo_id}/history-limit/", timeout=self.timeout
-            )
+            return self._read_history_limit(repo_id)
+        except requests.RequestException:
+            return None
+
+    def _read_history_limit(self, repo_id: str) -> int | None:
+        """:meth:`get_history_limit`, but a lost connection raises."""
+        resp = self.session.get(f"{self.server_url}/api2/repos/{repo_id}/history-limit/", timeout=self.timeout)
+        try:
             days = resp.json().get("keep_days") if resp.status_code == 200 else None
-        except (requests.RequestException, ValueError, AttributeError):
+        except (ValueError, AttributeError):
             return None
         return days if isinstance(days, int) and not isinstance(days, bool) else None
 
     def set_history_limit(self, repo_id: str, days: int) -> None:
-        """Keep *days* days of history (-1 all, 0 none); raises when the server did not accept it."""
+        """Keep *days* days of history (-1 all, 0 none); raises when the server did not accept it, or does not show it afterwards."""
         resp = self.session.put(          # a dropped connection raises SeafileConnectionError itself: "run it again" hangs on that type
             f"{self.server_url}/api2/repos/{repo_id}/history-limit/",
             data={"keep_days": str(days)},
@@ -410,6 +415,9 @@ class _FileOpsMixin(ClientHost):
         )
         if resp.status_code != 200:
             raise SeafileAPIError(f"the server did not accept a history of {days} days: HTTP {resp.status_code} {self._said(resp.text)}", http_status=resp.status_code)
+        kept = self._read_history_limit(repo_id)
+        if kept != days:
+            raise SeafileAPIError(f"the server answered that it is done, but the setting {'cannot be read back' if kept is None else f'reads {kept}'}")
 
     def _forget_dirs_under(self, repo_id: str, path: str) -> None:
         """Drop the "this directory exists" memory for *path* and everything below it.

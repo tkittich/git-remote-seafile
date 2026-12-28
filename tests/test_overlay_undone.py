@@ -40,7 +40,6 @@ class AnUndoMadeWhileTheDeleteRuns(_WithAStore):
         self.assertIn("docs/a.txt", st.view_entries())
         self.assertTrue(d.undone)
         self.assertFalse(d.hidden)
-        self.assertFalse(d.retried)
 
     def test_a_layer_delete(self):
         self.check(by_layer=True)

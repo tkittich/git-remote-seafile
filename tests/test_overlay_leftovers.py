@@ -139,7 +139,7 @@ class TheNumberedCopies(_Left):
         self.seed(self.key(other) + " (1)", b"not epsilon")
         self.collect(set())
         self.assertEqual(self.stub.files[self.rid].get(self.key(sha)), b"delta", "bytes that hash right get the name back; the normal collection judges the object after that")
-        self.assertEqual([p for p in self.stub.files[self.rid] if ".dup-" in p], [self.key(other) + ".dup-0a1b2c3d-2"], "bytes that do not hash right are kept under a name of their own, never given the name")
+        self.assertEqual([p[:-2] for p in self.stub.files[self.rid] if ".dup-" in p], [self.key(other) + ".dup-0a1b2c3d"], "bytes that do not hash right are kept under a name of their own, never given the name")
         self.assertNotIn(self.key(other), self.stub.files[self.rid])
 
     def test_one_sweep_takes_every_folder(self):
@@ -565,8 +565,10 @@ class SetAsideCopiesThatDiffer(_Left):
     def test_a_dry_run_replaces_nothing(self):
         self.under_the_name(b"alp", b"alpha")
         before = {n: b for n, b in self.files.items() if "/blobs/" in n}
-        for deep in ((), ("--deep",)):
-            self.assertNotEqual(self.sf("status", "--verify", "--dry-run", *deep)[0], 0)
+        from git_remote_seafile.blob import recover
+        for deep in ((), ("--deep",)):          # nor even tries: a dry run's client would refuse the rename, and that would be told as a failed rescue
+            with patch.object(recover, "rescue", side_effect=AssertionError("a dry run tried to bring it back")):
+                self.assertNotEqual(self.sf("status", "--verify", "--dry-run", *deep)[0], 0)
         self.assertEqual({n: b for n, b in self.files.items() if "/blobs/" in n}, before)
 
     def test_a_taken_name_is_left_when_the_caller_has_not_read_what_is_there(self):

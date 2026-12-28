@@ -7,6 +7,8 @@ and hash-checked means nothing is forgotten and nothing is swept in that run.  N
 
 from __future__ import annotations
 
+import hashlib
+import os
 import re
 import time
 from dataclasses import dataclass, replace
@@ -14,7 +16,7 @@ from typing import Any, Callable, Iterable
 
 from . import fence2, git_util, lists2, numbering, payload2, repolog
 from .client import SeafileClient
-from .listing import entries_of
+from .listing import entries_of, same_file
 from .client_base import NotAFileError, SeafileAPIError
 
 DAY = 86400.0
@@ -168,6 +170,42 @@ def _recheck(client: SeafileClient, repo_id: str, base: str, observed: repolog.H
     return check
 
 
+class _LastCopies:
+    """Whether a large file on a retired list may be the last whole copy of one the repository still lists: the listed copy can have been damaged, or deleted by hand, since a cleanup
+    took this one out of use (W600)."""
+
+    def __init__(self, client: SeafileClient, repo_id: str, base: str, names: "dict[str, list[str]]") -> None:
+        self.client, self.repo_id, self.base, self.names = client, repo_id, base, names
+        self._folders: "dict[str, dict[str, dict[str, Any]]]" = {}
+
+    def _entry(self, path: str) -> "dict[str, Any] | None":
+        folder, _, leaf = path.rpartition("/")
+        if folder not in self._folders:
+            self._folders[folder] = {str(e.get("name")): e for e in entries_of(self.client, self.repo_id, folder)}
+        return self._folders[folder].get(leaf)
+
+    def why_kept(self, name: str) -> "str | None":
+        """What is wrong with the copy the repository lists, and what to do; or ``None`` when *name* may go: nothing lists the file any more, or the listed copy is the same file or is read and
+        found whole.  ``payload verify`` reads the newest snapshots only, so the way out is said here."""
+        sha = name.rsplit("/", 1)[-1][:64]
+        try:
+            own = self._entry(f"{self.base}/{name}")
+            if own is None or sha not in self.names:
+                return None
+            listed = {path: self._entry(path) for path in (payload2.object_path(self.base, n) for n in self.names[sha])}
+            if any(same_file(own, entry) for entry in listed.values()):
+                return None
+            for path, entry in listed.items():
+                digest = hashlib.sha256()
+                if entry is not None and self.client.download_file_to(self.repo_id, path, os.devnull, hasher=digest) and digest.hexdigest() == sha:
+                    return None
+        except (SeafileAPIError, OSError, RuntimeError, ValueError) as exc:          # not looked at is not "may go"
+            return f"could not be looked at ({exc}): run gc again"
+        path = next(iter(listed))
+        return ("is gone or damaged. To bring the file back, in the web interface: " + (f"add .old to the name of {path}, then " if listed[path] is not None else "")
+                + f"move this one into the folder {path.rpartition('/')[0]} and give it the name {path.rpartition('/')[2]}")
+
+
 class _PutBack(Exception):
     """What ``forget`` saw gone is there again, or the lists it forgets were started again."""
 
@@ -233,6 +271,8 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
             protected |= set(lists[item.name])
     named = {p.name for p in state.packs} | {i.name for i in state.indexes} | ({state.seen.name} if state.seen else set())
     live_objects: "set[str] | None" = None
+    copies: "_LastCopies | None" = None
+    held: "set[str]" = set()          # large files not deleted in this run, on purpose: their list stays
     settled: "dict[str, set[str]]" = {}          # list -> names that need no delete (left alone on purpose)
     batches: "dict[str, list[str]]" = {}          # folder -> the file names to delete from it, sent a folder at a time
     check = _recheck(client, repo_id, base, marked, work)
@@ -248,16 +288,23 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
                 report.wait(f"{name} is also held by a retired list that is not being forgotten (a damaged one, or one not old enough): left alone")          # waiting, not a note: nothing for the person to fix, and a note made gc exit 1 for weeks after a take-in (round 12, P2-7)
                 settled[item.name].add(name)
                 continue
-            if name.startswith("payload2/"):
+            if name.startswith(("payload2/", "payload/objects/")) and not name.endswith("/"):
                 if live_objects is None:
+                    live_objects = set()
                     try:
-                        live_objects = {n for ns in payload2.read_listing(client, repo_id, base, state.indexes).names.values() for n in ns}
+                        listing = payload2.read_listing(client, repo_id, base, state.indexes).names
+                        live_objects, copies = {n for ns in listing.values() for n in ns}, _LastCopies(client, repo_id, base, listing)
                     except Exception as exc:       # an index that cannot be read proves nothing about what is still named
                         report.note(f"the large-file indexes could not be read ({exc}); no large file was deleted in this run")
-                        live_objects = {n.rsplit("/", 1)[-1] for ns in lists.values() for n in ns}          # leave every one of them alone
-                if leaf in live_objects:
-                    report.note(f"{name} is left alone: it is named by an index, or the indexes could not be read")
+                if name.startswith("payload2/") and leaf in live_objects:
+                    report.note(f"{name} is left alone: it is named by an index")
                     settled[item.name].add(name)
+                    continue
+                why = copies.why_kept(name) if copies is not None else ""
+                if why:
+                    report.note(f"{name} is out of use and was kept, because the copy of it that the repository lists {why}")
+                if why is not None:
+                    held.add(name)
                     continue
             if name.startswith("lists2/") and leaf in named:
                 report.note(f"{name} is named by the log again: left alone")
@@ -292,9 +339,10 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
     finished: list[repolog.Retired] = []
     for item in work:
         remaining = [n for n in lists[item.name] if n not in settled[item.name] and present(n)]
-        if remaining:
-            report.note(f"{remaining[0]}{' and %d more' % (len(remaining) - 1) if len(remaining) > 1 else ''} could not be deleted; the list {item.name} stays and the next gc tries again")
-        else:
+        failed = [n for n in remaining if n not in held]
+        if failed:
+            report.note(f"{failed[0]}{' and %d more' % (len(failed) - 1) if len(failed) > 1 else ''} could not be deleted; the list {item.name} stays and the next gc tries again")
+        if not remaining:
             finished.append(item)
     if not finished:
         return

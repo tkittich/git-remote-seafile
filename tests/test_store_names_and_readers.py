@@ -158,7 +158,7 @@ class NamesThatOnlyUnicodeFoldingMakesOne(_Store):
             self.ok("put", f"m{i}")
         entries = self.writer.read_store().view_entries()
         view = {f"d/{n}": entries[f"m{i}/{n}"] for i, n in enumerate(three)}
-        with unittest.mock.patch.object(cli_read, "reading_at", return_value=(view, {})), unittest.mock.patch.object(cli_read, "_folds_case", return_value=True):
+        with unittest.mock.patch.object(cli_read, "reading_at", return_value=(view, {})), unittest.mock.patch.object(cli_read, "_one_file", side_effect=lambda a, b: str(a).lower() == str(b).lower()):
             code, out, err = self.sf("get", "d", "--overwrite")
         self.assertNotEqual(code, 0)
         self.assertIn("would replace d/STRASSE.txt", out + err)
@@ -166,14 +166,12 @@ class NamesThatOnlyUnicodeFoldingMakesOne(_Store):
 
     @requires_non_ascii_names
     def test_are_one_to_a_get_where_the_volume_makes_them_one(self):
-        self.write("d/Stra\u00dfe.txt", b"one")
-        self.ok("put", "d")
-        (self.home / "d/Stra\u00dfe.txt").unlink()
+        self.write("d/Stra\u00dfe.txt", b"one")          # a folder each: a Mac's volume makes them one, and the test could not even write both
         self.write("e/strasse.txt", b"two")
-        with unittest.mock.patch.object(cli_read, "_one_file", return_value=True) as asked:
-            self.write("d/strasse.txt", b"two")
-            self.write("d/Stra\u00dfe.txt", b"one")
-            self.ok("put", "d")
+        self.ok("put", "d", "e")
+        entries = self.writer.read_store().view_entries()
+        view = {"d/Stra\u00dfe.txt": entries["d/Stra\u00dfe.txt"], "d/strasse.txt": entries["e/strasse.txt"]}
+        with unittest.mock.patch.object(cli_read, "reading_at", return_value=(view, {})), unittest.mock.patch.object(cli_read, "_one_file", return_value=True) as asked:
             code, out, err = self.sf("get", "d", "-o", str(self.elsewhere))
         self.assertTrue(asked.called)
         self.assertNotEqual(code, 0)

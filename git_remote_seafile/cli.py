@@ -290,7 +290,7 @@ def _doctor_history(helper: Any, set_history: int | None, report: CommandReport)
         try:
             helper.client.set_history_limit(helper.repo_id, set_history)
         except SeafileAPIError as exc:
-            report.warn(f"the server did not accept a history of {set_history} days ({exc}); "
+            report.warn(f"the library's history was not set to {set_history} days ({exc}); "
                         "set it in the web UI (Library settings -> History Setting)")
             done = False
         else:
@@ -300,6 +300,8 @@ def _doctor_history(helper: Any, set_history: int | None, report: CommandReport)
         report.verdict(text, ok=True)
     elif level == "warn":
         report.warn(text)
+    else:
+        report.note(text)
     return done
 
 
@@ -898,6 +900,8 @@ def _gc_format_2(helper: RemoteHelper, report: CommandReport, full_run: bool = F
             report.warn(text)
         elif level == "ok":
             report.note(f"{text}: what gc deletes can be put back from the library's trash until then")
+        else:
+            report.note(text)
         done = gc2.gc(helper.client, helper.repo_id, helper.repo_path, say=report.say, threshold=config.gc_threshold,
                       freeze_bytes=config.freeze_bytes, max_pack_bytes=config.max_pack_bytes, full_run=full_run, folders=not risk)
     except Exception as ex:
