@@ -720,7 +720,7 @@ class CaptureTests(_Fixture):
                 raise PermissionError(13, "denied")
             return real(path, *args, **kwargs)
 
-        with unittest.mock.patch.object(snap.payload_upload, "_sha256_file", side_effect=snap.SnapshotError("cannot read big.bin")), \
+        with unittest.mock.patch.object(snap.payload_upload, "hash_and_size", side_effect=snap.SnapshotError("cannot read big.bin")), \
                 unittest.mock.patch.object(os, "lstat", denied):
             self.assertEqual(snap.lstat_says(self.src / "big.bin"), "unreadable")
             with self.assertRaises(snap.SnapshotError):

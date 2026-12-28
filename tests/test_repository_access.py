@@ -17,7 +17,7 @@ NAMES_A_FOLDER = {
     "upgrade2.py": "copies into the new layout and checks each copy", "snapshot/payload_cli.py": "counts what is stored, for information",
     "snapshot/payload_gc_run.py": "retention: judges what nothing uses", "snapshot/payload_upload.py": "uploads large files and asks for them",
     "snapshot/placement.py": "times a small upload",
-    "client_base.py": "which folders belong to a repository", "lists2.py": "writes and reads the lists", "payload2.py": "the large-file store itself",
+    "fence2.py": "whether a pack stands in a folder that may be another repository", "client_base.py": "which folders belong to a repository", "lists2.py": "writes and reads the lists", "payload2.py": "the large-file store itself",
     "snapshot/payload_restore.py": "says where it restores from", "upgrade_all.py": "which folders belong to a repository",
 }
 

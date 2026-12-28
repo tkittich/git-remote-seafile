@@ -13,7 +13,6 @@ from . import common
 from . import gitrun
 from . import branches
 from . import payload_guards
-from . import runreport
 
 
 def source_remote_urls(source: Path) -> list[tuple[str, str]]:
@@ -351,6 +350,7 @@ def push_snapshot(
                     rebased = branches.commit_tree(git_dir, work_tree, tree, tip, payload_guards.with_tool_trailer(message))
                     branches.set_branch(git_dir, work_tree, branch, rebased, current)
                     current, base = rebased, tip
+                    from . import runreport
                     runreport.RUN_FACTS["commit"] = rebased          # `--json` named the one before, which is on no branch (W673)
                     why = "moved"
                     continue

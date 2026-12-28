@@ -364,7 +364,7 @@ class ResumeAndProgressTests(_ReportFixture):
     def test_a_killed_hashing_pass_keeps_what_it_hashed(self):
         self.old_payload_files()
         calls = []
-        real = snap._sha256_file
+        real = snap.hash_and_size
 
         def second_one_dies(path, *rest):
             calls.append(path)
@@ -373,7 +373,7 @@ class ResumeAndProgressTests(_ReportFixture):
             return real(path, *rest)
 
         with unittest.mock.patch.object(snap.payload_upload, "_CHECKPOINT_SECONDS", 0.0), \
-                unittest.mock.patch.object(snap.payload_upload, "_sha256_file", second_one_dies):
+                unittest.mock.patch.object(snap.payload_upload, "hash_and_size", second_one_dies):
             with self.assertRaises(KeyboardInterrupt):
                 self.snapshot()
         # Read through the loader: the on-disk file is machine-stamped now,

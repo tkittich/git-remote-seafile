@@ -52,7 +52,7 @@ class ALargeFile(_PayloadFixture):
         self.assertEqual(self.snapshot()[0], 0)
         target, new = self.src / "big1.bin", os.urandom(6000)
         target.write_bytes(new)
-        real_sha, real_says = snap.payload_upload._sha256_file, snap.prewrite.lstat_says
+        real_sha, real_says = snap.payload_upload.hash_and_size, snap.prewrite.lstat_says
 
         def sha(path, *a, **k):
             if str(path).endswith("big1.bin") and target.exists():
@@ -64,7 +64,7 @@ class ALargeFile(_PayloadFixture):
             if str(path).endswith("big1.bin") and not target.exists():
                 target.write_bytes(new)          # ... and writing again
             return answer
-        with unittest.mock.patch.object(snap.payload_upload, "_sha256_file", sha), unittest.mock.patch.object(snap.prewrite, "lstat_says", says):
+        with unittest.mock.patch.object(snap.payload_upload, "hash_and_size", sha), unittest.mock.patch.object(snap.prewrite, "lstat_says", says):
             rc, out, err = self.snapshot()
         self.assertEqual(rc, 1)
         self.assertIn("being replaced", out + err)
@@ -76,13 +76,13 @@ class ALargeFile(_PayloadFixture):
         self.assertEqual(self.snapshot()[0], 0)
         target = self.src / "big1.bin"
         target.write_bytes(os.urandom(6000))
-        real = snap.payload_upload._sha256_file
+        real = snap.payload_upload.hash_and_size
 
         def sha(path, *a, **k):
             if str(path).endswith("big1.bin") and target.exists():
                 target.unlink()
             return real(path, *a, **k)
-        with unittest.mock.patch.object(snap.payload_upload, "_sha256_file", sha):
+        with unittest.mock.patch.object(snap.payload_upload, "hash_and_size", sha):
             rc, out, _err = self.snapshot()
         self.assertEqual(rc, 0)
         self.assertIn("was deleted while the run read the tree", out)

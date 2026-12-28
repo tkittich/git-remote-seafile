@@ -381,7 +381,7 @@ class ParallelHashingTests(unittest.TestCase):
         stop = threading.Event()
         stop.set()
         with self.assertRaises(snap.SnapshotError) as ctx:
-            snap._sha256_file(self.tmp / "p00.bin", None, stop)
+            snap.hash_and_size(self.tmp / "p00.bin", None, stop)
         self.assertIn("was stopped", str(ctx.exception))
 
     def test_a_failure_calls_abort_before_waiting_for_the_workers(self):

@@ -46,6 +46,8 @@ class _Repo(unittest.TestCase):
     def cfg(self, key):
         return git(self.repo, "config", "--local", "--get", key).stdout.strip()
 
+
+class TestLfsSetup(_Repo):
     def test_a_remote_of_an_included_file_is_a_remote(self):
         """W670: ``git remote -v`` shows it, and nothing was said of its large files, which go to Seafile from then on."""
         extra = self.repo.parent / "extra"
@@ -55,8 +57,6 @@ class _Repo(unittest.TestCase):
         _rc, out, err = self.setup_lfs()
         self.assertIn("github", out + err)
 
-
-class TestLfsSetup(_Repo):
     def test_remotes_git_cannot_read_are_not_no_remotes(self):
         """W568: with a URL given, "no other remotes" selected the agent for GitHub too."""
         from git_remote_seafile import cli, lfs_setup

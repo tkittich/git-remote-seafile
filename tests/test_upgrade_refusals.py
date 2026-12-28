@@ -39,6 +39,8 @@ TABLE: "dict[tuple[str, str], tuple[str, str]]" = {
     ("_ref_text", "_NotACommit(text)"): ("concurrent", "caught in the same function: `_refs_of` says it, below"),
     ("_tree", "/"): ("concurrent", _SAME_READ),
     ("_packs", "/"): ("concurrent", _SAME_READ),
+    ("refuse_another", "is another repository or sfblob store, i"): (
+        "before:test_first_push_overtaken.ARepositoryThatIsAlreadyInsideAnother.test_one_among_the_branches_is_named_as_what_it_is", _SAME_READ + "; move the folder, run again"),
     ("_refs_of", "does not hold a branch or tag the helper"): ("concurrent", _SAME_READ + "; fix the ref, run again"),
     ("_refs_of", "is a copy Seafile numbered when two writ"): ("concurrent", _SAME_READ + "; keep the right file, delete the other, run again"),
     ("_from_a_stopped_run", "not started:"): (f"before:{_BEFORE}.ACorruptOldTicket.test_the_dry_run_and_the_real_run_refuse_before_the_ticket", "part of `_survey`: free space, run again"),

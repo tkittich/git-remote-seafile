@@ -27,13 +27,13 @@ class TheHashCache(_Cli):
             path = self.write(f"tree/f{i}.txt", f"first content {i}".encode())
             os.utime(path, (old, old))
         self.reads: "list[str]" = []
-        real = payload_upload._sha256_file
+        real = payload_upload.hash_and_size
 
         def counting(path, *a, **k):
             self.reads.append(pathlib.Path(path).name)
             return real(path, *a, **k)
 
-        patcher = unittest.mock.patch.object(payload_upload, "_sha256_file", counting)
+        patcher = unittest.mock.patch.object(payload_upload, "hash_and_size", counting)
         patcher.start()
         self.addCleanup(patcher.stop)
         time.sleep(0.05)
