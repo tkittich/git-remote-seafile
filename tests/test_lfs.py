@@ -105,10 +105,27 @@ class TestLFSUploadAgainstTheStub(unittest.TestCase):
         self.stub.files.setdefault(REPO_ID, {})[self.path] = b"damaged"
         with patch.object(self.agent, "_classify", side_effect=["damaged", "unknown"]):
             self.assertIn("could not be checked", self.upload()["error"]["message"])
-        with patch.object(self.agent, "_copy_hashed", return_value=False):
+        with patch.object(self.agent, "_copy_hashed", return_value="it does not hash"):
             self.assertIn("nothing was replaced", self.upload()["error"]["message"])
         self.assertEqual((self.uploaded, self.stored()), ([], {self.path: b"damaged"}))
-        self.assertFalse(self.agent._copy_hashed(str(Path(self.local).parent / "not-there"), self.agent._temp_dir / "c", self.OID))
+        self.assertIn("could not be copied", self.agent._copy_hashed(str(Path(self.local).parent / "not-there"), self.agent._temp_dir / "c", self.OID))
+
+    def test_a_full_disk_is_not_a_bad_local_file(self):
+        """The object on the server is damaged, and the local one may be the only good copy: it was called bad when there was no room to check it."""
+        self.stub.files.setdefault(REPO_ID, {})[self.path] = b"damaged"
+        real = open
+
+        def full(path, mode="r", *args, **kwargs):
+            if "w" in mode and str(path).endswith(".repair"):
+                raise OSError(28, "No space left on device")
+            return real(path, mode, *args, **kwargs)
+        with patch("builtins.open", full):
+            said = self.upload()["error"]["message"]
+        self.assertIn("No space left on device", said)
+        self.assertNotIn("does not hash", said)
+        self.assertEqual(self.stored(), {self.path: b"damaged"})
+        Path(self.local).write_bytes(b"x" * len(self.DATA))
+        self.assertIn("the local file does not hash to", self.upload()["error"]["message"])
 
     def test_a_download_that_breaks_is_an_error_git_lfs_reads(self):
         out = io.StringIO()

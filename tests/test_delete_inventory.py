@@ -44,7 +44,7 @@ INVENTORY: "dict[tuple[str, str, str], tuple[int, str, str, str]]" = {
     ("blob/recover.py", "_revert_one", "revert"): (1, "shared", "residual", "a tombstone restored from the library's trash under its old name"),
     ("blob/store.py", "_drop", "remove_leftover"): (1, "own", "safe", "the own temporary"),
     ("blob/store.py", "_upload_temporary", "overwrite"): (1, "own", "safe", "the own temporary"),
-    ("blob/store.py", "lock", "overwrite"): (1, "shared", "residual", "the store's marker, read back"),
+    ("blob/store.py", "_replace_marker", "overwrite"): (1, "shared", "residual", "the store's marker, read back"),
     ("client_dirs.py", "_drop_mkdir_copies", "delete_entry"): (1, "folder", "residual", "a numbered folder a concurrent mkdir made, after listing it empty"),
     ("client_files.py", "delete_file_checked", "delete_entry"): (1, "shared", "safe", "a wrapper: its callers are listed"),
     ("client_files.py", "remove_leftover", "delete_entry"): (1, "own", "safe", "a wrapper: its callers are listed, and each names a file or folder of its own"),

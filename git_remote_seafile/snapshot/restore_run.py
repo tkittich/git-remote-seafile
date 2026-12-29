@@ -13,6 +13,7 @@ import stat
 import subprocess
 import sys
 import time
+import unicodedata
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -179,6 +180,38 @@ def links_written_as_text(repo: Path, rev: str, mismatched: list[str]) -> list[s
     return found
 
 
+class _InTheWay(common.SnapshotError):
+    """Somebody put files where the restore writes, while it was cloning: the folder is theirs too, so no advice to delete it."""
+
+
+def _refuse_to_write_over(repo: Path, rev: str, selection: "restore_only.Selection | None") -> None:
+    """Stop when a file that came into *repo* since it was seen empty is where a file of *rev* goes: the checkout writes over what is there, and the clone before it may have
+    taken hours (W685).  A file with a name of its own is left.  What a file manager puts into a folder it shows is no person's work, and does not end a restore of hours."""
+    folds = gitrun.config_said(repo / ".git", repo, ["--bool", "core.ignorecase"], cwd=repo).strip() == "true"
+
+    def key(path: str) -> str:
+        return unicodedata.normalize("NFC", path).casefold() if folds else unicodedata.normalize("NFC", path)
+
+    came: "list[str]" = []
+    for folder, dirs, names in payload_restore.walk_long(repo):
+        inside = os.path.relpath(folder, repo).replace(os.sep, "/")
+        if inside == ".":
+            inside, dirs[:] = "", [name for name in dirs if name != ".git"]
+        ends = [name for name in dirs if os.path.islink(payload_restore.extended_path(Path(folder) / name)) or payload_restore.is_junction(os.path.join(folder, name))]          # the checkout writes through one
+        came += [f"{inside}/{name}" if inside else name for name in (*names, *ends) if name not in (".DS_Store", "desktop.ini", "Thumbs.db")]
+    if not came:
+        return
+    listed = selection.git_selected if selection is not None else gitrun.git(repo / ".git", repo, ["ls-tree", "-r", "-z", "--name-only", "--full-tree", rev], cwd=repo).stdout.split("\0")
+    files = {key(path) for path in listed if path}
+    with contextlib.suppress(common.SnapshotError):          # one that cannot be read is said later, with the files git holds restored
+        files |= {key(path) for path in (selection.payload_selected if selection is not None else restore_only.payload_paths(repo, rev))}
+    above = {path[:at] for path in files for at, sign in enumerate(path) if sign == "/"}
+    ways = [path for path in sorted(came) if key(path) in files | above or any(key(path)[:at] in files for at, sign in enumerate(key(path)) if sign == "/")]
+    if ways:
+        raise _InTheWay(f"{len(ways)} file(s) were put into {repo} while this restore was cloning, where files of the snapshot go (first: {ways[0]}). They were left as they are and "
+                        "nothing was restored. Move them away and run this again, or restore into another folder")
+
+
 def _checkout(
     repo: Path, rev: str, *, detach: bool = False, only: "list[str] | None" = None,
 ) -> "tuple[str, list[str], restore_only.Selection | None]":
@@ -207,6 +240,7 @@ def _checkout(
         print(f"restoring {count} of {len(selection.tree) + selection.payload_total} path(s): "
               + ", ".join(value.path for value in selection.values))
     skipped = _unrepresentable_paths(repo, rev)
+    _refuse_to_write_over(repo, rev, selection)
     if skipped or selection is not None:
         # Git cannot put an NTFS-invalid name in the index safely. An
         # accidental commit of the partial index must not advance the branch.
@@ -485,7 +519,7 @@ def _an_earlier_restore(into: Path) -> str:
         made = payload_restore.in_restored(into, "config", "--local", "--get-regexp", f"^({remote_ops._RESTORED_MARK}|{_RUN_MARK})$") is not None
     except common.SnapshotError:
         made = False
-    return ". An earlier restore made it: if that one did not finish, delete the folder first, or restore into another one" if made else ""
+    return ". An earlier restore made it: if that one did not finish, delete the folder first (when nothing in it is yours), or restore into another one" if made else ""
 
 
 class _OwnClone:
@@ -686,6 +720,11 @@ def restore(
         with _told():
             return _restore(remote, into, branch, ref, verify, branch_explicit, allow_low_disk,
                             payload_sample, only, own)
+    except _InTheWay:
+        with contextlib.suppress(OSError):          # with it there, the next run would call the folder a restore's and advise deleting it
+            if own.is_there():
+                _remove_tree(into / ".git")
+        raise
     except common.SnapshotError as exc:
         mine = own.is_there()
         if not mine and into.is_dir() and any(into.iterdir()):          # before "pending" is asked: that mark would be another run's

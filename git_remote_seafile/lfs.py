@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import hashlib
 import os
@@ -136,8 +137,8 @@ class LFSTransferAgent:
         except Exception:
             pass
 
-    def _copy_hashed(self, source: str, target: Path, oid: str) -> bool:
-        """Copy *source* to *target* while hashing it; ``True`` when the digest is *oid* (the copy is then kept)."""
+    def _copy_hashed(self, source: str, target: Path, oid: str) -> "str | None":
+        """Copy *source* to *target* while hashing it; ``None`` when the digest is *oid* (the copy is then kept), else why not."""
         digest = hashlib.sha256()
         try:
             with open(source, "rb") as src, open(target, "wb") as out:
@@ -147,13 +148,14 @@ class LFSTransferAgent:
                         break
                     digest.update(block)
                     out.write(block)
-        except OSError:
-            target.unlink(missing_ok=True)
-            return False
+        except OSError as exc:          # a full disk says nothing about the file, which may be the only good copy (W691)
+            with contextlib.suppress(OSError):
+                target.unlink(missing_ok=True)
+            return f"the local file could not be copied to {target.parent} to check it ({exc.strerror or exc}); push again when it can"
         if digest.hexdigest() != oid:
             target.unlink(missing_ok=True)
-            return False
-        return True
+            return f"the local file does not hash to {oid}"
+        return None
 
     def _classify(self, parent_dir: str, filename: str, size: int) -> str:
         """What the object's name holds now, from one listing: ``ok`` (a file at *size*), ``dir`` (a folder), ``damaged`` (a file at another size) or ``none``.
@@ -258,13 +260,12 @@ class LFSTransferAgent:
             # The bytes sent are a private copy that was hashed while it was made: the local object can change
             # between a hash and an upload, and only bytes proven to hash to the oid may overwrite the name.
             repair_copy = self._temp_dir / (oid + ".repair")
-            if not self._copy_hashed(local_path, repair_copy, oid):
+            if (why := self._copy_hashed(local_path, repair_copy, oid)) is not None:
                 self._send_json({
                     "event": "complete",
                     "oid": oid,
                     "error": {"code": 400, "message": (
-                        "The remote object is at another size, but the local file does not hash to "
-                        f"{oid}; nothing was replaced")},
+                        f"The remote object is at another size, and nothing was replaced: {why}")},
                 })
                 return
             state = self._classify(parent_dir, filename, local_size)

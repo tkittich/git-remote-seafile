@@ -107,6 +107,11 @@ def payload_mtime(ns: int) -> int:
 Candidate = tuple[int, int, str, int, int, int]
 
 
+def payload_mode(st_mode: int) -> str:
+    """What the manifest says of a file's mode: whether its owner may run it."""
+    return "100755" if st_mode & stat.S_IXUSR else "100644"
+
+
 def parse_size(text: str) -> int:
     """``"64M"``, ``"1g"``, ``"500k"`` or ``"1048576"`` as a byte count (0 = off).
 
@@ -317,7 +322,7 @@ def find_payload_files(
         if survey is not None and auto and size >= _AUTO_UPPER:
             survey["big"][0] += 1
             survey["big"][1] += size
-        mode = "100755" if st.st_mode & stat.S_IXUSR else "100644"
+        mode = payload_mode(st.st_mode)
         if st.st_mtime_ns != payload_mtime(st.st_mtime_ns):
             shifted.append(rel)
         found[rel] = (st.st_size, payload_mtime(st.st_mtime_ns), mode, st.st_ino, st.st_dev,

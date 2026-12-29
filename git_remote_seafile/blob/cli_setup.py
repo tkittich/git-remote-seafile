@@ -324,6 +324,8 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         # Everything is named: keep 0.11 writers out, then name once more what a 0.11 machine added while this ran (one already past its marker check can still be writing).
         _stop_and_name_again(p, store, sess, args, write, failed)
         p.line("0.11 machines can still read this store and can no longer write to it (stop any that is writing now, and run `sfblob upgrade --name-all` once more if one was)")
+    if not failed:
+        store.all_named()          # only now: until then `free` frees nothing and a plain rerun names again
     hollow_pins = _forget_pins(p, sess) if args.forget_pins and not failed else 0
     if plan.holes:
         by_pin: "dict[str, int]" = {}
@@ -375,7 +377,7 @@ def _stop_and_name_again(p: Printer, store: Store, sess: Any, args: argparse.Nam
     from . import overlay_migrate
     overlay_ops.require_known_format(overlay_ops.proved_read(sess.writer))
     try:
-        store.lock()
+        store.lock(names_owed=True)
     except (StoreError, SeafileAPIError):
         p.note("Note: whether the store is stopped for 0.11 machines is not known: run `sfblob upgrade --name-all`, which stops them and names what they added")
         raise

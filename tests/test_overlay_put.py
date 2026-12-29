@@ -424,6 +424,25 @@ class TheLostAndCutWrites(_WithAWriter):
         st = self.writer.read_store()
         self.assertEqual((len(st.valid_layers()), st.invalid), (1, {}))
 
+    def test_a_layer_damaged_on_its_way_over_http_is_not_stored(self):
+        """At the right size, which is all the listing tells: "stored" was said, and the good body was cached under the id of the damaged file."""
+        self.writer.store.verify_by_download = True
+        upload, damaged = self.writer.client.upload_file, []
+
+        def one_byte(repo, folder, name, data, **kwargs):
+            if "/layers/" in folder and not damaged:
+                damaged.append(name)
+                data = data[:-1] + bytes([data[-1] ^ 1])
+            return upload(repo, folder, name, data, **kwargs)
+
+        with mock.patch.object(self.writer.client, "upload_file", one_byte):
+            r = self.writer.put([self.spec])
+        self.assertEqual((r.outcome, len(damaged)), ("unknown", 1))
+        self.assertIn("cannot be read back as the record written: run it again", r.why)
+        r = self.writer.put([self.spec])
+        self.assertTrue(r.stored)
+        self.assertEqual(self.writer.read_store().view(), {"docs/a.txt": r.objects[0]})
+
     def test_a_layer_listed_after_its_expires_does_not_count_the_put_starts_again_and_the_late_layer_is_removed(self):
         hold = self.stub.pause("UPLOAD", "/layers/")
         t, out = self.in_background(lambda: self.writer.put([self.spec]))

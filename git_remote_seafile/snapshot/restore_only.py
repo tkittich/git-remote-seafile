@@ -122,14 +122,19 @@ def read_manifest(repo: Path, rev: str) -> "dict | None":
     return manifest
 
 
+def payload_paths(repo: Path, rev: str) -> "list[str]":
+    """The large files of *rev*; an error when its manifest cannot be read."""
+    manifest = read_manifest(repo, rev)
+    return [item["path"] for item in payload_manifest.check_manifest_shape(manifest)] if manifest else []
+
+
 def select(repo: Path, rev: str, values: "list[str]") -> Selection:
     """Check every value against the snapshot (R3) and return what they select."""
     parsed, problems = parse(values)
     if problems:
         raise common.SnapshotError("; ".join(problems))
     tree = _list_tree(repo, rev)
-    manifest = read_manifest(repo, rev)
-    payload = [item["path"] for item in payload_manifest.check_manifest_shape(manifest)] if manifest else []
+    payload = payload_paths(repo, rev)
     paths = list(tree) + payload
     folders = {"/".join(p.split("/")[:i]) for p in paths for i in range(1, len(p.split("/")))}
     gitlinks = [p for p, mode in tree.items() if mode == "160000"]

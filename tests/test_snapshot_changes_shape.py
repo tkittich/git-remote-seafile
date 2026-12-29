@@ -12,7 +12,7 @@ import unittest.mock
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from test_snapshot_payload import _PayloadFixture  # noqa: E402
 
-from git_remote_seafile.snapshot import payload_cli  # noqa: E402
+from git_remote_seafile.snapshot import hashing, payload_cli, prewrite, vault_store  # noqa: E402
 
 
 class WhileTheLargeFilesUpload(_PayloadFixture):
@@ -53,6 +53,50 @@ class WhileTheLargeFilesUpload(_PayloadFixture):
         into = self._refused_and_whole_afterwards(change, "sub/big2.bin", "--payload-skip-changing")
         self.assertEqual((into / "sub").read_bytes(), b"x")
 
+    @unittest.skipUnless(os.name == "nt", "a disk that folds names")
+    def test_a_folder_that_became_a_file_in_other_case(self):
+        def change():
+            shutil.rmtree(self.src / "sub")
+            (self.src / "SUB").write_bytes(b"x")
+        into = self._refused_and_whole_afterwards(change, "sub/big2.bin", "--payload-skip-changing")
+        self.assertEqual((into / "SUB").read_bytes(), b"x")
+
+    @unittest.skipUnless(os.name == "nt", "a disk that folds names")
+    def test_a_large_file_that_became_a_folder_in_other_case(self):
+        shutil.copy(self.src / "big1.bin", self.src / "BIG3.bin")
+
+        def change():
+            (self.src / "BIG3.bin").unlink()
+            (self.src / "big3.bin").mkdir()
+            (self.src / "big3.bin" / "part.txt").write_bytes(b"x")
+        self._refused_and_whole_afterwards(change, "BIG3.bin")
+
+    def test_small_files_that_went_between_the_list_and_the_staging_are_named(self):
+        real = prewrite.prewrite_objects
+        (self.src / "photos").mkdir()
+        (self.src / "photos" / "p.txt").write_bytes(b"p")
+
+        def renamed(*args, **kwargs):
+            answer = real(*args, **kwargs)
+            (self.src / "photos").rename(self.src / "photos2")
+            return answer
+        with unittest.mock.patch.object(prewrite, "prewrite_objects", renamed):
+            rc, out, err = self.snapshot("--exclude", "nothing-of-this-name")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("1 file(s) were there when the run listed the tree and not when it stored them, and are not in this snapshot (first: photos/p.txt)", out)
+
+    @unittest.skipIf(os.name == "nt", "no execute bit")
+    def test_the_mode_is_read_with_the_bytes(self):
+        real = hashing.run_hashing
+
+        def made_runnable(*args, **kwargs):
+            os.chmod(self.src / "big1.bin", 0o755)
+            return real(*args, **kwargs)
+        with unittest.mock.patch.object(hashing, "run_hashing", made_runnable):
+            self.assertEqual(self.snapshot()[0], 0)
+        into = self.restore("r")[3]
+        self.assertTrue(os.stat(into / "big1.bin").st_mode & 0o100)
+
     def test_a_folder_that_became_a_link(self):
         def change():
             shutil.move(str(self.src / "sub"), self.case / "disk2")
@@ -81,6 +125,67 @@ class WhileTheLargeFilesUpload(_PayloadFixture):
         self.assertIn("(first: big1.bin)", err)
         self.assertEqual(self.snapshot()[0], 0)
         self.assertEqual((self.restore("r")[3] / "big1.bin").read_bytes(), data)
+
+
+class WhileARestoreClones(_PayloadFixture):
+    """The folder was empty when the restore began; the clone takes hours, and somebody saves a file there."""
+
+    def _restore_while(self, files, *options):
+        real = vault_store.ensure_byte_exact
+
+        def after_the_clone(into, *args, **kwargs):
+            for name, data in files.items():
+                (into / name).parent.mkdir(parents=True, exist_ok=True)
+                (into / name).write_bytes(data)
+            return real(into, *args, **kwargs)
+        with unittest.mock.patch.object(vault_store, "ensure_byte_exact", after_the_clone):
+            return self.restore("r", *options)
+
+    def setUp(self):
+        super().setUp()
+        (self.src / "docs").mkdir()
+        (self.src / "docs" / "small.txt").write_bytes(b"the snapshot's")
+        (self.src / "other.txt").write_bytes(b"other")
+        self.assertEqual(self.snapshot()[0], 0)
+
+    def test_a_file_where_one_of_the_snapshot_goes_is_kept(self):
+        for name in ("docs/small.txt", "docs", "other.txt/inside.txt", "sub/big2.bin", "sub"):
+            with self.subTest(name=name):
+                rc, out, err, into = self._restore_while({name: b"mine", "mine.txt": b"also mine"})
+                self.assertEqual(rc, 1, out + err)
+                self.assertIn(f"while this restore was cloning, where files of the snapshot go (first: {name})", err)
+                self.assertNotIn("delete it", err)
+                self.assertNotIn("delete the folder", "".join(self.restore("r")[1:3]))          # nor the next run
+                self.assertEqual(((into / name).read_bytes(), (into / "mine.txt").read_bytes()), (b"mine", b"also mine"))
+                shutil.rmtree(into, onerror=self._writable)
+
+    @staticmethod
+    def _writable(func, path, _exc):
+        os.chmod(path, 0o700)
+        func(path)
+
+    @unittest.skipUnless(os.name == "nt", "junctions")
+    def test_a_junction_is_not_written_through(self):
+        theirs = self.case / "theirs"
+        theirs.mkdir()
+        (theirs / "small.txt").write_bytes(b"mine")
+        real = vault_store.ensure_byte_exact
+
+        def after_the_clone(into, *args, **kwargs):
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(into / "docs"), str(theirs)], check=True, stdout=subprocess.DEVNULL)
+            return real(into, *args, **kwargs)
+        with unittest.mock.patch.object(vault_store, "ensure_byte_exact", after_the_clone):
+            rc, out, err, into = self.restore("r")
+        os.rmdir(into / "docs")
+        self.assertEqual((rc, (theirs / "small.txt").read_bytes()), (1, b"mine"), out + err)
+
+    def test_a_part_of_the_snapshot_too(self):
+        rc, out, err, into = self._restore_while({"docs/small.txt": b"mine"}, "--only", "docs")
+        self.assertEqual((rc, (into / "docs" / "small.txt").read_bytes()), (1, b"mine"), out + err)
+
+    def test_a_file_that_is_not_in_the_way_stops_nothing(self):
+        rc, out, err, into = self._restore_while({"mine.txt": b"mine", ".DS_Store": b"x", "docs/mine.txt": b"mine"})
+        self.assertEqual((rc, (into / "mine.txt").read_bytes(), (into / "docs" / "small.txt").read_bytes()), (0, b"mine", b"the snapshot's"), out + err)
 
 
 class BetweenTwoRuns(_PayloadFixture):

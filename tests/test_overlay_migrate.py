@@ -134,6 +134,50 @@ class TheLock(_Old):
         self.ok("init", ADDRESS)
         self.assertTrue(self.old_client().locked)
 
+    def test_an_upgrade_that_died_after_the_lock_is_finished_by_the_next_and_frees_nothing_until_then(self):
+        """W684: a 0.11 put that ended just before the lock.  The power went; the lock alone said "upgraded", the next run named nothing, and `free` took the object."""
+        class PowerCut(BaseException):
+            pass
+
+        real, late = store_mod.Store.lock, b"put by 0.11 just before the lock"
+
+        def lock(store, **kwargs):
+            self.late = self.old_put("late.txt", late)
+            real(store, **kwargs)
+            raise PowerCut
+
+        self.old_put("a.txt", b"alpha")
+        with mock.patch.object(store_mod.Store, "lock", lock), self.assertRaises(PowerCut):
+            self.sf("upgrade")
+        self.store._marker_checked = False
+        self.assertTrue(self.old_client().locked)
+        self.write("mine.txt", late)          # the same bytes come and go here
+        self.ok("put", "mine.txt")
+        self.ok("delete", "mine.txt", "--yes")
+        self.stub.clock += 40 * 86400
+        code, out, err = self.sf("free")
+        self.assertIn("run `sfblob upgrade` again", out + err)
+        self.assertEqual(self.store.lacking({self.late: len(late)}), set())
+        self.ok("upgrade")
+        self.assertIn(f"sha256-{self.late[:12]}", self.ok("ls", "migrated/_unpinned"))
+        self.assertFalse(self.old_client().names_owed)
+        self.assertNotIn("interrupted", "".join(map(str, self.sf("free")[1:])))
+
+
+    def test_the_end_of_an_upgrade_that_was_not_written_down_is_said(self):
+        self.old_put("a.txt", b"alpha")
+        real = store_mod.Store._replace_marker
+
+        def lost(store, marker, what):
+            if "upgrade ended" not in what:
+                real(store, marker, what)
+        with mock.patch.object(store_mod.Store, "_replace_marker", lost):
+            code, out, err = self.sf("upgrade")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("still says that an upgrade is not finished: run the command again", err)
+        self.ok("upgrade")
+        self.assertFalse(self.old_client().names_owed)
+
 
 class ALibraryPutBackDuringTheUpgrade(_Old):
     def test_the_folders_named_before_must_still_be_there(self):
@@ -143,13 +187,13 @@ class ALibraryPutBackDuringTheUpgrade(_Old):
         pins.write(self.store, "trip", [refs.parse("sha256:" + a)])
         real = self.store.lock
 
-        def put_back_then_lock():
+        def put_back_then_lock(**kwargs):
             files = self.stub.files[self.rid]
             files.clear()
             files.update(before)
             self.stub.listing_cache.clear()
             put_back.append(1)
-            real()
+            real(**kwargs)
 
         put_back: "list[int]" = []
         self.assertIsNone(self.machine.cache_dir)
@@ -524,9 +568,9 @@ class BytesAreAskedForBeforeAnythingIsGivenUp(_Old):
         self.old_put("a.txt", b"alpha")
         lock = store_mod.Store.lock
 
-        def lose_then_lock(store):
+        def lose_then_lock(store, **kwargs):
             self.drop(b"alpha")
-            return lock(store)
+            return lock(store, **kwargs)
 
         with mock.patch.object(store_mod.Store, "lock", lose_then_lock):
             code, out, err = self.sf("upgrade", "--no-backup")

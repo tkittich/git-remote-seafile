@@ -180,6 +180,32 @@ class TestLogin(_Fixture):
         self.assertEqual(rc, 2)
         self.assertIn("Usage: git-remote-seafile login", err.getvalue())
 
+    def test_an_address_nobody_can_read_and_a_password_with_a_slash(self):
+        for raw in ("https://me:S3cret/x@host.example", "me:S3cret#x@host.example"):
+            with self.subTest(raw), self.assertRaisesRegex(LoginError, "user name or password in it") as caught:
+                normalise_server(raw)
+            self.assertNotIn("S3cret", str(caught.exception))
+        for raw in ("htps://me:S3cret@host.example", "ftp://me:S3cret/x@host.example"):
+            with self.subTest(raw), self.assertRaisesRegex(LoginError, "'host.example' is not an http") as caught:
+                normalise_server(raw)
+            self.assertNotIn("S3cret", str(caught.exception))
+        self.assertEqual(normalise_server("https://host.example/@sea"), "https://host.example/@sea")
+        for raw in ("https://[::1", "https://a.example:port", "https://:443"):
+            with self.subTest(raw), self.assertRaisesRegex(LoginError, "is not a server address"):
+                normalise_server(raw)
+
+    def test_a_settings_file_with_a_server_nobody_can_read(self):
+        """Mended by hand: the login ended in a traceback, after the password was given."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "settings.json"
+            path.write_text('{"server": "https://a.example:port", "token": "t"}', encoding="utf-8")
+            note = save_credentials(path, "https://a.example", "new", "me")
+            self.assertIn("held an account for https://a.example:port", note or "")
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["server"], "https://a.example")
+            for held in ("https://me:S3cret/x@old.example", "https://me:S3cret@old.example"):
+                path.write_text(json.dumps({"server": held, "token": "t"}), encoding="utf-8")
+                self.assertIn("held an account for old.example;", save_credentials(path, "https://a.example", "new", "me") or "")
+
     def test_a_server_that_is_not_seafile_is_named(self):
         with self.assertRaises(LoginError) as ctx:
             obtain_token("https://s.example", "u", "p", ask=input,

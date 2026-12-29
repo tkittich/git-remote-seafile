@@ -367,24 +367,24 @@ PAYLOAD_README_TEXT = (
 
 
 def refuse_a_source_that_changed_shape(
-    git_dir: Path, work_tree: Path, manifest: "dict[str, Any]", large: "frozenset[str]", dropped_on_purpose: bool
+    git_dir: Path, work_tree: Path, manifest: "dict[str, Any]", large: "frozenset[str]", dropped_on_purpose: bool, fold: "Callable[[str], str]" = str
 ) -> None:
     """Stop when the large files, read first, and the small ones, staged after every upload, tell of two different sources (W679).
 
     A folder replaced by a link in between gave a snapshot with the link *and* the large file behind it, which no restore could write; and a large file that was
-    absent while the large ones were read and is back now is in neither list.  Compared as written: both lists have the disk's spelling."""
+    absent while the large ones were read and is back now is in neither list.  Both lists have the disk's spelling; *fold* is how git compares names here: ``sub`` replaced by a link ``SUB`` is one name (W686)."""
     from . import payload_restore
     listed = gitrun.git(git_dir, work_tree, ["ls-files", "-s", "-z"], cwd=work_tree).stdout.split("\0")
-    staged = {path: meta.startswith("160000") for meta, _, path in (entry.partition("\t") for entry in listed if entry)}
+    staged = {fold(path): meta.startswith("160000") for meta, _, path in (entry.partition("\t") for entry in listed if entry)}
     folders: "set[str]" = set()
     for path in staged:
         while (path := path.rpartition("/")[0]) and path not in folders:
             folders.add(path)
     here = {item["path"] for item in manifest["files"]}
-    moved = [path for path in sorted(here) if path in staged or path in folders
-             or any(staged.get(path[:at]) is False for at, sign in enumerate(path) if sign == "/")]          # a nested repository kept as its commit id may hold large files
+    moved = [path for path in sorted(here) if fold(path) in staged or fold(path) in folders
+             or any(staged.get(fold(path[:at])) is False for at, sign in enumerate(path) if sign == "/")]          # a nested repository kept as its commit id may hold large files
     if not dropped_on_purpose:          # ``--payload-skip-changing`` has said which it left out
-        moved += [path for path in sorted(large - here) if path not in staged and path not in folders and not os.path.isdir(payload_restore.extended_path(work_tree / path)) and prewrite.lstat_says(work_tree / path) != "gone"]
+        moved += [path for path in sorted(large - here) if fold(path) not in staged and fold(path) not in folders and not os.path.isdir(payload_restore.extended_path(work_tree / path)) and prewrite.lstat_says(work_tree / path) != "gone"]
     if moved:
         raise common.SnapshotError(f"{len(moved)} large file(s), or a folder they are in, were being replaced while the run read the tree (first: {moved[0]}); no snapshot was made: run again")
 
@@ -768,6 +768,7 @@ def build_manifest(
     cancel = threading.Event()
     lock = threading.Lock()
     todo: list[str] = []
+    modes: dict[str, str] = {}          # as they were when the bytes were read, not at the walk before it
     gone: list[str] = []          # not there when they were to be read
     renumbered = 0
     for rel in order:
@@ -826,6 +827,7 @@ def build_manifest(
             entry["fs"] = True
         with lock:
             fresh[rel] = entry
+            modes[rel] = payload_upload.payload_mode(st.st_mode)
             hashed[0] += size
             now = time.monotonic()
             if not quiet and now - pulse[0] >= payload_upload._PULSE_SECONDS:
@@ -849,7 +851,7 @@ def build_manifest(
         print(f"Note: {rel} was deleted while the run read the tree; it is not in this snapshot", flush=True)
     for rel in (r for r in order if r in fresh):
         entries.append(
-            {"path": rel, "size": fresh[rel]["size"], "mode": candidates[rel][2], "sha256": fresh[rel]["sha256"],
+            {"path": rel, "size": fresh[rel]["size"], "mode": modes.get(rel, candidates[rel][2]), "sha256": fresh[rel]["sha256"],
              "mtime_ns": fresh[rel]["mtime_ns"]}
         )
     if coarse and not quiet:

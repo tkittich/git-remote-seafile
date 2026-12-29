@@ -372,6 +372,10 @@ class TestMaskUrl(unittest.TestCase):
             parse_seafile_url("seafile://me@x.org:S3CR@s.example.com")          # no library
         self.assertNotIn("S3CR", str(caught.exception))
         self.assertIn("seafile://s.example.com/<library>/<path>", str(caught.exception))
+        for url in ("seafile://me%40x.org:S3cret%2Fword@host.example/lib/p", "seafile://me%40x.org:S3cret/word@host.example/lib/p"):
+            with self.assertRaises(ValueError) as caught:
+                parse_seafile_url(url)
+            self.assertNotIn("S3cret", str(caught.exception))
         for name in ("team@files", "a: b", "files", "bob@work.example: notes"):
             self.assertEqual(mask_library(name), name)
         for address in ("seafile://me@host.example/lib/a@b", "seafile://https://me@host.example:8443/lib/a@b"):

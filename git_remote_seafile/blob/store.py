@@ -47,7 +47,9 @@ MARKER_MAX_BYTES = 64 * 1024          # a marker is a few dozen bytes; a planted
 #: The marker feature of a store the overlay may free from: 0.11 reads it and cannot write to it (its ``require_writable``).  A 0.11 object is referenced from outside the store
 #: (a record file in git), so nothing in the store can show it is unneeded: **without this nothing is renamed or deleted**.
 LOCK = "overlay"
-KNOWN_FEATURES: "dict[str, tuple[str, ...]]" = {"incompat": (), "ro_compat": (LOCK,), "compat": ()}
+#: The marker's ``compat`` name written with ``LOCK`` by an upgrade: what 0.11 stored before it is not all named yet.  Taken out when the last naming pass ends (W684).
+NAMES_OWED = "names-owed"
+KNOWN_FEATURES: "dict[str, tuple[str, ...]]" = {"incompat": (), "ro_compat": (LOCK,), "compat": (NAMES_OWED,)}
 FORMAT = 1
 #: How long, **inside one folder run** (``Store.presence_cached``), a listing of a fan-out folder answers "is the object
 #: there?" for an upload.  The proofs that follow an upload (the listing after it, the rename's own listing) are always
@@ -464,22 +466,42 @@ class Store:
         self._read_marker()
         return LOCK in self.marker.get("ro_compat", [])
 
-    def lock(self) -> None:
-        """Put ``LOCK`` into the marker, and prove it by reading the marker back."""
+    @property
+    def names_owed(self) -> bool:
+        """Did an upgrade lock this store and not finish naming what 0.11 had stored?  Then nothing is freed, and the next ``upgrade`` names it: the lock alone said "upgraded" and an
+        object nothing named was freed (W684)."""
+        return self.locked and NAMES_OWED in self.marker.get("compat", [])
+
+    def lock(self, *, names_owed: bool = False) -> None:
+        """Put ``LOCK`` into the marker, and prove it by reading the marker back.  *names_owed*: an upgrade's, which still has to name what 0.11 stored before it."""
         if self.locked:
             return
         self.require_writable()
         marker = dict(self.marker, ro_compat=sorted([*self.marker.get("ro_compat", []), LOCK]))
+        if names_owed:
+            marker["compat"] = sorted({*self.marker.get("compat", []), NAMES_OWED})
+        self._replace_marker(marker, "lock the store against 0.11 writers")
+        if LOCK not in self.marker.get("ro_compat", []):
+            raise StoreError(f"{self.root}/{MARKER} does not show the lock written a moment ago: run the command again")
+
+    def all_named(self) -> None:
+        """The last naming pass ended: take ``NAMES_OWED`` out of the marker as it is now."""
+        self._read_marker()
+        if self.names_owed:
+            self._replace_marker(dict(self.marker, compat=[name for name in self.marker["compat"] if name != NAMES_OWED]), "note in the store that its upgrade ended")
+        if self.names_owed:
+            raise StoreError(f"{self.root}/{MARKER} still says that an upgrade is not finished: run the command again")
+
+    def _replace_marker(self, marker: "dict[str, Any]", what: str) -> None:
+        """Write *marker* (*what* it does) and read back what is there.  A refused write that landed all the same is no failure."""
         try:
             self.client.upload_file(self.repo_id, self.root or "/", MARKER, json.dumps(marker).encode("utf-8"), replace=True)
             refused: "SeafileAPIError | None" = None
         except SeafileAPIError as exc:          # it may have landed all the same: the marker says
             refused = exc
         self._read_marker()
-        if LOCK not in self.marker.get("ro_compat", []):
-            if refused is not None:
-                raise _failure(f"could not lock the store against 0.11 writers: {refused}", refused) from None
-            raise StoreError(f"{self.root}/{MARKER} does not show the lock written a moment ago: run the command again")
+        if refused is not None and self.marker != marker:
+            raise _failure(f"could not {what}: {refused}", refused) from None
 
     def require_writable(self, *, removes_old: bool = False) -> None:
         """Refuse a write to a store whose marker asks for features this version lacks (``ro_compat``).  A locked store takes no new object or pin from the 0.11 commands of this

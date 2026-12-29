@@ -15,7 +15,7 @@ import sys
 from typing import Any, TYPE_CHECKING
 from urllib.parse import urlparse
 from . import gitcred
-from .url import is_loopback_host, normalize_netloc
+from .url import holds_login, is_loopback_host, normalize_netloc
 from .sqlite_read import open_live_sqlite_ro
 from .client_base import ListedButUnreadableError, MAX_TEXT_FILE_BYTES, NotAFileError, RefusedWrite, SeafileAPIError, SeafileAuthError, SeafileConnectionError, SeafilePermanentError, TransferAborted, UploadCorruptedError, UploadSourceChangedError, WriteRefused, _FAN_OUT, _HEX2, _LAYOUT_DIR_NAMES, _LINK_IN_ERROR, _STORE_LAYOUT, _denied_hint, _inside_scope, _is_layout_dir, _is_seafile_copy_of, _link_authority_is_sane, _refuse_write, _scrub_transfer_error, _transfer_authority  # noqa: F401
 
@@ -65,8 +65,9 @@ class _CredentialsMixin(ClientHost):
         host = (urlparse(self.server_url).hostname or "").lower()
         if is_loopback_host(host):
             return
+        shown = self.server_url.rpartition("@")[2] if holds_login(self.server_url) else self.server_url
         sys.stderr.write(
-            f"Warning: {source} is being sent to {self.server_url} over plain HTTP, "
+            f"Warning: {source} is being sent to {shown} over plain HTTP, "
             "where anything on the network path can read it. Use https:// instead.\n"
         )
         sys.stderr.flush()
@@ -80,7 +81,7 @@ class _CredentialsMixin(ClientHost):
         self.server_url = _without_login(str(self.server_url).strip().rstrip("/"))          # a user name and password there are never used, and it is printed
         try:
             server = urlparse(self.server_url)
-            known = server.scheme in ("http", "https") and bool(server.hostname)
+            known = server.scheme in ("http", "https") and bool(server.hostname) and not holds_login(self.server_url)          # one that is left: a "/" in a password ended the host (W692)
         except ValueError:
             known = False
         if not known:

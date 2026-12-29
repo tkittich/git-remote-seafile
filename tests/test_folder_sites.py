@@ -31,7 +31,7 @@ SITES: "dict[tuple[str, str], tuple[str, str]]" = {
     ("blob/pins.py", "write"): (NOTHING, "a pin only holds the housekeeping back; the objects are elsewhere"),
     ("blob/runs.py", "start"): (NOTHING, "gc/: records of housekeeping runs"),
     ("blob/runs.py", "finish"): (NOTHING, "gc/: records of housekeeping runs"),
-    ("blob/store.py", "lock"): (GUARDED, "writes over the marker it has just read in that folder"),
+    ("blob/store.py", "_replace_marker"): (GUARDED, "writes over the marker it has just read in that folder"),
     ("blob/store.py", "_write_marker"): (GUARDED, "a store whose marker is gone is refused; init asks for a folder that is empty or new"),
     ("blob/store.py", "_upload_temporary"): (GUARDED, "an object of a put: overlay_put._refuse_to_make_a_deleted_folder ran before it"),
     ("fence2.py", "take_lock_file"): (NOTHING, "the lock file older versions obey, in the repository's own folder, which the log was just read from"),

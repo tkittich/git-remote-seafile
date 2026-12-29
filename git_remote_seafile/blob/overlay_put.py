@@ -494,7 +494,7 @@ class OverlayWriter:
             lost = LostWrite(f"{path} was written and is not listed at {len(data)} bytes: it did not land")
             lost.written = Written(path, rid, 0, (path,), len(data))
             raise lost
-        if self.cache is not None and kind in ("layer", "delete", "undo", "setting") and len(copies) == 1 and not cut:      # beside another copy the id may be that copy's
+        if self.cache is not None and not self.store.verify_by_download and kind in ("layer", "delete", "undo", "setting") and len(copies) == 1 and not cut:      # beside another copy the id may be that copy's; over http the bytes there are not proved
             self.cache.put_body(sf_id, len(data), data)              # our own record: the next command on this machine does not download it
         return Written(path, rid, min(listed), tuple(copies), len(data), sf_id)
 
@@ -996,6 +996,14 @@ class OverlayWriter:
                         raise StoreError(f"{exc}; the largest folders are {_largest_folders(hashed)}") from None
                     ledger.in_flight = True                      # a layer may land from here: unless it is proved absent the pending file stays
                     layer = self.write_record("layer", layer_obj)
+                    if self.store.verify_by_download:          # over http, as its objects are: "stored" is what a person deletes their own copy on
+                        try:
+                            self.read_back(layer, "layer")
+                        except LostWrite:          # it is listed, so "nothing was stored" would be false: a second look, and then it is not known
+                            try:
+                                self.read_back(layer, "layer")
+                            except LostWrite as unread:
+                                raise StoreError(f"{unread}: run it again") from None
                     ledger.in_flight = False
                 except _Restart as why:
                     result.restarts.append(str(why))

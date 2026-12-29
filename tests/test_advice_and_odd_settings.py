@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
@@ -38,6 +39,18 @@ class ATokenAndAServer(unittest.TestCase):
                 SeafileClient("https://s.example.com", token)
             self.assertNotIn(token[:3], str(caught.exception))
             self.assertIn("holds a character that is in no token", str(caught.exception))
+
+    def test_a_password_with_a_slash_in_the_server_setting_is_never_printed(self):
+        """The "/" ends the host for a parser, so nothing before it looked like a password (W692)."""
+        for server in ("https://me:S3cret/x@h.example", "http://me:S3cret#x@h.example", "http://me:S3cret/x@h.example/seafile"):
+            err = io.StringIO()
+            with self.subTest(server), contextlib.redirect_stderr(err), self.assertRaisesRegex(SeafileAuthError, "is not the address of a Seafile server") as caught:
+                SeafileClient(server, "abc123")
+            self.assertNotIn("S3cret", str(caught.exception) + err.getvalue())
+            with self.subTest(server, by="the environment"), contextlib.redirect_stderr(err), mock.patch.dict("os.environ", {"SEAFILE_SERVER": server, "SEAFILE_TOKEN": "abc123"}):
+                with self.assertRaises(SeafileAuthError) as caught:
+                    SeafileClient()
+            self.assertNotIn("S3cret", str(caught.exception) + err.getvalue())
 
     def test_a_server_that_is_no_address_is_no_network_fault(self):
         for server in ("s.example.com", "http://[::1", "ftp://x", "https://"):
@@ -169,9 +182,37 @@ class AStore(_Cli):
         for argv in (("get", "d", "--at", second, "-o", "q"), ("ls", "d", "--at", second), ("ls", "d/a.txt", "--at", second)):
             code, _out, err = self.sf(*argv)
             self.assertEqual(code, 0, err)
-            self.assertIn("was deleted since and is given as an older version that is still there (first: d/a.txt)", err)
+            self.assertIn("an older version is given of 1 file (first: d/a.txt)", err)
             self.assertNotIn("left out", err)
         self.assertIn("older version", str(test_overlay_cli.GetToStandardOutput.raw(self, "cat", "d/a.txt", "--at", second)[2]))
+
+    def test_a_file_the_deleted_version_did_not_hold_is_named_too(self):
+        self.ok("init", ADDRESS)
+        self.write("d/a.txt", b"one")
+        gone = self.write("d/gone.txt", b"gone")
+        self.ok("put", "d")
+        self.stub.clock += 100
+        os.remove(gone)
+        self.write("d/a.txt", b"two")
+        self.ok("put", "d")
+        second = json.loads(self.ok("ls", "--history", "d/a.txt", "--json"))["history"][0]["layer"]
+        self.ok("delete", "--at", second, "--yes")
+        self.assertIn("an older version is given of 2 files (first: d/a.txt)", self.sf("get", "d", "--at", second, "-o", "q")[2])
+
+    def test_a_deleted_file_is_not_answered_with_another_of_its_name(self):
+        """In folder d, `a.txt` is d/a.txt: when that was deleted since, the one in the home folder is not the answer."""
+        self.ok("init", ADDRESS)
+        for place in ("a.txt", "d/a.txt"):
+            self.write(place, place.encode())
+        self.ok("put", "a.txt", "d/a.txt")
+        layer = json.loads(self.ok("ls", "--history", "d/a.txt", "--json"))["history"][0]["layer"]
+        self.ok("delete", "d/a.txt", "--yes")
+        os.remove(os.path.join(self.home, "d", "a.txt"))
+        self.cwd = os.path.join(self.home, "d")
+        for argv in (("ls", "a.txt", "--at", layer), ("get", "a.txt", "--at", layer, "-o", "q")):
+            code, out, err = self.sf(*argv)
+            self.assertEqual(code, 1, out + err)
+            self.assertIn("was deleted since", err)
 
     def test_undo_of_a_name_that_is_two(self):
         """W657: ``delete`` prints the stored name; pasted in the folder it came from, it is also the name of a file below, and that one came back."""

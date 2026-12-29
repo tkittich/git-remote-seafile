@@ -46,6 +46,7 @@ DAY = settings.DAY
 
 
 UNLOCKED = "nothing is freed: 0.11 may still write to this store, and what it refers to cannot be seen from here; stop 0.11 machines writing to it and run `sfblob upgrade`"
+NAMES_OWED = "nothing is freed: an upgrade of this store was interrupted before it had named everything 0.11 stored: run `sfblob upgrade` again"
 
 
 def pins_message(pinned: "list[str]") -> str:
@@ -411,6 +412,10 @@ class Housekeeper:
             report.blocked = True
             report.blocked_why = UNLOCKED
             notes.append(UNLOCKED)
+        elif self.store.names_owed:
+            report.blocked = True
+            report.blocked_why = NAMES_OWED
+            notes.append(NAMES_OWED)
         disagreement: list[str] = st.candidates_in_use(cand, now)      # a cheap structural check; the dumb second route stays as the test oracle only
         if disagreement:                                # said, and nothing is freed
             notes.append(f"this run found a disagreement in its own bookkeeping ({len(disagreement)} object(s), e.g. {disagreement[0][:12]}) and frees nothing; nothing was lost, please report this line")

@@ -24,7 +24,19 @@ _HOSTNAME_RE = re.compile(rf"(?:{_LABEL}\.)+[A-Za-z]{{2,63}}")
 def _cut_password(host: str, url: str) -> bool:
     """Whether *host* may be ``user:the start of a password``, cut at a "/" in it: the "@" comes later in *url*.
     The user name may be an e-mail address, with an "@" of its own (W676)."""
+    host, url = unquote(host), unquote(url)          # the host comes decoded from one caller and not from another
     return "@" in (url.partition(host)[2] if "@" in host else url)
+
+
+def holds_login(server: str) -> bool:
+    """Whether a server's address has a user name or password in it.  A "/", "?" or "#" in the password ends the host for a parser, which then reads the start of it as a port (W692).
+    An "@" further on is a folder's name."""
+    try:
+        parsed = urlparse(server)
+        parsed.port  # noqa: B018 - read for its error
+    except ValueError:
+        return "@" in server
+    return "@" in parsed.netloc
 
 
 def _perhaps_a_password(url: str) -> ValueError:

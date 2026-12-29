@@ -56,7 +56,7 @@ def _resolve(m: Machine, entry: "dict[str, Any]", view: "dict[str, Any]", typed:
     nm = trimmed.replace("\\", "/")
     if nm == "" and typed in ("/", "\\"):
         return _Target(typed, "", "name", None, True, True)
-    if paths_under(view, nm):
+    if paths_under(view, nm) and not (as_path and paths_under(dict.fromkeys(gone), as_path)):          # the file of this place was deleted since: another of that name is not it
         return _Target(typed, nm, "name", None, contents)
     if gone and any(paths_under(dict.fromkeys(gone), word) for word in (as_path, nm) if word):
         raise Refusal("deleted-since", f"{typed} was in the store as of {at} and was deleted since: `sfblob ls --deleted` lists what `sfblob undo` can still bring back", "sfblob ls --deleted")

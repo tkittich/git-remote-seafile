@@ -303,7 +303,7 @@ def reading_at(st: Any, text: "str | None", now: "int | None" = None) -> "tuple[
 
 
 def deleted_since(st: Any, text: "str | None", view: "dict[str, Any]", now: "int | None" = None) -> "list[str]":
-    """The files of the version *text* names that *view*, its reading, does not give back as they were, because of a ``delete`` made after it.  The reading itself leaves them out by
+    """The files of the version *text* names that *view*, its reading, does not give back as they were, and those it gives that were not in it, because of a ``delete`` made after it.  The reading itself leaves them out by
     design (a delete removes from history); without a word a part of a version was taken for the whole of it, while the time to undo ran out (W682)."""
     when = _moment(st, text, now)
     if not when:
@@ -316,16 +316,16 @@ def deleted_since(st: Any, text: "str | None", view: "dict[str, Any]", now: "int
     if len(before) == len(st.deletes):
         return []
     whole = replace(st, deletes=before).reading(**when)[0]
-    return sorted(path for path, entry in whole.items() if view.get(path) != entry)
+    return sorted(path for path in whole.keys() | view.keys() if view.get(path) != whole.get(path))
 
 
 def say_deleted_since(p: Printer, gone: "list[str]", at: str, view: "dict[str, Any]") -> None:
-    """*gone* as :func:`deleted_since` gives it, of what the command showed.  With one layer deleted (``delete --at``) an older version of a file is there in its place."""
-    older = [path for path in gone if path in view]
-    for paths, what in (([path for path in gone if path not in view], "left out"), (older, "given as an older version that is still there")):
-        if paths:
-            p.note(f"Note: {_n(len(paths), 'file')} of the version of {at} {'was' if len(paths) == 1 else 'were'} deleted since and {'is' if len(paths) == 1 else 'are'} {what} (first: {paths[0]}): "
-                   "`sfblob ls --deleted` lists what `sfblob undo` can still bring back")
+    """*gone* as :func:`deleted_since` gives it, of what the command showed.  With one layer deleted (``delete --at``) an older version is there in its place, with files the deleted one did not hold."""
+    end = "`sfblob ls --deleted` lists what `sfblob undo` can still bring back"
+    if left := [path for path in gone if path not in view]:
+        p.note(f"Note: {_n(len(left), 'file')} of the version of {at} {'was' if len(left) == 1 else 'were'} deleted since and {'is' if len(left) == 1 else 'are'} left out (first: {left[0]}): {end}")
+    if older := [path for path in gone if path in view]:
+        p.note(f"Note: what the version of {at} held was deleted since in part, and an older version is given of {_n(len(older), 'file')} (first: {older[0]}): {end}")
 
 
 def _moment(st: Any, text: "str | None", now: "int | None") -> "dict[str, Any]":

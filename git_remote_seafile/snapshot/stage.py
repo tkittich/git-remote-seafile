@@ -316,6 +316,7 @@ def build_snapshot(
     # the heartbeat extrapolates from growth, and growth near zero against the whole
     # tree's size read "at most 11h27m left" on a run that finished in two minutes.
     add_expects = staging_bytes
+    folded = gitrun.config_said(git_dir, work_tree, ["--bool", "core.ignorecase"], cwd=work_tree).strip() == "true"
     if not filtered:
         wrote, spent = prewrite.prewrite_objects(git_dir, work_tree, expect_bytes=staging_bytes)
         prewritten = bool(wrote)
@@ -402,7 +403,6 @@ def build_snapshot(
             if wrote:
                 stall = prewrite.stall_limit_after_prewrite(spent)
                 add_expects = 0
-        folded = gitrun.config_said(git_dir, work_tree, ["--bool", "core.ignorecase"], cwd=work_tree).strip() == "true"
         if to_stage:
             # Respelled only for ``update-index`` (see staging_commands); the index is listed
             # only when that route is taken on a vault that folds case.
@@ -413,6 +413,8 @@ def build_snapshot(
             )
             if drop_first:
                 drop_from_index(git_dir, work_tree, drop_first)
+                print(f"\nNote: {len(drop_first)} file(s) were there when the run listed the tree and not when it stored them, and are not in this snapshot (first: {drop_first[0]}). "
+                      "If they were renamed or saved again meanwhile, the next snapshot has them.")
             for stage_args, stage_stdin in commands:
                 def stage_once(a: list[str] = stage_args, i: str = stage_stdin) -> Any:
                     return gitrun.git(
@@ -504,7 +506,7 @@ def build_snapshot(
         mtimes.record_mtimes_in_index(git_dir, work_tree, parent)
 
     if manifest is not None:
-        payload_manifest.refuse_a_source_that_changed_shape(git_dir, work_tree, manifest, skip_paths or frozenset(), skip_changing)
+        payload_manifest.refuse_a_source_that_changed_shape(git_dir, work_tree, manifest, skip_paths or frozenset(), skip_changing, prewrite.ignorecase_key if folded else str)
         payload_manifest.add_manifest_to_index(git_dir, work_tree, manifest)
     tree = gitrun.git(git_dir, work_tree, ["write-tree"], cwd=work_tree).stdout.strip()
 
