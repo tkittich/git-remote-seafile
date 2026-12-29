@@ -910,7 +910,9 @@ class _Survey:
 def _survey(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[str], None], allow_low_disk: bool, no_backup: bool, root: "dict[str, str]", pre2: "list[str]",
             packs: "dict[str, int]", idx: "dict[str, int]", sources: list[dict[str, str]], tmp: Path) -> _Survey:
     """Every packfile and every branch read, and every refusal that is made before the lock-out ticket (the dry run makes them all too).  Writes nothing."""
-    walk = _Walk(client, repo_id, tmp)
+    widths = {len(sha) for source in sources for sha in source.values()}
+    # Without a packfile in objects/pack the branches say which hash the repository uses: a SHA-256 one was read as SHA-1, and its good packfiles were "could not be checked" (W732).
+    walk = _Walk(client, repo_id, tmp, None if packs or len(widths) != 1 else "sha256" if widths == {64} else "sha1")
     say("Reading every packfile and checking every branch...")
     walk.add(f"{base}/objects/pack", packs, idx)
     seen_refs, seen_side = _merge_sources(sources, walk)

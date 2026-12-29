@@ -374,6 +374,15 @@ class RefusalAndRaceTests(PushCase):
                 remote2.remember_head(Mock(repo_id=self.rid, repo_path=REPO), self.head())
         self.assertIn("Warning: the push was made; that this clone has seen it could not be written down", said.getvalue())
 
+    def test_advice_that_cannot_be_given_after_a_push_does_not_call_the_push_failed(self):
+        """W734: a setting that is not UTF-8, read after the push was made."""
+        with open(self.src / ".git" / "config", "ab") as fh:
+            fh.write(b"[seafile]\n\tautogc = \xe9\n")
+        done = self.push("origin", "main")
+        self.assertEqual(self.head().state.refs["refs/heads/main"], self.sha("main"))
+        self.assertNotIn("push failed", done.stderr)
+        self.assertIn("Warning: whether the small packfiles should be merged could not be told", done.stderr)
+
     def test_a_git_that_was_stopped_is_not_a_commit_this_clone_lacks(self):
         """W720: "fetch first" sent the person to fetch what the clone had all along."""
         self.push("origin", "main")

@@ -413,7 +413,7 @@ def verify_restore(repo: Path, rev: str, skip: "set[str] | None" = None) -> list
     for link in symlinks:
         link_path = repo / link
         try:
-            actual = os.readlink(str(link_path)).encode("utf-8", errors="surrogateescape")
+            actual = os.readlink(payload_restore.extended_path(link_path)).encode("utf-8", errors="surrogateescape")
         except (OSError, ValueError):
             # The entry did not come back as a link at all (the Windows
             # text-file case): that is a difference worth naming.

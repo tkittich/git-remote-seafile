@@ -366,6 +366,15 @@ def _scratch_objects(walk: Walk) -> "set[str]":
     return set(done.stdout.split())
 
 
+def _no_answer(exc: Exception) -> str:
+    """Why *exc* leaves open what a packfile holds, or "" when it is damaged: "not looked at" is no "not there" (W733)."""
+    if isinstance(exc, upgrade2._Damaged):
+        return ""
+    if isinstance(exc, (upgrade2.NotFetched, SeafileAPIError)):
+        return "a packfile that may hold it is listed and did not come"
+    return "git was stopped over a packfile that may hold it, or could not check it"
+
+
 def _walk_of_retired(client: SeafileClient, repo_id: str, folder: str, state: repolog.State, good: "dict[str, int]", old: "dict[str, int]", doubted: "dict[tuple[str, str], int]", tmp: Path,
                      incomplete: "list[str]", run: "_Run", say: "Callable[[str], None]") -> "Walk | None":
     """The good packs and the *old* ones in one scratch repository, and, for a ref that is still not whole and that this clone lacks too, the *doubted* ones (by folder and name): one that is
@@ -383,6 +392,7 @@ def _walk_of_retired(client: SeafileClient, repo_id: str, folder: str, state: re
             short = short or no_room
             chosen.pop()
         if short:
+            run.unread = run.unread or "there was no room to look through every packfile taken out of use earlier"
             say(f"{len(more) - len(chosen)} of the {len(more)} retired packfiles are not looked through: {short}. The clone is asked for what is missing.")
         return dict(chosen)
 
@@ -391,7 +401,9 @@ def _walk_of_retired(client: SeafileClient, repo_id: str, folder: str, state: re
             try:
                 walk.add(where, {name: size}, {})
             except (SeafileAPIError, UpgradeError) as exc:
-                run.unread = run.unread or isinstance(exc, upgrade2.NotChecked)
+                if why := _no_answer(exc):
+                    run.unread = f"{why} ({where.strip('/')}/{name}). If it is the same everywhere, restore that file from the library's history, or move it to another folder in the web " \
+                                 "interface (do not delete it), and run repair again"
                 say(f"A packfile taken out of use earlier could not be read ({exc}); it is passed over.")
 
     try:
@@ -403,8 +415,9 @@ def _walk_of_retired(client: SeafileClient, repo_id: str, folder: str, state: re
         if doubted:
             walk.add(folder, good, {})
     except (SeafileAPIError, UpgradeError) as exc:
-        run.unread = run.unread or isinstance(exc, upgrade2.NotChecked)
-        say(f"The retired packfiles are not looked through ({exc}); the clone is asked for what is missing.")
+        # A packfile in use, read well a moment ago: whatever is said of it, no retired one was looked at, and the advice for a damaged file is not for this one
+        run.unread = run.unread or "a packfile in use did not come whole when it was read again"
+        say(f"The retired packfiles are not looked through ({str(exc).split('. ')[0]}); the clone is asked for what is missing.")
         return None
     each(doubted)
     return walk if walk.bare is not None else None
@@ -430,6 +443,7 @@ def _from_retired(client: SeafileClient, repo_id: str, base: str, state: repolog
             if _no_longer_named(client, repo_id, base, {item.name}):          # forgotten meanwhile: its packs are deleted too
                 continue
             # It only loses a source: said, so that "not in this clone" is not read as "nowhere"
+            run.unread = run.unread or "a list of the packfiles taken out of use earlier could not be read"
             say(f"a retired list could not be read ({exc}), so the packfiles it names are not looked through")
             continue
         for name in names:
@@ -491,7 +505,7 @@ class _Run:
     """What the looks of one run have in common."""
 
     written: "list[str]" = field(default_factory=list)          # what a look that was overtaken had set aside already
-    unread: bool = False          # git was stopped over a packfile that is not damaged: what is in it is not known
+    unread: str = ""          # why what is in a packfile that is not known to be damaged is not known
     fence: bool = False          # something that keeps older versions out was written back
     folder_went: bool = False          # the pack folder was gone at one of them: nothing is recorded as lost by this run, though its own rename has made the folder since
 
@@ -505,6 +519,7 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
     """Repair what can be repaired from this clone; return what to tell the person.  Raises :class:`UpgradeError` when it cannot judge."""
     run = _Run()
     for _look in range(repolog.SETTLE_TRIES):
+        run.unread = ""          # each look reads them all again
         try:
             return _look_and_repair(client, repo_id, repo_path, run, dry_run=dry_run, max_pack_bytes=max_pack_bytes, say=say)
         except _Moved:
@@ -662,8 +677,8 @@ def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, run: _
             else:
                 repaired.append(name)
         if run.unread and still:
-            raise CannotTell(f"git was stopped over a packfile that may hold what {', '.join(still[:3])} needs, so nothing was changed: run repair again, on a computer with more memory "
-                             "and room if it says this again, or in a clone that has the history")
+            raise CannotTell(f"not everything that {', '.join(still[:3])} needs was found, so nothing was changed: run repair again, on a computer with more memory and room or "
+                             f"another network if it says this again, or in a clone that has the history. The reason: {run.unread}")
         if run.folder_went and still:
             raise CannotTell(f"{folder} was gone, and this clone does not have all of {', '.join(still[:3])}; nothing was changed: restore the folder from the library's trash, or run repair in a clone that has it")
         new_packs: list[repolog.Pack] = list(salvaged_packs)

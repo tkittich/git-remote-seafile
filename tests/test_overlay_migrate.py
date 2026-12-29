@@ -269,6 +269,40 @@ class TheLock(_Old):
         self.assertIn("an upgrade was stopped before it had named what it found", "".join(map(str, self.sf("free")[1:])))
         self.assertTrue(any(name.endswith("/" + late) for name in self.blob_names()))
 
+    def test_a_damaged_record_of_owed_names_is_not_repaired_away(self):
+        """W729: `status --repair` deleted it without a word, and `free` then deleted the object that it alone said was to have a name."""
+        self.old_put("a.txt", b"alpha")
+        self.a_damaged_record_of_owed_names()
+
+    def test_nor_in_a_store_that_had_nothing_to_name_at_its_upgrade(self):
+        self.a_damaged_record_of_owed_names()
+
+    def test_a_store_this_version_made_owes_no_names(self):
+        self.assertFalse(self.store.was_of_0_11)          # nor does a damaged file under pending/ there send anybody to `upgrade`
+
+    def a_damaged_record_of_owed_names(self) -> None:
+        self.ok("upgrade")
+        late = self.old_put("late.txt", b"stored by 0.11 after the lock")
+        files = self.stub.files[self.rid]
+        before = set(files)
+        with mock.patch.object(overlay_put.OverlayWriter, "_ensure_objects", side_effect=SeafileAPIError("HTTP 500")):
+            self.sf("upgrade", "--name-all")
+        record = max((n for n in set(files) - before if "/pending/" in n), key=lambda n: len(files[n]))          # the other is empty
+        self.write("mine.txt", b"stored by 0.11 after the lock")
+        self.ok("put", "mine.txt")
+        self.ok("delete", "mine.txt", "--yes")
+        files[record] = files[record][:-3]
+        self.stub.listing_cache.clear()
+        self.stub.clock += 40 * 86400
+        self.assertIn("nothing is freed until `sfblob upgrade` has named them", self.ok("status", "--repair", "--yes"))
+        self.assertNotIn(record, files)
+        self.store._marker_checked = False
+        self.assertIn("run `sfblob upgrade` again", "".join(map(str, self.sf("free")[1:])))
+        self.assertTrue(any(name.endswith("/" + late) for name in self.blob_names()))
+        self.ok("upgrade")
+        self.assertIn(late[:12], self.ok("ls", "migrated/_unpinned"))
+        self.assertFalse(self.old_client().names_owed)
+
     def test_a_note_that_came_after_the_plan_is_left(self):
         """W723: the plan was made without it, nothing more was named, and the note was taken out as if everything had been: `free` was open again."""
         self.old_put("a.txt", b"alpha")

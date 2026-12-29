@@ -184,7 +184,7 @@ A fetched file gets its name in one act that refuses a name that is taken. Looki
 A path below a folder the person chose can be longer. It is opened through the long form, or the file is taken for missing.
 
 - **Asked through:** `snapshot.payload_restore.extended_path`, `blob.names.long_path`
-- **Used by:** `blob.cli_put`, `blob.cli_read`, `blob.hashcache`, `blob.names`, `snapshot.embedded`, `snapshot.first_run`, `snapshot.gitrun`, `snapshot.mtimes`, `snapshot.payload_cli`, `snapshot.payload_guards`, `snapshot.payload_manifest`, `snapshot.payload_repair`, `snapshot.payload_upload`, `snapshot.placement`, `snapshot.prewrite`, `snapshot.profile`, `snapshot.restore_names`, `snapshot.restore_run`, `snapshot.stage`, `snapshot.status`, `snapshot.vault_store`
+- **Used by:** `blob.cli_put`, `blob.cli_read`, `blob.hashcache`, `blob.names`, `snapshot.cli_checks`, `snapshot.embedded`, `snapshot.first_run`, `snapshot.gitrun`, `snapshot.mtimes`, `snapshot.payload_cli`, `snapshot.payload_guards`, `snapshot.payload_manifest`, `snapshot.payload_repair`, `snapshot.payload_upload`, `snapshot.placement`, `snapshot.prewrite`, `snapshot.profile`, `snapshot.restore_names`, `snapshot.restore_run`, `snapshot.stage`, `snapshot.status`, `snapshot.vault_store`
 - **Held by:** `tests/test_snapshot_walk_long.py`, `tests/test_sfblob_paths.py`
 
 ## 4. Every module

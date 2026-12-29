@@ -243,6 +243,7 @@ helper.py:RemoteHelper.cmd_fetch.download_missing | Warning | stderr | ignoring 
 helper.py:RemoteHelper.cmd_fetch.download_retrying | Note | stderr | {} Re-listing the remote pack
 helper.py:RemoteHelper.cmd_push | Error | stderr | push failed: {}
 helper.py:RemoteHelper.cmd_push | Error | stderr | push refused: {}.
+helper.py:RemoteHelper.cmd_push | Warning | stderr | whether the small packfiles should
 helper.py:RemoteHelper.run | Error | stderr | git-remote-seafile: unsupported helper command '{}'
 helper.py:RemoteHelper.run | Note | stderr | {}.
 helper.py:_warn_if_checkout_may_stall | Warning | stderr | this repository holds a pack

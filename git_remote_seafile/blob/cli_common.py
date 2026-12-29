@@ -258,8 +258,10 @@ def _pure(flavor: Flavor) -> "type[PurePath]":
 # ---- delete and undo ----------------------------------------------------------------------------------------------------------------------------------
 def as_typed(m: Machine, typed: str, on_disk: str) -> "str | None":
     """The name of the path *typed* in the case it was typed in, where the disk spells it *on_disk* and only the case differs: that may be another stored file (W713)."""
-    home = m.realpath(m.home)
-    spelled = names.name_of(os.path.normpath(os.path.join(m.realpath(m.cwd()), typed)), flavor=m.flavor, home=home, wsl_mounts=m.wsl_mounts)
+    try:
+        spelled = names.name_of(os.path.normpath(os.path.join(m.realpath(m.cwd()), typed)), flavor=m.flavor, home=m.realpath(m.home), wsl_mounts=m.wsl_mounts)
+    except NamesError:          # typed through a link whose own name is none (``/c`` for ``/mnt/c``): the path it leads to has one, and that is what `put` stored (W730)
+        return None
     return spelled if spelled != on_disk and names.fold(spelled) == names.fold(on_disk) else None
 
 

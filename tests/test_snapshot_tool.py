@@ -4789,6 +4789,7 @@ class IncrementalStagingTests(_SnapshotFixture):
     _PLAIN_PATH_CALLS = {
         ("gitrun.py", "for dirpath, _dirnames, filenames in os.walk(path):"): "the vault's own folder",
         ("gitrun.py", "total += os.stat(os.path.join(dirpath, name)).st_size"): "the vault's own folder",
+        ("lock.py", 'namespace = os.readlink("/proc/self/ns/pid")'): "Linux only",
         ("vault_store.py", "with os.scandir(folder) as it:"): "the case probe near the source root (depth 64 entries)",
         ("payload_restore.py", "yield from os.walk(root, onerror=onerror)"):
             "AA24: walk_long off Windows, where the path form does not matter",
@@ -4812,7 +4813,7 @@ class IncrementalStagingTests(_SnapshotFixture):
         first pattern alone missed ``os.lstat(full)`` and ``os.walk(root)``)."""
         named = re.compile(r"\b(?:os\.lstat|os\.stat|open)\(\s*(?:source|work_tree)\b")
         other = re.compile(
-            r"\bos\.(?:lstat|stat|path\.lexists|path\.getsize|path\.islink|walk|scandir)\("
+            r"\bos\.(?:lstat|stat|readlink|path\.lexists|path\.getsize|path\.islink|walk|scandir)\("
             # Path methods on a name that is a joined source path (review 9fe723f, fable-G0.1:
             # ``root.is_dir()`` of an embedded repository's root was the plain form twice).
             r"|\b(?:root|repo_root)\.(?:is_dir|is_file|exists|is_symlink|iterdir|read_bytes)\("

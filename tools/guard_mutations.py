@@ -1493,6 +1493,16 @@ M = [
     ('git_remote_seafile/gc2.py', 'if n.endswith("/") and n not in settled[r.name]}', 'if n.endswith("/")}', 'tests.test_gc2.ForgetIsNotGuessing.test_the_taken_in_name_stays_while_another_list_keeps_the_folder', 'error_ok'),
     ('git_remote_seafile/upgrade2.py', '                    if got == before:', '                    if True:', 'tests.test_upgrade2.ADownloadThatIsNotTheFile.test_is_asked_for_again_before_a_packfile_is_called_damaged', 'error_ok'),
     ('git_remote_seafile/remote2.py', '    except (OSError, RuntimeError, ValueError, GitError) as exc:\n        sys.stderr.write(f"Warning: the push was made', '    except ZeroDivisionError as exc:\n        sys.stderr.write(f"Warning: the push was made', 'tests.test_push2.RefusalAndRaceTests.test_a_push_that_was_made_is_no_failure_when_the_clone_cannot_note_it', 'error_ok'),
+    ('git_remote_seafile/blob/cli_status.py', '        doc["_store"].owe_names()', '        pass', 'tests.test_overlay_migrate.TheLock.test_a_damaged_record_of_owed_names_is_not_repaired_away'),
+    ('git_remote_seafile/blob/cli_common.py', '    except NamesError:          # typed through a link', '    except ZeroDivisionError:          # typed through a link', 'tests.test_overlay_cli_delete.TwoNamesThatDifferByCase.test_a_path_typed_through_a_link_that_has_no_name_itself_is_the_one_it_leads_to', 'error_ok'),
+    ('git_remote_seafile/snapshot/restore_run.py', 'os.readlink(payload_restore.extended_path(link_path))', 'os.readlink(str(link_path))', 'tests.test_snapshot_tool.IncrementalStagingTests.test_no_module_stats_or_opens_a_source_path_in_its_plain_form'),
+    ('git_remote_seafile/upgrade2.py', '"sha256" if widths == {64} else "sha1"', 'None', 'tests.test_upgrade2.SetAsideByAnOldCleanup.test_a_sha256_repository_whose_packs_are_all_set_aside_is_read_as_one', 'error_ok'),
+    ('git_remote_seafile/repair2.py', '(upgrade2.NotFetched, SeafileAPIError)', '()', 'tests.test_upgrade2.APackThatGitCouldNotCheck.test_repair_records_no_branch_as_broken_when_git_was_stopped'),
+    ('git_remote_seafile/repair2.py', 'run.unread = run.unread or "there was no room', '_unused = run.unread or "there was no room', 'tests.test_upgrade2.APackThatGitCouldNotCheck.test_repair_records_no_branch_as_broken_when_git_was_stopped'),
+    ('git_remote_seafile/helper.py', 'except (OSError, ValueError, RuntimeError) as err:          # the push is made', 'except ZeroDivisionError as err:          # the push is made', 'tests.test_push2.RefusalAndRaceTests.test_advice_that_cannot_be_given_after_a_push_does_not_call_the_push_failed'),
+    ('git_remote_seafile/blob/store.py', 'return "compat" in self.marker', 'return False', 'tests.test_overlay_migrate.TheLock.test_nor_in_a_store_that_had_nothing_to_name_at_its_upgrade'),
+    ('git_remote_seafile/repair2.py', 'run.unread = run.unread or "a list of the', '_unused = run.unread or "a list of the', 'tests.test_upgrade2.APackThatGitCouldNotCheck.test_repair_records_no_branch_as_broken_over_a_list_it_could_not_read'),
+    ('git_remote_seafile/repair2.py', 'run.unread = run.unread or "a packfile in use', '_unused = run.unread or "a packfile in use', 'tests.test_upgrade2.APackThatGitCouldNotCheck.test_repair_records_no_branch_as_broken_when_git_was_stopped'),
 ]
 
 def main() -> None:

@@ -6,9 +6,11 @@ import dataclasses
 import hashlib
 import json
 import pathlib
+import posixpath
 import sys
 import unittest
 from collections.abc import Callable
+from unittest import mock
 from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -17,7 +19,7 @@ import cooldown  # noqa: E402
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
 from git_remote_seafile.client import SeafileClient  # noqa: E402
-from git_remote_seafile.blob import cache as cache_mod, freshness, overlay_cli, proof, store  # noqa: E402
+from git_remote_seafile.blob import cache as cache_mod, cli_common, freshness, overlay_cli, proof, store  # noqa: E402
 from git_remote_seafile.blob import overlay_ops  # noqa: E402
 from git_remote_seafile.blob import overlay_put as op  # noqa: E402
 
@@ -337,6 +339,13 @@ class TwoNamesThatDifferByCase(_Cli):
             self.assertEqual(self.sf("delete", "--yes", name)[0], 0)
         self.assertEqual(self.sf("undo", "A.txt")[0], 0)
         self.assertEqual(sorted(writer.read_store().view()), ["docs/A.txt"])
+
+
+    def test_a_path_typed_through_a_link_that_has_no_name_itself_is_the_one_it_leads_to(self):
+        """W730: ``/c`` for ``/mnt/c`` in WSL: what was stored by that path was "not in the store" when it was typed so again."""
+        machine = mock.Mock(home="/home/me", flavor="posix", wsl_mounts={"/mnt/c": "c"}, cwd=lambda: "/home/me", realpath=lambda path: path)
+        with mock.patch.object(cli_common.os, "path", posixpath):
+            self.assertIsNone(cli_common.as_typed(machine, "/c/Users/me/a.txt", "+abs/c/Users/me/a.txt"))
 
 
 class TheTopOfAPlace(_Cli):

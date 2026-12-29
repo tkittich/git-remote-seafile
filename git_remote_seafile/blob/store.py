@@ -484,6 +484,19 @@ class Store:
         if LOCK not in self.marker.get("ro_compat", []):
             raise StoreError(f"{self.root}/{MARKER} does not show the lock written a moment ago: run the command again")
 
+    @property
+    def was_of_0_11(self) -> bool:
+        """Did an upgrade lock this store?  The marker keeps its ``compat`` list, empty once all is named; a store that this version made has none."""
+        return "compat" in self.marker
+
+    def owe_names(self) -> None:
+        """Say again that an upgrade has names to give: what told which ones is about to go (W729).  Nothing is freed until the next ``upgrade`` has named everything."""
+        self._read_marker()
+        if self.locked and not self.names_owed:
+            self._replace_marker(dict(self.marker, compat=sorted({*self.marker.get("compat", []), NAMES_OWED})), "note in the store that names are owed")
+            if not self.names_owed:
+                raise StoreError(f"{self.root}/{MARKER} does not show the note written a moment ago: run the command again")
+
     def all_named(self) -> None:
         """The last naming pass ended: take ``NAMES_OWED`` out of the marker as it is now."""
         self._read_marker()

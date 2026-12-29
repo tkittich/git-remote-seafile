@@ -959,7 +959,10 @@ class RemoteHelper:
             self._warn_without_history()
             if self._push_in_format_2():
                 push2.push(self, push_specs, reported, self._ref_error)
-                self._gc_advice()
+                try:
+                    self._gc_advice()
+                except (OSError, ValueError, RuntimeError) as err:          # the push is made: nothing after it may say that it failed (W734)
+                    sys.stderr.write(f"Warning: whether the small packfiles should be merged could not be told: {with_url(str(err), self.raw_url)}\n")
             else:
                 push2.refuse_old_format(self, push_specs, reported, self._ref_error)
                 sys.stderr.write(f"\nError: push refused: {with_url(push2.OLD_FORMAT, self.raw_url)}.\n")

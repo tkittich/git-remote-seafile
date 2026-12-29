@@ -23,7 +23,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import format1  # noqa: E402
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
 
-from git_remote_seafile import children, client_dirs, doctor2, fence2, gc2, git_util, lists2, payload2, repair2, repolog, upgrade2  # noqa: E402
+from git_remote_seafile import children, client_dirs, doctor2, fence2, gc2, git_util, lists2, payload2, repair2, repolog, scratch, upgrade2  # noqa: E402
 from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
 from git_remote_seafile.snapshot import payload_history  # noqa: E402
 
@@ -233,6 +233,23 @@ class SetAsideByAnOldCleanup(UpgradeCase):
         clone = self.work / f"clone-{self.tag}"
         run_git(["clone", "-q", URL, str(clone)], self.work, self.env)
         self.assertEqual(self.sha("HEAD", clone), self.sha("main"))
+
+
+    def test_a_sha256_repository_whose_packs_are_all_set_aside_is_read_as_one(self):
+        """W732: with no packfile in objects/pack it was taken for SHA-1, and every good packfile "could not be checked"; moving it away, as told, broke the branch."""
+        self.files.clear()
+        self.stub.listing_cache.clear()
+        src = self.work / f"sha256-{self.tag}"
+        src.mkdir()
+        run_git(["init", "-q", "-b", "main", "--object-format=sha256", "."], src, self.env)
+        for key, value in (("user.email", "e2e@example.com"), ("user.name", "E2E Tester")):
+            run_git(["config", key, value], src, self.env)
+        commit_file(src, "a.txt", "one\n", "first", self.env)
+        format1.push(self.client, self.rid, REPO, src, self.env, ["refs/heads/main"])
+        self.set_aside()
+        self.stub.listing_cache.clear()
+        upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None, sleep=lambda s: None)
+        self.assertEqual((self.head().state.broken, self.head().state.object_format), ((), "sha256"))
 
 
 class UpgradeTests(UpgradeCase):
@@ -977,6 +994,35 @@ class APackThatGitCouldNotCheck(UpgradeCase):
         os.chdir(self.elsewhere())
         with patch.object(children, "run", run), self.assertRaisesRegex(upgrade2.UpgradeError, "stopped over a packfile that may hold"):
             repair2.repair(self.client, self.rid, REPO)
+        # W733: neither is a download that failed, or room that was not there
+        fetch, answers = upgrade2.fetch_and_verify_pack_pair, iter([None])
+
+        def dropped(client, repo_id, folder, name, *rest):
+            return "the connection was closed" if name == late.rsplit("/", 1)[1] else fetch(client, repo_id, folder, name, *rest)
+        with patch.object(upgrade2, "fetch_and_verify_pack_pair", dropped), self.assertRaisesRegex(upgrade2.UpgradeError, f"is listed and did not come .{late.strip('/')}.*move it to another folder"):
+            repair2.repair(self.client, self.rid, REPO)
+        seen: "list[str]" = []
+
+        def dropped_later(client, repo_id, folder, name, *rest):          # a packfile in use, at its second download: that one is not to be moved away
+            seen.append(name)
+            return "the connection was closed" if seen.count(name) > 1 else fetch(client, repo_id, folder, name, *rest)
+        with patch.object(upgrade2, "fetch_and_verify_pack_pair", dropped_later), self.assertRaisesRegex(upgrade2.UpgradeError, "did not come whole when it was read again$"):
+            repair2.repair(self.client, self.rid, REPO)
+        seen.clear()
+
+        def another_page(client, repo_id, folder, name, size, idx, local, *rest):          # the same wrong bytes each time: "damaged"
+            seen.append(name)
+            if seen.count(name) > 1:
+                (local / name).write_bytes(b"please sign in")
+                raise RuntimeError("not a packfile")
+            return fetch(client, repo_id, folder, name, size, idx, local, *rest)
+        said: "list[str]" = []
+        with patch.object(upgrade2, "fetch_and_verify_pack_pair", another_page), self.assertRaisesRegex(upgrade2.UpgradeError, "did not come whole when it was read again$"):
+            repair2.repair(self.client, self.rid, REPO, say=said.append)
+        self.assertNotIn("move it out", " ".join(said))
+        self.assertEqual(self.head().seq, before)
+        with patch.object(scratch, "scratch_shortfall", lambda needed, where=None, read_back=0: next(answers, "no room")), self.assertRaisesRegex(upgrade2.UpgradeError, "there was no room"):
+            repair2.repair(self.client, self.rid, REPO)
         self.assertEqual(self.head().seq, before)
         os.chdir(self.src)
         for question in ("rev-list", "cat-file"):          # the type of a branch's object too: main was called no commit, and to be deleted
@@ -989,6 +1035,26 @@ class APackThatGitCouldNotCheck(UpgradeCase):
                 repair2.repair(self.client, self.rid, REPO)
             self.assertEqual(self.head().seq, before)
         os.chdir(here)
+
+    def test_repair_records_no_branch_as_broken_over_a_list_it_could_not_read(self):
+        """W733: a list of retired packfiles that did not come for a moment, in a clone without the history."""
+        self.upgrade()
+        gc2.merge_small(self.client, self.rid, REPO, gc2.Report(), threshold=1, freeze_bytes=10**12)
+        for name in [n for n in self.files if n.startswith(f"{REPO}/objects/pack/pack-") or n.endswith(self.head().state.packs[0].name)]:
+            del self.files[name]
+        self.stub.listing_cache.clear()
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.elsewhere())
+        real = repair2._from_retired
+
+        def unread(*args):
+            with patch.object(lists2, "read_list", side_effect=SeafileAPIError("HTTP 503")):
+                return real(*args)
+        with patch.object(repair2, "_from_retired", unread), self.assertRaisesRegex(upgrade2.UpgradeError, "a list of the packfiles taken out of use earlier could not be read"):
+            repair2.repair(self.client, self.rid, REPO)
+        self.assertEqual(self.head().state.broken, ())
+        self.assertTrue(repair2.repair(self.client, self.rid, REPO).succeeded)
+        self.assertEqual(self.head().state.broken, ())
 
     def test_an_upgrade_that_git_was_stopped_in_says_how_the_lock_out_is_lifted(self):
         """W720: it was a traceback, and the older clients stayed locked out without a word."""

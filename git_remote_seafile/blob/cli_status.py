@@ -224,6 +224,10 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
         p.line("  a damaged setting may have recorded a lost layer: if `status` ever said one was, restore this file from the library's history before `sfblob free`")
     if any(x["path"].endswith(".undo") for x in ours):
         p.line("  a damaged undo: unless its second copy is there, the delete it cancelled applies again once this file is gone. Look in `sfblob ls`, and run `sfblob undo` again before `sfblob free`; once its undo window has ended, restore this file from the library's history instead")
+    owed = any(x["path"].startswith("pending/") for x in ours) and (
+        doc["_store"].was_of_0_11 or any(folder.startswith("migrated/") for x in st.valid_layers() for folder in x.obj["tree"]))          # a candidate's upgrade left no list in the marker
+    if owed:
+        p.line("  a damaged file under pending/ may have said which objects of 0.11 an upgrade still had to name: nothing is freed until `sfblob upgrade` has named them (it then gives a name to every object, those of deleted files too)")
     late = {x.id for x in st.late_layers()}
     for layer in lost:
         gone = "is damaged" if layer in damaged else "is listed too late to count" if layer in late else "is not there"
@@ -253,6 +257,8 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
             p.line(f"  recorded {_n(len(recorded), 'layer')} as lost")
         if len(recorded) < len(lost):
             p.note(f"Note: whether layer {lost[len(recorded)][:12]} was recorded is not known: run `sfblob status --repair` again, which goes on from what is there")
+    if owed:
+        doc["_store"].owe_names()          # before the file goes: nobody could tell afterwards what it held (W729)
     return _delete_unreadable(p, writer, ours)
 
 
