@@ -10,6 +10,7 @@ import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _helpers import requires_non_ascii_names  # noqa: E402
 from e2e_harness import SeafileStub, init_repo, make_helper_env, run_git  # noqa: E402
 
 from git_remote_seafile import git_util  # noqa: E402
@@ -41,6 +42,7 @@ class OddEndings(unittest.TestCase):
     def remote(self):
         return {name: sha for sha, name in (line.split("\t") for line in git_util.lines(self.git("ls-remote", "origin").stdout))}
 
+    @requires_non_ascii_names
     def test_a_branch_whose_name_ends_in_a_wide_space_is_not_the_one_without_it(self):
         self.git("checkout", "-qb", "foo")
         theirs = self.commit("theirs")
@@ -69,6 +71,7 @@ class OddEndings(unittest.TestCase):
                 self.assertIn(b"git stopped before it had sent the whole push: nothing was pushed", done.stderr)
                 self.assertEqual(self.remote(), before)
 
+    @requires_non_ascii_names
     def test_the_names_this_clone_tracks_are_whole(self):
         """``fetch --prune`` is judged by them."""
         sha = self.git("rev-parse", "HEAD").stdout.strip()

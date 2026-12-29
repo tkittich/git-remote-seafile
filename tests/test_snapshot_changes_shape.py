@@ -10,6 +10,7 @@ import unittest
 import unittest.mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from _helpers import requires_non_ascii_names  # noqa: E402
 from test_snapshot_payload import _PayloadFixture  # noqa: E402
 
 from git_remote_seafile.snapshot import branches, common, gitrun, hashing, payload_cli, prewrite, restore_run, vault_store  # noqa: E402
@@ -72,6 +73,7 @@ class WhileTheLargeFilesUpload(_PayloadFixture):
         into = self._refused_and_whole_afterwards(change, "\u00dcx/big2.bin", "--payload-skip-changing")
         self.assertEqual((into / "\u00fcx").read_bytes(), b"x")
 
+    @requires_non_ascii_names
     def test_two_names_the_disk_keeps_apart_are_no_change(self):
         """Large ones beside small ones, in letters Python takes for one and the disk does not (Turkish, the two kinds of mu)."""
         for large, small in (("s\u0131n\u0131r.dat", "sinir.dat"), ("5\u00b5m.dat", "5\u03bcm.dat"), ("stra\u00dfe/a.dat", "strasse/a.dat")):
@@ -208,6 +210,7 @@ class WhileARestoreClones(_PayloadFixture):
         self.assertEqual((rc, (into / "mine.txt").read_bytes(), (into / "docs" / "small.txt").read_bytes()), (0, b"mine", b"the snapshot's"), out + err)
 
 
+@requires_non_ascii_names
 class WhileARestoreWrites(_PayloadFixture):
     """W698: the look for files in the way was before git wrote for minutes, and git wrote over what was saved meanwhile."""
 
