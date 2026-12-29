@@ -38,6 +38,7 @@ class Layer:
 
 @dataclass
 class Plan:
+    every: bool = False                                                 # made with everything that is there to be named, not only what a pin holds
     layers: "list[Layer]" = field(default_factory=list)
     holes: "list[tuple[str, str]]" = field(default_factory=list)       # (pin, hash) of a pin that names an object the store does not hold
     empty_pins: "list[str]" = field(default_factory=list)
@@ -146,7 +147,7 @@ def make_plan(store: Store, st: Any, records: "list[Path]", *, every: "bool | No
     pending file already names**: 0.11 may refer to it from outside the store, and naming too much costs nothing.  *blobs*: as for ``gcreport.scan``."""
     every = not store.locked or store.names_owed if every is None else every
     owed = names_owed(st)
-    plan = Plan()
+    plan = Plan(every)
     report = gcreport.scan(store, blobs)
     held = pins.read_all(store, strict=True)
     recorded: "set[str]" = set()

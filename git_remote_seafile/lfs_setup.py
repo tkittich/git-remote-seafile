@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 import shutil
 
-from .git_util import run_git
+from .git_util import GitError, run_git
 from .report import CommandReport, Usage
 from .url import mask_url, without_password
 
@@ -29,6 +29,14 @@ SCOPE = "https://seafile.invalid"
 def _git(*args: str) -> tuple[str, int]:
     out, _err, code = run_git(list(args))
     return out.decode("utf-8", "replace").strip(), code
+
+
+def _setting(*args: str) -> str:
+    """What ``git config <args>`` gives, empty when it is not set.  One that git could not read is an error: taken for "not set", it was written over (W720)."""
+    value, code = _git("config", *args)
+    if code not in (0, 1):
+        raise RuntimeError(f"git could not read the setting {args[-1]}, so nothing more was changed; make `git config {' '.join(args)}` work, then run it again")
+    return value
 
 
 def repository_remotes() -> list[tuple[str, str]]:
@@ -119,7 +127,7 @@ def _select_for(names: "list[str]") -> "tuple[bool, list[str]]":
     for name in names:
         by_hand = {}          # as git-lfs reads them: from an included file or the account's settings too (W678)
         for key in (f"remote.{name}.lfsurl", f"remote.{name}.lfspushurl"):
-            own, _ = _git("config", "--get", key)
+            own = _setting("--get", key)
             if own and own != SCOPE:
                 by_hand[key] = own
         for key, own in by_hand.items():
@@ -211,11 +219,11 @@ def run_lfs_setup(rest: list[str]) -> int:
         return report.usage(Usage(f"the URL {mask_url(url)} contains a double quote, which git-lfs "
                                   "cannot be handed intact."))
 
-    previous, _ = _git("config", "--local", "--get", f"{AGENT}.args")
-    before = ""
+    previous = before = ""
     try:
+        previous = _setting("--local", "--get", f"{AGENT}.args")
         # A path set by hand (an install that is not on PATH) is kept, and so is what its arguments start with.
-        own_path, _ = _git("config", "--local", "--get", f"{AGENT}.path")
+        own_path = _setting("--local", "--get", f"{AGENT}.path")
         if own_path and own_path != "git-remote-seafile":
             report.note(f"keeping {AGENT}.path = {own_path}")
             command = _command_of(previous)
@@ -227,7 +235,7 @@ def run_lfs_setup(rest: list[str]) -> int:
             before = command[0] if command else ""
             if before:
                 report.note(f"keeping what {AGENT}.args starts with: {before.strip()}")
-        own_direction, _ = _git("config", "--local", "--get", f"{AGENT}.direction")          # a direction set by hand is kept, as the path is (round 8, W167 row 9)
+        own_direction = _setting("--local", "--get", f"{AGENT}.direction")          # a direction set by hand is kept, as the path is (round 8, W167 row 9)
         if own_direction and own_direction != "both":
             report.note(f"keeping {AGENT}.direction = {own_direction}")
         changed = [
@@ -238,7 +246,7 @@ def run_lfs_setup(rest: list[str]) -> int:
         ours = sorted({n for n, u in remotes if u.lower().startswith("seafile://")})
         others = sorted({f"{n} ({mask_url(u)})" for n, u in remotes if n not in ours})
         mixed = sorted({f"{n} ({mask_url(u)})" for n, u in remotes if n in ours and not u.lower().startswith("seafile://")})
-        everywhere, _ = _git("config", "--get", "lfs.standalonetransferagent")
+        everywhere = _setting("--get", "lfs.standalonetransferagent")
         warnings: "list[str]" = []
         if not others:
             if everywhere and everywhere != "seafile":
@@ -247,7 +255,7 @@ def run_lfs_setup(rest: list[str]) -> int:
         elif ours:
             scoped, warnings = _select_for(ours)
             changed.append(scoped)
-    except RuntimeError as ex:
+    except (RuntimeError, GitError) as ex:
         report.error(f"{ex}")
         return report.finish()
 

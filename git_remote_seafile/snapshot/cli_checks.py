@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from ..url import shell_quote
 from . import prewrite
+from .. import git_util
 
 import argparse
 import os
@@ -179,11 +180,19 @@ def validate_args(args: argparse.Namespace) -> None:
 
 
 def exclude_relative_to(pattern: str, source: Path) -> str:
-    """*pattern* as a path under *source* when it is an absolute path of something there, else as typed."""
+    """*pattern* as a path under *source* when it is an absolute path of something there, else as typed.
+
+    A link (or junction) inside the source, named by its own path, is the entry that is meant: followed, the pattern became the name of what it points at, and
+    those files were left out of the backup (W722).  A path that goes on below a link means what is there, so every link on the way is followed."""
     if not os.path.isabs(pattern):
         return pattern
+    from . import payload_restore
+    path = Path(pattern)
     try:
-        return Path(pattern).resolve().relative_to(source.resolve()).as_posix()
+        top, named = source.resolve(), path.parent.resolve() / path.name
+        if path.name != ".." and named != top and named.is_relative_to(top) and os.path.lexists(seen := payload_restore.extended_path(named)) and git_util.leads_elsewhere(os.lstat(seen)):
+            return named.relative_to(top).as_posix()
+        return path.resolve().relative_to(top).as_posix()
     except (OSError, ValueError):
         return pattern
 

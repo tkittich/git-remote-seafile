@@ -261,6 +261,18 @@ class ForgetIsNotGuessing(Gc2Case):
         self.assertFalse(report.notes, report.notes)
         self.assertTrue(report.waiting and "also held by a retired list" in report.waiting[0], report.waiting)
 
+    def test_the_taken_in_name_stays_while_another_list_keeps_the_folder(self):
+        """W726: two take-ins at once listed one folder; the first list went, the folder stayed for the second, and its name was forgotten: every push was refused as after a write of an older version."""
+        from dataclasses import replace
+        taken = self.head().state.taken_in
+        again = lists2.write_list(self.client, self.rid, REPO, "retired", self.head().top + 1, [f"{taken[0]}/"])
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, retired=s.retired + (repolog.Retired(again[0], again[1], "removed", self.head().top + 1),)), started_from=None)
+        self.stub.mtimes[(self.rid, repolog.entry_path(REPO, self.head().seq))] = self.entry_time(0) + 20 * DAY          # as in the test above
+        gc2.forget(self.client, self.rid, REPO, gc2.Report(), now=self.entry_time(0) + 31 * DAY)
+        self.assertEqual({r.name for r in self.head().state.retired}, {again[0]}, "the first list went")
+        self.assertTrue([n for n in self.files if n.startswith(f"{REPO}/{taken[0]}")])
+        self.assertEqual(self.head().state.taken_in, taken)
+
     def test_the_taken_in_name_leaves_with_its_folder(self):
         self.assertTrue(self.head().state.taken_in)
         gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 31 * DAY)

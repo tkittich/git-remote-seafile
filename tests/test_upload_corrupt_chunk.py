@@ -85,7 +85,7 @@ class CorruptChunkTests(unittest.TestCase):
 
     def test_a_retry_is_framed_longer_than_the_attempt_before(self):
         """N8: attempt 1 must not repeat attempt 0's length when attempt 0 had to be lengthened already."""
-        size = next(n for n in range(1, 999)
+        size = next(n for n in range(1, 99999)          # 1 length in 512: with 999 to try, one run in seven found none
                     if client_mod.StreamingMultipartFile({"parent_dir": "/d", "replace": "1"}, "file", "o.bin", io.BytesIO(b""), n).pad_used > 0)
         data, lengths, real = os.urandom(size), [], self.client._xfer
 

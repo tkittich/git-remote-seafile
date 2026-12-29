@@ -653,8 +653,6 @@ def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, run: _
         for name in incomplete:
             tip = good_refs[name]
             walked = run_git(["rev-list", "--objects", tip])
-            if git_util.was_stopped(walked[2], walked[1]):
-                raise CannotTell(f"git was stopped while it looked for {name} in this clone ({walked[1].decode(errors='replace').strip()}), so nothing was changed: run repair again")
             if walked[2] != 0:
                 still.append(name)
                 continue

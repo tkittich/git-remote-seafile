@@ -383,6 +383,16 @@ class ARunThatFails(_PayloadFixture):
         self.assertEqual(self._excludes(), ["tmp", "private"])
         self.assertEqual(subprocess.run(["git", "-C", str(self.vault), "config", "snapshot.defaultexcludes"], capture_output=True, text=True).stdout, "true\n")
 
+    def test_two_spellings_of_one_name_are_both_remembered(self):
+        """W721: as patterns ``/private`` and ``private`` compare equal, and the first was kept: the next bare run uploaded ``sub/private``."""
+        self.assertEqual(self.snapshot("--exclude", "private")[0], 0)
+        for typed in (("/private", "private"), ("private", "/private")):
+            self.assertEqual(self.snapshot("--exclude", typed[0], "--exclude", typed[1])[0], 0)
+            self.assertEqual(sorted(self._excludes()), ["/private", "private"])
+        (self.src / "new.txt").write_bytes(b"new")
+        self.assertEqual(self.run_tool(self.src, "--vault", self.vault)[0], 0)
+        self.assertEqual(sorted(self._excludes()), ["/private", "private"])
+
     def test_what_a_run_takes_out_waits_for_a_complete_one(self):
         self.assertEqual(self.snapshot("--exclude", "tmp")[0], 0)
         (self.src / "new.txt").write_bytes(b"new")

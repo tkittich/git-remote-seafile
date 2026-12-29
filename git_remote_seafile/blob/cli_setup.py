@@ -318,7 +318,7 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     _keep_a_way_back(p, args, store)          # before 0.11 is stopped from writing, which cannot be taken back
     if args.dry_run:
         return _say_plan(p, name, store, plan, _pins_without_bytes(store, st, plan) if args.forget_pins else [])
-    written = 0
+    written, every = 0, plan.every
     failed: "list[str]" = []
 
     def write(what: "overlay_migrate.Plan") -> None:
@@ -340,7 +340,7 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         # Everything is named: keep 0.11 writers out, then name once more what a 0.11 machine added while this ran (one already past its marker check can still be writing).
         _stop_and_name_again(p, store, sess, args, write, failed)
         p.line("0.11 machines can still read this store and can no longer write to it (stop any that is writing now, and run `sfblob upgrade --name-all` once more if one was)")
-    if not failed:
+    if not failed and every:          # a note that came after this run planned without it is another's (a library put back, an upgrade that began before the lock)
         store.all_named()          # only now: until then `free` frees nothing and a plain rerun names again
     hollow_pins = _forget_pins(p, sess) if args.forget_pins and not failed else 0
     if plan.holes:

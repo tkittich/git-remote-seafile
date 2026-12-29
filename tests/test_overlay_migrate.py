@@ -3,6 +3,7 @@ overlay commands; additive, nothing uploaded again, nothing freed."""
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import pathlib
@@ -15,6 +16,7 @@ from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
 from git_remote_seafile.blob import overlay, overlay_cli, overlay_migrate, overlay_put, pins, refs  # noqa: E402
 from git_remote_seafile.blob import store as store_mod  # noqa: E402
+from git_remote_seafile.client import SeafileAPIError  # noqa: E402
 
 
 class _Old(_Cli):
@@ -244,6 +246,48 @@ class TheLock(_Old):
             self.stub.clock += 40 * 86400
             self.assertNotIn("an upgrade was stopped", self.ok("free"))
         self.assertFalse(any(name.endswith("/" + gone) for name in self.blob_names()))
+
+    def test_a_name_all_that_fails_keeps_its_record_as_one_that_was_cut_off_does(self):
+        """W723: an error or Ctrl-C took the record out on the way, since an upgrade uploads nothing, and `free` took the object once its bytes had come and gone."""
+        self.old_put("a.txt", b"alpha")
+        self.ok("upgrade")
+        self.stub.clock += 2 * 86400
+        self.assertNotIn("never finished", self.ok("status"), "the empty record of an upgrade that ended well is no put")
+        late = self.old_put("late.txt", b"stored by 0.11 after the lock")
+        for stop in (SeafileAPIError("HTTP 500"), KeyboardInterrupt()):
+            with mock.patch.object(overlay_put.OverlayWriter, "_ensure_objects", side_effect=stop):
+                if isinstance(stop, KeyboardInterrupt):
+                    with contextlib.suppress(KeyboardInterrupt):
+                        self.sf("upgrade", "--name-all")
+                else:
+                    self.assertNotEqual(self.sf("upgrade", "--name-all")[0], 0)
+        self.write("mine.txt", b"stored by 0.11 after the lock")
+        self.ok("put", "mine.txt")
+        self.ok("delete", "mine.txt", "--yes")
+        self.stub.clock += 40 * 86400
+        self.assertNotIn("never finished", self.ok("status"))
+        self.assertIn("an upgrade was stopped before it had named what it found", "".join(map(str, self.sf("free")[1:])))
+        self.assertTrue(any(name.endswith("/" + late) for name in self.blob_names()))
+
+    def test_a_note_that_came_after_the_plan_is_left(self):
+        """W723: the plan was made without it, nothing more was named, and the note was taken out as if everything had been: `free` was open again."""
+        self.old_put("a.txt", b"alpha")
+        self.ok("upgrade")
+        late, real = self.old_put("late.txt", b"stored by 0.11 after the lock"), overlay_migrate.make_plan
+
+        def planned(*args, **kwargs):
+            plan = real(*args, **kwargs)
+            (key,) = [n for n in self.stub.files[self.rid] if n.endswith("/.seafile-store") and self.store.root.strip("/") + "/.seafile-store" in n]
+            self.stub.files[self.rid][key] = json.dumps({**json.loads(self.stub.files[self.rid][key]), "compat": ["names-owed"]}).encode()
+            self.stub.listing_cache.clear()
+            return plan
+        with mock.patch.object(overlay_migrate, "make_plan", planned):
+            self.ok("upgrade")
+        self.assertTrue(self.old_client().names_owed)
+        self.store._marker_checked = False
+        self.ok("upgrade")
+        self.assertIn(late[:12], self.ok("ls", "migrated/_unpinned"))
+        self.assertFalse(self.old_client().names_owed)
 
     def test_the_end_of_an_upgrade_that_was_not_written_down_is_said(self):
         self.old_put("a.txt", b"alpha")

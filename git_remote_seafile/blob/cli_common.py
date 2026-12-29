@@ -256,12 +256,22 @@ def _pure(flavor: Flavor) -> "type[PurePath]":
 
 
 # ---- delete and undo ----------------------------------------------------------------------------------------------------------------------------------
-def _candidates(m: Machine, entry: "dict[str, Any]", typed: str) -> "list[str]":
-    """The stored names a typed word may mean, the path reading first (``delete`` and ``undo`` look for records, not for files, so they cannot tell by what is on disk)."""
+def as_typed(m: Machine, typed: str, on_disk: str) -> "str | None":
+    """The name of the path *typed* in the case it was typed in, where the disk spells it *on_disk* and only the case differs: that may be another stored file (W713)."""
+    home = m.realpath(m.home)
+    spelled = names.name_of(os.path.normpath(os.path.join(m.realpath(m.cwd()), typed)), flavor=m.flavor, home=home, wsl_mounts=m.wsl_mounts)
+    return spelled if spelled != on_disk and names.fold(spelled) == names.fold(on_disk) else None
+
+
+def _candidates(m: Machine, entry: "dict[str, Any]", typed: str, known: "Callable[[str], object]") -> "list[str]":
+    """The stored names a typed word may mean, the path reading first (``delete`` and ``undo`` look for records, not for files, so they cannot tell by what is on disk).
+    *known*: whether there is a record of a name; the path is read in the case it was typed in when there is one of that, else as the disk spells it."""
     trimmed = typed.rstrip("/\\")
     out: "list[str]" = []
     try:
-        out.append(names.name_of(m.realpath(os.path.join(m.cwd(), typed)), flavor=m.flavor, home=m.realpath(m.home), wsl_mounts=m.wsl_mounts))
+        on_disk = names.name_of(m.realpath(os.path.join(m.cwd(), typed)), flavor=m.flavor, home=m.realpath(m.home), wsl_mounts=m.wsl_mounts)
+        spelled = as_typed(m, typed, on_disk)
+        out.append(spelled if spelled is not None and known(spelled) else on_disk)
     except NamesError:
         pass
     nm = trimmed.replace("\\", "/")

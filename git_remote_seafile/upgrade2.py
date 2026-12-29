@@ -157,6 +157,16 @@ def _sums_up(pack: Path) -> bool:
     return False
 
 
+def _digest(path: Path) -> str:
+    import hashlib
+
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 class _Walk:
     """Every pack downloaded into a scratch repository, for the hashes the log records and for checking which refs are complete."""
 
@@ -169,36 +179,38 @@ class _Walk:
         self.whole: "dict[tuple[str, str], bool]" = {}          # large files a stopped run left, by name and server id: read once
 
     def add(self, folder: str, packs: "dict[str, int]", idx: "dict[str, int]") -> None:
-        import hashlib
-
         if self.bare is None:
             self.bare, self.local = init_scratch(self.tmp, list(packs), self.env, self.object_format)
         assert self.bare is not None and self.local is not None
         for name, size in sorted(packs.items()):
             if name in self.hashes:
                 continue
-            try:
-                if size == 0:
-                    raise RuntimeError("it has no bytes")
-                problem = fetch_and_verify_pack_pair(
-                    self.client, self.repo_id, folder, name, size, idx.get(name[:-5] + ".idx"), self.local, self.bare, self.env,
-                    lambda done, total: None)
-            except RuntimeError as exc:          # W355
-                whole = size > 0 and _sums_up(self.local / name)          # asked first: a damaged header can claim a size that git has no memory for
-                (self.local / name).unlink(missing_ok=True)
-                if whole:
-                    raise (NotChecked if isinstance(exc, git_util.GitStopped) else UpgradeError)(
-                        f"the packfile {folder.strip('/')}/{name} could not be checked on this computer ({exc}). That does not mean it is damaged: leave it where it is, and run the "
-                        "command again, or on another computer. If every computer says this of it, move it out of the folder in the web interface, keep it, and run the command again") from exc
-                raise _Damaged(f"the packfile {folder.strip('/')}/{name} is damaged and cannot be read ({exc}). Restore that file from the library's history, "
-                               "or move it out of the folder in the web interface, then run the command again") from exc
+            before = ""
+            for _look in range(3):
+                try:
+                    if size == 0:
+                        raise RuntimeError("it has no bytes")
+                    problem = fetch_and_verify_pack_pair(
+                        self.client, self.repo_id, folder, name, size, idx.get(name[:-5] + ".idx"), self.local, self.bare, self.env,
+                        lambda done, total: None)
+                    break
+                except RuntimeError as exc:          # W355
+                    whole = size > 0 and _sums_up(self.local / name)          # asked first: a damaged header can claim a size that git has no memory for
+                    got = _digest(self.local / name) if size > 0 else ""
+                    (self.local / name).unlink(missing_ok=True)
+                    if whole:
+                        raise (NotChecked if isinstance(exc, git_util.GitStopped) else UpgradeError)(
+                            f"the packfile {folder.strip('/')}/{name} could not be checked on this computer ({exc}). That does not mean it is damaged: leave it where it is, and run the "
+                            "command again, or on another computer. If every computer says this of it, move it out of the folder in the web interface, keep it, and run the command again") from exc
+                    if got == before:          # damaged only when two downloads agree: one may be a proxy's page in its place (W727, as W495)
+                        raise _Damaged(f"the packfile {folder.strip('/')}/{name} is damaged and cannot be read ({exc}). Restore that file from the library's history, "
+                                       "or move it out of the folder in the web interface, then run the command again") from exc
+                    before = got
+            else:
+                raise NotChecked(f"the packfile {folder.strip('/')}/{name} arrived with other bytes each time it was downloaded, so whether it is damaged is not known: run the command again")
             if problem is not None:
                 raise NotFetched(name, problem)
-            digest = hashlib.sha256()
-            with open(self.local / name, "rb") as fh:
-                for chunk in iter(lambda: fh.read(1 << 20), b""):
-                    digest.update(chunk)
-            self.hashes[name] = digest.hexdigest()
+            self.hashes[name] = _digest(self.local / name)
 
     def incomplete(self, refs: "dict[str, str]") -> list[str]:
         """The refs whose history cannot be walked to the end in what was downloaded."""
@@ -1138,13 +1150,13 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         if broken:
             text += f" Warning: {len(broken)} ref(s) were already missing objects and are recorded as broken: {', '.join(broken[:5])}."
         return text
-    except (UpgradeError, repolog.LogError, SeafileAPIError, OSError) as stopped:          # a refusal after this run's own ticket says how the lock-out is lifted
+    except (UpgradeError, repolog.LogError, SeafileAPIError, OSError, git_util.GitError) as stopped:          # a refusal after this run's own ticket says how the lock-out is lifted
         refusal = UpgradeError(local_failure(stopped)) if isinstance(stopped, OSError) else stopped          # a full disk too (W624)
         if isinstance(refusal, _NoNote):
             raise
         try:
             note = _lockout_note(client, repo_id, base, own=facts.own_ticket, refs_moved=facts.refs_moved, backup=facts.has_backup)
-        except (UpgradeError, repolog.LogError, SeafileAPIError, OSError) as unlisted:
+        except (UpgradeError, repolog.LogError, SeafileAPIError, OSError, git_util.GitError) as unlisted:
             note = f"Whether the upgrade was finished could not be looked at ({unlisted}): do not restore, move or delete anything before `git-remote-seafile doctor <url>` has said where the repository stands"
         if not note:
             if refusal is stopped:

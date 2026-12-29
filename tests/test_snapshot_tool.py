@@ -4484,6 +4484,31 @@ class IncrementalStagingTests(_SnapshotFixture):
         self.assertEqual(snap.exclude_relative_to("*.pyc", self.code), "*.pyc")
         self.assertEqual(snap.exclude_relative_to(str(self.tmp / "elsewhere"), self.code), str(self.tmp / "elsewhere"))
 
+    @unittest.skipUnless(os.name == "nt", "a junction is a Windows thing")
+    def test_a_junction_given_by_its_whole_path_is_the_junction(self):
+        import _winapi
+        (self.code / "real").mkdir()
+        _winapi.CreateJunction(str(self.code / "real"), str(self.code / "junc"))
+        self.assertEqual(snap.exclude_relative_to(str(self.code / "junc"), self.code), "junc")
+        self.assertEqual(snap.exclude_relative_to(str(self.code / "junc" / "x"), self.code), "real/x")
+
+    def test_a_link_given_by_its_whole_path_is_the_link_and_not_what_it_points_at(self):
+        """W722: the pattern became the name of the link's target, whose files were left out of the backup."""
+        (self.code / "real").mkdir()
+        try:
+            os.symlink(str(self.code / "real"), str(self.code / "lnk"), target_is_directory=True)
+            os.symlink(str(self.code), str(self.tmp / "way"), target_is_directory=True)
+        except OSError as exc:
+            self.skipTest(f"no links here: {exc}")
+        self.assertEqual(snap.exclude_relative_to(str(self.code / "lnk"), self.code), "lnk")
+        self.assertEqual(snap.exclude_relative_to(str(self.tmp / "way" / "real"), self.code), "real")          # a link on the way to the source is followed
+        self.assertEqual(snap.exclude_relative_to(str(self.tmp / "way" / "lnk"), self.code), "lnk")
+        (self.code / "sub").mkdir()
+        self.assertEqual(snap.exclude_relative_to(os.path.join(str(self.code), "sub", "..", "lnk"), self.code), "lnk")
+        self.assertEqual(snap.exclude_relative_to(str(self.code / "lnk" / "x"), self.code), "real/x")          # what is there: git reads nothing through a link, and "lnk/x" left nothing out
+        os.symlink(str(self.code / "real"), str(self.tmp / "in"), target_is_directory=True)
+        self.assertEqual(snap.exclude_relative_to(str(self.tmp / "in"), self.code), "real")          # a link elsewhere to a folder of the source
+
     def test_the_shared_remote_guard_compares_places_not_spellings(self):
         """fable-S3-1 (review c305b0a): ``seafile://lib`` and ``seafile://lib/git-repo`` (the default
         path) are one place; the guard compared strings and the vault was pushed to the code remote."""

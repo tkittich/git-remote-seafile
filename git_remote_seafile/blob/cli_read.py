@@ -21,7 +21,7 @@ from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Sessio
                               require_write, session_of)
 from .store import NotInStore, ReadBackMismatch, Store, StoreError, StoreTransportError
 from .names import is_link_or_junction
-from .cli_common import (EXIT_PARTIAL, EXIT_TRANSPORT, Machine, Printer, _candidates, _pure, _quote, _sha256, _size, deleted_since, reading_at, say_deleted_since, _what, _who_wrote)
+from .cli_common import (EXIT_PARTIAL, EXIT_TRANSPORT, Machine, Printer, as_typed, _candidates, _pure, _quote, _sha256, _size, deleted_since, reading_at, say_deleted_since, _what, _who_wrote)
 
 
 # ---- reading a name -----------------------------------------------------------------------------------------------------------------------------------
@@ -49,8 +49,8 @@ def _resolve(m: Machine, entry: "dict[str, Any]", view: "dict[str, Any]", typed:
     absolute = m.realpath(os.path.join(m.cwd(), typed))
     try:
         as_path = names.name_of(absolute, flavor=m.flavor, home=m.realpath(m.home), wsl_mounts=m.wsl_mounts)
-        spelled = names.name_of(os.path.normpath(os.path.join(m.realpath(m.cwd()), typed)), flavor=m.flavor, home=m.realpath(m.home), wsl_mounts=m.wsl_mounts)
-        if spelled != as_path and names.fold(spelled) == names.fold(as_path) and paths_under(view, spelled):
+        spelled = as_typed(m, typed, as_path)
+        if spelled is not None and paths_under(view, spelled):
             as_path = spelled          # stored as it is typed: the disk's spelling may be another stored file's name (``docs/A.txt`` beside ``docs/a.txt``, W713)
     except NamesError:
         as_path = None
@@ -638,14 +638,17 @@ def _ls_history(m: Machine, p: Printer, entry: "dict[str, Any]", st: Any, name: 
     """Every layer that touched a path, newest first, with its id (what ``--at ID`` takes), its listed time and its machine: the order the view uses."""
     if typed is None:
         raise Refusal("usage", "ls --history needs a path", "sfblob ls --history PATH")
-    rows = []
-    for cand in _candidates(m, entry, typed):
-        for layer in sorted(st.valid_layers(), key=lambda x: x.key, reverse=True):
+    layers = sorted(st.valid_layers(), key=lambda x: x.key, reverse=True)
+
+    def touched(cand: str) -> "list[dict[str, Any]]":
+        rows = []
+        for layer in layers:
             hit = {pth: v for pth, v in ov.entries_of(layer).items() if pth == cand or pth.startswith(cand + "/")}
             if hit or cand in layer.obj["tree"]:
                 rows.append({"layer": layer.id, "listed": layer.mtime, "machine": layer.obj.get("machine"), "files": len(hit), "bytes": sum(v[1] for v in hit.values())})
-        if rows:
-            break
+        return rows
+
+    rows = next((found for cand in _candidates(m, entry, typed, touched) if (found := touched(cand))), [])
     if not rows:
         raise Refusal("not-found", f"no layer has touched {typed}", f"sfblob ls {_quote(typed)}   (searches the names for it)")
     for r in rows:

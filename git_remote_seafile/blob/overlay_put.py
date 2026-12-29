@@ -83,8 +83,8 @@ class _Ledger:
 
     def settle(self, writer: "OverlayWriter", outcome: str, uploaded: bool) -> None:
         """Remove what must go; keep what must stay.  A late layer always goes.  When the layer's answer is **unknown** every pending file stays (the layer may land; they expire on
-        their own).  When the put **stored**, the pending files go.  Otherwise (not stored) they go too, except that when objects were uploaded the newest **listed** pending file stays:
-        it names them until it expires, and a placeholder of a lost write is not a lease (P4)."""
+        their own).  When the put **stored**, the pending files go.  Otherwise (not stored) they go too, except that when objects were *uploaded* (or were there before, and an upgrade was
+        naming them: nothing else says that they are to have a name) the newest **listed** pending file stays: it names them until it expires, and a placeholder of a lost write is not a lease (P4)."""
         for lw in self.late:
             writer.delete_copies(lw)
         if outcome == "unknown" or self.in_flight:
@@ -1050,7 +1050,7 @@ class OverlayWriter:
                 return result
             raise
         finally:
-            ledger.settle(self, result.outcome, self.uploaded)
+            ledger.settle(self, result.outcome, self.uploaded or lease_for == "name")
 
     @staticmethod
     def _stale_matters(name: str, claim: int) -> bool:

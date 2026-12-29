@@ -367,7 +367,7 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
         if any((r.name, r.since) not in named or any(present(n) for n in lists[r.name] if n not in settled[r.name]) for r in finished if any(p.name == r.name for p in parent.retired)):
             raise _PutBack
         done = {r.name for r in finished}
-        emptied = {n.rstrip("/") for r in finished for n in lists[r.name] if n.endswith("/")}          # refs.pre2- folders now gone: the list of taken-in names need not keep them
+        emptied = {n.rstrip("/") for r in finished for n in lists[r.name] if n.endswith("/") and n not in settled[r.name]}          # refs.pre2- folders now gone: the list of taken-in names need not keep them; one that was left alone is still there (W726)
         return replace(parent, retired=tuple(r for r in parent.retired if r.name not in done), taken_in=tuple(t for t in parent.taken_in if t not in emptied))
 
     try:

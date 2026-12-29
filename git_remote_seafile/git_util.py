@@ -177,26 +177,30 @@ def run_git(
 
     ``timeout`` bounds the wait.  Left unset it resolves to
     :func:`get_git_timeout`, the configured ceiling; ``None`` disables the bound
-    entirely.  A child that overruns is killed and the call raises ``GitError``:
-    "the command hung" is a failure to report, not a state to wait out.
+    entirely.  A child that overruns is killed and the call raises ``GitStopped``:
+    "the command hung" is a failure to report, not a state to wait out.  So does one
+    that ended for want of memory or room, or was ended: its exit code is no answer (W720).
     """
     if isinstance(timeout, _TimeoutUnset):
         timeout = get_git_timeout()
     # A local graft or replacement can hide a real parent from both the pack
     # and the payload walk. Keep this clone's object store and shallow boundary,
     # but always walk the objects a fresh clone will receive (round 13, R13-03).
-    env = dict(os.environ if env is None else env)
+    env = c_messages_env(env)
     env["GIT_NO_REPLACE_OBJECTS"] = "1"
     env["GIT_GRAFT_FILE"] = ""          # unsetting it would read .git/info/grafts
     env.pop("GIT_SHALLOW_FILE", None)
     try:
-        return _communicate(["git"] + args, input_bytes, timeout, env=env)
+        out, err, code = _communicate(["git"] + args, input_bytes, timeout, env=env)
     except subprocess.TimeoutExpired:
-        raise GitError(
+        raise GitStopped(
             f"git {' '.join(args)} did not finish within {timeout:g}s and was killed. "
             f"If this repository legitimately needs longer, raise seafile.gittimeout "
             f"in the system or global git config."
         ) from None
+    if was_stopped(code, err):
+        raise GitStopped(f"git {args[0] if args else ''} was stopped before it had an answer (exit {code}): {err.decode('utf-8', errors='replace').strip()}")
+    return out, err, code
 
 
 def lines(text: str) -> "list[str]":
@@ -258,7 +262,7 @@ def clean_git_env() -> dict[str, str]:
     # ``reference-transaction`` hook stopped every ``gc``, ``repair`` and ``upgrade`` at ``git init``.
     env["GIT_TEMPLATE_DIR"] = ""
     env["GIT_CONFIG_PARAMETERS"] = sq_quote(f"core.hookspath={NO_HOOKS}")
-    return env
+    return c_messages_env(env)
 
 
 #: A hooks folder that is not there and that nobody can make: it is a file.  Not "/dev/null", which on Windows is a real path at the root of the drive, where any user of the
@@ -277,11 +281,11 @@ def hash_env(env: "dict[str, str]", object_format: str) -> "dict[str, str]":
     return {**env, "GIT_DEFAULT_HASH": object_format}
 
 
-class GitStopped(RuntimeError):
+class GitStopped(GitError, RuntimeError):
     """Git did not get to its answer: no time, memory or room on the disk, or somebody ended it.  It says nothing about what git was asked about: a good packfile was called damaged (W714)."""
 
 
-_NO_ROOM = re.compile("out of memory|cannot allocate memory|no space left|disk full|not enough space|too many open files|unable to create thread|disk quota exceeded", re.I)
+_NO_ROOM = re.compile("out of memory|cannot allocate memory|not enough memory|cannot be mapped|mmap failed|no space left|disk full|not enough space|too many open files|unable to create thread|disk quota exceeded", re.I)
 
 
 def was_stopped(code: int, words: "str | bytes | None") -> bool:
@@ -590,9 +594,9 @@ def filter_existing_objects(shas: list[str] | str | None) -> list[str]:
     return existing
 
 
-def c_messages_env() -> dict[str, str]:
-    """Environment with English git diagnostics while preserving ``LC_CTYPE``."""
-    env = dict(os.environ)
+def c_messages_env(base: "dict[str, str] | None" = None) -> dict[str, str]:
+    """*base* (this process's environment) with English git diagnostics while preserving ``LC_CTYPE``: :func:`was_stopped` reads git's words."""
+    env = dict(os.environ if base is None else base)
     lc_all = env.get("LC_ALL", "")
     if lc_all and lc_all not in ("C", "POSIX"):
         env.setdefault("LC_CTYPE", lc_all)
@@ -937,14 +941,19 @@ def objects_may_be_incomplete() -> bool:
         return True
 
 
+def says_corrupt(stop: GitError) -> bool:
+    """Whether git named an object as damaged besides being stopped: the header of a damaged one can claim a size there is no memory for, and then that is the answer."""
+    return "is corrupt" in str(stop)
+
+
 def tips_lack_history(shas: "list[str]", *, promised: bool = False) -> bool:
     """True when git walked from *shas* and ended with an error, which is what a missing object gives.  A walk that took too long, or could not start, proves nothing.
     *promised*: what the server of a partial clone promised to have is not missing."""
     try:
         return run_git(["rev-list", "--objects", "--quiet", *(["--exclude-promisor-objects"] if promised else []), "--stdin"], input_bytes=("\n".join(dict.fromkeys(shas)) + "\n").encode("ascii"),
                        env={**os.environ, "GIT_NO_LAZY_FETCH": "1"})[2] != 0          # the question is what is here: git is not to go and get it (from 2.44)
-    except GitError:
-        return False
+    except GitError as stop:
+        return says_corrupt(stop)
 
 
 def tips_are_locally_complete(shas: list[str] | str) -> bool:
@@ -1174,7 +1183,10 @@ def install_packfile(
             else:
                 staged_idx.write_bytes(idx_bytes)
             # Verify the index matches the packfile.
-            _, err, code = run_git([*git_dir_args, "verify-pack", str(staged_idx)])
+            try:
+                code = run_git([*git_dir_args, "verify-pack", str(staged_idx)])[2]
+            except GitStopped:          # a damaged index can claim a size there is no memory for: it is made again
+                code = 1
             if code != 0:
                 try:
                     staged_idx.unlink(missing_ok=True)
@@ -1228,9 +1240,12 @@ def _config_get(key: str, *options: str) -> "tuple[bytes, bytes, int]":
     the repository, it is asked again without one, which leaves the settings of the account and the machine.
     Without ``HOME`` (some services) there is no account's file, so nothing is set in it."""
     args = ["config", *options, "--get", key]
-    out, err, code = run_git(args)
-    if code not in (0, 1) and run_git(["rev-parse", "--git-dir"])[2] != 0:
-        out, err, code = run_git(["--git-dir", os.path.join(tempfile.gettempdir(), "grs-no-repository"), *args])
+    try:
+        out, err, code = run_git(args)
+        if code not in (0, 1) and run_git(["rev-parse", "--git-dir"])[2] != 0:
+            out, err, code = run_git(["--git-dir", os.path.join(tempfile.gettempdir(), "grs-no-repository"), *args])
+    except GitStopped as exc:          # not "unset": the readers say it
+        return b"", str(exc).encode("utf-8"), 128
     if code not in (0, 1) and "--global" in options and b"$HOME" in err:
         code = 1
     return out, err, code

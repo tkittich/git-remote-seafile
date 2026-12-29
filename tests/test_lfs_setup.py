@@ -136,6 +136,23 @@ class TestLfsSetup(_Repo):
         self.assertIn("Note: keeping lfs.customtransfer.seafile.path", out)
         self.assertIn("Note: lfs.standalonetransferagent was other-agent", out)
 
+    def test_a_setting_that_git_could_not_read_is_not_written_over(self):
+        """W720: any failure of `git config --get` was "not set": a path set by hand was replaced, exit 0."""
+        from git_remote_seafile import lfs_setup
+        git(self.repo, "remote", "add", "origin", "seafile://code/proj")
+        asked = lfs_setup.run_git
+        for key in ("path", "direction", "args"):
+            git(self.repo, "config", f"lfs.customtransfer.seafile.{key}", "mine")
+            before = (self.repo / ".git" / "config").read_bytes()
+
+            def unread(args, *rest, key=key, **kwargs):
+                return (b"", b"fatal: unable to read config file", 128) if "--get" in args and args[-1].endswith(f"seafile.{key}") else asked(args, *rest, **kwargs)
+            with self.subTest(key=key), patch.object(lfs_setup, "run_git", unread):
+                rc, out, err = self.setup_lfs()
+                self.assertEqual(rc, 1, out + err)
+                self.assertIn(f"git could not read the setting lfs.customtransfer.seafile.{key}", out + err)
+                self.assertEqual((self.repo / ".git" / "config").read_bytes(), before)
+
     def test_a_direction_set_by_hand_is_kept_as_the_path_is(self):
         """Round 8 (W167 row 9): ``lfs-setup`` kept a hand-set path and overwrote a hand-set direction."""
         git(self.repo, "remote", "add", "origin", "seafile://code/proj")

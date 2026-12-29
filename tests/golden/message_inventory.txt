@@ -152,7 +152,7 @@ cli.py:_verify_upgrade | [FAIL] | stdout | {}
 cli.py:_verify_upgrade | [ok] | stdout | checked: the log, its lists
 cli.py:main | Error | stderr | interrupted: the run was stopped
 cli.py:main | Error | stderr | stopped by a termination signal
-cli.py:main | Error | stderr | {}
+cli.py:main | Error | stderr | {} | x2
 client.py:SeafileClient._resolve_repo_id | Warning | stderr | multiple Seafile libraries match '{}'.
 client.py:SeafileClient.get_server_time | Warning | stderr | no server Date header seen
 client.py:_CappedRetry.get_retry_after | Note | stderr | the server asked this client
@@ -309,6 +309,7 @@ refs.py:iter_refs | Warning | stderr | {}; the refs not reached
 refs.py:iter_refs._unreadable | Warning | stderr | {}; it is not advertised
 remote2.py:_clone_dir | Note | stderr | git will not read the
 remote2.py:read_log | Warning | stderr | serving an older state for
+remote2.py:remember_head | Warning | stderr | the push was made; that
 repolog.py:_still_there_after | Warning | stderr | log entry {} was written;
 report.py:<module> | Error | value | 
 report.py:<module> | Warning | value | 

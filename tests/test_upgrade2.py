@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import json
 import os
 import pathlib
@@ -21,7 +23,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import format1  # noqa: E402
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
 
-from git_remote_seafile import children, client_dirs, doctor2, fence2, gc2, lists2, payload2, repair2, repolog, upgrade2  # noqa: E402
+from git_remote_seafile import children, client_dirs, doctor2, fence2, gc2, git_util, lists2, payload2, repair2, repolog, upgrade2  # noqa: E402
 from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
 from git_remote_seafile.snapshot import payload_history  # noqa: E402
 
@@ -85,6 +87,52 @@ class UpgradeCase(unittest.TestCase):
         (self.src / ".seafile-payload").mkdir(exist_ok=True)
         commit_file(self.src, ".seafile-payload/manifest.json", json.dumps({"format": 2, "files": files}), "snap", self.env)
         format1.push(self.client, self.rid, REPO, self.src, self.env, ["refs/heads/main", "refs/heads/side", "refs/tags/v1"])
+
+
+class AFetchWhileTheRepositoryIsUpgraded(UpgradeCase):
+    def test_does_not_say_that_there_are_no_tags(self):
+        """W725: ``refs`` was moved away between the branches and the tags, the tags were "none", and `fetch --prune` deleted every one of a mirror, exit 0."""
+        from git_remote_seafile import helper as helper_module
+        real = helper_module.iter_refs
+
+        def listed(client, repo_id, base, namespace, **options):
+            if namespace == "refs/tags" and repolog.read_head(self.client, self.rid, REPO) is None:
+                upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None, sleep=lambda s: None, no_backup=True)
+            return real(client, repo_id, base, namespace, **options)
+        here, said = os.getcwd(), io.StringIO()
+        self.addCleanup(os.chdir, here)
+        os.chdir(self.src)
+        with patch.object(helper_module, "iter_refs", listed), contextlib.redirect_stdout(said):
+            helper_module.RemoteHelper("origin", URL, self.client).cmd_list()
+        os.chdir(here)
+        for name in ("refs/heads/main", "refs/heads/side", "refs/tags/v1"):
+            self.assertIn(f" {name}\n", said.getvalue())
+
+
+class ADownloadThatIsNotTheFile(UpgradeCase):
+    def test_is_asked_for_again_before_a_packfile_is_called_damaged(self):
+        """W727: one sign-in page in the place of an older version's pack, and its branch was recorded as broken."""
+        self.upgrade()
+        commit_file(self.src, "late.txt", "the only copy\n", "late", self.env)
+        before = set(self.files)
+        format1.push(self.client, self.rid, REPO, self.src, self.env, ["refs/heads/main"])
+        late = next(n for n in set(self.files) - before if n.endswith(".pack"))
+        real, pages = SeafileClient.download_file_to, [b"<html>sign in"]
+
+        def download(client, repo_id, path, dest, **options):
+            answer = real(client, repo_id, path, dest, **options)
+            if path == late and pages:
+                body = pathlib.Path(dest).read_bytes()
+                pathlib.Path(dest).write_bytes(pages.pop(0).ljust(len(body), b" "))
+            return answer
+        with patch.object(SeafileClient, "download_file_to", download):
+            pages[:] = [b"<html>1", b"<html>2", b"<html>3"]
+            with self.assertRaisesRegex(upgrade2.UpgradeError, "arrived with other bytes each time"):
+                upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None, sleep=lambda s: None)
+            pages[:] = [b"<html>sign in"]
+            upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None, sleep=lambda s: None)
+        self.assertEqual(self.head().state.broken, ())
+        self.assertIn(self.sha("main"), self.head().state.refs.values())
 
 
 class LargeFilesStoredDuringTheUpgrade(UpgradeCase):
@@ -931,14 +979,51 @@ class APackThatGitCouldNotCheck(UpgradeCase):
             repair2.repair(self.client, self.rid, REPO)
         self.assertEqual(self.head().seq, before)
         os.chdir(self.src)
-        asked = repair2.run_git
+        for question in ("rev-list", "cat-file"):          # the type of a branch's object too: main was called no commit, and to be deleted
 
-        def no_memory(args, *rest, **kwargs):
-            return (b"", b"fatal: Out of memory, malloc failed", 128) if "rev-list" in args else asked(args, *rest, **kwargs)
-        with patch.object(children, "run", run), patch.object(repair2, "run_git", no_memory), self.assertRaisesRegex(upgrade2.UpgradeError, "stopped while it looked for"):
-            repair2.repair(self.client, self.rid, REPO)
-        self.assertEqual(self.head().seq, before)
+            def no_memory(args, question=question, **kwargs):
+                if question in args and "-C" not in args:          # in this clone
+                    return subprocess.CompletedProcess(args, 128, b"", b"fatal: Out of memory, malloc failed")
+                return run(args, **kwargs)
+            with patch.object(children, "run", no_memory), self.assertRaisesRegex(git_util.GitStopped, "was stopped before it had an answer"):
+                repair2.repair(self.client, self.rid, REPO)
+            self.assertEqual(self.head().seq, before)
         os.chdir(here)
+
+    def test_an_upgrade_that_git_was_stopped_in_says_how_the_lock_out_is_lifted(self):
+        """W720: it was a traceback, and the older clients stayed locked out without a word."""
+        self._vault_with([b"first"], [b"first"])
+        with patch.object(repolog, "commit", side_effect=git_util.GitStopped("git rev-list was stopped")), self.assertRaises(upgrade2.UpgradeError) as caught:
+            upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None, sleep=lambda s: None)
+        self.assertRegex(str(caught.exception), "(?s)git rev-list was stopped.*older")
+
+    def test_the_large_files_that_came_with_a_broken_branch_are_kept_and_doctor_names_them(self):
+        """W719, open: what a broken value needs is not known, and the large files that came with it are in no index, also once `repair` has made it whole.  Nothing deletes them, and doctor says so."""
+        self._vault_with([b"first"], [b"first"])
+        self.upgrade()
+        there = b"stored by the old client"
+        names = [hashlib.sha256(there).hexdigest()]
+        name = f"{REPO}/payload/objects/{names[0][:2]}/{names[0]}"
+        self.files[f"{REPO}/payload/objects/{names[0][:2]}/{names[0]}"] = there
+        files = [{"path": "f.bin", "sha256": names[0], "size": len(there), "mode": "100644", "mtime_ns": 1}]
+        commit_file(self.src, ".seafile-payload/manifest.json", json.dumps({"format": 2, "files": files}), "late snapshot", self.env)
+        before = set(self.files)
+        format1.push(self.client, self.rid, REPO, self.src, self.env, ["refs/heads/main"])
+        late = next(n for n in set(self.files) - before if n.endswith(".pack"))
+        good = self.files[late]
+        self.files[late] = good[:40] + bytes([good[40] ^ 255]) + good[41:]
+        self.files.pop(late[:-5] + ".idx", None)
+        self.stub.listing_cache.clear()
+        upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None, sleep=lambda s: None)
+        state = self.head().state
+        self.assertTrue(state.broken)
+        self.files[late] = good
+        self.stub.listing_cache.clear()
+        done = run_helper(["repair", URL], self.elsewhere(), self.env, check=False)
+        self.assertEqual((done.returncode, self.head().state.broken), (0, ()), done.stdout + done.stderr)
+        self.assertEqual(self.files[name], there)
+        said = " | ".join(text for _level, text in doctor2.check(self.client, self.rid, REPO) or [])
+        self.assertIn("1 large file(s) (24 bytes) in payload/objects were stored by an older version after the upgrade", said)
 
     def test_a_walk_that_was_ended_calls_no_branch_broken(self):
         self.an_older_push()

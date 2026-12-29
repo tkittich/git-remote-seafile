@@ -535,6 +535,10 @@ class RemoteHelper:
                     if self.client.dir_exists(self.repo_id, self._full_path("")) or folder_is_there_in_parent(self.client, self.repo_id, self._full_path("")) else None)
         head_content = raw_head.decode("utf-8", errors="replace").strip(" \t\r\n") if raw_head else None
         self._advertised = dict(self._refs_cache)
+        # An upgrade that moved ``refs`` away between two of the listings left the later ones empty: ``fetch --prune`` deleted every tag of a mirror (W725).  With a log now, or an upgrade
+        # under way (an error of its own), what was listed is nothing to advertise.
+        if remote2.read_log(self) is not None:
+            raise SeafileAPIError("the repository was upgraded while its branches were listed")
 
         # A ref this clone fetched before, listed now but unreadable, is not "a planted file":
         # leaving it out makes ``git fetch --prune`` delete it here (a --mirror clone loses the

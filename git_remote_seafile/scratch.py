@@ -144,13 +144,10 @@ def fetch_and_verify_pack_pair(
 
     verified = False
     if idx_file.is_file():
-        res = run_git_checked(
-            [*git_util.inside(bare_repo), "verify-pack", str(idx_file)],
-            scratch_env,
-            capture_output=True,
-            check=False,
-        )
-        verified = (res.returncode == 0)
+        try:
+            verified = run_git_checked([*git_util.inside(bare_repo), "verify-pack", str(idx_file)], scratch_env, capture_output=True, check=False).returncode == 0
+        except git_util.GitStopped:          # a damaged index can claim a size there is no memory for: it is made again, and that says how the packfile is
+            verified = False
 
     if not verified:
         try:

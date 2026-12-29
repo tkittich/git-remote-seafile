@@ -84,7 +84,7 @@ def _store_status(m: Machine, name: str, entry: "dict[str, Any]") -> "dict[str, 
         runs, runs_unread = {}, True          # said as unknown, never as "never"
     last = max((r.finished for r in runs.values() if r.finished is not None), default=None)
     dead = sum(1 for r in runs.values() if r.finished is None)
-    expired = sum(1 for pf in st.pending if now > pf.mtime + pf.obj["ttl"] + ov.DRIFT)
+    expired = sum(1 for pf in st.pending if pf.obj["for"] == "put" and pf.obj["objects"] and now > pf.mtime + pf.obj["ttl"] + ov.DRIFT)
     from ..snapshot import payload_guards
     try:
         quota = payload_guards._account_quota(store.client) if library_access(store).mine else None

@@ -163,10 +163,14 @@ def remember_seen(git_dir: Path, repo_id: str, repo_path: str, head: repolog.Hea
 
 
 def remember_head(helper: Any, head: repolog.Head) -> None:
-    """Record a head this machine has just written as seen."""
-    git_dir = _clone_dir()
-    if git_dir is not None and head.seq >= 0:
-        remember_seen(git_dir, helper.repo_id, helper.repo_path, head)
+    """Record a head this machine has just written as seen.  The push is made by now, so what goes wrong here does not make it a failed one (W728)."""
+    try:
+        git_dir = _clone_dir()
+        if git_dir is not None and head.seq >= 0:
+            remember_seen(git_dir, helper.repo_id, helper.repo_path, head)
+    except (OSError, RuntimeError, ValueError, GitError) as exc:
+        sys.stderr.write(f"Warning: the push was made; that this clone has seen it could not be written down ({exc}), so an earlier state of the library that is put back now may not be noticed here\n")
+        sys.stderr.flush()
 
 
 def read_log(helper: Any) -> "repolog.Head | None":

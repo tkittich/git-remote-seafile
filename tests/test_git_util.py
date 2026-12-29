@@ -1411,5 +1411,38 @@ class OwnRepositoriesAreNamed(unittest.TestCase):
             self.assertEqual(git_util.inside(Path(folder) / ".git")[2:], ["--git-dir=."])
 
 
+class AGitThatWasStopped(unittest.TestCase):
+    """W720: no memory, no room, or ended by somebody: the exit code was read as git's answer ("no such object", "not set", "not a commit")."""
+
+    def _ends(self, code, words):
+        return patch.object(git_util, "_communicate", return_value=(b"", words, code))
+
+    def test_has_given_no_answer(self):
+        for code, words in ((128, b"fatal: Out of memory, malloc failed"), (128, b"fatal: packfile x cannot be mapped: Invalid argument"), (-9, b""), (0xC0000005, b"")):
+            with self.subTest(code=code, words=words), self._ends(code, words), self.assertRaises(git_util.GitStopped):
+                git_util.run_git(["cat-file", "-e", "x"])
+        with self._ends(1, b"fatal: Not a valid object name"):
+            self.assertEqual(git_util.run_git(["cat-file", "-e", "x"])[2], 1)
+
+    def test_is_asked_in_the_language_its_words_are_read_in(self):
+        with patch.dict(os.environ, {"LANGUAGE": "de", "LC_ALL": "de_DE.UTF-8"}):
+            for env in (git_util.clean_git_env(), git_util.c_messages_env()):
+                self.assertEqual(tuple(map(env.get, ("LC_MESSAGES", "LANGUAGE", "LC_CTYPE", "LC_ALL"))), ("C", "C", "de_DE.UTF-8", None))
+            with patch.object(git_util, "_communicate", return_value=(b"", b"", 0)) as asked:
+                git_util.run_git(["version"])
+                self.assertEqual(asked.call_args.kwargs["env"]["LANGUAGE"], "C")
+
+    def test_a_damaged_object_that_claims_too_much_memory_is_lacking(self):
+        for words, lacking in ((b"fatal: Out of memory, malloc failed", False), (b"error: Out of memory, malloc failed\nfatal: loose object x is corrupt", True)):
+            with self.subTest(words), self._ends(128, words):
+                self.assertIs(git_util.tips_lack_history(["a" * 40]), lacking)
+
+    def test_leaves_a_setting_unset_and_says_so(self):
+        said = io.StringIO()
+        with self._ends(128, b"fatal: Out of memory"), contextlib.redirect_stderr(said):
+            self.assertIsNone(git_util.get_git_config("seafile.server"))
+        self.assertIn("could not read the setting seafile.server", said.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

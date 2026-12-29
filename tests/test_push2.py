@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
+import os
 import pathlib
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
 
-from git_remote_seafile import fence2, gc2, push2, repolog  # noqa: E402
+from git_remote_seafile import fence2, gc2, git_util, push2, remote2, repolog  # noqa: E402
 from git_remote_seafile.client import SeafileClient  # noqa: E402
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -359,6 +364,29 @@ class RefusalAndRaceTests(PushCase):
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("fetch first", done.stderr)
         self.assertEqual(self.head().state.refs["refs/heads/main"], self.sha("main", other))
+
+    def test_a_push_that_was_made_is_no_failure_when_the_clone_cannot_note_it(self):
+        """W728: `ok`, and then "Error: push failed"."""
+        said = io.StringIO()
+        with patch.object(remote2, "_clone_dir", return_value=self.src / ".git"), contextlib.redirect_stderr(said):
+            self.push("origin", "main")
+            with patch.object(remote2, "remember_seen", side_effect=OSError(28, "No space left on device")):
+                remote2.remember_head(Mock(repo_id=self.rid, repo_path=REPO), self.head())
+        self.assertIn("Warning: the push was made; that this clone has seen it could not be written down", said.getvalue())
+
+    def test_a_git_that_was_stopped_is_not_a_commit_this_clone_lacks(self):
+        """W720: "fetch first" sent the person to fetch what the clone had all along."""
+        self.push("origin", "main")
+        old = self.sha("main")
+        commit_file(self.src, "b.txt", "y\n", "mine", self.env)
+        helper = Mock(_advertised=None, cas_expect={}, _split_spec=lambda spec: (False, *spec.split(":")))
+        here = os.getcwd()
+        self.addCleanup(os.chdir, here)
+        os.chdir(self.src)
+        with patch.object(push2, "is_ancestor", side_effect=git_util.GitStopped("git merge-base was stopped")):
+            updates, refused = push2._decide(helper, replace(self.head().state, refs={"refs/heads/main": old}), ["refs/heads/main:refs/heads/main"])
+        os.chdir(here)
+        self.assertEqual((updates, refused), ([], {"refs/heads/main": "git merge-base was stopped; push again"}))
 
     def test_a_winner_the_loser_already_has_the_objects_of_is_still_not_written_over(self):
         """Round 12, P1-14 (M5): the stale check ``now != expected`` is the only guard when the loser holds the winner's commit (fetched elsewhere): the

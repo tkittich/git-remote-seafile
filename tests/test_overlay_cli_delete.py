@@ -321,6 +321,24 @@ class TwoNamesThatDifferByCase(_Cli):
             self.assertEqual(sorted(writer.read_store().view()), ["docs/A.txt"])
 
 
+    def test_the_one_that_is_typed_is_meant_by_undo_and_by_the_history_too(self):
+        """W724: seen from its own folder the name was read in the spelling of the disk only: `undo` brought the other file back, and the history was the other's."""
+        self.assertEqual(self.sf("init", ADDRESS)[0], 0)
+        writer = op.OverlayWriter(self.store, "linux")
+        one, two = self.write("one", b"1", base=self.elsewhere), self.write("two", b"22", base=self.elsewhere)
+        writer.put([op.FileSpec("docs/A.txt", one, 1)])
+        writer.put([op.FileSpec("docs/a.txt", two, 1)])
+        self.write("docs/a.txt", b"22")
+        self.cwd = str(self.home / "docs")
+        listed = self.ok("ls", "--history", "A.txt")
+        self.assertIn("1 file, 1 byte", listed)
+        self.assertNotIn("2 bytes", listed)
+        for name in ("docs/A.txt", "docs/a.txt"):
+            self.assertEqual(self.sf("delete", "--yes", name)[0], 0)
+        self.assertEqual(self.sf("undo", "A.txt")[0], 0)
+        self.assertEqual(sorted(writer.read_store().view()), ["docs/A.txt"])
+
+
 class TheTopOfAPlace(_Cli):
     def test_delete_of_a_whole_drive_or_share_is_refused_and_a_posix_file_at_the_top_is_not_a_place(self):
         """Round 27 (Gemini C2): after the A11 change ``_is_place("+abs/e")`` was False and ``delete +abs/e`` removed every file stored from that drive."""

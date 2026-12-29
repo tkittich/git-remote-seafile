@@ -326,7 +326,7 @@ def remember_new_excludes(vault: Path, exclude: "list[str]", vault_config: "dict
 
 def _typed_excludes(exclude: "list[str]", derived: "list[str] | None") -> "list[str]":
     """Only what a person typed, each once: what ``--default-excludes`` expanded to is worked out again on every run."""
-    return [getattr(e, "typed", e) for e in dict.fromkeys(exclude) if e not in set(derived or ())]
+    return list(dict.fromkeys(getattr(e, "typed", e) for e in exclude if e not in set(derived or ())))          # by the words: "/private" compares equal to "private" as a pattern (W721)
 
 
 def remember_settings(

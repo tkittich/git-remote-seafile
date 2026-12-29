@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
+from .git_util import GitError
 from .helper import RemoteHelper
 from . import fence2, repolog
 from .client import LibraryNotFoundError, SeafileAPIError, SeafileAuthError, SeafileClient, SeafilePermanentError, sent_on_without_login
@@ -771,7 +772,7 @@ def _cmd_upgrade(rest: list[str]) -> int:
         report.say(upgrade2.upgrade(helper.client, helper.repo_id, helper.repo_path, say=lambda line: report.routed(line, plain="note"), confirm=confirm, no_backup="--no-backup" in rest, check_only=checking))
         if not checking and not _verify_upgrade(helper, mask_url(positional[0]), report):
             return report.finish()
-    except (upgrade2.UpgradeError, SeafileAPIError, repolog.LogError) as ex:
+    except (upgrade2.UpgradeError, SeafileAPIError, repolog.LogError, GitError) as ex:
         report.error(str(ex), prefix=False)
         return report.finish()
     return report.finish()
@@ -1260,6 +1261,9 @@ def main() -> int:
         return 130
     except OSError as ex:
         sys.stderr.write(f"\nError: {local_failure(ex)}\n")
+        return 1
+    except GitError as ex:          # git had no time or no memory in a command that has no words of its own for it (W720)
+        sys.stderr.write(f"\nError: {ex}\n")
         return 1
     except _Terminated as stop:
         # Raised so that `finally` blocks run (the lock is released); without

@@ -23,7 +23,7 @@ from .client import SeafileAPIError, UploadCorruptedError, status_of
 from .config import remote_cap_key
 from .diagnose import MIB, PACK_HEADROOM, size_refusal, split_cap_bytes
 from .git_util import (
-    HEX_SHA_RE, GitError, create_packfile, filter_existing_objects, get_git_dir, get_objects_to_push, is_ancestor, remove_tree, rev_parse,
+    HEX_SHA_RE, GitError, GitStopped, create_packfile, filter_existing_objects, get_git_dir, get_objects_to_push, is_ancestor, remove_tree, rev_parse,
     run_git,
 )
 from .listing import file_sizes
@@ -151,6 +151,9 @@ def _decide(helper: Any, state: "repolog.State | None", specs: list[str]) -> "tu
                 if not is_ancestor(remote, local):
                     refused[dst] = "non-fast-forward"
                     continue
+            except GitStopped as exc:
+                refused[dst] = f"{exc}; push again"
+                continue
             except GitError:
                 refused[dst] = "fetch first"      # the remote's value is a commit this clone does not have
                 continue
