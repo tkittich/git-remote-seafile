@@ -110,7 +110,7 @@ WRITERS: "dict[str, tuple[str, set[str], set[str]]]" = {
         {"floor raised", "pack gone"},
         {"broken cleared", "index gone", "seen gone"}),
     "repair2.py:_rebuild_indexes/change": ("test_repair2.Repair2Tests.test_a_large_file_the_rebuilt_index_lists_is_no_longer_recorded_as_lost",
-        {"index gone"},
+        {"floor raised", "index gone"},
         {"broken cleared", "seen gone"}),
     "repair2.py:_set_aside_retired/change": ("test_repair2.Repair2Tests.test_a_retired_list_that_is_gone_stops_gc_until_repair_sets_it_aside",
         {"retired gone"},

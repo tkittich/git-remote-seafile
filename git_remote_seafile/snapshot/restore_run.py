@@ -153,8 +153,9 @@ def _write_out(repo: Path, rev: str, only: "bytes | None") -> None:
             status=f"restoring files into {repo}", measure_dir=repo)
         said = proc.stdout.decode("utf-8", errors="surrogateescape")
         lines = set(git_util.lines(said))
+        failed = {line.partition(": ")[2] for line in lines}
         if proc.returncode and "-f" not in options:
-            theirs = [path for path in names if f"{path} already exists, no checkout" in lines or f"error: unable to create file {path}: File exists" in lines]
+            theirs = [path for path in names if f"{path} already exists, no checkout" in lines or f"unable to create file {path}: File exists" in failed]
             theirs += [found[1] for line in lines if (found := re.fullmatch(r"fatal: cannot create directory at '(.*)': File exists", line))]          # a file where a folder goes
             stop_at(theirs)
         if proc.returncode:

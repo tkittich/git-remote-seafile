@@ -42,7 +42,7 @@ _COMPILED = (b"MZ", b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"!<sy
 def _installed(root: Path) -> "set[str]":
     """The files outside ``site-packages`` that the packages say are theirs (``RECORD``, or ``installed-files.txt`` of old ones), below *root*, in lower case."""
     found: "set[str]" = set()
-    here = [str(folder).removeprefix("\\\\?\\").replace("\\", "/").lower() + "/" for folder in (root, os.path.realpath(root))]          # Poetry writes whole paths
+    here = re.compile(re.escape(f"/{root.name.lower()}/"))          # Poetry writes whole paths; the folders above can have been moved, or stand there in short (8.3) names
     for lib in ("lib", "lib64", "Lib"):
         for packages in (root / lib / "site-packages", *(root / lib).glob("[pP]y*/site-packages")):
             for record in (*packages.glob("*.dist-info/RECORD"), *packages.glob("*.egg-info/installed-files.txt")):
@@ -51,7 +51,7 @@ def _installed(root: Path) -> "set[str]":
                     name = row[0].replace("\\", "/").rstrip("\r").lower() if row else ""
                     if name.startswith("../"):
                         found.add(re.sub(r"^(?:\.\./)+", "", name))
-                    found |= {name[len(start):] for start in here if name.startswith(start)}
+                    found |= {name[at.end():] for at in here.finditer(name)}
     return found
 
 

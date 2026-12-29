@@ -39,6 +39,7 @@ class _Helper:
     """What doctor needs of a RemoteHelper; the library resolves only once it exists."""
 
     def __init__(self, exists: bool, history=30, library="newlib"):
+        self.server_url = None
         self.client = MagicMock()
         self.client.server_url = "https://s.example"
         self.client.session.get.return_value = MagicMock(status_code=200, json=lambda: {"email": "me@x"})
