@@ -448,8 +448,15 @@ class Outcomes(unittest.TestCase):
         self.lose_the_newest_pack()
         self.run_command("repair", URL)
 
+    def forget_the_originals(self) -> None:
+        """What a ``gc`` a month after the upgrade does: until then ``repair`` finds the objects there and needs no clone (W709)."""
+        placeholders = {n.rsplit(".", 1)[0] for n, data in self.files.items() if n.startswith(f"{REPO}/objects/pack/") and ("da39a3" in n or not data)}
+        for name in [n for n in self.files if n.startswith(f"{REPO}/objects/pack/") and n.rsplit(".", 1)[0] not in placeholders]:
+            del self.files[name]
+
     def test_repair_with_a_pack_gone_from_a_clone_that_lacks_it(self):
         self.make_format_2()
+        self.forget_the_originals()
         self.lose_the_newest_pack()
         outside = self.work / f"outside-{self.tag}"
         outside.mkdir()
@@ -457,6 +464,7 @@ class Outcomes(unittest.TestCase):
 
     def test_repair_with_a_pack_gone_and_a_clone_without_the_objects(self):
         self.make_format_2()
+        self.forget_the_originals()
         self.lose_the_newest_pack()
         other = init_repo(self.work / f"empty-{self.tag}", self.env)
         self.run_command("repair", URL, cwd=other)
@@ -464,6 +472,7 @@ class Outcomes(unittest.TestCase):
     def test_repair_from_a_shallow_clone(self):
         import subprocess
         self.make_format_2()
+        self.forget_the_originals()
         self.lose_the_newest_pack()
         shallow = self.work / f"shallow-{self.tag}"
         subprocess.run(["git", "clone", "-q", "--depth", "1", self.src.as_uri(), str(shallow)], check=True, capture_output=True)
