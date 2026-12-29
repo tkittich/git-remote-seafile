@@ -51,6 +51,8 @@ class World(failure_sweep.World):
     prelude = _CLOCK
     #: the large files a library that was put back may have taken with it, and that nobody has stored again since: these may be recorded as lost
     may_lose: "frozenset[str]" = frozenset()
+    #: only a large-file index was damaged: the files themselves are judged all the same
+    packs_are_whole = False
 
     def __init__(self) -> None:
         super().__init__()
@@ -212,6 +214,7 @@ def new_vault(w: World) -> None:
 def no_index(w: World) -> None:
     """As ``vault``, and the newest large-file index is damaged."""
     vault(w)
+    w.packs_are_whole = True
     w.files[f"{REPO}/lists2/{w.head().state.indexes[-1].name}"] = b"damaged"
 
 
@@ -367,7 +370,7 @@ def judge(w: World, damage: bool = False) -> "list[str]":
             bad.append(f"a mirror clone: {look[:200]}" + (f" ({w.why})" if "cannot clone" in look else ""))
         elif set(look.split("\n")) - {""} != {f"{name} {value}" for name, value in state.refs.items()}:
             bad.append(f"a mirror clone shows other refs than the log: {look[:300]}")
-    if state.indexes and not damage and not any(text.startswith(item.name) for item in state.indexes for text in bad):          # an index that is gone is said above
+    if state.indexes and (w.packs_are_whole or not damage) and not any(text.startswith(item.name) for item in state.indexes for text in bad):          # an index that is gone is said above
         bad += _large_files(w, state, bare)
     return bad
 

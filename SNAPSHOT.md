@@ -203,7 +203,7 @@ directory at a time: left out only where git has nothing to commit under them (e
 inside is ignored), or, in a tree that is not a repository, where a project file
 (`package.json`, `pyproject.toml`, `Makefile`...) sits beside them. Any other is captured
 and named in a `Note:` with the `--exclude` that drops it anyway. `node_modules`,
-`__pycache__`, `*.pyc` and virtualenvs (by `pyvenv.cfg`) stay by name, with the tracked-file
+`__pycache__`, `*.pyc` and virtualenvs (by `pyvenv.cfg`, when nothing in them is your own) stay by name, with the tracked-file
 guard. Every run that leaves something out lists it, directory by directory with its file
 count, so nothing is dropped unseen. An explicit `--exclude` is always honoured.
 

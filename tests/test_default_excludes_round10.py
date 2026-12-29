@@ -14,7 +14,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "tools")
 
 from e2e_harness import commit_file, init_repo  # noqa: E402
 
-from git_remote_seafile.snapshot import cli_args, cli_checks, common, embedded, first_run, gitrun, prewrite, stage  # noqa: E402
+from git_remote_seafile.snapshot import cli_args, cli_checks, common, embedded, first_run, gitrun, prewrite, stage, virtualenv  # noqa: E402
 
 
 class _Source(unittest.TestCase):
@@ -122,6 +122,37 @@ class APlanted(_Source):
         (venv / ".gitignore").write_text("*\n", encoding="utf-8")
         (venv / "lib" / "python3.12" / "x.py").write_text("x = 1\n", encoding="utf-8")
         self.assertTrue(stage.is_left_out("py312/lib/python3.12/x.py", self.settings()))
+
+    def _environment(self, name):
+        """What the tools make: launchers with and without a record, a record of data files, hooks that hold no command."""
+        venv = self.src / name
+        packages = venv / "lib" / "python3.12" / "site-packages"
+        (packages / "tool-1.dist-info").mkdir(parents=True)
+        (packages / "tool-1.dist-info" / "RECORD").write_text('tool/x.py,,\n../../../bin/tool-setup.sh,sha256=a,3\n"../../../share/applications/a,b.desktop",,\n' + f"{(venv / 'bin' / 'app').as_posix()},,\n", encoding="utf-8")
+        for folder in ("bin", "share/man/man1", "share/applications", "include/python3.12", "etc/jupyter"):
+            (venv / folder).mkdir(parents=True)
+        (venv / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
+        (venv / "share" / "applications" / "a,b.desktop").write_text("x", encoding="utf-8")
+        for script, text in (("activate", "x"), ("activate.fish", "x"), ("Activate.ps1", "x"), ("npm.cmd", "x"), ("tool-setup.sh", "echo"), ("app", "#!/v/bin/python\nimport app\n"), ("tsc", '#!/bin/sh\nbasedir=$(dirname "$(echo "$0" | sed -e \'s,\\\\,/,g\')")\n'), ("python3", "\x7fELF"),
+                             ("postactivate", "#!/bin/zsh\n# This hook is sourced after this virtualenv is activated.\n"),
+                             ("dev", f"#!{venv.as_posix()}/bin/python\nimport re, sys\nsys.argv[0] = 'dev'\n"), ("old", "#!/v/bin/python\n# EASY-INSTALL-ENTRY-SCRIPT: 'old'\n")):
+            (venv / "bin" / script).write_text(text, encoding="utf-8", newline="")
+        return venv
+
+    def test_an_environment_that_tools_made_is_left_out(self):
+        self._environment("py312")
+        self.assertEqual(virtualenv.foreign_entries(self.src / "py312"), [])
+        self.assertTrue(stage.is_left_out("py312/bin/activate", self.settings()))
+
+    def test_a_script_of_ones_own_beside_them_keeps_it(self):
+        """W700: a project that is an environment too, with the person's scripts in its ``bin``."""
+        for n, (path, text) in enumerate((("bin/deploy.sh", "#!/bin/sh\nrsync\n"), ("bin/report.py", "#!/v/bin/python\nimport sys\nsys.exit(1)\n"), ("bin/postactivate", "#!/bin/zsh\nexport A=1\n"), ("bin/long.sh", "# a comment\n" * 500 + "rsync\n"), ("bin/activate.sh", "rsync\n"), ("bin/build.sh", '#!/bin/sh\nbasedir=$(dirname "$0")\n$basedir/node_modules/x\n'),
+                                          ("share/notes", "mine"), ("etc/app.ini", "mine"), ("include/mine.h", "int x;"))):
+            with self.subTest(path=path):
+                name = f"proj{n}"
+                (self._environment(name) / path).write_text(text, encoding="utf-8")
+                self.assertEqual(virtualenv.foreign_entries(self.src / name), [path])
+                self.assertFalse(stage.is_left_out(f"{name}/{path}", self.settings()))
 
     def test_a_file_called_like_a_default_exclude_is_kept(self):
         (self.src / "other").mkdir()

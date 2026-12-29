@@ -55,7 +55,7 @@ def _port_or_none(parsed: ParseResult, url: str) -> int | None:
     try:
         return parsed.port
     except ValueError:
-        if _cut_password(parsed.netloc, url):
+        if _cut_password(parsed.netloc, url) or "%40" in parsed.netloc:
             raise _perhaps_a_password(url) from None
         host_part = parsed.netloc.rsplit("@", 1)[-1]          # no password in the message
         raise ValueError(
@@ -124,9 +124,9 @@ def _place(address: str) -> "SeafileURL | None":
 def without_password(typed: str) -> str:
     """An address as this tool keeps and prints it, taken where it is typed or read back: the user name and password in it are never used, and what is not kept is in no
     message, no setting and no reflog (W641).  An address stays as it is when what is left would name another place: ``team@files`` is a library name too."""
-    if "://" not in typed or "@" not in typed:
-        return typed
     bare = _without_userinfo(typed)
+    if "://" not in typed or bare == typed and "@" not in typed:
+        return typed
     meant, left = _place(typed), _place(bare)
     if meant is None:          # no address at all as it was typed: a "/" or "#" in the password
         return bare if left is None or left.server_url else typed
@@ -168,6 +168,8 @@ def mask_url(url: str) -> str:
         return bare
     if meant.server_url is not None:
         return without_password(url)
+    if "@" not in body.partition("/")[0] and ":" in unquote(body.partition("/")[0]) and "%40" in body.partition("/")[0]:
+        return f"{front}***@{bare[len(front):]}"
     first, slash, path = body.partition("/")
     user, _, rest = first.rpartition("@") if "@" in first.rstrip("@") else body.rpartition("@")          # else a "/" is in the password
     if _EMAIL_AND_MORE.match(unquote(body)) and "@" in path:
@@ -185,6 +187,13 @@ def mask_library(name: str) -> str:
     return "***" if _EMAIL_AND_MORE.match(name) else name
 
 
+def mask_place(address: "SeafileURL") -> "tuple[str, str]":
+    """The library and the path of *address*, as :func:`mask_library`.  With a "/" in the password and no server written out, ``user:pass`` is read as the library and the rest of it stands in the path."""
+    if address.server_url is None and ":" in address.library_name and "@" in address.repo_path:
+        return "***", address.repo_path.rpartition("@")[2]
+    return mask_library(address.library_name), address.repo_path
+
+
 #: An e-mail address, a ":" and more: a login whose password holds a "/", which ended the library's name for the parser.
 _EMAIL_AND_MORE = re.compile(r"[^@\s/]+@[^@\s/:]+\.[^@\s/:]+:[^\s/]")
 
@@ -200,8 +209,16 @@ def _without_userinfo(url: str) -> str:
     if url[:10].lower() == "seafile://":
         prefix = url[:10]
         body = url[10:]
+    typed = re.match(r"(?i)https?:/*|[a-z][a-z0-9+.-]*://|", body)          # with one slash or three too
+    scheme = typed.group() if typed else ""
+    first, slash, path = body[len(scheme):].partition("/")
+    login, at, host = re.sub("(?i)%40", "%40", first).rpartition("%40")
+    if at and ":" in unquote(login) and "@" not in host:          # the "@" is written %40, and what stands before it is a login all the same
+        return f"{prefix}{scheme}{host}{slash}{path}"
     if "@" not in body:
         return url
+    if scheme.endswith(":///"):          # ``https:///me:password@host``
+        return _cut_to_the_last_at(url)
     try:
         parsed = urlparse(body if "://" in body else f"//{body}")
     except ValueError:          # a "[" that opens no IPv6 address
@@ -325,6 +342,12 @@ def _path_components(raw: str, url: str) -> list[str]:
                 f"Invalid Seafile URL format: path segments cannot contain a backslash: {_without_userinfo(url)}"
             )
     return components
+
+
+def _refuse_one_slash(parts: "list[str]") -> None:
+    """``https:/server/...``: what follows may be a login, so it is not repeated."""
+    if parts and parts[0].lower() in ("http:", "https:"):
+        raise ValueError(f"Invalid Seafile URL format: write {parts[0].lower()}// with two slashes before the server's name")
 
 
 def _server_url_from_bare_host(segment: str) -> str:
@@ -452,8 +475,8 @@ def parse_seafile_url(url: str) -> SeafileURL:
             raise ValueError(f"Invalid Seafile URL format: a '#', '?' or ';' in the path is not part of a place here; write it as %23, %3F or %3B: {_without_userinfo(url)}")
         scheme = parsed.scheme
         host = (parsed.hostname or "").lower()
-        if not host or host in (".", ".."):
-            raise ValueError(f"Invalid Seafile URL format: invalid host '{host}': {_without_userinfo(url)}")
+        if not host or host in (".", "..") or "%40" in host:          # an encoded "@": a login
+            raise _perhaps_a_password(url) if "%40" in host else ValueError(f"Invalid Seafile URL format: invalid host '{host}': {_without_userinfo(url)}")
         port = _port_or_none(parsed, url)
         shown = _bracketed(host)
         if port and not ((scheme == "https" and port == 443) or (scheme == "http" and port == 80)):
@@ -463,6 +486,7 @@ def parse_seafile_url(url: str) -> SeafileURL:
         path_parts = _path_components(parsed.path, url)
     else:
         parts = _path_components(stripped, url)
+        _refuse_one_slash(parts)
         if len(parts) >= 3 and _looks_like_host(parts[0]):
             try:
                 server_url = _server_url_from_bare_host(parts[0])
@@ -490,7 +514,6 @@ def parse_seafile_url(url: str) -> SeafileURL:
     return SeafileURL(
         server_url=server_url,
         library_name=library_name,
-        repo_path=repo_path,
-        raw_url=url,
+        repo_path=repo_path, raw_url=url,
         path_defaulted=path_defaulted,
     )

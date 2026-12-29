@@ -250,7 +250,7 @@ Made from the code. The description is the first sentence of the module's docstr
 
 | Module | What it does | Uses |
 | :--- | :--- | :--- |
-| `snapshot.__init__` | Snapshot a working tree -- including gitignored files -- into a Seafile remote | branches, cli, cli_args, cli_checks, climb, common, embedded, first_run, gitrun, guards, hashing, lock, mtimes, payload_cli, payload_gc_run, payload_guards, payload_history, payload_manifest, payload_repair, payload_restore, payload_upload, placement, prewrite, profile, remote_ops, restore_names, restore_only, restore_run, run_settings, runreport, stage, status, subcommands, vault_store |
+| `snapshot.__init__` | Snapshot a working tree -- including gitignored files -- into a Seafile remote | branches, cli, cli_args, cli_checks, climb, common, embedded, first_run, gitrun, guards, hashing, lock, mtimes, payload_cli, payload_gc_run, payload_guards, payload_history, payload_manifest, payload_repair, payload_restore, payload_upload, placement, prewrite, profile, remote_ops, restore_names, restore_only, restore_run, run_settings, runreport, stage, status, subcommands, vault_store, virtualenv |
 | `snapshot.branches` | The branches of the vault: the current tip, moving and setting aside a branch, and which commit the next snapshot extends after a fetch | git_util, refs, common, gitrun, payload_cli, payload_upload, run_settings, runreport |
 | `snapshot.cli` | The entry point of `git seafile-snapshot`: runs the command that was typed, and one snapshot from the checks to the push | __init__, payload2, report, branches, cli_args, cli_checks, common, embedded, first_run, gitrun, guards, lock, mtimes, payload_cli, payload_gc_run, payload_guards, payload_upload, placement, prewrite, profile, remote_ops, restore_run, run_settings, runreport, stage, status, vault_store, url |
 | `snapshot.cli_args` | The command line of the snapshot tool: every option, defined once, and the parser of each command | cli_checks, common, mtimes, payload_cli, subcommands, url |
@@ -258,7 +258,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `snapshot.climb` | The search for how much to run at once: more workers while that pays, fewer when it does not or when the server pushes back | client_base, still |
 | `snapshot.common` | The constants and the error that every module of the snapshot tool shares | client_base, fence2, repolog, upgrade2 |
 | `snapshot.embedded` | Repositories inside the source, whose files are captured as plain files, and names that differ only in case | git_util, common, gitrun, payload_manifest, payload_restore, prewrite, stage |
-| `snapshot.first_run` | Which folders a default exclude may leave out, the question a first run asks about them, and the warning about files that look like credentials | git_util, common, embedded, gitrun, payload_restore, prewrite, remote_ops, run_settings, stage |
+| `snapshot.first_run` | Which folders a default exclude may leave out, the question a first run asks about them, and the warning about files that look like credentials | git_util, common, embedded, gitrun, payload_restore, prewrite, remote_ops, run_settings, stage, virtualenv |
 | `snapshot.gitrun` | How the snapshot tool runs git: the environment, the limits, the progress line, and what an answer or a failure means | children, git_util, common, payload_restore, remote_ops |
 | `snapshot.guards` | Where a vault goes when none is named, and the refusal of a source or a vault inside a library that a Seafile client syncs | common |
 | `snapshot.hashing` | Hashes many large files at a time, as many as the disk can feed | climb, remote_ops |
@@ -285,6 +285,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `snapshot.status` | `status`: what a snapshot would capture now, and what was pushed; it changes nothing | branches, embedded, gitrun, lock, mtimes, payload_cli, payload_manifest, payload_restore, payload_upload, remote_ops, runreport, stage |
 | `snapshot.subcommands` | The commands of the snapshot tool, and which options each one reads | - |
 | `snapshot.vault_store` | Makes the vault repository and keeps its git settings right: the committer, exact bytes, and how the source folds case | git_util, common, gitrun, payload_restore, prewrite, run_settings, stage |
+| `snapshot.virtualenv` | whether a folder with a `pyvenv.cfg` holds only what a virtualenv, its tools and the packages in it put there | git_util |
 
 ### The file store, `sfblob` (`git_remote_seafile/blob/`)
 

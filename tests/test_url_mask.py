@@ -25,6 +25,33 @@ class NoPasswordInAMessage(unittest.TestCase):
                 else:
                     self.skipTest(f"{typed} parses")
 
+    def test_an_at_sign_written_as_40_and_an_https_with_one_slash(self):
+        """W701: both spellings passed every place that hides a password."""
+        for typed, shown in (("seafile://me%3As3cret%40host.example/lib/x", "seafile://host.example/lib/x"), ("seafile://me%3As3c%2Fret%40host/lib", "seafile://host/lib"),
+                             ("seafile://https://me%3As3cret%40host/lib", "seafile://https://host/lib"), ("seafile://me%3As3cret%40files/x", "seafile://***@files/x"),
+                             ("seafile://https:/me:s3cret@host/lib", "seafile://host/lib"),
+                             ("seafile://me%3As3cret%40host.example/lib/a@b", "seafile://host.example/lib/a@b"), ("seafile://https://me%3As3cret%40host/lib/a@b", "seafile://https://host/lib/a@b"),
+                             ("seafile://https:///me:s3cret@host/lib", "seafile://https://host/lib"),
+                             ("seafile://https:/me%3As3cret%40host/lib", "seafile://https:/host/lib"), ("seafile://https://me:s3cret%40host.example/lib", "seafile://https://host.example/lib"),
+                             ("seafile://https://[::1]:8000/lib/a%40b", None), ("seafile://Notes: 2026/a%40b", None),
+                             ("seafile://a%3Ab/x", None), ("seafile://team%40files/x", None), ("seafile://lib/x:y%40z", None), ("seafile://https://h:8000/a%40b/c:d@e", None)):
+            with self.subTest(typed=typed):
+                self.assertEqual(url.mask_url(typed), shown or typed)
+                if shown is None:
+                    self.assertEqual(url.without_password(typed), typed)
+                    continue
+                try:
+                    url.parse_seafile_url(typed)
+                except ValueError as ex:
+                    self.assertNotIn("s3c", str(ex))
+        for typed in ("https:/me:s3cret@host", "seafile://https:/host/lib"):
+            with self.assertRaisesRegex(ValueError, "with two slashes before the server's name"):
+                url.parse_seafile_url(typed)
+
+    def test_a_place_is_named_without_the_start_of_a_password(self):
+        for typed, place in (("seafile://me:s3c/ret@files", ("***", "files")), ("seafile://lib/a@b", ("lib", "/a@b")), ("seafile://https://host/Notes: 2026/me@home", ("Notes: 2026", "/me@home"))):
+            self.assertEqual(url.mask_place(url.parse_seafile_url(typed)), place)
+
     def test_the_next_step_after_doctor_does_not_echo_it(self):
         class Helper:
             client = None
@@ -37,6 +64,7 @@ class NoPasswordInAMessage(unittest.TestCase):
         """W676: ``seafile://user:password@LIBRARY/PATH``, typed without its server, with ``--create-library``."""
         class Helper:
             library_name = "me@x.org:s3cret@files"
+            repo_path = "/r"
             server_url = None
             client = None
 

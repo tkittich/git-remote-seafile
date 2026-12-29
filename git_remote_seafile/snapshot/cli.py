@@ -229,6 +229,9 @@ def run_command(args: argparse.Namespace) -> int:
                 with lock.VaultLock(git_dir):
                     vault_store.drop_index(git_dir)
             vault_store.ensure_byte_exact(vault, git_dir, vault_config=vault_config)
+            if not args.no_push:          # before anything that can fail: a server that does not answer, a full disk
+                run_settings.remember_new_excludes(vault, exclude, vault_config, derived=getattr(args, "derived_excludes", None),
+                                                   default_excludes=bool(getattr(args, "default_excludes_on", False)), exclude_anchor=bool(getattr(args, "exclude_anchor_on", False)))
             vault_store.ensure_case_rule(vault, git_dir, source, vault_config, exclude)
             vault_store.say_if_modes_are_lost(vault_config)
             if args.no_object_compression:

@@ -31,7 +31,7 @@ from .library_setup import (
     looks_like_library_id,
 )
 from .report import CommandReport, Usage, local_failure, stderr_may_close
-from .url import mask_library, mask_url, shell_quote, with_url
+from .url import SeafileURL, mask_place, mask_url, parse_seafile_url, shell_quote, with_url
 
 
 # (name, usage, summary, options) for every subcommand, in listing order.
@@ -255,8 +255,9 @@ def _ensure_library(helper: Any, create: bool, report: CommandReport) -> str | N
         name = helper.library_name
         if not isinstance(ex, LibraryNotFoundError) or looks_like_library_id(name):
             return str(ex)
-        if mask_library(name) != name and not helper.server_url:          # never make a library with a password in its name
-            return f"{ex}\nHint: a user name and password do not belong in the address: leave out what is before the @. For a library of that very name, name the server too: seafile://https://SERVER/LIBRARY/PATH"
+        shown = mask_place(SeafileURL(helper.server_url, name, helper.repo_path, ""))[0]
+        if shown != name and not helper.server_url:          # never make a library with a password in its name
+            return f"{str(ex).replace(name, shown)}\nHint: a user name and password do not belong in the address: leave out what is before the @. For a library of that very name, name the server too: seafile://https://SERVER/LIBRARY/PATH"
         if not create and sys.stdin.isatty():
             report.say(f"       {ex}")
             try:
@@ -437,9 +438,10 @@ def _doctor(url: str | None, report: CommandReport, *, create_library: bool = Fa
         helper = RemoteHelper("doctor", url)
     except Exception as ex:
         return fail(f"cannot resolve {mask_url(url)}: {ex}")
+    library, path = mask_place(parse_seafile_url(url))
     ok(
         f"{mask_url(url)} is read as: server {helper.client.server_url}, "
-        f"library '{mask_library(helper.library_name)}', path '{helper.repo_path}'"
+        f"library '{library}', path '{path}'"
     )
     if helper.path_defaulted:
         report.say(f"       (no path was given; '{helper.repo_path}' is the default)")

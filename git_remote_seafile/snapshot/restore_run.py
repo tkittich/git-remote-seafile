@@ -14,8 +14,9 @@ import subprocess
 import sys
 import time
 import unicodedata
+from collections import Counter
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from .. import git_util
 from ..report import local_failure
@@ -110,29 +111,81 @@ def _checkout_around(
         (["update-index", "-z", "--add", "--index-info"], bytes(entries)),
     ]
     if selection is None:
-        steps += [(point, None), (["-c", "core.longpaths=true", "checkout-index", "-a", "-f"], None)]
+        steps.append((point, None))
     else:
         if hidden:
             steps.append((["update-index", "--skip-worktree", "-z", "--stdin"], bytes(hidden)))
         steps.append((point, None))
-        if written:
-            steps.append((["-c", "core.longpaths=true", "checkout-index", "-f", "-z", "--stdin"], bytes(written)))
+    _in_steps(repo, rev, steps)
+    if selection is None or written:
+        _write_out(repo, rev, bytes(written) if selection is not None else None)
+
+
+def _in_steps(repo: Path, rev: str, steps: "list[tuple[list[str], bytes | None]]") -> None:
     for args, stdin in steps:
-        slow = "checkout-index" in args
         proc = gitrun._run(
             ["git", "-C", str(repo), *args],
             input=stdin,
             stdin=subprocess.DEVNULL if stdin is None else None,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            status=f"restoring files into {repo}" if slow else None,
-            measure_dir=repo if slow else None,
         )
         if proc.returncode != 0:
             raise common.SnapshotError(
                 f"checkout of '{rev}' failed (rc={proc.returncode})\n"
                 f"{proc.stdout.decode('utf-8', errors='replace').strip()}"
             )
+
+
+def _write_out(repo: Path, rev: str, only: "bytes | None") -> None:
+    """Write the files of the index (*only*: these, each ended by a NUL).  Git writes over nothing that is there (no ``-f``): writing takes minutes too, and a file that somebody saved into
+    the folder meanwhile is theirs (W698).  Names of the snapshot that this disk takes for one are written over each other, as ever (reported afterwards), and so is what a file manager puts there."""
+    def stop_at(theirs: "list[str]") -> None:
+        if theirs:
+            raise _InTheWay(f"{len(theirs)} file(s) were put into {repo} while this restore was writing, where files of the snapshot go (first: {theirs[0]}). They were left as they are, "
+                            "and the restore was stopped: other files of the snapshot are in the folder, and not all. Restore into another folder; your own files stay in this one")
+
+    def write(options: "list[str]", paths: "list[str] | None") -> None:
+        proc = gitrun._run(
+            ["git", "-C", str(repo), "-c", "core.longpaths=true", "checkout-index", *options, *(["-a"] if paths is None else ["-z", "--stdin"])], env=git_util.c_messages_env(),
+            input=None if paths is None else "".join(f"{path}\0" for path in paths).encode("utf-8", errors="surrogateescape"),
+            stdin=subprocess.DEVNULL if paths is None else None, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            status=f"restoring files into {repo}", measure_dir=repo)
+        said = proc.stdout.decode("utf-8", errors="surrogateescape")
+        lines = set(git_util.lines(said))
+        if proc.returncode and "-f" not in options:
+            theirs = [path for path in names if f"{path} already exists, no checkout" in lines or f"error: unable to create file {path}: File exists" in lines]
+            theirs += [found[1] for line in lines if (found := re.fullmatch(r"fatal: cannot create directory at '(.*)': File exists", line))]          # a file where a folder goes
+            stop_at(theirs)
+        if proc.returncode:
+            raise common.SnapshotError(f"checkout of '{rev}' failed (rc={proc.returncode})\n{said.encode('utf-8', 'surrogateescape').decode('utf-8', 'replace').strip()}")
+
+    listed = gitrun.git(repo / ".git", repo, ["ls-files", "-z"], cwd=repo).stdout if only is None else only.decode("utf-8", errors="surrogateescape")
+    names = [path for path in listed.split("\0") if path]
+    key = _name_key(repo)
+    files = Counter(key(path) for path in names)
+    folders = {key(above) for path in names for above in _folders_above(path)}
+    over = {path for path in names if path.rpartition("/")[2] in _NO_PERSONS_WORK or files[key(path)] > 1 or key(path) in folders or any(key(above) in files for above in _folders_above(path))}
+    if not over and only is None:
+        write(["-u"], None)
+        return
+    if len(over) < len(names):
+        write(["-u"], [path for path in names if path not in over])
+    if over:
+        above = {folder: payload_restore.extended_path(repo / folder) for path in sorted(over) for folder in _folders_above(path) if key(folder) not in files}
+        stop_at([folder for folder, at in above.items() if os.path.lexists(at) and (os.path.islink(at) or not os.path.isdir(at))])          # with -f git puts its folder in their place
+        write(["-u", "-f"], [path for path in names if path in over])
+
+
+def _folders_above(path: str) -> "list[str]":
+    return [path[:at] for at, sign in enumerate(path) if sign == "/"]
+
+
+def _name_key(repo: Path) -> "Callable[[str], str]":
+    """What two names have in common when the disk of *repo* takes them for one."""
+    folds = gitrun.config_said(repo / ".git", repo, ["--bool", "core.ignorecase"], cwd=repo).strip() == "true"
+    return lambda path: unicodedata.normalize("NFC", path).casefold() if folds else unicodedata.normalize("NFC", path)
+
 
 
 def links_written_as_text(repo: Path, rev: str, mismatched: list[str]) -> list[str]:
@@ -180,6 +233,10 @@ def links_written_as_text(repo: Path, rev: str, mismatched: list[str]) -> list[s
     return found
 
 
+#: What a file manager puts into a folder it shows.
+_NO_PERSONS_WORK = (".DS_Store", "desktop.ini", "Thumbs.db")
+
+
 class _InTheWay(common.SnapshotError):
     """Somebody put files where the restore writes, while it was cloning: the folder is theirs too, so no advice to delete it."""
 
@@ -187,18 +244,14 @@ class _InTheWay(common.SnapshotError):
 def _refuse_to_write_over(repo: Path, rev: str, selection: "restore_only.Selection | None") -> None:
     """Stop when a file that came into *repo* since it was seen empty is where a file of *rev* goes: the checkout writes over what is there, and the clone before it may have
     taken hours (W685).  A file with a name of its own is left.  What a file manager puts into a folder it shows is no person's work, and does not end a restore of hours."""
-    folds = gitrun.config_said(repo / ".git", repo, ["--bool", "core.ignorecase"], cwd=repo).strip() == "true"
-
-    def key(path: str) -> str:
-        return unicodedata.normalize("NFC", path).casefold() if folds else unicodedata.normalize("NFC", path)
-
+    key = _name_key(repo)
     came: "list[str]" = []
     for folder, dirs, names in payload_restore.walk_long(repo):
         inside = os.path.relpath(folder, repo).replace(os.sep, "/")
         if inside == ".":
             inside, dirs[:] = "", [name for name in dirs if name != ".git"]
         ends = [name for name in dirs if os.path.islink(payload_restore.extended_path(Path(folder) / name)) or payload_restore.is_junction(os.path.join(folder, name))]          # the checkout writes through one
-        came += [f"{inside}/{name}" if inside else name for name in (*names, *ends) if name not in (".DS_Store", "desktop.ini", "Thumbs.db")]
+        came += [f"{inside}/{name}" if inside else name for name in (*names, *ends) if name not in _NO_PERSONS_WORK]
     if not came:
         return
     listed = selection.git_selected if selection is not None else gitrun.git(repo / ".git", repo, ["ls-tree", "-r", "-z", "--name-only", "--full-tree", rev], cwd=repo).stdout.split("\0")
@@ -247,21 +300,8 @@ def _checkout(
         _checkout_around(repo, rev, skipped, branch=None if skipped else branch, selection=selection)
         return rev, skipped, selection
 
-    args = ["git", "-C", str(repo), "-c", "core.longpaths=true", "checkout", "-f", "--detach", rev]
-    proc = gitrun._run(
-        args,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        status=f"restoring files into {repo}",
-        measure_dir=repo,
-    )
-    if proc.returncode != 0:
-        raise common.SnapshotError(
-            f"checkout of '{rev}' failed (rc={proc.returncode})\n{proc.stdout.strip()}"
-        )
+    _in_steps(repo, rev, [(["update-ref", "--no-deref", "HEAD", rev], None), (["read-tree", rev], None)])
+    _write_out(repo, rev, None)
     if branch is not None:
         gitrun.git(repo / ".git", repo, ["symbolic-ref", "HEAD", f"refs/heads/{branch}"], cwd=repo)
     return rev, [], None

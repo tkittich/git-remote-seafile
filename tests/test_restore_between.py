@@ -5,6 +5,7 @@ written only if it still holds."""
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import hashlib
 import io
@@ -358,6 +359,24 @@ class ALargeFileAnUpgradeCopiedIsStillThere(test_upgrade2.UpgradeCase):
         entries = self.head().seq
         self.run_with_the_copies_taken(payload2.PayloadNotListed)
         self.assertEqual(self.head().seq, entries)
+
+
+class EveryWriterOfAnIndexAsks(unittest.TestCase):
+    #: a function that makes a state with other large-file indexes -> why it need not ask whether the files are there
+    NEED_NOT = {"repolog.py:_decode": "reads an entry", "snapshot/payload_gc_run.py:payload_gc": "names only files that an index of the log named already",
+                "push2.py:__call__": "asks through the check it calls first (test_payload2.OneRuleTests)"}
+
+    def test_a_new_one_does(self):
+        """W702: four asked and the fifth did not."""
+        package = pathlib.Path(payload2.__file__).parent
+        silent = set()
+        for path in package.rglob("*.py"):
+            for node in ast.parse(path.read_text(encoding="utf-8")).body:
+                for function in (node.body if isinstance(node, ast.ClassDef) else [node]):
+                    if isinstance(function, ast.FunctionDef) and any(isinstance(n, ast.Call) and any(k.arg == "indexes" for k in n.keywords) for n in ast.walk(function)):
+                        if not any(isinstance(n, (ast.Name, ast.Attribute)) and "require_still_there" in ast.unparse(n) for n in ast.walk(function)):
+                            silent.add(f"{path.relative_to(package).as_posix()}:{function.name}")
+        self.assertEqual(silent, set(self.NEED_NOT))
 
 
 class ACleanupDropsOnlyWhatItStillKnowsToBeGone(test_gc2.Gc2Case):

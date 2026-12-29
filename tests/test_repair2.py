@@ -16,7 +16,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import format1  # noqa: E402
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
 
-from git_remote_seafile import doctor2, gc2, lists2, repair2, repolog, upgrade2  # noqa: E402
+from git_remote_seafile import doctor2, gc2, lists2, payload2, repair2, repolog, upgrade2  # noqa: E402
 from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -165,6 +165,23 @@ class Repair2Tests(unittest.TestCase):
                 with plain, checked, self.assertRaisesRegex(upgrade2.UpgradeError, "could not be read"):
                     repair2.repair(self.client, self.rid, REPO)
                 self.assertEqual(self.files, before, "nothing was written")
+
+    def test_an_index_is_not_rebuilt_from_copies_that_a_restore_of_the_library_took(self):
+        """W702: the library was put back while the files were copied; the new index named only what was gone, and ``repair`` said it was done."""
+        self.damaged_index_over((f"{'ab' * 32}-1-deadbeef", b"aaaa"))
+        before, was = dict(self.files), self.head().seq
+        real = payload2.write_indexes
+
+        def write(*args, **kwargs):
+            self.files.clear()
+            self.files.update(before)
+            return real(*args, **kwargs)
+        with patch.object(payload2, "write_indexes", write), self.assertRaisesRegex(payload2.PayloadNotListed, "is not on the server .a library restore.*run again"):
+            repair2.repair(self.client, self.rid, REPO, say=lambda text: None)
+        self.assertEqual(self.head().seq, was)
+        repair2.repair(self.client, self.rid, REPO, say=lambda text: None)
+        listed = payload2.read_listing(self.client, self.rid, REPO, self.head().state.indexes).names["ab" * 32]
+        self.assertTrue(all(payload2.object_path(REPO, name) in self.files for name in listed), listed)
 
     def test_a_large_file_the_rebuilt_index_lists_is_no_longer_recorded_as_lost(self):
         """W516"""

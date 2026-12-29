@@ -268,6 +268,45 @@ def remote_of_the_vault_here(named: "Path | None") -> "tuple[Path, str, str] | N
     return None
 
 
+def _set_config(vault: Path, key: str, *args: str, ok_rc: tuple[int, ...] = (0,)) -> None:
+    proc = gitrun._run(
+        ["git", "-C", str(vault), "config", "--local", *args], env=git_util.c_messages_env(),
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    if proc.returncode not in ok_rc:
+        # A silent failure here would leave the vault remembering a
+        # previous run's settings while this run believes it has updated
+        # them -- exactly the divergence the next bare run then trusts.
+        raise common.SnapshotError(
+            f"could not update the vault's memory ({key}, "
+            f"rc={proc.returncode})\n{proc.stderr.strip()}{gitrun.lock_hint(proc.stderr)}"
+        )
+
+
+def remember_new_excludes(vault: Path, exclude: "list[str]", vault_config: "dict[str, list[str]]", *, derived: "list[str] | None", default_excludes: bool,
+                          exclude_anchor: bool) -> None:
+    """Add what this run leaves out to what the vault remembers, before the server is asked for anything.  The other settings wait for a complete run; an exclude that a failed or stopped run
+    forgot was no longer there for the next one, a scheduled job with nothing typed, and it uploaded the private files for good (W699).  *vault_config* is kept in step."""
+    stored = vault_config.setdefault("snapshot.exclude", [])
+    new = [value for value in _typed_excludes(exclude, derived) if value not in stored]
+    for key, wanted in (("snapshot.excludeanchor", bool(new) and exclude_anchor), ("snapshot.defaultexcludes", default_excludes)):          # the first says how the patterns are read
+        if wanted and vault_config.get(key) != ["true"]:
+            _set_config(vault, key, key, "true")
+            vault_config[key] = ["true"]
+    for value in new:
+        _set_config(vault, "snapshot.exclude", "--add", "snapshot.exclude", value)
+        stored.append(value)
+
+
+def _typed_excludes(exclude: "list[str]", derived: "list[str] | None") -> "list[str]":
+    """Only what a person typed, each once: what ``--default-excludes`` expanded to is worked out again on every run."""
+    return [getattr(e, "typed", e) for e in dict.fromkeys(exclude) if e not in set(derived or ())]
+
+
 def remember_settings(
     vault: Path,
     source: Path,
@@ -319,7 +358,7 @@ def remember_settings(
         # order (SNAP-12).
         # Only what a person typed: what --default-excludes expanded to is worked out
         # again on every run, and the choice itself is the next key.
-        ("snapshot.exclude", [getattr(e, "typed", e) for e in dict.fromkeys(exclude) if e not in set(derived or ())], False),
+        ("snapshot.exclude", _typed_excludes(exclude, derived), False),
         ("snapshot.defaultexcludes", ["true"] if default_excludes else [], False),
     ]
     if exclude_anchor:             # never cleared by a run: only a person removes it
@@ -340,24 +379,6 @@ def remember_settings(
             )
         return all(a == b for a, b in zip(stored, values, strict=True))
 
-    def run(key: str, *args: str, ok_rc: tuple[int, ...] = (0,)) -> None:
-        proc = gitrun._run(
-            ["git", "-C", str(vault), "config", "--local", *args], env=git_util.c_messages_env(),
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-        if proc.returncode not in ok_rc:
-            # A silent failure here would leave the vault remembering a
-            # previous run's settings while this run believes it has updated
-            # them -- exactly the divergence the next bare run then trusts.
-            raise common.SnapshotError(
-                f"could not update the vault's memory ({key}, "
-                f"rc={proc.returncode})\n{proc.stderr.strip()}{gitrun.lock_hint(proc.stderr)}"
-            )
-
     # What a run adds is written before what it takes away, over all the keys: a run that is stopped in between leaves a vault that
     # remembers more than before, never less.  A list rewritten by clearing it first lost its excludes to a kill, and the next bare
     # run uploaded what they had kept off the server, for good (W573).
@@ -374,16 +395,16 @@ def remember_settings(
         elif len(values) == 1 and len(stored) <= 1:
             # A single value over a single (or absent) key: a plain set replaces
             # it.  This is the common shape, and one call instead of two.
-            run(key, key, values[0])
+            _set_config(vault, key, key, values[0])
         else:
             # Either several values now, or a multi-valued key being rewritten
             # -- git refuses to overwrite multiple values with one.
             for value in values:
                 if value not in stored:
-                    run(key, "--add", key, value)
+                    _set_config(vault, key, "--add", key, value)
             removals += [(key, "--unset-all", key, f"^{_as_pattern(old)}$") for old in dict.fromkeys(stored) if old not in values]
     for key, *args in removals:
-        run(key, *args, ok_rc=(0, 5))
+        _set_config(vault, key, *args, ok_rc=(0, 5))
 
 
 def _as_pattern(value: str) -> str:

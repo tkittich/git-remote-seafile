@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from git_remote_seafile import gitcred
+from git_remote_seafile import gitcred, login
 from git_remote_seafile.cli import main
 from git_remote_seafile.login import (
     LoginError,
@@ -144,6 +144,14 @@ class TestLogin(_Fixture):
         self.assertNotIn("hunter2", out + err)
         post.assert_not_called()
         self.assertFalse(self.config.exists())
+
+    def test_an_address_with_one_slash_is_refused_without_its_password(self):
+        for typed in ("https:/me:s3cret@host", "HTTP:me:s3cret@host"):
+            with self.assertRaises(login.LoginError) as said:
+                login.normalise_server(typed)
+            self.assertIn("needs two slashes after", str(said.exception))
+            self.assertNotIn("s3cret", str(said.exception))
+        self.assertEqual(login.normalise_server("https:8443"), "https://https:8443")          # a machine of that name
 
     def test_a_public_name_that_starts_with_127_is_not_loopback(self):
         # A prefix test accepted these, and a password then travelled over plain HTTP.

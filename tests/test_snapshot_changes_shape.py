@@ -12,7 +12,7 @@ import unittest.mock
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from test_snapshot_payload import _PayloadFixture  # noqa: E402
 
-from git_remote_seafile.snapshot import hashing, payload_cli, prewrite, vault_store  # noqa: E402
+from git_remote_seafile.snapshot import branches, common, gitrun, hashing, payload_cli, prewrite, restore_run, vault_store  # noqa: E402
 
 
 class WhileTheLargeFilesUpload(_PayloadFixture):
@@ -206,6 +206,137 @@ class WhileARestoreClones(_PayloadFixture):
     def test_a_file_that_is_not_in_the_way_stops_nothing(self):
         rc, out, err, into = self._restore_while({"mine.txt": b"mine", ".DS_Store": b"x", "docs/mine.txt": b"mine"})
         self.assertEqual((rc, (into / "mine.txt").read_bytes(), (into / "docs" / "small.txt").read_bytes()), (0, b"mine", b"the snapshot's"), out + err)
+
+
+class WhileARestoreWrites(_PayloadFixture):
+    """W698: the look for files in the way was before git wrote for minutes, and git wrote over what was saved meanwhile."""
+
+    def setUp(self):
+        super().setUp()
+        (self.src / "docs").mkdir()
+        (self.src / "docs" / "small.txt").write_bytes(b"the snapshot's")
+        (self.src / "docs" / "\u00e9 \u2028.txt").write_bytes(b"odd name")
+        (self.src / "last.txt").write_bytes(b"last")
+        self.assertEqual(self.snapshot()[0], 0)
+
+    def _restore_while(self, files, *options):
+        real = restore_run._refuse_to_write_over
+
+        def and_then(repo, *args):
+            real(repo, *args)
+            for name, data in files.items():
+                (repo / name).parent.mkdir(parents=True, exist_ok=True)
+                (repo / name).write_bytes(data)
+        with unittest.mock.patch.object(restore_run, "_refuse_to_write_over", and_then):
+            return self.restore("r", *options)
+
+    def test_a_file_saved_meanwhile_is_kept(self):
+        for name, options in (("docs/small.txt", ()), ("docs/\u00e9 \u2028.txt", ()), ("docs", ()), ("docs/small.txt", ("--only", "docs"))):
+            with self.subTest(name=name, options=options):
+                rc, out, err, into = self._restore_while({name: b"mine"}, *options)
+                self.assertEqual((rc, (into / name).read_bytes()), (1, b"mine"), out + err)
+                self.assertIn(f"while this restore was writing, where files of the snapshot go (first: {name})", err)
+                self.assertNotIn("delete", err)
+                shutil.rmtree(into, onerror=WhileARestoreClones._writable)
+
+    def _in_the_way(self, names, saved, *, folds):
+        """git itself writes a tree of *names* that no disk here need hold, with the file *saved* put there first."""
+        repo = self.case / "by-hand"
+        repo.mkdir()
+
+        def run(*args, **kwargs):
+            return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, **kwargs).stdout
+        run("init", "-q")
+        run("config", "core.ignorecase", "true" if folds else "false")
+        blob = run("hash-object", "-w", "--stdin", input=b"the snapshot's").decode().strip()
+        run("update-index", "-z", "--add", "--index-info", input="".join(f"100644 {blob}\t{name}\0" for name in names).encode())
+        (repo / saved).write_bytes(b"mine")
+        with self.assertRaisesRegex(restore_run._InTheWay, "while this restore was writing"):
+            restore_run._write_out(repo, "HEAD", None)
+        self.assertEqual((repo / saved).read_bytes(), b"mine")
+        shutil.rmtree(repo, onerror=WhileARestoreClones._writable)
+
+    def test_names_that_meet_put_no_other_file_at_risk(self):
+        """A file and a folder of one name on this disk end git at once, and everything was written again, over what was saved too."""
+        self._in_the_way(["A", "a/x", "z"], "z", folds=True)
+        self._in_the_way(["Foo.txt", "foo.txt"], "foo.txt", folds=False)          # a disk that keeps them apart
+        self._in_the_way(["photos/Thumbs.db"], "photos", folds=True)
+
+    def test_another_failure_is_not_hidden_by_a_file_managers_file(self):
+        real = gitrun._run
+
+        def run(args, **kwargs):
+            done = real(args, **kwargs)
+            if "checkout-index" in args and "-f" not in args:
+                return subprocess.CompletedProcess(args, 128, b"error: unable to create file docs/small.txt: Permission denied\n")
+            return done
+        (self.src / "Thumbs.db").write_bytes(b"x")
+        self.assertEqual(self.snapshot()[0], 0)
+        with unittest.mock.patch.object(gitrun, "_run", run):
+            rc, out, err, _into = self._restore_while({"Thumbs.db": b"new"})
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("Permission denied", err)
+
+    def test_what_a_file_manager_puts_there_stops_nothing(self):
+        (self.src / "docs" / "Thumbs.db").write_bytes(b"the snapshot's own")
+        self.assertEqual(self.snapshot()[0], 0)
+        rc, out, err, into = self._restore_while({"docs/Thumbs.db": b"new"})
+        self.assertEqual((rc, (into / "docs" / "Thumbs.db").read_bytes()), (0, b"the snapshot's own"), out + err)
+
+    def test_git_sees_a_clean_tree_afterwards(self):
+        rc, out, err, into = self.restore("r")
+        self.assertEqual(rc, 0, out + err)
+        said = subprocess.run(["git", "-C", str(into), "status", "--porcelain", "-uno"], capture_output=True, check=True).stdout
+        self.assertEqual(said, b"")
+
+
+class ARunThatFails(_PayloadFixture):
+    """W699: an ``--exclude`` typed on a run that failed was forgotten, and the next run with nothing typed uploaded the private file."""
+
+    def _push_lost(self):
+        real = gitrun.git
+
+        def git(git_dir, work_tree, args, **kwargs):
+            if args[0] == "push":
+                return subprocess.CompletedProcess(args, 1, "", "connection lost")
+            return real(git_dir, work_tree, args, **kwargs)
+        return unittest.mock.patch.object(gitrun, "git", git)
+
+    def _excludes(self):
+        return subprocess.run(["git", "-C", str(self.vault), "config", "--get-all", "snapshot.exclude"], capture_output=True, text=True).stdout.split("\n")[:-1]
+
+    def test_its_excludes_are_remembered(self):
+        self.assertEqual(self.snapshot("--exclude", "tmp")[0], 0)
+        (self.src / "private").mkdir()
+        (self.src / "private" / "key.txt").write_bytes(b"secret")
+        for options in (("--dry-run",), ("--no-push", "--no-payload")):
+            rc, out, err = self.run_tool(self.src, "--vault", self.vault, "--exclude", "tmp", "--exclude", "other", *options)
+            self.assertEqual(rc, 0, out + err)
+            self.assertEqual(self._excludes(), ["tmp"], options)
+        with self._push_lost():
+            self.assertEqual(self.snapshot("--exclude", "tmp", "--exclude", "private", "--exclude", "/top")[0], 1)
+        self.assertEqual(self._excludes(), ["tmp", "private", "/top"])
+        rc, out, err = self.run_tool(self.src, "--vault", self.vault)
+        self.assertEqual(rc, 0, out + err)
+        listed = subprocess.run(["git", "-C", str(self.vault), "ls-tree", "-r", "--name-only", "snapshot"], capture_output=True, text=True, check=True).stdout
+        self.assertIn("small.txt", listed)
+        self.assertNotIn("private/key.txt", listed)
+
+    def test_a_server_that_does_not_answer(self):
+        self.assertEqual(self.snapshot("--exclude", "tmp")[0], 0)
+        with unittest.mock.patch.object(branches, "fetch_remote_tip", side_effect=common.SnapshotError("no answer")):
+            self.assertEqual(self.snapshot("--exclude", "tmp", "--exclude", "private", "--default-excludes")[0], 1)
+        self.assertEqual(self._excludes(), ["tmp", "private"])
+        self.assertEqual(subprocess.run(["git", "-C", str(self.vault), "config", "snapshot.defaultexcludes"], capture_output=True, text=True).stdout, "true\n")
+
+    def test_what_a_run_takes_out_waits_for_a_complete_one(self):
+        self.assertEqual(self.snapshot("--exclude", "tmp")[0], 0)
+        (self.src / "new.txt").write_bytes(b"new")
+        with self._push_lost():
+            self.assertEqual(self.snapshot("--exclude", "private")[0], 1)
+        self.assertEqual(self._excludes(), ["tmp", "private"])
+        self.assertEqual(self.snapshot("--exclude", "private")[0], 0)
+        self.assertEqual(self._excludes(), ["private"])
 
 
 class BetweenTwoRuns(_PayloadFixture):

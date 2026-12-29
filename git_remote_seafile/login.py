@@ -52,6 +52,8 @@ def normalise_server(raw: str) -> str:
         raise LoginError("no server was given")
     if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in server):
         raise LoginError("the server address has a space or a control character in it: type the address alone, as the browser shows it")
+    if re.match(r"(?i)https?:(?!//)", server) and not re.fullmatch(r"(?i)https?:\d+(?:/.*)?", server):          # one slash: the rest, a password too, was read as a path and printed
+        raise LoginError("the server address needs two slashes after 'https:', as in https://seafile.example.com")
     if "://" not in server:
         server = "https://" + server
     if not server.lower().startswith(("https://", "http://")):

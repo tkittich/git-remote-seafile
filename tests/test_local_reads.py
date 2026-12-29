@@ -68,6 +68,7 @@ READS = {
     "snapshot/payload_manifest.py:_is_network_fs": "/proc: a local disk, whose clock is tried out",
     "snapshot/payload_restore.py:restore_payload": "an error",
     "snapshot/restore_run.py:links_written_as_text": "an error",
+    "snapshot/virtualenv.py:_installed": "the folder is kept, and it is said",
     "snapshot/restore_run.py:_settings": "not known to be this run's: left alone",
     "snapshot/stage.py:noted_unmatched": "warned once more",
     "snapshot/stage.py:suggest_excludes": "advised once more",

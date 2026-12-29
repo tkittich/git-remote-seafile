@@ -312,6 +312,7 @@ def _rebuild_indexes(client: SeafileClient, repo_id: str, base: str, head: repol
         parent = repolog.still_there(parent)
         if not gone <= {i.name for i in parent.indexes}:
             raise _Moved
+        payload2.require_still_there(client, repo_id, base, adopted, parent.floor)          # a library put back while the copies were made: the new index named what is gone, in place of files that were there
         keep = tuple(i for i in parent.indexes if i.name not in gone)
         found = {n[:64] for n in adopted}          # listed again: no longer lost
         return replace(parent, indexes=keep + tuple(new_indexes), lost=tuple(h for h in parent.lost if h not in found),

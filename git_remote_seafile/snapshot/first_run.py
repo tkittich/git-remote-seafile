@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
-import re
 import subprocess
 import sys
 import time
@@ -20,6 +19,7 @@ from . import stage
 from . import payload_restore
 from . import prewrite
 from . import remote_ops
+from . import virtualenv
 
 
 #: The folder names ``--default-excludes`` may leave out, each folder judged on what it holds (``why_kept``): the non-glob entries of ``common.RECOMMENDED_EXCLUDES``, lower-cased,
@@ -32,33 +32,6 @@ _PROJECT_MARKERS = (
     "pyproject.toml", "setup.py", "setup.cfg", "package.json", "CMakeLists.txt",
     "Makefile", "Cargo.toml", "pom.xml", "build.gradle", "go.mod",
 )
-
-
-#: What a virtualenv's own folder holds (``python -m venv``, virtualenv, uv, conda's venv-style layout).  Anything else in a folder that has a ``pyvenv.cfg`` is somebody's work:
-#: ``python -m venv .`` in a project folder puts the config beside ``main.py`` (round 11b, Opus B2: the whole project folder was left out, exit 0).
-_VENV_ENTRIES = frozenset({
-    "bin", "scripts", "lib", "lib64", "include", "share", "etc", "man", "pyvenv.cfg", ".gitignore", "cachedir.tag", ".lock", "__pycache__",
-})
-
-
-#: What lies directly in a virtualenv's ``lib``: Python's own folders, and what tools and packages with compiled parts install beside them (nodeenv, Tcl, PyPy).
-_VENV_LIB = re.compile(r"(?:lib-?)?(?:python|pypy|graalpy|tcl|tk|itcl|tdbc|thread|girepository-)\d.*|site-packages|dist-packages|node_modules|lib-python|lib_pypy|pkgconfig|cmake|udev|systemd|__pycache__"
-                       r"|\.DS_Store|.+\.(?:so|dll|dylib|a|la|lib|pyd|pdb|rtl)(?:\.\d+)*", re.IGNORECASE)
-
-
-def not_part_of_a_virtualenv(source: Path, rel: str) -> list[str]:
-    """The entries of the folder *rel* (which holds a ``pyvenv.cfg``) that no virtualenv makes; empty when it is a pure one.  A folder that cannot be read is not pure."""
-    try:
-        names = os.listdir(payload_restore.extended_path(source / rel))
-    except OSError:
-        return ["(the folder could not be read)"]
-    foreign = [n for n in names if n.lower() not in _VENV_ENTRIES]
-    for lib in (n for n in names if n.lower() in ("lib", "lib64")):          # a project's own folder may be called ``lib`` too (W696)
-        try:
-            foreign += [f"{lib}/{n}" for n in os.listdir(payload_restore.extended_path(source / rel / lib)) if not _VENV_LIB.fullmatch(n)]
-        except OSError:
-            foreign.append(f"{lib} (it could not be read)")
-    return sorted(foreign)
 
 
 def is_reproducible_directory(source: Path, rel: str) -> bool:
@@ -169,7 +142,7 @@ def why_kept(source: Path, rel: str, tracked: "list[str]") -> "str | None":
         return held
     name = rel.rsplit("/", 1)[-1].lower()
     if os.path.isfile(payload_restore.extended_path(source / rel / "pyvenv.cfg")):
-        foreign = not_part_of_a_virtualenv(source, rel)
+        foreign = virtualenv.foreign_entries(payload_restore.extended_path(source / rel))
         if foreign:
             return (f"it holds a pyvenv.cfg and also {', '.join(foreign[:3])}{' ...' if len(foreign) > 3 else ''}, which no virtualenv makes, so it may be a project folder")
         return None
