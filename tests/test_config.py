@@ -147,6 +147,16 @@ class TestPerRemotePackCap(unittest.TestCase):
         self.write("")
         self.assertIsNone(remote_name_for_url("seafile://lib/one"))
 
+    def test_a_login_in_the_remotes_address_hides_it_from_no_command(self):
+        """W711: ``gc`` missed the limit a push had learned, and was refused by the proxy every time."""
+        from git_remote_seafile.config import remote_name_for_url
+
+        self.write("[remote \"origin\"]\n\turl = seafile://https://me:s3cret@host.example/lib/one\n[remote \"other\"]\n\turl = work:two\n"
+                   "[url \"seafile://https://me:s3cret@host.example/lib/\"]\n\tinsteadOf = work:\n")
+        self.assertEqual(remote_name_for_url("seafile://https://host.example/lib/one"), "origin")
+        self.assertEqual(remote_name_for_url("seafile://https://me:s3cret@host.example/lib/one"), "origin")
+        self.assertEqual(remote_name_for_url("seafile://https://host.example/lib/two"), "other")
+
     def test_a_url_rewritten_by_insteadof_finds_the_remote_configured_with_the_other_spelling(self):
         from git_remote_seafile.config import remote_name_for_url
 

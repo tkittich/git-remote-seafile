@@ -486,11 +486,10 @@ def verify_restore(repo: Path, rev: str, skip: "set[str] | None" = None) -> list
 
 
 def _holds_snapshots(clone: Path) -> bool:
-    """Whether any branch of the remote has a commit a snapshot run made: the default message, or the trailer every one has since 0.9."""
+    """Whether any branch of the remote has a commit a snapshot run made."""
     return bool(gitrun.git(
         clone / ".git", None,
-        ["log", "--max-count=1", "--format=%H", "--extended-regexp", f"--grep=^{payload_guards.TOOL_TRAILER}: ",
-         "--grep=^snapshot [0-9]{4}-[0-9]{2}-[0-9]{2}T[^ ]+ on ", "--remotes=origin", "--"], cwd=clone).stdout.strip())
+        ["log", "--max-count=1", "--format=%H", *payload_guards.MADE_BY_A_RUN, "--remotes=origin", "--"], cwd=clone).stdout.strip())
 
 
 def _branch_named_by(clone: Path, ref: str) -> "str | None":

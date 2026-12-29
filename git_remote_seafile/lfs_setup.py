@@ -137,6 +137,11 @@ def _select_for(names: "list[str]") -> "tuple[bool, list[str]]":
     return changed, warnings
 
 
+def _compared(address: str) -> str:
+    """*address* for a comparison with another: the settings hold it with or without the login git's configuration may still have in it (W711)."""
+    return _shell_safe(without_password(address)).rstrip("/")
+
+
 def stale_lfs_destination() -> tuple[str, list[str]] | None:
     """``(configured, remotes)`` when this repository's LFS agent names a place none of its Seafile remotes does.
 
@@ -153,7 +158,7 @@ def stale_lfs_destination() -> tuple[str, list[str]] | None:
         return None
     configured = url_from_args(args)
     remotes = sorted({url for _n, url in repository_remotes() if url.lower().startswith("seafile://")})
-    if not remotes or _shell_safe(configured).rstrip("/") in {_shell_safe(r).rstrip("/") for r in remotes}:
+    if not remotes or _compared(configured) in map(_compared, remotes):
         return None
     return configured, remotes
 

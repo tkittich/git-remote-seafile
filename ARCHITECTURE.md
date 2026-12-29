@@ -209,7 +209,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `client_dirs` | Directories: listing, folder ids, making folders, and what the server does with a name that is taken | client, client_base, client_host, listing |
 | `client_files` | Operations on files and libraries: rename, copy, move, delete, zip downloads, history limits | client, client_base, client_host, still |
 | `client_host` | Typing only: what the parts of `SeafileClient` (the mixins in `client_credentials`, `client_dirs` and `client_files`) find on `self` | - |
-| `config` | Git and environment configuration resolution for git-remote-seafile | git_util |
+| `config` | Git and environment configuration resolution for git-remote-seafile | git_util, url |
 | `diagnose` | Server-side checks behind `git-remote-seafile doctor <url>`, and how a refused upload is read | client_base, listing, refs |
 | `doctor2` | `doctor` for a repository in format 2: read-only checks of the log and of what it names | blob.store, client, client_base, fence2, listing, lists2, numbering, payload2, remote2, repolog, report, upgrade2 |
 | `fence2` | What keeps older versions of this tool out of a repository in format 2 | client, client_base, listing, numbering, repolog |
@@ -279,7 +279,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `snapshot.restore_names` | Names and links the target volume cannot hold as the snapshot has them | common, gitrun, payload_manifest, payload_restore |
 | `snapshot.restore_only` | `restore --only PATH`: which part of a snapshot a restore writes | common, gitrun, payload_manifest, payload_upload |
 | `snapshot.restore_run` | `restore` and `restore-drill`: clone, check out, verify, and undo or continue a run that failed | git_util, repolog, report, common, gitrun, guards, mtimes, payload_guards, payload_restore, payload_upload, remote_ops, restore_names, restore_only, runreport, stage, vault_store, upgrade2 |
-| `snapshot.run_settings` | The settings a vault remembers between runs, and the remote and source found from them | git_util, common, gitrun, guards, remote_ops, vault_store, url |
+| `snapshot.run_settings` | The settings a vault remembers between runs, and the remote and source found from them | git_util, common, gitrun, guards, payload_guards, remote_ops, vault_store, url |
 | `snapshot.runreport` | The report of a run: its counted warnings, its exit code and its `--json` document | report, payload_guards, url |
 | `snapshot.stage` | Stages the source into the index of the vault, applies the excludes and writes the snapshot commit | git_util, branches, common, embedded, first_run, gitrun, mtimes, payload_guards, payload_manifest, payload_restore, prewrite |
 | `snapshot.status` | `status`: what a snapshot would capture now, and what was pushed; it changes nothing | branches, embedded, gitrun, lock, mtimes, payload_cli, payload_manifest, payload_restore, payload_upload, remote_ops, runreport, stage |
@@ -309,9 +309,9 @@ Made from the code. The description is the first sentence of the module's docstr
 | `blob.opening` | Opening a store, and whether the account's quota has room | cache, store, client, snapshot.payload_guards, units, url |
 | `blob.overlay` | The overlay store's core, as pure functions over a listing | format_v1, settings |
 | `blob.overlay_cli` | The commands of the overlay store | __init__, appdirs, cli_change, cli_common, cli_put, cli_read, cli_setup, cli_status, format_v1, names, overlay_hk, overlay_put, overlay_session, store, client, git_util, report, url |
-| `blob.overlay_gc` | A freeing run's second half: tombstone, re-read, rescue, and the run's own delete | batch_put, format_v1, freshness, overlay, proof, recover, runs, settings, store, client, listing |
+| `blob.overlay_gc` | A freeing run's second half: tombstone, re-read, rescue, and the run's own delete | batch_put, format_v1, freshness, overlay, overlay_migrate, proof, recover, runs, settings, store, client, listing |
 | `blob.overlay_hk` | One freeing run of the overlay store: read, verdict, decide, then `overlay_gc.quarantine` | format_v1, freshness, overlay, overlay_gc, overlay_ops, overlay_put, proof, recover, runs, settings, store, client, units |
-| `blob.overlay_migrate` | `sfblob upgrade`: a 0.11 store becomes readable by the overlay commands | gcreport, overlay_put, pins, putlog, record, refs, store, client_base |
+| `blob.overlay_migrate` | `sfblob upgrade`: a 0.11 store becomes readable by the overlay commands | gcreport, overlay, overlay_put, pins, putlog, record, refs, store, client_base |
 | `blob.overlay_ops` | `delete` and `undo` as operations on an overlay store | freshness, overlay, overlay_put, proof, settings, store, client |
 | `blob.overlay_put` | The writer of the overlay store's `put`: pending file, objects, layer | batch_put, format_v1, freshness, metacache, names, overlay, proof, settings, store, transfer, client, listing, numbering, snapshot.climb |
 | `blob.overlay_session` | The one session opener of the overlay commands: every verb opens its store through here | metacache, opening, overlay_put, store, client, url |

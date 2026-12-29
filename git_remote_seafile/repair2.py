@@ -17,7 +17,7 @@ from . import fence2, lists2, numbering, payload2, push2, remote2, repolog
 from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient
 from . import git_util
 from .git_util import create_packfile, get_git_dir, remove_tree, run_git, run_git_checked
-from .listing import entries_of, file_sizes, folder_entries, judged, listed_size
+from .listing import file_sizes, folder_entries, judged, listed_size
 from . import upgrade2
 from .report import local_failure
 from .upgrade2 import UpgradeError, Walk
@@ -367,8 +367,8 @@ def _scratch_objects(walk: Walk) -> "set[str]":
 
 
 def _walk_of_retired(client: SeafileClient, repo_id: str, folder: str, state: repolog.State, good: "dict[str, int]", old: "dict[str, int]", doubted: "dict[tuple[str, str], int]", tmp: Path,
-                     incomplete: "list[str]", say: "Callable[[str], None]") -> "Walk | None":
-    """The good packs and the *old* ones in one scratch repository, and, for a ref that is still not whole and that this clone lacks too, the *doubted* ones (by folder and name) one by one: one that is really
+                     incomplete: "list[str]", run: "_Run", say: "Callable[[str], None]") -> "Walk | None":
+    """The good packs and the *old* ones in one scratch repository, and, for a ref that is still not whole and that this clone lacks too, the *doubted* ones (by folder and name): one that is
     damaged hides no other, and the room they take never keeps the old ones from being looked through."""
     from .scratch import scratch_needed, scratch_shortfall
 
@@ -376,42 +376,51 @@ def _walk_of_retired(client: SeafileClient, repo_id: str, folder: str, state: re
     walk = Walk(client, repo_id, tmp / "s", state.object_format)
     room = sum(good.values())
 
-    def fits(more: "dict[Any, int]") -> bool:
-        short = scratch_shortfall(scratch_needed((0 if walk.hashes else room) + sum(more.values()), read_back=room))          # downloaded beside the first walk's copies
+    def fits(more: "dict[Any, int]") -> "dict[Any, int]":
+        """What of *more* there is room for, the largest left out first."""
+        chosen, short = sorted(more.items(), key=lambda item: item[1]), None
+        while chosen and (no_room := scratch_shortfall(scratch_needed((0 if walk.hashes else room) + sum(size for _name, size in chosen), read_back=room))):          # downloaded beside the first walk's copies
+            short = short or no_room
+            chosen.pop()
         if short:
-            say(f"The retired packfiles are not looked through ({len(more)} of them): {short}. The clone is asked for what is missing.")
-        return not short
+            say(f"{len(more) - len(chosen)} of the {len(more)} retired packfiles are not looked through: {short}. The clone is asked for what is missing.")
+        return dict(chosen)
+
+    def each(more: "dict[tuple[str, str], int]") -> None:
+        for (where, name), size in sorted(more.items()):
+            try:
+                walk.add(where, {name: size}, {})
+            except (SeafileAPIError, UpgradeError) as exc:
+                run.unread = run.unread or isinstance(exc, upgrade2.NotChecked)
+                say(f"A packfile taken out of use earlier could not be read ({exc}); it is passed over.")
 
     try:
-        if old and fits(old):
-            walk.add(folder, {**good, **old}, {})
-        left = [n for n in incomplete if walk.bare is None or walk.incomplete({n: state.refs[n]})]
-        if left and doubted and _lacks(replace(state, refs={n: state.refs[n] for n in left})) and fits(doubted):
+        if old := fits(old):
             walk.add(folder, good, {})
-        else:
-            doubted = {}
+            each({(folder, name): size for name, size in old.items()})
+        left = [n for n in incomplete if walk.bare is None or walk.incomplete({n: state.refs[n]})]
+        doubted = fits(doubted) if left and doubted and _lacks(replace(state, refs={n: state.refs[n] for n in left})) else {}
+        if doubted:
+            walk.add(folder, good, {})
     except (SeafileAPIError, UpgradeError) as exc:
-        say(f"A retired packfile could not be read ({exc}); the clone is asked for what is missing.")
+        run.unread = run.unread or isinstance(exc, upgrade2.NotChecked)
+        say(f"The retired packfiles are not looked through ({exc}); the clone is asked for what is missing.")
         return None
-    for (where, name), size in sorted(doubted.items()):
-        try:
-            walk.add(where, {name: size}, {})
-        except (SeafileAPIError, UpgradeError) as exc:
-            say(f"A packfile taken out of use earlier could not be read ({exc}); it is passed over.")
+    each(doubted)
     return walk if walk.bare is not None else None
 
 
 def _from_retired(client: SeafileClient, repo_id: str, base: str, state: repolog.State, good: "list[repolog.Pack]", tmp: Path, usable: Walk,
-                  incomplete: "list[str]", invalid: set[str], head: repolog.Head, say: "Callable[[str], None]") -> "tuple[list[str], list[repolog.Pack]]":
+                  incomplete: "list[str]", invalid: set[str], head: repolog.Head, run: "_Run", say: "Callable[[str], None]") -> "tuple[list[str], list[repolog.Pack]]":
     """Refs whose missing objects are in a packfile the log has retired but not yet forgotten: the objects they need are packed out of it under a new name (never the retired name, whose
     delete may be on its way).  Returns ``(the refs repaired, the new packs)``.  Retired lists that cannot be read, and packs that are gone, are simply not a source.
     What ``repair`` took out of use as damaged or missing is looked through too: such a file may be back from the trash, or have been whole all the time (git checks every object it reads);
-    so is what an upgrade replaced, in the older layout's folder (W709), and what a ``gc`` that stopped had begun to forget."""
+    so is what a ``gc`` that stopped had begun to forget, and every packfile in the folders of the older layouts, whether a list names it or not: what an upgrade replaced (W709), what a
+    take-in left out as damaged and somebody restored, what 0.10 had set aside (W716)."""
     folder = f"{base}/{remote2.PACK_FOLDER}"
     listed = _present(client, repo_id, base)
     old: "set[str]" = set()
     doubted: "set[str]" = set()
-    earlier: "set[str]" = set()          # in the older layout's folder
     for item in state.retired:
         if item.kind not in ("replaced", "removed", "damaged", "deleting"):
             continue
@@ -427,17 +436,14 @@ def _from_retired(client: SeafileClient, repo_id: str, base: str, state: repolog
             leaf = name.rsplit("/", 1)[-1]
             if name.startswith("objects/pack2/") and leaf.endswith(".pack") and leaf in listed:
                 (doubted if item.kind in ("damaged", "deleting") else old).add(leaf)
-            elif name.startswith("objects/pack/") and leaf.endswith(".pack"):
-                earlier.add(leaf)
-    if not old | doubted | earlier:
-        return [], []
     sizes = file_sizes(client.list_dir(repo_id, folder, fresh=True)) if old | doubted else {}
     one_by_one = {(folder, n): sizes[n] for n in doubted - old if n in sizes}
-    if earlier:
-        before = f"{base}/objects/pack"
-        one_by_one.update({(before, n): size for n, size in file_sizes(entries_of(client, repo_id, before), earlier).items()})
+    for before in (f"{base}/objects/pack", f"{base}/{upgrade2.ASIDE}"):
+        one_by_one.update({(before, n): size for n, size in upgrade2._packs(client, repo_id, before, lambda text: None)[0].items()})
+    if not old and not one_by_one:
+        return [], []
     salvage = _walk_of_retired(client, repo_id, folder, state, {p.name: p.size for p in good}, {n: sizes[n] for n in old if n in sizes}, one_by_one,
-                               tmp, incomplete, say)
+                               tmp, incomplete, run, say)
     if salvage is None:
         return [], []
     assert salvage.bare is not None
@@ -485,6 +491,7 @@ class _Run:
     """What the looks of one run have in common."""
 
     written: "list[str]" = field(default_factory=list)          # what a look that was overtaken had set aside already
+    unread: bool = False          # git was stopped over a packfile that is not damaged: what is in it is not known
     fence: bool = False          # something that keeps older versions out was written back
     folder_went: bool = False          # the pack folder was gone at one of them: nothing is recorded as lost by this run, though its own rename has made the folder since
 
@@ -629,7 +636,7 @@ def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, run: _
                 index_note += _invalid_note(invalid) + " "
             return Told(index_note + (f"{len(bad)} packfile(s) are missing or damaged ({', '.join(list(bad)[:3])}); {len(incomplete)} ref(s) cannot be read to the end"
                         f" ({', '.join(incomplete[:5])}). Run it again without --dry-run, in a clone that has the objects."), WOULD_FIX)
-        salvaged, salvaged_packs = ([], []) if folder_gone else _from_retired(client, repo_id, base, state, [p for p in state.packs if p.name not in bad], tmp, usable, incomplete, invalid, head, say)
+        salvaged, salvaged_packs = ([], []) if folder_gone else _from_retired(client, repo_id, base, state, [p for p in state.packs if p.name not in bad], tmp, usable, incomplete, invalid, head, run, say)
         incomplete = [n for n in incomplete if n not in salvaged]
         try:
             git_dir = get_git_dir()
@@ -646,6 +653,8 @@ def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, run: _
         for name in incomplete:
             tip = good_refs[name]
             walked = run_git(["rev-list", "--objects", tip])
+            if git_util.was_stopped(walked[2], walked[1]):
+                raise CannotTell(f"git was stopped while it looked for {name} in this clone ({walked[1].decode(errors='replace').strip()}), so nothing was changed: run repair again")
             if walked[2] != 0:
                 still.append(name)
                 continue
@@ -654,6 +663,9 @@ def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, run: _
                 invalid.add(name)
             else:
                 repaired.append(name)
+        if run.unread and still:
+            raise CannotTell(f"git was stopped over a packfile that may hold what {', '.join(still[:3])} needs, so nothing was changed: run repair again, on a computer with more memory "
+                             "and room if it says this again, or in a clone that has the history")
         if run.folder_went and still:
             raise CannotTell(f"{folder} was gone, and this clone does not have all of {', '.join(still[:3])}; nothing was changed: restore the folder from the library's trash, or run repair in a clone that has it")
         new_packs: list[repolog.Pack] = list(salvaged_packs)

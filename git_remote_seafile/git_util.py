@@ -277,6 +277,18 @@ def hash_env(env: "dict[str, str]", object_format: str) -> "dict[str, str]":
     return {**env, "GIT_DEFAULT_HASH": object_format}
 
 
+class GitStopped(RuntimeError):
+    """Git did not get to its answer: no time, memory or room on the disk, or somebody ended it.  It says nothing about what git was asked about: a good packfile was called damaged (W714)."""
+
+
+_NO_ROOM = re.compile("out of memory|cannot allocate memory|no space left|disk full|not enough space|too many open files|unable to create thread|disk quota exceeded", re.I)
+
+
+def was_stopped(code: int, words: "str | bytes | None") -> bool:
+    text = words.decode("utf-8", errors="replace") if isinstance(words, bytes) else words or ""
+    return code < 0 or code >= 0xC0000000 or code != 0 and _NO_ROOM.search(text) is not None          # a signal; Windows' word for a crash; git's own words
+
+
 def run_git_checked(
     args: list[str], env: dict[str, str], **kwargs: Any
 ) -> subprocess.CompletedProcess[Any]:
@@ -295,7 +307,7 @@ def run_git_checked(
 
     Unlike :func:`run_git` this takes an explicit *env* (use
     :func:`clean_git_env`) and the usual ``subprocess.run`` keywords, and with
-    a failure is a RuntimeError carrying git's own words; ``check=False`` is for a caller that reads the exit code itself.
+    a failure is a RuntimeError carrying git's own words (``GitStopped`` when it says nothing about the question); ``check=False`` is for a caller that reads the exit code itself.
     """
     # Git writes paths, ref names and messages as UTF-8 whatever the machine's code page is:
     # decoded with that, a repository in a folder named in Thai or with an accent could not be
@@ -306,7 +318,10 @@ def run_git_checked(
     limit = get_git_timeout()
     check = kwargs.pop("check", True)          # a failed git is an error unless the caller says it reads the exit code itself
     try:
-        return children.run(["git", *args], env=env, timeout=limit, check=check, **kwargs)
+        done = children.run(["git", *args], env=env, timeout=limit, check=check, **kwargs)
+        if was_stopped(done.returncode, done.stderr):
+            raise subprocess.CalledProcessError(done.returncode, args, done.stdout, done.stderr)
+        return done
     except subprocess.CalledProcessError as exc:
         # CalledProcessError's repr is the command line and the exit status and
         # *not* git's own words, which are the one line that says what was wrong
@@ -315,11 +330,11 @@ def run_git_checked(
         if isinstance(detail, bytes):
             detail = detail.decode("utf-8", errors="replace")
         detail = (detail or "").strip() or "(no output)"
-        raise RuntimeError(
+        raise (GitStopped if was_stopped(exc.returncode, exc.stderr) else RuntimeError)(
             f"git {' '.join(args[:4])} failed (exit {exc.returncode}): {detail}"
         ) from None
     except subprocess.TimeoutExpired:
-        raise RuntimeError(
+        raise GitStopped(
             f"git {' '.join(args)} did not finish within {limit:g}s; aborting. "
             f"If this repository legitimately needs longer, raise seafile.gittimeout "
             f"in the system or global git config."

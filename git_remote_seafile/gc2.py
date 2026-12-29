@@ -174,8 +174,8 @@ class _LastCopies:
     """Whether a large file on a retired list may be the last whole copy of one the repository still lists: the listed copy can have been damaged, or deleted by hand, since a cleanup
     took this one out of use (W600)."""
 
-    def __init__(self, client: SeafileClient, repo_id: str, base: str, names: "dict[str, list[str]]") -> None:
-        self.client, self.repo_id, self.base, self.names = client, repo_id, base, names
+    def __init__(self, client: SeafileClient, repo_id: str, base: str, names: "dict[str, list[str]]", lost: "Iterable[str]") -> None:
+        self.client, self.repo_id, self.base, self.names, self.lost = client, repo_id, base, names, frozenset(lost)
         self._folders: "dict[str, dict[str, dict[str, Any]]]" = {}
 
     def _entry(self, path: str) -> "dict[str, Any] | None":
@@ -185,13 +185,16 @@ class _LastCopies:
         return self._folders[folder].get(leaf)
 
     def why_kept(self, name: str, *, if_whole: bool = False) -> "str | None":
-        """What is wrong with the copy the repository lists, and what to do; or ``None`` when *name* may go: nothing lists the file any more, or the listed copy is the same file or is read and
+        """Why *name* stays, and what to do; or ``None`` when it may go: nothing lists the file any more and the log does not miss it, or the listed copy is the same file or is read and
         found whole.  ``payload verify`` reads the newest snapshots only, so the way out is said here.  *if_whole*: *name* was never proved (a killed upload), so it may go too when it is damaged itself."""
         sha = name.rsplit("/", 1)[-1][:64]
         try:
             own = self._entry(f"{self.base}/{name}")
-            if own is None or sha not in self.names:
+            if own is None or sha not in self.names and sha not in self.lost:
                 return None
+            if sha not in self.names:          # recorded as lost, and here it is (W715)
+                return ("the log records it as lost and this copy may be whole: download it, put it back where the snapshot had it, and take a new snapshot; if nobody needs it, delete it in the web interface"
+                        if hash_of(self.client, self.repo_id, f"{self.base}/{name}") == sha else None)
             listed = {path: self._entry(path) for path in (payload2.object_path(self.base, n) for n in self.names[sha])}
             if any(same_file(own, entry) for entry in listed.values()):
                 return None
@@ -201,9 +204,9 @@ class _LastCopies:
             if if_whole and hash_of(self.client, self.repo_id, f"{self.base}/{name}") != sha:
                 return None
         except (SeafileAPIError, OSError, RuntimeError, ValueError) as exc:          # not looked at is not "may go"
-            return f"could not be looked at ({exc}): run gc again"
+            return f"whether another copy is whole could not be looked at ({exc}): run gc again"
         path = next(iter(listed))
-        return ("is gone or damaged. To bring the file back, in the web interface: " + (f"add .old to the name of {path}, then " if listed[path] is not None else "")
+        return ("the copy of it that the repository lists is gone or damaged. To bring the file back, in the web interface: " + (f"add .old to the name of {path}, then " if listed[path] is not None else "")
                 + f"move this one into the folder {path.rpartition('/')[0]} and give it the name {path.rpartition('/')[2]}")
 
 
@@ -302,7 +305,7 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
                     live_objects = set()
                     try:
                         listing = payload2.read_listing(client, repo_id, base, state.indexes).names
-                        live_objects, copies = {n for ns in listing.values() for n in ns}, _LastCopies(client, repo_id, base, listing)
+                        live_objects, copies = {n for ns in listing.values() for n in ns}, _LastCopies(client, repo_id, base, listing, state.lost)
                     except Exception as exc:       # an index that cannot be read proves nothing about what is still named
                         report.note(f"the large-file indexes could not be read ({exc}); no large file was deleted in this run")
                 if name.startswith("payload2/") and leaf in live_objects:
@@ -311,7 +314,7 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
                     continue
                 why = copies.why_kept(name) if copies is not None else ""
                 if why:
-                    report.note(f"{name} is out of use and was kept, because the copy of it that the repository lists {why}")
+                    report.note(f"{name} is out of use and was kept, because {why}")
                 if why is not None:
                     held.add(name)
                     continue
@@ -550,7 +553,7 @@ def _sweep_large_files(client: SeafileClient, repo_id: str, base: str, state: "r
     """Delete large-file uploads and index files that no entry names and that started below the floor (3.6.6)."""
     try:
         listing = payload2.read_listing(client, repo_id, base, state.indexes).names
-        named, copies = {n for names in listing.values() for n in names}, _LastCopies(client, repo_id, base, listing)
+        named, copies = {n for names in listing.values() for n in names}, _LastCopies(client, repo_id, base, listing, state.lost)
     except Exception as exc:           # an index that cannot be read proves nothing about what is named
         report.note(f"the large-file indexes could not be read ({exc}); no large-file upload was swept in this run")
         return
@@ -567,7 +570,7 @@ def _sweep_large_files(client: SeafileClient, repo_id: str, base: str, state: "r
             if not guard <= parsed[1] < state.floor:
                 continue
             if why := copies.why_kept(f"{payload2.FOLDER}/{prefix}/{name}", if_whole=True):          # an upload that nothing names may be the only whole one of a file that is named (W640)
-                report.note(f"{payload2.FOLDER}/{prefix}/{name} is in no list and was kept, because the copy of it that the repository lists {why}")
+                report.note(f"{payload2.FOLDER}/{prefix}/{name} is in no list and was kept, because {why}")
                 continue
             if _delete(client, repo_id, f"{base}/{payload2.FOLDER}/{prefix}/{name}", report, before=before):
                 report.swept += 1

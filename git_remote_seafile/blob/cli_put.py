@@ -165,7 +165,7 @@ def _nfc(path: str) -> str:
 def _put_in_flight(store: Store, st: Any) -> bool:
     """Whether another put has an unexpired pending file: what it lands may replace what the view shows now, so "already there" would leave this put without a say."""
     now = overlay_ops.server_now(store, st, local_fallback=True)
-    return any(pf.obj["for"] == "put" and now <= pf.mtime + pf.obj["ttl"] + ov.DRIFT for pf in st.pending)
+    return any(pf.obj["for"] != "undo" and now <= pf.mtime + pf.obj["ttl"] + ov.DRIFT for pf in st.pending)
 
 
 def _way_back(path: str) -> str:

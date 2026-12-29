@@ -34,8 +34,8 @@ def _readings_candidates(st: ov.Store, now: int, *, drift: int, undo_window: boo
     kept.update(st.view().values())                               # the live view
     for t in {x.mtime for x in (*layers, *st.deletes)}:           # --at DATE for every instant a reading can name
         kept.update(st.view(at_date=t).values())
-    for pf in st.pending:                                         # an unexpired pending file
-        if not (now > pf.mtime + pf.obj["ttl"] + drift):
+    for pf in st.pending:                                         # an unexpired pending file, and an upgrade's at any age: it names what was there before it (W707)
+        if pf.obj["for"] == "name" or not (now > pf.mtime + pf.obj["ttl"] + drift):
             kept.update(pf.obj["objects"])
     for lid, recs in st.gone_layers().items():                    # a deleted layer inside its window
         layer = by_id.get(lid)
@@ -121,7 +121,7 @@ def family(rnd: random.Random, paths, nlayers: int, ndeletes: int, nundos: int, 
         seq += 1
     for j in range(npending):
         obj = {"v": 1, "kind": "pending", "nonce": f"{2000 + j:016x}", "seq": seq, "ttl": rnd.randrange(1, 40),
-               "for": rnd.choice(["put", "undo"]), "machine": "m",
+               "for": rnd.choice(["put", "undo", "name"]), "machine": "m",
                "objects": sorted({f"{rnd.randrange(1, 8):064x}" for _ in range(rnd.randrange(1, 3))})}
         path, data, rid = fmt.encode("pending", obj)
         files.append((path, rnd.randrange(1, 60), data))

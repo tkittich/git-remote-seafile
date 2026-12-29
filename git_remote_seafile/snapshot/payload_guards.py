@@ -29,6 +29,9 @@ if TYPE_CHECKING:
 # that did not change still commits nothing after an upgrade.
 
 TOOL_TRAILER = "Git-Remote-Seafile"
+
+#: For ``git log``: the commits a snapshot run made, by the default message or the trailer every one has since 0.9.
+MADE_BY_A_RUN = ("--extended-regexp", f"--grep=^{TOOL_TRAILER}: ", "--grep=^snapshot [0-9]{4}-[0-9]{2}-[0-9]{2}T[^ ]+ on ")
 #: The oldest tool that reads the payload manifests this tool writes correctly.
 #: Raised only when a change to the manifest's meaning needs it, never per release.
 PAYLOAD_MIN_TOOL = "0.9.0"

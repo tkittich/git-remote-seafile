@@ -49,6 +49,9 @@ def _resolve(m: Machine, entry: "dict[str, Any]", view: "dict[str, Any]", typed:
     absolute = m.realpath(os.path.join(m.cwd(), typed))
     try:
         as_path = names.name_of(absolute, flavor=m.flavor, home=m.realpath(m.home), wsl_mounts=m.wsl_mounts)
+        spelled = names.name_of(os.path.normpath(os.path.join(m.realpath(m.cwd()), typed)), flavor=m.flavor, home=m.realpath(m.home), wsl_mounts=m.wsl_mounts)
+        if spelled != as_path and names.fold(spelled) == names.fold(as_path) and paths_under(view, spelled):
+            as_path = spelled          # stored as it is typed: the disk's spelling may be another stored file's name (``docs/A.txt`` beside ``docs/a.txt``, W713)
     except NamesError:
         as_path = None
     if as_path is not None and typed not in ("/",) and paths_under(view, as_path) and not (typed.startswith("+") and not os.path.exists(absolute)):

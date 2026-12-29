@@ -36,8 +36,6 @@ blob/cli_setup.py:_forget_pins | Note | p.note | the pin {} is kept: | x2
 blob/cli_setup.py:_keep_a_way_back | Note | p.note | the copy an earlier run
 blob/cli_setup.py:_keep_a_way_back | Note | p.note | the copy is not checked
 blob/cli_setup.py:_keep_a_way_back | Warning | p.note | no copy is made (--no-backup):
-blob/cli_setup.py:_note_that_all_is_named | Note | p.note | another `sfblob upgrade` began meanwhile,
-blob/cli_setup.py:_say_empty_pins | Note | p.note | empty pins, nothing to name:
 blob/cli_setup.py:_say_made_or_found | Note | p.note | this machine already has store
 blob/cli_setup.py:_say_missing | Warning | p.note | {} {} no stored object,
 blob/cli_setup.py:_say_plan | Warning | p.note | --forget-pins would keep {}: an
@@ -48,6 +46,7 @@ blob/cli_setup.py:_why_not_stored | Note | value | {}/ was not written: {}
 blob/cli_setup.py:_why_not_stored | Note | value | {}/ was written, and stored
 blob/cli_setup.py:cmd_free | Note | p.note | {}
 blob/cli_setup.py:cmd_init | Note | p.note | {}
+blob/cli_setup.py:cmd_migrate | Note | p.note | empty pins, nothing to name:
 blob/cli_setup.py:cmd_migrate | Note | p.note | pins that name objects the
 blob/cli_setup.py:cmd_migrate | Note | p.note | {}
 blob/cli_status.py:_losses | Note | p.note | {} is not a name
@@ -344,9 +343,9 @@ snapshot/cli.py:run_command | Warning | stderr | {}
 snapshot/cli.py:run_command | Warning | stderr | {} is empty, so this
 snapshot/cli.py:run_command | Warning | stdout | these paths are embedded git
 snapshot/cli_args.py:<module> | Note | value | neither the source nor the
+snapshot/cli_checks.py:add_default_excludes | Note | stdout | --default-excludes keeps '*.pyc' for this
+snapshot/cli_checks.py:add_default_excludes | Note | stdout | --default-excludes keeps '{}' for this
 snapshot/cli_checks.py:anchor_leading_slash | Note | value | this vault remembers {}, which
-snapshot/cli_checks.py:resolve_snapshot_settings | Note | stdout | --default-excludes keeps '*.pyc' for this
-snapshot/cli_checks.py:resolve_snapshot_settings | Note | stdout | --default-excludes keeps '{}' for this
 snapshot/cli_checks.py:resolve_snapshot_settings | Note | stdout | the vault's destination was not
 snapshot/cli_checks.py:resolve_snapshot_settings | Note | stdout | {} is inside the repository
 snapshot/cli_checks.py:take_remembered_remote | Note | stdout | --remote was not given, so
@@ -454,7 +453,7 @@ snapshot/vault_store.py:_case_pair_note | Note | value | the folder {} holds two
 snapshot/vault_store.py:note_case_rule_unapplied | Note | stderr | A real run sets core.ignorecase
 snapshot/vault_store.py:say_if_modes_are_lost | Warning | stderr | the volume the vault is
 still.py:line | Note | value | still working: {}.
-upgrade2.py:_add_what_reads | Note | say | {}. It is left where
+upgrade2.py:_add_what_reads | Note | say | {} It is left where
 upgrade2.py:_packs | Note | say | {}/{} is not a name
 upgrade2.py:_require_whole_view | Warning | say | {}.
 upgrade2.py:_take_in | Warning | value | {} large file(s) they need

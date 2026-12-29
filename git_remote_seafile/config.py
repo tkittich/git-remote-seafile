@@ -6,6 +6,7 @@ import sys
 from dataclasses import dataclass
 from typing import Any
 
+from .url import without_password
 from .git_util import (
     get_git_config,
     get_git_config_bool,
@@ -28,6 +29,11 @@ def remote_cap_key(remote_name: str | None) -> str | None:
     return f"remote.{remote_name}.seafilegcmaxpackmib"
 
 
+def _compared(url: str) -> str:
+    """Without a login: a command's own address has none by now, and git's configuration may still hold it (W711)."""
+    return without_password(url.strip()).rstrip("/")
+
+
 def remote_name_for_url(url: str) -> str | None:
     """The name of the configured remote whose URL is *url*, for commands given only a URL."""
     if not url:
@@ -35,13 +41,13 @@ def remote_name_for_url(url: str) -> str | None:
     out, _err, code = run_git(["config", "--get-regexp", r"^remote\..*\.url$"])
     if code != 0:
         return None
-    wanted = url.rstrip("/")
+    wanted = _compared(url)
     names: list[str] = []
     for line in out.decode("utf-8", errors="replace").splitlines():
         key, _, value = line.partition(" ")
         if key.startswith("remote.") and key.endswith(".url"):
             name = key[len("remote."):-len(".url")]
-            if value.strip().rstrip("/") == wanted:
+            if _compared(value) == wanted:
                 return name
             names.append(name)
     # Git rewrites a remote's URL by ``url.<base>.insteadOf`` before it reaches the helper, so a
@@ -49,7 +55,7 @@ def remote_name_for_url(url: str) -> str | None:
     # other one (ROADMAP G8.2: its learned pack cap was missed and a 413 repeated).
     for name in names:
         rewritten, _err, code = run_git(["ls-remote", "--get-url", name])
-        if code == 0 and rewritten.decode("utf-8", errors="replace").strip().rstrip("/") == wanted:
+        if code == 0 and _compared(rewritten.decode("utf-8", errors="replace")) == wanted:
             return name
     return None
 

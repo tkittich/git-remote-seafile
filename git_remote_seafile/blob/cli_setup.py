@@ -318,12 +318,11 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     _keep_a_way_back(p, args, store)          # before 0.11 is stopped from writing, which cannot be taken back
     if args.dry_run:
         return _say_plan(p, name, store, plan, _pins_without_bytes(store, st, plan) if args.forget_pins else [])
-    written, last = 0, plan
+    written = 0
     failed: "list[str]" = []
 
     def write(what: "overlay_migrate.Plan") -> None:
-        nonlocal written, last
-        last = what          # what the last pass named
+        nonlocal written
         failed.extend(sorted({path.rsplit("/", 1)[0] for path in what.missing} - set(failed)))          # nothing is locked or forgotten over a store that lacks a file it names
         if new := [path for path in what.missing if path not in plan.missing]:          # lost since the first pass: named too, and part of the answer
             plan.missing += new
@@ -342,14 +341,15 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         _stop_and_name_again(p, store, sess, args, write, failed)
         p.line("0.11 machines can still read this store and can no longer write to it (stop any that is writing now, and run `sfblob upgrade --name-all` once more if one was)")
     if not failed:
-        _note_that_all_is_named(p, sess, last)          # only now: until then `free` frees nothing and a plain rerun names again
+        store.all_named()          # only now: until then `free` frees nothing and a plain rerun names again
     hollow_pins = _forget_pins(p, sess) if args.forget_pins and not failed else 0
     if plan.holes:
         by_pin: "dict[str, int]" = {}
         for pin, _h in plan.holes:
             by_pin[pin] = by_pin.get(pin, 0) + 1
         p.note("Note: pins that name objects the store does not hold (0.11 allowed it): " + ", ".join(f"{pin} ({_n(k, 'object')})" for pin, k in sorted(by_pin.items())))
-    _say_empty_pins(p, plan.empty_pins)
+    if plan.empty_pins:
+        p.note("Note: empty pins, nothing to name: " + ", ".join(plan.empty_pins))
     p.line(f"store {name}: migrated {_n(written, 'folder')}" + (f", {_n(len(plan.layers) - len(todo), 'folder')} already there" if len(plan.layers) != len(todo) else "")
            + f"; {_n(plan.files, 'file')} in all, {plan.named} named from a record or the put log, the rest sha256-NAME")
     if todo:
@@ -357,30 +357,6 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     p.line("next: sfblob ls migrated")
     p.result({"store": name, "folders": written, "already": len(plan.layers) - len(todo), "files": plan.files, "holes": len(plan.holes), "failed": failed, "missing": plan.missing})
     return 1 if failed or hollow_pins else 0
-
-
-def _say_empty_pins(p: Printer, names: "list[str]") -> None:
-    if names:
-        p.note("Note: empty pins, nothing to name: " + ", ".join(names))
-
-
-def _note_that_all_is_named(p: Printer, sess: Session, last: Any) -> None:
-    """Take the note that names are owed out of the store, and then look once more at what the *last* pass named: a library put back just before had taken those names away, and the note with
-    them would have been the only thing that keeps the objects (W708).  One put back later brings the note back too."""
-    store = sess.store
-    if not store.names_owed:          # as this run read it: one that another run set since is that run's to take out
-        return
-    if not store.all_named(last.covered):
-        p.note("Note: another `sfblob upgrade` began meanwhile, so `free` frees nothing until it is done: if it was stopped, run `sfblob upgrade` again")
-    there = False
-    try:
-        named = {(path, h) for layer in overlay_ops.proved_read(sess.writer).valid_layers() for path, h in overlay.files_of(layer).items()}          # deleted since by another machine: its delete stands
-        there = store.locked_now() and all((path, h) in named for layer in last.layers for path, (h, _s) in layer.files.items())
-    finally:
-        if not there and store.locked:
-            store.owe_names()
-    if not there:
-        raise StoreError("the library was put back to an earlier state, or changed, while the last names were written: run `sfblob upgrade` again")
 
 
 def _say_missing(p: Printer, missing: "list[str]") -> None:
@@ -415,7 +391,7 @@ def _first_plan(sess: Session, st: overlay.Store, args: argparse.Namespace) -> A
     """What this run names.  In a store that is locked already no pass follows this one, so its listings of the objects are proved."""
     from . import overlay_migrate
     store, every = sess.store, True if getattr(args, "name_all", False) else None
-    last = store.locked and (every or store.names_owed) and not args.dry_run
+    last = store.locked and (every or store.names_owed or overlay_migrate.names_owed(st)) and not args.dry_run
     return overlay_migrate.make_plan(store, st, [Path(x) for x in args.record], every=every, blobs=_blobs_now(sess, st) if last else None)
 
 

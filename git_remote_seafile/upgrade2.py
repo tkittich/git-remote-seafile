@@ -133,8 +133,28 @@ def _packs(client: SeafileClient, repo_id: str, folder: str, say: "Callable[[str
     return packs, idx
 
 
+class NotChecked(UpgradeError):
+    """Git was stopped over a packfile that is what its own checksum says: nothing is known about it."""
+
+
 class _Damaged(UpgradeError):
-    """A packfile that downloaded whole and cannot be indexed."""
+    """A packfile that downloaded whole and whose bytes are not what its own checksum says."""
+
+
+def _sums_up(pack: Path) -> bool:
+    """Whether the packfile ends with the checksum of what is before it: then what git could not do with it is not the file's fault (W714)."""
+    import hashlib
+
+    data = pack.stat().st_size
+    for kind, length in ((hashlib.sha1, 20), (hashlib.sha256, 32)):
+        digest, left = kind(), data - length
+        with open(pack, "rb") as fh:
+            while left > 0 and (chunk := fh.read(min(1 << 20, left))):
+                digest.update(chunk)
+                left -= len(chunk)
+            if data > length and fh.read() == digest.digest():
+                return True
+    return False
 
 
 class _Walk:
@@ -164,7 +184,12 @@ class _Walk:
                     self.client, self.repo_id, folder, name, size, idx.get(name[:-5] + ".idx"), self.local, self.bare, self.env,
                     lambda done, total: None)
             except RuntimeError as exc:          # W355
+                whole = size > 0 and _sums_up(self.local / name)          # asked first: a damaged header can claim a size that git has no memory for
                 (self.local / name).unlink(missing_ok=True)
+                if whole:
+                    raise (NotChecked if isinstance(exc, git_util.GitStopped) else UpgradeError)(
+                        f"the packfile {folder.strip('/')}/{name} could not be checked on this computer ({exc}). That does not mean it is damaged: leave it where it is, and run the "
+                        "command again, or on another computer. If every computer says this of it, move it out of the folder in the web interface, keep it, and run the command again") from exc
                 raise _Damaged(f"the packfile {folder.strip('/')}/{name} is damaged and cannot be read ({exc}). Restore that file from the library's history, "
                                "or move it out of the folder in the web interface, then run the command again") from exc
             if problem is not None:
@@ -1292,7 +1317,8 @@ def _add_what_reads(walk: "_Walk", folder: str, packs: "dict[str, int]", idx: "d
         try:
             walk.add(folder, {name: size}, idx)
         except _Damaged as exc:
-            say(f"Note: {exc}. It is left where it is and not taken in; a branch or tag that needs it is recorded as broken.")
+            say(f"Note: {str(exc).partition(' Restore that file')[0]} It is left where it is and not taken in; a branch or tag that needs it is recorded as broken. Once that file is "
+                "restored from the library's history, run 'git-remote-seafile repair <url>'.")
             del packs[name]
 
 
@@ -1347,27 +1373,19 @@ def _needed_by_taken_in(walk: "_Walk", head: repolog.Head, tips: "list[str]", fo
     return needed
 
 
-def _out_of_use(client: SeafileClient, repo_id: str, base: str, state: repolog.State, wanted: "set[str]") -> "dict[str, dict[str, int]]":
-    """One copy of each *wanted* large file that a cleanup took out of use and that is still there, as ``{fan-out folder: {name: size}}``: recorded as lost it was deleted with its month (W710)."""
+def _out_of_use(client: SeafileClient, repo_id: str, base: str, wanted: "set[str]") -> "dict[str, dict[str, int]]":
+    """One whole copy of each *wanted* large file that no index names and that is there all the same, as ``{fan-out folder: {name: size}}``: recorded as lost, one that a cleanup had taken out of
+    use was deleted with its month (W710).  The folders say what is there and the bytes what it is; a retired list that is gone just now said "nowhere" (W715)."""
     found: "dict[str, dict[str, int]]" = {}
-    if not wanted:
-        return found
-    named: "dict[str, set[str]]" = {}
-    for item in state.retired:
-        try:
-            names = lists2.read_list(client, repo_id, base, item.name, item.sha256)
-        except lists2.DamagedList:          # it cannot be read now or later; `doctor` says so
-            continue
-        except SeafileAPIError as exc:
-            raise UpgradeError(f"the retired list {item.name} could not be read ({exc}), so nothing was taken in and nothing was recorded as lost; run the command again") from exc
-        for name in names:
-            leaf = name.rpartition("/")[2]
-            if name.startswith(f"{payload2.FOLDER}/") and leaf[:64] in wanted and payload2.parse_name(leaf) is not None:
-                named.setdefault(leaf[:2], set()).add(leaf)
-    for prefix, leaves in sorted(named.items()):
-        one = {name[:64]: (name, size) for name, size in sorted(file_sizes(entries_of(client, repo_id, f"{base}/{payload2.FOLDER}/{prefix}"), leaves).items())}
-        if one:
-            found[prefix] = dict(one.values())
+    try:
+        for prefix in sorted({sha[:2] for sha in wanted}):
+            folder = f"{base}/{payload2.FOLDER}/{prefix}"
+            for name, size in sorted(file_sizes(entries_of(client, repo_id, folder)).items()):
+                held = {leaf[:64] for leaf in found.get(prefix, ())}
+                if payload2.parse_name(name) is not None and name[:64] in wanted - held and hash_of(client, repo_id, f"{folder}/{name}") == name[:64]:
+                    found.setdefault(prefix, {})[name] = size
+    except SeafileAPIError as exc:
+        raise UpgradeError(f"the large files that are out of use could not be looked through ({exc}), so nothing was taken in and nothing was recorded as lost; run the command again") from exc
     return found
 
 
@@ -1393,7 +1411,7 @@ def _take_in_old_payload(client: SeafileClient, repo_id: str, base: str, head: r
         adopted, skipped = payload2.copy_under_new_names(client, repo_id, base, old_root, pick, head.top + 1)
         if skipped:          # they are on the server: recorded as lost they would never be tried again
             raise UpgradeError(f"{skipped} large file(s) could not be copied, so nothing was taken in and nothing was recorded as lost; run the command again")
-    kept = _out_of_use(client, repo_id, base, head.state, wanted - {n[:64] for n in adopted})
+    kept = _out_of_use(client, repo_id, base, wanted - {n[:64] for n in adopted})
     if kept:
         again, skipped = payload2.copy_under_new_names(client, repo_id, base, f"{base}/{payload2.FOLDER}", kept, head.top + 1)
         if skipped:

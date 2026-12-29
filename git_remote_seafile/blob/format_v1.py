@@ -26,6 +26,8 @@ from .. import later
 
 V = 1
 GZ = ("layer", "pending", "undo")
+#: Who wrote a pending file.  ``name``: an upgrade, over objects that were in the store before it: such a file only ever keeps, because a run that stops makes none of them garbage (W707).
+PENDING_FOR = ("put", "undo", "name")
 MAX_COMPRESSED = 16 * 1024 * 1024         # a writer refuses to write more (about 320,000 files in a layer)
 MAX_DECOMPRESSED = 128 * 1024 * 1024      # a writer refuses to write, and a reader to inflate, more than this (a bomb guard)
 MAX_SEQ = 9_999_999_999
@@ -193,7 +195,7 @@ def _validate(o: Any, kind: str) -> None:
         for k in ("skipped", "followed"):
             _sorted_distinct(links.get(k), _check_path, f"links.{k}")
     elif kind == "pending":
-        if not _bounded(o.get("ttl"), MAX_TTL, 1) or o.get("for") not in ("put", "undo"):
+        if not _bounded(o.get("ttl"), MAX_TTL, 1) or o.get("for") not in PENDING_FOR:
             raise FormatError("pending fields")
         _sorted_distinct(o.get("objects"), _check_hex, "objects")
     elif kind == "delete":

@@ -17,6 +17,7 @@ from typing import Any
 
 from ..client_base import ListedButUnreadableError
 from . import gcreport, pins, putlog, record, refs
+from .overlay import files_of
 from .overlay_put import FileSpec, OverlayWriter
 from .store import Store
 
@@ -43,8 +44,6 @@ class Plan:
     missing: "list[str]" = field(default_factory=list)                  # migrated names whose stored object is gone
     named: int = 0                                                      # files named from a record file or the put log
     notes: "list[str]" = field(default_factory=list)
-    covered: "set[str]" = field(default_factory=set)                    # the notes of upgrades that were in the store before the objects were listed
-    every: bool = False                                                 # it names every object nothing names, not only what pins hold
 
     @property
     def files(self) -> int:
@@ -132,12 +131,22 @@ def _named_before(view: "dict[str, tuple[str, int, int, bool]]", folder: str, re
     return {leaf: entry for leaf, entry in have.items() if not (entry[0] in recorded and leaf.startswith(f"sha256-{entry[0][:12]}"))}
 
 
+def names_owed(st: Any) -> "set[str]":
+    """The objects an upgrade that stopped was about to name and that never had a ``migrated/`` name: its pending file stays until they do (W707).  One whose name a person deleted since is not owed again."""
+    wanted = {h for pf in st.pending if pf.obj["for"] == "name" for h in pf.obj["objects"]}
+    if wanted:
+        for layer in st.valid_layers():
+            wanted.difference_update(h for p, h in files_of(layer).items() if p.startswith(f"{PREFIX}/"))
+    return wanted
+
+
 def make_plan(store: Store, st: Any, records: "list[Path]", *, every: "bool | None" = None, blobs: "Any" = None) -> Plan:
     """What would be written, from the store as it is now: pins read strictly (a vanished pin stops the plan), object sizes from the whole ``blobs/`` listing, and the view of the overlay
     to tell what is already named.  *every* (default: while the store is not locked, or an upgrade that locked it did not finish) names under ``_unpinned/`` every object no ``migrated/`` name holds, **also one another layer or a
     pending file already names**: 0.11 may refer to it from outside the store, and naming too much costs nothing.  *blobs*: as for ``gcreport.scan``."""
     every = not store.locked or store.names_owed if every is None else every
-    plan = Plan(every=every, covered=store.upgrades_noted())          # as last read: one read earlier covers fewer, never more
+    owed = names_owed(st)
+    plan = Plan()
     report = gcreport.scan(store, blobs)
     held = pins.read_all(store, strict=True)
     recorded: "set[str]" = set()
@@ -169,7 +178,7 @@ def make_plan(store: Store, st: Any, records: "list[Path]", *, every: "bool | No
             continue
         plan.layers.append(Layer(f"{PREFIX}/{name}", files, meta=meta))
     under = {v[0] for p, v in view.items() if p.startswith(f"{PREFIX}/")}
-    loose = [h for h in report.unused if h not in under] if every else []
+    loose = [h for h in report.unused if h not in under and (every or h in owed)]
     earlier = {p: (v[0], v[1]) for p, v in view.items() if p.startswith(f"{PREFIX}/{UNPINNED}/")}      # what an earlier run named: the layer is complete for the folder, so it must name them again
     if loose or earlier:
         files = dict(earlier)
@@ -195,10 +204,8 @@ def make_plan(store: Store, st: Any, records: "list[Path]", *, every: "bool | No
 def write_plan(writer: OverlayWriter, plan: Plan, *, now_ns: "int | None" = None) -> "Iterator[tuple[Layer, Any]]":
     """One put per layer that is not already there; gives ``(layer, PutResult)`` after each, so that what is written is said when a later one stops.  The objects are in the store: a spec has a hash and a size and no source."""
     when = now_ns if now_ns is not None else time.time_ns()
-    if plan.every and writer.store.locked and any(not layer.already and not layer.hollow for layer in plan.layers):
-        writer.store.owe_names()          # before a pending file names anything.  A pass over the pins alone needs no note: the pins keep what it names, and it could take out another run's
     for layer in plan.layers:
         if layer.already or layer.hollow:          # a hollow one cannot be written (the put refuses it); it is in ``plan.missing``, and the others go on
             continue
         specs = [FileSpec(path, None, *layer.meta.get(path, (when, False)), digest=h, size=s) for path, (h, s) in sorted(layer.files.items())]
-        yield layer, writer.put(specs, complete=(layer.folder,))
+        yield layer, writer.put(specs, complete=(layer.folder,), lease_for="name")

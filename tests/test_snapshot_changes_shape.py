@@ -13,7 +13,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from _helpers import requires_non_ascii_names  # noqa: E402
 from test_snapshot_payload import _PayloadFixture  # noqa: E402
 
-from git_remote_seafile.snapshot import branches, common, gitrun, hashing, payload_cli, payload_upload, prewrite, restore_run, vault_store  # noqa: E402
+from git_remote_seafile.snapshot import branches, common, first_run, gitrun, hashing, payload_cli, payload_upload, prewrite, restore_run, run_settings, stage, vault_store  # noqa: E402
 
 
 class WhileTheLargeFilesUpload(_PayloadFixture):
@@ -358,6 +358,19 @@ class ARunThatFails(_PayloadFixture):
             self.assertNotEqual(rc, 0, err)
             self.assertEqual(self._excludes(), ["tmp"], wrong)
 
+    def test_a_run_stopped_in_any_walk_remembers_its_excludes(self):
+        """W718: the walk for ``--default-excludes`` comes first, and a first run had no vault yet to remember them in."""
+        with unittest.mock.patch.object(payload_upload, "find_payload_files", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.snapshot("--exclude", "tmp")
+        self.assertEqual(self._excludes(), ["tmp"])
+        self.assertEqual(self.snapshot("--default-excludes")[0], 0)
+        with unittest.mock.patch.object(first_run, "default_exclude_candidates", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.snapshot("--exclude", "tmp", "--exclude", "private")
+        self.assertEqual(self._excludes(), ["tmp", "private"])
+        with unittest.mock.patch.object(stage, "source_tracked_paths", side_effect=common.SnapshotError("git could not read the repository")):
+            self.assertEqual(self.snapshot("--exclude", "tmp", "--exclude", "private", "--exclude", "more")[0], 1)
+        self.assertEqual(self._excludes(), ["tmp", "private", "more"])
+
     def test_the_excludes_of_a_first_run_are_remembered_when_it_stops_at_its_identity(self):
         with unittest.mock.patch.object(vault_store, "ensure_identity", side_effect=common.SnapshotError("no identity")):
             self.assertEqual(self.snapshot("--exclude", "private")[0], 1)
@@ -437,6 +450,66 @@ class BetweenTwoRuns(_PayloadFixture):
         rc, out, err = self.run_tool("payload", "verify", "all", "--remote", self.remote)
         self.assertEqual(rc, 0, out + err)
         self.assertNotIn("damaged", out + err)
+
+
+class ARepositoryOfThePersonsOwn(_PayloadFixture):
+    """W717: ``<source>-vault`` is the default name of the vault, and a clone of that name was taken for it: its index was replaced,
+    what was staged there pruned, and the next commit deleted every file."""
+
+    def _git(self, *args: str) -> str:
+        return subprocess.run(["git", "-C", str(self.own), *args], capture_output=True, text=True, check=True).stdout
+
+    def setUp(self):
+        super().setUp()
+        self.own = self.case / "own"
+        self.own.mkdir()
+        self._git("init", "-q")
+        self._git("symbolic-ref", "HEAD", "refs/heads/main")
+        (self.own / "a.md").write_text("mine\n")
+        self._git("add", ".")
+
+    def _refused(self) -> None:
+        before, config, status = self._git("status", "--porcelain"), (self.own / ".git" / "config").read_bytes(), self._git("ls-files", "-s")
+        for command in ((self.src, "--vault", self.own, "--remote", self.remote, "--exclude", "x"), ("maintain", "--vault", self.own, "--full-repack")):
+            rc, _out, err = self.run_tool(*command)
+            self.assertEqual(rc, 1, err)
+            self.assertIn("a git repository of your own and not a vault", err)
+        self.assertEqual((self._git("status", "--porcelain"), (self.own / ".git" / "config").read_bytes(), self._git("ls-files", "-s")), (before, config, status))
+
+    def test_is_not_the_vault(self):
+        self._refused()          # nothing committed yet
+        self._git("-c", "user.name=x", "-c", "user.email=x@example.invalid", "commit", "-qm", "mine")
+        self._refused()
+        self._git("remote", "add", "origin", "https://example.invalid/x.git")
+        self._git("tag", "snapshot")          # a name that only ends like a vault's branch
+        self._git("branch", "team/snapshot")
+        self._refused()
+
+    def test_a_worktree_is_not_the_vault_either(self):
+        self._git("-c", "user.name=x", "-c", "user.email=x@example.invalid", "commit", "-qm", "mine")
+        self._git("worktree", "add", "-q", str(self.case / "tree"))
+        rc, _out, err = self.run_tool(self.src, "--vault", self.case / "tree", "--remote", self.remote)
+        self.assertEqual(rc, 1)
+        self.assertIn("a git repository of your own and not a vault", err)
+
+    def test_what_a_run_made_is_a_vault(self):
+        """An empty repository, one whose first run was stopped before its commit or before its settings were written, and a clone of one with a branch of another name."""
+        self._git("rm", "-q", "--cached", "a.md")
+        (self.own / ".git" / "index").unlink()
+        run_settings.refuse_another_repository(self.own)
+        with unittest.mock.patch.object(run_settings, "remember_settings", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.snapshot("--branch", "nightly")
+        self.assertNotIn("snapshot.source", subprocess.run(["git", "-C", str(self.vault), "config", "--local", "--list"], capture_output=True, text=True).stdout)
+        run_settings.refuse_another_repository(self.vault)
+        subprocess.run(["git", "clone", "-q", str(self.vault), str(self.case / "clone")], check=True, capture_output=True)
+        run_settings.refuse_another_repository(self.case / "clone")
+        subprocess.run(["git", "-C", str(self.vault), "update-ref", "-d", "refs/heads/nightly"], check=True)
+        subprocess.run(["git", "-C", str(self.vault), "config", "--local", "--remove-section", "snapshot"], check=True)
+        (self.vault / "desktop.ini").write_text("")          # the system's own
+        run_settings.refuse_another_repository(self.vault)
+        (self.vault / "desktop.ini").unlink()
+        subprocess.run(["git", "-C", str(self.vault), "config", "--local", "--unset-all", "core.quotepath"], check=True)          # as a --dry-run of 0.8 to 0.11 left it
+        run_settings.refuse_another_repository(self.vault)
 
 
 del _PayloadFixture

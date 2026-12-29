@@ -222,7 +222,6 @@ class Store:
         self.verify_by_download = verify_by_download
         self._factory = factory
         self._marker_checked = False
-        self._our_note = f"{NAMES_OWED}:{uuid.uuid4().hex[:8]}"          # of an upgrade by this run
         self._read_only_because: "list[str]" = []          # ``ro_compat`` features of the marker this version lacks
         self.overlay_writer = False                        # set by the overlay commands and writer: only they put into a locked store
         self.typed_store = ""                              # the ``--store`` the person typed, for the commands a warning advises (``names.with_store``)
@@ -473,43 +472,25 @@ class Store:
         object nothing named was freed (W684)."""
         return self.locked and NAMES_OWED in self.marker.get("compat", [])
 
-    def upgrades_noted(self) -> "set[str]":
-        """The notes of the upgrades that have not finished, as last read: ``names-owed`` for every version, and beside it one with an id for each run, so that no run takes out another's."""
-        return {name for name in self.marker.get("compat", []) if name.partition(":")[0] == NAMES_OWED}
-
-    def _with_our_note(self, marker: "dict[str, Any]") -> "dict[str, Any]":
-        return dict(marker, compat=sorted({*marker.get("compat", []), NAMES_OWED, self._our_note}))
-
     def lock(self, *, names_owed: bool = False) -> None:
         """Put ``LOCK`` into the marker, and prove it by reading the marker back.  *names_owed*: an upgrade's, which still has to name what 0.11 stored before it."""
         if self.locked:
             return
         self.require_writable()
         marker = dict(self.marker, ro_compat=sorted([*self.marker.get("ro_compat", []), LOCK]))
-        self._replace_marker(self._with_our_note(marker) if names_owed else marker, "lock the store against 0.11 writers")
+        if names_owed:
+            marker["compat"] = sorted({*self.marker.get("compat", []), NAMES_OWED})
+        self._replace_marker(marker, "lock the store against 0.11 writers")
         if LOCK not in self.marker.get("ro_compat", []):
             raise StoreError(f"{self.root}/{MARKER} does not show the lock written a moment ago: run the command again")
 
-    def owe_names(self) -> None:
-        """Before a naming pass over a store that is locked already: a pass that stops leaves a pending file, and once that is old ``free`` took every object it names for garbage (W707)."""
+    def all_named(self) -> None:
+        """The last naming pass ended: take ``NAMES_OWED`` out of the marker as it is now."""
         self._read_marker()
-        if self._our_note not in self.upgrades_noted():
-            self._replace_marker(self._with_our_note(self.marker), "note in the store that objects are being named")
-        if self._our_note not in self.upgrades_noted():
-            raise StoreError(f"{self.root}/{MARKER} does not show what was written into it a moment ago: run the command again")
-
-    def all_named(self, covered: "set[str]") -> bool:
-        """The last naming pass ended: take our note out of the marker as it is now, and the *covered* ones, which were there before that pass listed the objects.  Is none left?
-        One that came later is of a run that may name what this one did not see (W707)."""
-        self._read_marker()
-        done = (covered | {self._our_note}) - {NAMES_OWED}
-        others = self.upgrades_noted() - done - {NAMES_OWED}
-        if self.upgrades_noted() & ({*done} if others else {*done, NAMES_OWED}):
-            keep = [name for name in self.marker["compat"] if name not in done and (others or name != NAMES_OWED)]
-            self._replace_marker(dict(self.marker, compat=keep), "note in the store that its upgrade ended")
-        if self.upgrades_noted() & done or not others and NAMES_OWED in self.upgrades_noted():
+        if self.names_owed:
+            self._replace_marker(dict(self.marker, compat=[name for name in self.marker["compat"] if name != NAMES_OWED]), "note in the store that its upgrade ended")
+        if self.names_owed:
             raise StoreError(f"{self.root}/{MARKER} still says that an upgrade is not finished: run the command again")
-        return not others
 
     def _replace_marker(self, marker: "dict[str, Any]", what: str) -> None:
         """Write *marker* (*what* it does) and read back what is there.  A refused write that landed all the same is no failure."""

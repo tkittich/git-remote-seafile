@@ -127,13 +127,14 @@ def path_as_typed(path: str) -> str:
 
 
 def library_address(address: str, server: str) -> str:
-    """The address of the library *address* is in: a folder's path goes behind it (W706).  *server* is written out where the library's name would be read as a server's with a longer path."""
+    """The address of the library *address* is in: a folder's path goes behind it (W706).  *server* (its host) is written out where the library's name would be read as a server's with a longer path."""
     meant = parse_seafile_url(address)
     bare = "seafile://" + path_as_typed(meant.library_name)
     longer = _place(f"{bare}/a/b")
     if meant.server_url is None and longer is not None and (longer.server_url, longer.library_name) == (None, meant.library_name):
         return bare
-    return f"seafile://{(meant.server_url or server).rstrip('/')}/{path_as_typed(meant.library_name)}"
+    host = "/".join((meant.server_url or server).split("/")[:3])          # a server under a path has no spelling here: the parser would read the path as the library (W712); the login knows it
+    return f"seafile://{host}/{path_as_typed(meant.library_name)}"
 
 
 def without_password(typed: str) -> str:

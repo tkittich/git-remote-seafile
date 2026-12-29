@@ -143,10 +143,11 @@ def run_command(args: argparse.Namespace) -> int:
             # own source (review c305b0a gemini-S4-6).
             vault = vault_store.expand_path(args.vault)
             guards.check_paths_are_unsynced(("vault", vault), allow_synced=args.allow_synced)
+            run_settings.refuse_another_repository(vault)
             return profile.maintain_vault(vault, full_repack=args.full_repack)
 
         source, vault, remote, code_remote, exclude, branch = (
-            cli_checks.resolve_snapshot_settings(args)
+            cli_checks.resolve_snapshot_settings(args, walk=bool(args.status or args.maintain))
         )
         address = remote or address
 
@@ -167,10 +168,20 @@ def run_command(args: argparse.Namespace) -> int:
         if args.dry_run and remote:
             print(f"dry run -- would push the vault to {remote}")
 
-        def keep_excludes(config: "dict[str, list[str]]") -> None:
-            if not args.dry_run and not args.no_push:
-                run_settings.remember_new_excludes(vault, exclude, config, derived=getattr(args, "derived_excludes", None),
-                                                   default_excludes=bool(getattr(args, "default_excludes_on", False)), exclude_anchor=bool(getattr(args, "exclude_anchor_on", False)))
+        begun = False
+
+        def before_walk() -> None:
+            """Once the command line is judged, and before the first walk over the source, which may refuse or be stopped: the vault, a new one too, knows what is to be left out (W703, W718)."""
+            nonlocal begun
+            if begun:
+                return
+            begun = True
+            defaults = bool(getattr(args, "default_excludes_on", False))
+            if not args.dry_run and not args.no_push and (exclude or defaults):
+                vault_store.ensure_vault(vault, branch)
+                run_settings.remember_new_excludes(vault, exclude, run_settings._read_local_config_map(vault), derived=None, default_excludes=defaults,
+                                                   exclude_anchor=bool(getattr(args, "exclude_anchor_on", False)))
+            cli_checks.add_default_excludes(args, source, exclude)
 
         branches.refuse_a_confusing_name(vault / ".git", branch)
         size_typed = args.payload_min_size is not None and not args.no_payload
@@ -179,9 +190,6 @@ def run_command(args: argparse.Namespace) -> int:
             no_payload=args.no_payload,
         )
         payload_ratio = payload_cli.resolve_payload_ratio(args.payload_auto_ratio, vault)
-        def before_walk() -> None:
-            if (vault / ".git").is_dir():          # not only when the run ends: the walk may stop it (W703)
-                keep_excludes(run_settings._read_local_config_map(vault))
         payload_survey = payload_upload.new_survey()
         payload_min, payload_candidates, payload_rule = payload_cli.plan_payload(
             args.payload_min_size, remote, source, exclude,
@@ -209,6 +217,7 @@ def run_command(args: argparse.Namespace) -> int:
                     ratio=payload_ratio, ratio_typed=args.payload_auto_ratio is not None,
                     survey=payload_survey, sampled=band, size_typed=size_typed,
                 )
+        before_walk()          # without large-file mode nothing has walked yet
         payload_cli.warn_payload_options_without_payload(args, payload_min)
         payload_skip = frozenset(payload_candidates)
         git_dir = vault_store.ensure_vault(vault, branch)
@@ -216,7 +225,6 @@ def run_command(args: argparse.Namespace) -> int:
         # the remembered settings below: none of them writes a key another one
         # compares against, so the map cannot go stale between the three.
         vault_config = run_settings._read_local_config_map(vault)
-        keep_excludes(vault_config)          # a vault made just now
         if payload_tuning and payload_tuning.get("upload"):
             # Just measured, not yet remembered (that waits for a complete run).
             vault_config["snapshot.uplink"] = [str(payload_tuning["upload"])]

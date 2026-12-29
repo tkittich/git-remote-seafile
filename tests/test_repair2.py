@@ -818,12 +818,23 @@ class Repair2Tests(unittest.TestCase):
         said: "list[str]" = []
         self.addCleanup(os.chdir, os.getcwd())          # in process, repair asks git about the current folder: this test's clone, never the checkout (shallow on one CI leg)
         os.chdir(self.src)
-        with patch.object(scratch, "scratch_shortfall", lambda needed, where=None: next(answers)):
+        with patch.object(scratch, "scratch_shortfall", lambda needed, where=None: next(answers, "it needs more room")):
             before, named = len(self.stub.log), {p.name for p in self.head().state.packs}
             repair2.repair(self.client, self.rid, REPO, say=said.append)
         fetched = {m.group(0) for _verb, path in self.stub.log[before:] for m in [re.search(r"pack-[0-9a-f-]+\.pack", path)] if m and "/dir/" not in path}
         self.assertLessEqual(fetched, named | {p.name for p in self.head().state.packs}, "a retired pack was downloaded")
         self.assertTrue(any("retired packfiles are not looked through" in line for line in said), said)
+
+    def test_only_the_largest_retired_packs_are_left_out_when_the_disk_is_small(self):
+        from git_remote_seafile import repair2, scratch
+        looked: "list[str]" = []
+        with unittest.mock.patch.object(scratch, "scratch_shortfall", lambda needed, where=None: "no room" if needed >= scratch.scratch_needed(1000, read_back=0) else None), \
+                unittest.mock.patch.object(upgrade2._Walk, "add", lambda walk, folder, packs, idx: looked.extend(packs)):
+            with tempfile.TemporaryDirectory() as tmp:
+                said: "list[str]" = []
+                repair2._walk_of_retired(self.client, self.rid, "/f", self.head().state, {}, {"small": 10, "huge": 5000}, {}, pathlib.Path(tmp), [], repair2._Run(), said.append)
+        self.assertEqual((looked, len(said)), (["small"], 1), said)
+        self.assertIn("1 of the 2 retired packfiles are not looked through", said[0])
 
     def test_retired_packs_that_do_not_make_a_branch_whole_repair_nothing(self):
         self._merged()

@@ -304,6 +304,23 @@ class TheDeleteAndUndo(_Cli):
         self.assertEqual(self.view()["a.txt"][0], hashlib.sha256(b"new").hexdigest())
 
 
+class TwoNamesThatDifferByCase(_Cli):
+    def test_the_one_that_is_typed_is_meant(self):
+        """W713: on a disk that ignores case ``docs/A.txt`` was read as the ``docs/a.txt`` that lies there, and that one, stored too, was deleted."""
+        self.assertEqual(self.sf("init", ADDRESS)[0], 0)
+        writer = op.OverlayWriter(self.store, "linux")
+        one, two = self.write("one", b"1", base=self.elsewhere), self.write("two", b"22", base=self.elsewhere)
+        writer.put([op.FileSpec("docs/A.txt", one, 1), op.FileSpec("docs/a.txt", two, 1)])
+        self.write("docs/a.txt", b"22")
+        self.assertEqual(self.sf("delete", "--yes", "docs/A.txt")[0], 0)
+        self.assertEqual(sorted(writer.read_store().view()), ["docs/a.txt"])
+        self.assertEqual(self.sf("undo", "docs/A.txt")[0], 0)
+        self.assertEqual(sorted(writer.read_store().view()), ["docs/A.txt", "docs/a.txt"])
+        if sys.platform == "win32":
+            self.assertEqual(self.sf("delete", "--yes", "DOCS/a.txt")[0], 0)          # stored nowhere as it is typed: the file on the disk says which
+            self.assertEqual(sorted(writer.read_store().view()), ["docs/A.txt"])
+
+
 class TheTopOfAPlace(_Cli):
     def test_delete_of_a_whole_drive_or_share_is_refused_and_a_posix_file_at_the_top_is_not_a_place(self):
         """Round 27 (Gemini C2): after the A11 change ``_is_place("+abs/e")`` was False and ``delete +abs/e`` removed every file stored from that drive."""

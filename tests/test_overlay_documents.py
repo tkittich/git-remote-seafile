@@ -160,11 +160,13 @@ class TheCheckBesideTheTwoRoutes(unittest.TestCase):
     """What a cleanup is about to free, asked once more: is it in the view, or in the file of an upload that still runs?"""
 
     def test_an_upload_that_may_still_run_keeps_what_it_names(self):
-        pending = SimpleNamespace(mtime=1000, obj={"ttl": 100, "objects": ["b" * 64]})
+        pending = SimpleNamespace(mtime=1000, obj={"for": "put", "ttl": 100, "objects": ["b" * 64]})
         store = SimpleNamespace(view_entries=lambda: {"a.txt": ("a" * 64, 1)}, pending=[pending])
         found = lambda now: overlay.Store.candidates_in_use(store, {"a" * 64, "b" * 64, "c" * 64}, now, drift=10)          # noqa: E731
         self.assertEqual(found(1110), ["a" * 64, "b" * 64])
         self.assertEqual(found(1111), ["a" * 64])
+        pending.obj["for"] = "name"          # an upgrade's: what it names was there before it
+        self.assertEqual(found(1111), ["a" * 64, "b" * 64])
 
 
 if __name__ == "__main__":

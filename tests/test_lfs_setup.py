@@ -396,6 +396,17 @@ class TestStaleLfsDestination(_Repo):
         git(self.repo, "remote", "add", "gh", "https://github.com/x/y.git")
         self.assertIsNone(stale_lfs_destination())                     # only another forge
 
+    def test_a_login_in_either_address_makes_no_other_place(self):
+        """W711: the settings hold the address without its password, git's configuration as it was typed."""
+        git(self.repo, "remote", "add", "origin", "seafile://https://me:s3cret@host.example/lib/proj")
+        self.setup_lfs()
+        self.assertIsNone(stale_lfs_destination())
+        args = git(self.repo, "config", "lfs.customtransfer.seafile.args").stdout.strip()
+        self.assertIn("https://host.example/", args)
+        git(self.repo, "config", "lfs.customtransfer.seafile.args", args.replace("https://host.example/", "https://me:s3cret@host.example/"))          # as an earlier version wrote it
+        git(self.repo, "remote", "set-url", "origin", "seafile://https://host.example/lib/proj")
+        self.assertIsNone(stale_lfs_destination())
+
     def test_a_trailing_slash_is_the_same_place(self):
         git(self.repo, "remote", "add", "origin", "seafile://code/proj/")
         self.setup_lfs()

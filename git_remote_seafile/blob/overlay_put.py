@@ -900,8 +900,9 @@ class OverlayWriter:
 
     # ---- one put ---------------------------------------------------------------------------------------------------------------------------------
     def put(self, files: "list[FileSpec]", *, complete: "tuple[str, ...]" = (), attempts: int = 3, skipped: "tuple[str, ...]" = (),
-            folders: "dict[str, int] | None" = None, supersede: "tuple[str, ...]" = ()) -> PutResult:
-        """Plan, claim, protect, store the objects, write the layer, list it in time, release the pending file (the module docstring has the steps)."""
+            folders: "dict[str, int] | None" = None, supersede: "tuple[str, ...]" = (), lease_for: str = "put") -> PutResult:
+        """Plan, claim, protect, store the objects, write the layer, list it in time, release the pending file (the module docstring has the steps).
+        *lease_for*: ``name`` for objects that were in the store before this run: one that stops leaves them as they were."""
         self.store.check_root(create=True, known=self.saw_a_store())
         self.store.require_writable()
         risk = self.client.hidden_history_risk(self.repo, "objects", lost_raises=True) if hasattr(self.client, "hidden_history_risk") else None
@@ -968,7 +969,7 @@ class OverlayWriter:
                 if {"late", "lost"} & set(result.restarts):
                     _refuse_to_cover_newer_work(st, first_seq, seq, comp, tree)
                 first_seq = first_seq or seq
-                pending, expires = self.write_pending(seq, objects, ttl, written=written)
+                pending, expires = self.write_pending(seq, objects, ttl, lease_for, written=written)
                 self.delete_copies(previous, written)            # only now: the new file is read back
                 previous = None
                 try:

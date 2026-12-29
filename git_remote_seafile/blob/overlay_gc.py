@@ -507,21 +507,27 @@ class _StillThere:
 
 
 def _delete_expired_pending(hk: "Housekeeper", st: "Any", out: Outcome, now: int, due: "set[str]", keep: "Collection[str]", out_of_time: "Callable[[], bool]") -> None:
-    """**Slice 3b: delete by exact name the pending files of puts that ended long ago** (``expires + drift + PENDING_MARGIN`` past the file's listed time).  A pending file past its expiry plus
+    """**Slice 3b: delete by exact name the pending files of puts and upgrades that ended long ago** (``expires + drift + PENDING_MARGIN`` past the file's listed time).  A pending file past its expiry plus
     the drift protects nothing, and every later put reads it; the margin is for a put that was still unlisted when it ended.  The run's time budget bounds it.  **A pending file stays while any
     object it names is still due** (listed under its own name and a candidate, not quarantined yet): it is what makes the object a candidate (nothing else names it), and the time budget
     may quarantine a large dead put over several runs.  **It stays too while a file of such an object is there under any name**: a tombstone of a dead run is not due, and a run that renamed
     it back after its pending file was gone left bytes no run ever called a candidate, with "nothing is due" (W593)."""
     store = hk.store
-    still_there = _StillThere(hk)
+    from .overlay_migrate import names_owed
+    still_there, owed, waiting = _StillThere(hk), names_owed(st), False
     for pf in sorted(st.pending, key=lambda r: r.mtime):
         if (BATCH_OBJECTS is not None and len(out.pending_deleted) >= BATCH_OBJECTS) or out_of_time():
             return
-        if pf.obj.get("for") != "put" or now <= pf.mtime + int(pf.obj["ttl"]) + ov.DRIFT + PENDING_MARGIN:
+        if pf.obj.get("for") == "undo" or now <= pf.mtime + int(pf.obj["ttl"]) + ov.DRIFT + PENDING_MARGIN:
             continue
         if due.intersection(pf.obj["objects"]):
             continue                                                    # some of its objects are still waiting for a run to quarantine them
         if any(still_there(h) for h in pf.obj["objects"] if h not in keep):
+            continue
+        if pf.obj["for"] == "name" and any(still_there(h) for h in pf.obj["objects"] if h in owed):
+            if not waiting:          # nothing else says that they are to have a name: without it a put and a delete of the same bytes made them garbage
+                out.notes.append("an upgrade was stopped before it had named what it found, and those files are kept: run `sfblob upgrade` again")
+            waiting = True
             continue
         try:
             hk.client.delete_file_checked(store.repo_id, f"{store.root}/{pf.path}")

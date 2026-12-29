@@ -12,6 +12,7 @@ from ..url import shell_quote, without_password
 from . import common
 from . import gitrun
 from . import guards
+from . import payload_guards
 from . import vault_store
 from . import remote_ops
 
@@ -128,6 +129,26 @@ def has_snapshots(git_dir: Path) -> bool:
     return git_util.is_there(git_dir / "packed-refs") or any(path.is_file() for path in (git_dir / "refs" / "heads").rglob("*"))
 
 
+def refuse_another_repository(vault: Path) -> None:
+    """Refuse a git repository that no snapshot run made: ``<source>-vault`` can be the name of a clone of the person's own.  Its index was replaced by the source's files, what was staged in it
+    was pruned, and the next ``git commit`` there recorded every file as deleted (W717).  A clone of a vault is one, and so is what a first run left that was stopped before its commit."""
+    git_dir = vault / ".git"
+    if not git_util.is_there(git_dir):
+        return
+    if git_dir.is_dir():
+        config = _read_local_config_map(vault)
+        if any(key.startswith("snapshot.") for key in config):
+            return
+        branches = git_util.lines(gitrun.git(git_dir, None, ["for-each-ref", "--format=%(refname)"], cwd=vault).stdout)
+        if not branches and (config.get("core.quotepath") or not git_util.is_there(git_dir / "index") or [entry.name for entry in vault.iterdir()] == [".git"]):
+            return          # the last: a --dry-run of an older version staged and wrote no setting; a vault's folder has no files of its own
+        if any(re.fullmatch(rf"refs/(?:heads|remotes/[^/]+)/{re.escape(common.DEFAULT_BRANCH)}", name) for name in branches):
+            return
+        if branches and gitrun.git(git_dir, None, ["log", "--max-count=1", "--format=%H", *payload_guards.MADE_BY_A_RUN, "--all", "--"], cwd=vault).stdout.strip():
+            return
+    raise common.SnapshotError(f"{vault} is a git repository of your own and not a vault: no snapshot run made it. Nothing was changed. Name another folder for the vault with --vault")
+
+
 def options_to_repeat(vault: Path) -> str:
     """What a new vault in the place of *vault* would not know, as a sentence: the folder is the only place that remembers it (W654)."""
     config = _read_local_config_map(vault)
@@ -152,6 +173,7 @@ def remembered_settings(vault: Path, source: Path) -> _Remembered:
     into it.  Passing ``--vault`` and ``--source`` together *is* that mismatch,
     so the refusal names both and the flag that fixes it.
     """
+    refuse_another_repository(vault)
     git_dir = vault / ".git"
     if not git_dir.is_dir():
         return {}

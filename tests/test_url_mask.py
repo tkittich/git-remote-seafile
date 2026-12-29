@@ -83,6 +83,8 @@ class NoPasswordInAMessage(unittest.TestCase):
                 got = url.library_address(typed, "https://srv.example/")
                 self.assertEqual((got, url.mask_url(got)), (base, base))
                 self.assertEqual(url.parse_seafile_url(f"{got}/a/b").library_name, url.parse_seafile_url(typed).library_name)
+        got = url.library_address("seafile://my.lib/team", "https://srv.example/seafile")          # W712: the path of a server there would be the library
+        self.assertEqual((got, url.parse_seafile_url(f"{got}/a").library_name), ("seafile://https://srv.example/my.lib", "my.lib"))
 
     def test_a_place_is_named_without_the_start_of_a_password(self):
         for typed, place in (("seafile://me:s3c/ret@files", ("***", "files")), ("seafile://lib/a@b", ("lib", "/a@b")), ("seafile://https://host/Notes: 2026/me@home", ("Notes: 2026", "/me@home"))):

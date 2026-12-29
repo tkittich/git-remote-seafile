@@ -347,7 +347,8 @@ class Store:
                 t = min((max(d.mtime, layer.mtime) + d.obj["wait"] + drift for d in hiding), default=math.inf)
                 yield (h, "entry", p, t)
         for pf in self.pending:
-            yield from ((h, "pending", None, pf.mtime + pf.obj["ttl"] + drift + 1) for h in pf.obj["objects"])      # freeable when ``now > mtime + ttl + drift``
+            until = math.inf if pf.obj["for"] == "name" else pf.mtime + pf.obj["ttl"] + drift + 1          # freeable when ``now > mtime + ttl + drift``; an upgrade's makes nothing garbage (W707)
+            yield from ((h, "pending", None, until) for h in pf.obj["objects"])
         replaced = self.replaced_layers()
         for late in self.late_layers():                                 # a doubtful record may only keep: only a late layer its own writer replaced frees what it names
             yield from ((h, "late", late.id, -math.inf if late.id in replaced else math.inf) for h in files_of(late).values())
@@ -366,7 +367,7 @@ class Store:
 
         ``keep`` is every object some reading can still return: the entries of every valid layer **minus what delete records past their time hide**, the objects
         of a deleted layer until its records' time, and every pending file's objects until ``expires + drift``.  ``candidates`` is what housekeeping may free: objects named only
-        by freeable entries, by a deleted layer past its time, or by an expired pending file, and by nothing in ``keep``.  A late layer names nothing (it never counted).  The
+        by freeable entries, by a deleted layer past its time, or by an expired pending file of a put, and by nothing in ``keep``.  A late layer names nothing (it never counted).  The
         dates are ``fates`` (one table).  **Call ``verdict`` first: this function does not know about files it could not read.**
         """
         keep: set[str] = set()
@@ -380,7 +381,7 @@ class Store:
         or that an unexpired pending file names.  Both must be empty; a run that frees refuses and names the object otherwise.  One pass over the view and the pending files."""
         used = {v[0] for v in self.view_entries().values()}
         for pf in self.pending:
-            if not now > pf.mtime + pf.obj["ttl"] + drift:
+            if pf.obj["for"] == "name" or not now > pf.mtime + pf.obj["ttl"] + drift:
                 used.update(pf.obj["objects"])
         return sorted(cand & used)
 
@@ -423,7 +424,7 @@ class Store:
                     else:
                         keep.add(e[5])
         for pf in self.pending:
-            (cand if now > pf.mtime + pf.obj["ttl"] + drift else keep).update(pf.obj["objects"])
+            (cand if pf.obj["for"] != "name" and now > pf.mtime + pf.obj["ttl"] + drift else keep).update(pf.obj["objects"])
         return keep, cand - keep
 
     # ---- may housekeeping free at all? ------------------------------------------------------------------------------------------------------------

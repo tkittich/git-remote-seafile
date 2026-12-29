@@ -6,10 +6,13 @@ import hashlib
 import json
 import os
 import pathlib
+import struct
+import subprocess
 import sys
 import time
 import tempfile
 import unittest
+import zlib
 from dataclasses import replace
 from unittest.mock import patch
 
@@ -18,7 +21,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import format1  # noqa: E402
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
 
-from git_remote_seafile import client_dirs, doctor2, fence2, gc2, lists2, payload2, repair2, repolog, upgrade2  # noqa: E402
+from git_remote_seafile import children, client_dirs, doctor2, fence2, gc2, lists2, payload2, repair2, repolog, upgrade2  # noqa: E402
 from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
 from git_remote_seafile.snapshot import payload_history  # noqa: E402
 
@@ -847,6 +850,147 @@ class DamagedPacks(UpgradeCase):
         run_git(["push", "origin", "main"], self.src, self.env)
 
 
+class APackThatGitCouldNotCheck(UpgradeCase):
+    """W714: git had no time or no memory, and the take-in called the pack damaged, recorded the branch as broken for good, and no command looked at the pack again."""
+
+    def an_older_push(self) -> str:
+        self.upgrade()
+        commit_file(self.src, "late.txt", "the only copy\n", "late", self.env)
+        before = set(self.files)
+        format1.push(self.client, self.rid, REPO, self.src, self.env, ["refs/heads/main"])
+        return next(n for n in set(self.files) - before if n.endswith(".pack"))
+
+    def elsewhere(self) -> pathlib.Path:
+        other = init_repo(self.work / f"other-{self.tag}", self.env)
+        commit_file(other, "z.txt", "z\n", "another history", self.env)
+        return other
+
+    def test_stops_the_take_in(self):
+        late = self.an_older_push()
+        before, real = self.head().seq, children.run
+
+        def slow(args, kwargs):
+            raise subprocess.TimeoutExpired(args, 300)
+
+        def ended(code, words):
+            def answer(args, kwargs):
+                if kwargs.get("check"):
+                    raise subprocess.CalledProcessError(code, args, b"", words)
+                return subprocess.CompletedProcess(args, code, b"", words)
+            return answer
+        for how in (slow, ended(128, b"fatal: Out of memory, malloc failed"), ended(-9, b""), ended(1, b"fatal: something new")):
+            def run(args, how=how, **kwargs):
+                if {"verify-pack", "index-pack"} & set(args) and any(late.rsplit("/", 1)[1][:-5] in str(a) for a in args):
+                    return how(args, kwargs)
+                return real(args, **kwargs)
+            with patch.object(children, "run", run), self.assertRaisesRegex(upgrade2.UpgradeError, "does not mean it is damaged"):
+                upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None, sleep=lambda s: None)
+            self.assertEqual(self.head().seq, before)
+        self.upgrade()
+        self.assertEqual(self.head().state.broken, ())
+
+    def test_a_damaged_header_that_claims_more_than_the_memory_is_damage(self):
+        """Git says "Out of memory" of it on every computer: the file's own checksum is asked first."""
+        late = self.an_older_push()
+        good = self.files[late]
+        self.files[late] = good[:12] + bytes([0x90]) + b"\xff" * 5 + b"\x0f" + good[19:]          # a commit of 2^45 bytes
+        self.files.pop(late[:-5] + ".idx", None)
+        self.stub.listing_cache.clear()
+        said: "list[str]" = []
+        upgrade2.upgrade(self.client, self.rid, REPO, say=said.append, sleep=lambda s: None)
+        self.assertIn("damaged", " ".join(said))
+
+    def test_one_that_git_cannot_read_and_that_sums_up_has_a_way_out(self):
+        late = self.an_older_push()
+        raw = b"PACK" + struct.pack(">II", 2, 1) + bytes([0x75]) + b"\x11" * 20 + zlib.compress(b"hello")          # a delta whose base is nowhere
+        self.files[late] = raw + hashlib.sha1(raw).digest()
+        self.files.pop(late[:-5] + ".idx", None)
+        self.stub.listing_cache.clear()
+        with self.assertRaisesRegex(upgrade2.UpgradeError, "If every computer says this of it, move it out"):
+            upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None, sleep=lambda s: None)
+
+    def test_repair_records_no_branch_as_broken_when_git_was_stopped(self):
+        """Over an older packfile that may hold what is missing, or in the clone that has everything."""
+        late = self.an_older_push()
+        good = self.files[late]
+        self.files[late] = good[:40] + bytes([good[40] ^ 255]) + good[41:]
+        self.files.pop(late[:-5] + ".idx", None)
+        self.stub.listing_cache.clear()
+        upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None, sleep=lambda s: None)
+        self.files[late] = good
+        self.stub.listing_cache.clear()
+        before, real, here = self.head().seq, children.run, os.getcwd()
+
+        def run(args, **kwargs):
+            if {"verify-pack", "index-pack"} & set(args) and any(late.rsplit("/", 1)[1][:-5] in str(a) for a in args):
+                raise subprocess.TimeoutExpired(args, 300)
+            return real(args, **kwargs)
+        self.addCleanup(os.chdir, here)
+        os.chdir(self.elsewhere())
+        with patch.object(children, "run", run), self.assertRaisesRegex(upgrade2.UpgradeError, "stopped over a packfile that may hold"):
+            repair2.repair(self.client, self.rid, REPO)
+        self.assertEqual(self.head().seq, before)
+        os.chdir(self.src)
+        asked = repair2.run_git
+
+        def no_memory(args, *rest, **kwargs):
+            return (b"", b"fatal: Out of memory, malloc failed", 128) if "rev-list" in args else asked(args, *rest, **kwargs)
+        with patch.object(children, "run", run), patch.object(repair2, "run_git", no_memory), self.assertRaisesRegex(upgrade2.UpgradeError, "stopped while it looked for"):
+            repair2.repair(self.client, self.rid, REPO)
+        self.assertEqual(self.head().seq, before)
+        os.chdir(here)
+
+    def test_a_walk_that_was_ended_calls_no_branch_broken(self):
+        self.an_older_push()
+        before, real = self.head().seq, children.run
+
+        def run(args, **kwargs):
+            if "rev-list" in args:
+                return subprocess.CompletedProcess(args, 128, "", "fatal: Out of memory, realloc failed")
+            return real(args, **kwargs)
+        with patch.object(children, "run", run), self.assertRaisesRegex(RuntimeError, "Out of memory"):
+            upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None, sleep=lambda s: None)
+        self.assertEqual(self.head().seq, before)
+
+    def test_one_that_is_damaged_and_restored_as_told_is_found_by_repair(self):
+        """W716: what a take-in had left out was in no list, and ``repair`` said that nobody has it."""
+        late = self.an_older_push()
+        good = self.files[late]
+        self.files[late] = good[:40] + bytes([good[40] ^ 255]) + good[41:]
+        self.files.pop(late[:-5] + ".idx", None)
+        self.stub.listing_cache.clear()
+        said: "list[str]" = []
+        upgrade2.upgrade(self.client, self.rid, REPO, say=said.append, sleep=lambda s: None)
+        self.assertIn("restored from the library's history, run 'git-remote-seafile repair <url>'", " ".join(said))
+        self.assertTrue(self.head().state.broken)
+        self.files[late] = good
+        self.stub.listing_cache.clear()
+        done = run_helper(["repair", URL], self.elsewhere(), self.env, check=False)
+        self.assertEqual((done.returncode, self.head().state.broken), (0, ()), done.stdout + done.stderr)
+
+    def test_what_an_older_cleanup_had_set_aside_is_found_by_repair(self):
+        for name in [n for n in self.files if n.startswith(f"{REPO}/objects/pack/pack-") and "da39a3" not in n]:
+            self.files[name.replace("objects/pack/", "objects/aside/")] = self.files.pop(name)
+        self.stub.listing_cache.clear()
+        self.upgrade()
+        for pack in self.head().state.packs:
+            del self.files[f"{REPO}/objects/pack2/{pack.name}"]
+        self.files[f"{REPO}/objects/pack2/keep.txt"] = b""
+        self.stub.listing_cache.clear()
+        done = run_helper(["repair", URL], self.elsewhere(), self.env, check=False)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_a_damaged_replaced_pack_hides_no_original(self):
+        self.upgrade()
+        gc2.merge_small(self.client, self.rid, REPO, gc2.Report(), threshold=1, freeze_bytes=10**12)
+        del self.files[f"{REPO}/objects/pack2/{self.head().state.packs[0].name}"]
+        old = next(n for n in sorted(self.files) if n.startswith(f"{REPO}/objects/pack2/") and n.endswith(".pack"))
+        self.files[old] = self.files[old][:40] + bytes([self.files[old][40] ^ 255]) + self.files[old][41:]
+        self.stub.listing_cache.clear()
+        done = run_helper(["repair", URL], self.elsewhere(), self.env, check=False)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+
 class ATakeInAfterGcMergedTheOldPacksAway(UpgradeCase):
     """The old packs stay in ``objects/pack`` for a month; a take-in copied every one the log no longer had under its old name (W167)."""
 
@@ -954,15 +1098,49 @@ class ATakeInOfALargeFileThatWasOutOfUse(UpgradeCase):
         gc2.gc(self.client, self.rid, REPO, now=time.time() + 31 * 86400)
         self.assertEqual(self.files[f"{REPO}/payload2/{listed[0][:2]}/{listed[0]}"], self.data)
 
-    def test_a_list_that_cannot_be_asked_for_records_nothing_as_lost(self):
-        real = lists2.read_list
+    def _copies(self) -> "list[str]":
+        return [name for name, data in self.files.items() if name.startswith(f"{REPO}/payload2/") and data == self.data]
 
-        def unread(client, repo_id, base, name, sha):
-            if name.startswith("removed-"):
+    def test_a_retired_list_that_is_gone_just_now_makes_nothing_lost(self):
+        """W715: the list came back from the trash, and gc deleted the only copy with its month."""
+        name = next(r.name for r in self.head().state.retired if r.kind == "removed" and any(n.startswith("payload2/") for n in lists2.read_list(self.client, self.rid, REPO, r.name, r.sha256)))
+        kept = self.files.pop(f"{REPO}/lists2/{name}")
+        self.stub.listing_cache.clear()
+        done = run_helper(["upgrade", URL, "--yes"], self.src, self.env, check=False)
+        self.assertNotIn("recorded as lost", done.stdout + done.stderr)
+        self.assertEqual(self.head().state.lost, ())
+        self.files[f"{REPO}/lists2/{name}"] = kept
+        self.stub.listing_cache.clear()
+        gc2.gc(self.client, self.rid, REPO, now=time.time() + 31 * 86400)
+        self.assertTrue(self._copies())
+
+    def test_gc_deletes_no_whole_copy_of_what_the_log_records_as_lost(self):
+        with patch.object(upgrade2, "_out_of_use", return_value={}):          # as a version before W710 did
+            upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None, sleep=lambda s: None)
+        self.assertEqual(len(self.head().state.lost), 1)
+        report = gc2.gc(self.client, self.rid, REPO, now=time.time() + 31 * 86400)
+        self.assertTrue(self._copies())
+        self.assertIn("the log records it as lost", " ".join(report.notes))
+        for name in self._copies():
+            self.files[name] = b"damaged!"
+        gc2.gc(self.client, self.rid, REPO, now=time.time() + 62 * 86400)
+        self.assertFalse([n for n in self.files if n.startswith(f"{REPO}/payload2/") and self.files[n] == b"damaged!"], "a damaged one is no copy of it")
+
+    def test_a_damaged_copy_is_not_taken_for_the_file(self):
+        for name in self._copies():
+            self.files[name] = b"damaged!"
+        self.upgrade()
+        self.assertEqual(len(self.head().state.lost), 1)
+
+    def test_a_folder_that_cannot_be_asked_for_records_nothing_as_lost(self):
+        real = upgrade2.hash_of
+
+        def unread(client, repo_id, path, **kwargs):
+            if "/payload2/" in path:
                 raise SeafileAPIError("injected")
-            return real(client, repo_id, base, name, sha)
+            return real(client, repo_id, path, **kwargs)
         before = self.head().seq
-        with patch.object(lists2, "read_list", unread), self.assertRaisesRegex(upgrade2.UpgradeError, "nothing was recorded as lost"):
+        with patch.object(upgrade2, "hash_of", unread), self.assertRaisesRegex(upgrade2.UpgradeError, "nothing was recorded as lost"):
             upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None)
         self.assertEqual(self.head().seq, before)
 

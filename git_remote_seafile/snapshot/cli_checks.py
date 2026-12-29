@@ -189,7 +189,7 @@ def exclude_relative_to(pattern: str, source: Path) -> str:
 
 
 def resolve_snapshot_settings(
-    args: argparse.Namespace,
+    args: argparse.Namespace, *, walk: bool = True,
 ) -> tuple[Path, Path, str | None, str | None, list[str], str]:
     """Turn a parsed command line into the settings a run actually uses.
 
@@ -202,7 +202,8 @@ def resolve_snapshot_settings(
     4. **the current directory** for ``--source``, ``'<source>-vault'`` for
        ``--vault``.
 
-    Returns ``(source, vault, remote, code_remote, exclude, branch)``.
+    Returns ``(source, vault, remote, code_remote, exclude, branch)``.  *walk*: with what ``--default-excludes`` finds in the source; a run
+    adds that itself (:func:`add_default_excludes`), once the vault knows what was typed (W718).
     """
     from . import run_settings
     explicit = args.source or args.source_positional
@@ -282,26 +283,9 @@ def resolve_snapshot_settings(
     # that later gains source is not left out for ever.
     use_default = (args.default_excludes if args.default_excludes is not None
                    else bool(remembered.get("default_excludes")))
-    derived: list[str] = []
-    if use_default:
-        tracked = stage.source_tracked_paths(source)          # the one question for every default: does the source's own repository track what it would drop, or can that not be told?
-        for rel, why in first_run.default_exclude_candidates(source, tracked):
-            if stage.is_left_out(rel, [*exclude, *derived]):
-                continue
-            if why:
-                print(f"Note: --default-excludes keeps '{rel}' for this run: {why}. Pass --exclude '{rel}' to leave it out anyway.", flush=True)
-                continue
-            derived.append(prewrite.literal_exclude(rel))          # that folder only: a bare name would also drop a file of that name, and every other folder of it
-        if "*.pyc" not in exclude:
-            held = first_run.tracked_why(tracked, "*.pyc") or (
-                f"'{folder}' is a folder, and the glob would leave out what is in it" if (folder := first_run.folders_named_like(source, "*.pyc")) else None)
-            if held:
-                print(f"Note: --default-excludes keeps '*.pyc' for this run: {held}. Pass --exclude '*.pyc' to leave it out anyway.", flush=True)
-            else:
-                derived.append("*.pyc")
-        exclude.extend(d for d in derived if d not in exclude)
-    args.derived_excludes = derived
     args.default_excludes_on = use_default
+    if walk:
+        add_default_excludes(args, source, exclude)
 
     # Everything that can be checked before a single byte is written: a typo in
     # a remote name or a vault inside a synced folder is far cheaper to catch
@@ -317,6 +301,30 @@ def resolve_snapshot_settings(
     )
 
     return source, vault, remote, code_remote, exclude, branch
+
+
+def add_default_excludes(args: argparse.Namespace, source: Path, exclude: "list[str]") -> None:
+    """Add to *exclude*, in place, what ``--default-excludes`` means for this source today, and note it as derived.  It asks git and walks the source."""
+    derived: "list[str]" = []
+    args.derived_excludes = derived
+    if not args.default_excludes_on:
+        return
+    tracked = stage.source_tracked_paths(source)          # the one question for every default: does the source's own repository track what it would drop, or can that not be told?
+    for rel, why in first_run.default_exclude_candidates(source, tracked):
+        if stage.is_left_out(rel, [*exclude, *derived]):
+            continue
+        if why:
+            print(f"Note: --default-excludes keeps '{rel}' for this run: {why}. Pass --exclude '{rel}' to leave it out anyway.", flush=True)
+            continue
+        derived.append(prewrite.literal_exclude(rel))          # that folder only: a bare name would also drop a file of that name, and every other folder of it
+    if "*.pyc" not in exclude:
+        held = first_run.tracked_why(tracked, "*.pyc") or (
+            f"'{folder}' is a folder, and the glob would leave out what is in it" if (folder := first_run.folders_named_like(source, "*.pyc")) else None)
+        if held:
+            print(f"Note: --default-excludes keeps '*.pyc' for this run: {held}. Pass --exclude '*.pyc' to leave it out anyway.", flush=True)
+        else:
+            derived.append("*.pyc")
+    exclude.extend(d for d in derived if d not in exclude)
 
 
 def check_code_remote_is_git_remote(source: Path, name: str) -> None:

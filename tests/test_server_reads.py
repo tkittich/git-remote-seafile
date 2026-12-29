@@ -168,7 +168,7 @@ class ALargeFile(ServerCase):
         self.files[listed], self.files[f"/r/{spare}"] = self.body, b"x" * 3000
 
         def why() -> "str | None":
-            return gc2._LastCopies(self.client, self.rid, "/r", {self.sha: [self.sha]}).why_kept(spare)
+            return gc2._LastCopies(self.client, self.rid, "/r", {self.sha: [self.sha]}, ()).why_kept(spare)
 
         self.assertIsNone(why())
         with self.not_found("download_file_to", listed, 1):
