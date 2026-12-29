@@ -9,6 +9,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -135,6 +136,7 @@ class AdviceLeadsOn(unittest.TestCase):
         self.assertEqual(self.files, before)
 
     def test_a_log_folder_of_the_persons_own_does_not_make_a_backup_a_used_repository(self):
+        self.stub.clock = int(time.time())          # without one the stub gives each file the time of the listing, and two listings can lie in two seconds
         self.client.mkdir_p(self.rid, f"{REPO}/log")
         self.client.upload_file(self.rid, f"{REPO}/log", "diary.txt", b"x", replace=False)
         self.client.mkdir_p(self.rid, "/copy/log")

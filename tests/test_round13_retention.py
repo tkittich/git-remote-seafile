@@ -1,6 +1,7 @@
 """The same decision at every request, source folder and placement (round 13)."""
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import sys
 import unittest
@@ -520,6 +521,8 @@ class StoreMigration(_Old):
                     if entry["type"] == "dir":
                         folder = store.root + "/" + entry["name"]
                         old[folder] = store._listing(folder)
+                old.pop(store.root + "/pending")          # the replica is from before any pending record: a stale folder of them stops the run before the root is asked for
+                old[store.root] = dataclasses.replace(old[store.root], entries=tuple(e for e in old[store.root].entries if e["name"] != "pending"))
                 self.ok("delete", name, "--yes")
                 stale.update(old)
             return result

@@ -116,12 +116,12 @@ class APlanted(_Source):
 
     def test_a_pure_virtualenv_is_still_left_out_under_any_name(self):
         venv = self.src / "py312"
-        (venv / "lib").mkdir(parents=True)
+        (venv / "lib" / "python3.12").mkdir(parents=True)
         (venv / "bin").mkdir()
         (venv / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
         (venv / ".gitignore").write_text("*\n", encoding="utf-8")
-        (venv / "lib" / "x.py").write_text("x = 1\n", encoding="utf-8")
-        self.assertTrue(stage.is_left_out("py312/lib/x.py", self.settings()))
+        (venv / "lib" / "python3.12" / "x.py").write_text("x = 1\n", encoding="utf-8")
+        self.assertTrue(stage.is_left_out("py312/lib/python3.12/x.py", self.settings()))
 
     def test_a_file_called_like_a_default_exclude_is_kept(self):
         (self.src / "other").mkdir()
@@ -145,14 +145,14 @@ class OneJudgeForTheFamily(_Source):
 
     def test_what_a_person_wrote_in_a_default_named_folder_is_kept_whatever_the_folder_is_called(self):
         self.put(".venv/pyvenv.cfg", "home = /usr/bin\n")
-        self.put(".venv/lib/x.py", "x = 1\n")
+        self.put(".venv/lib/python3.12/x.py", "x = 1\n")
         self.put(".venv/NOTES.md")                         # a venv plus the person's own file
         self.put(".Venv/notes.md")                         # not a virtualenv at all
         self.put("pkg/__pycache__/README.txt")             # not bytecode
         self.put("pkg/__pycache__/m.cpython-312.pyc", "bytecode")
         self.put("data.pyc/table.csv", "a,b\n")           # a folder the glob would take
         exclude = self.settings()
-        for kept in (".venv/NOTES.md", ".venv/lib/x.py", ".Venv/notes.md", "pkg/__pycache__/README.txt", "pkg/__pycache__/m.cpython-312.pyc", "data.pyc/table.csv"):
+        for kept in (".venv/NOTES.md", ".venv/lib/python3.12/x.py", ".Venv/notes.md", "pkg/__pycache__/README.txt", "pkg/__pycache__/m.cpython-312.pyc", "data.pyc/table.csv"):
             with self.subTest(kept=kept):
                 self.assertFalse(stage.is_left_out(kept, exclude), exclude)
 
@@ -160,7 +160,7 @@ class OneJudgeForTheFamily(_Source):
         """Round 12, P5-5: on a volume that keeps ``.venv`` and ``.VENV`` apart the judge kept ``.VENV``, and the exclude found for ``.venv`` took ``.VENV/notes.md`` out all the same."""
         from git_remote_seafile.snapshot import prewrite
         found = prewrite.literal_exclude(".venv")
-        self.assertTrue(stage.exclude_matches(".venv/lib/x.py", found))
+        self.assertTrue(stage.exclude_matches(".venv/lib/python3.12/x.py", found))
         self.assertFalse(stage.exclude_matches(".VENV/notes.md", found))
         self.assertFalse(stage.exclude_matches("sub/.venv/x.py", found), "found at the root: only that one")
         typed = prewrite.TypedAnchoredExclude("private", "/private")
@@ -184,9 +184,9 @@ class OneJudgeForTheFamily(_Source):
         self.put("web/node_modules/left.js", "x\n")
         self.put("a.pyc", "bytecode")
         self.put("py312/pyvenv.cfg", "home = /usr/bin\n")
-        self.put("py312/lib/x.py", "x = 1\n")
+        self.put("py312/lib/python3.12/x.py", "x = 1\n")
         exclude = self.settings()
-        for gone in ("pkg/__pycache__/m.cpython-312.pyc", "web/node_modules/left.js", "a.pyc", "py312/lib/x.py"):
+        for gone in ("pkg/__pycache__/m.cpython-312.pyc", "web/node_modules/left.js", "a.pyc", "py312/lib/python3.12/x.py"):
             with self.subTest(gone=gone):
                 self.assertTrue(stage.is_left_out(gone, exclude), exclude)
 
@@ -205,7 +205,7 @@ class OneJudgeForTheFamily(_Source):
         self.put("projA/main.py", "print(1)\n")
         self.put("other/.venv", "myproject-env\n")
         self.put("py312/pyvenv.cfg", "home = /usr/bin\n")
-        self.put("py312/lib/x.py", "x = 1\n")
+        self.put("py312/lib/python3.12/x.py", "x = 1\n")
         env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@e", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@e")
         gd = self.root / "snapshot.git"
         subprocess.run(["git", "init", "--bare", str(gd)], env=env, check=True, capture_output=True)
