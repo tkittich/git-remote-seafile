@@ -316,7 +316,6 @@ def build_snapshot(
     # the heartbeat extrapolates from growth, and growth near zero against the whole
     # tree's size read "at most 11h27m left" on a run that finished in two minutes.
     add_expects = staging_bytes
-    folded = gitrun.config_said(git_dir, work_tree, ["--bool", "core.ignorecase"], cwd=work_tree).strip() == "true"
     if not filtered:
         wrote, spent = prewrite.prewrite_objects(git_dir, work_tree, expect_bytes=staging_bytes)
         prewritten = bool(wrote)
@@ -342,6 +341,7 @@ def build_snapshot(
             if not any(reason in str(exc) for reason in ("does not have a commit checked out", "invalid path", "can only add regular files")):
                 raise
             filtered = True
+    folded = (filtered or manifest is not None) and gitrun.config_said(git_dir, work_tree, ["--bool", "core.ignorecase"], cwd=work_tree).strip() == "true"          # nothing else asks
     if filtered:
         nested: list[str] = []
         candidates = stageable_paths(

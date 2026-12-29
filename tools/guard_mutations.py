@@ -1316,7 +1316,7 @@ M = [
     ('git_remote_seafile/snapshot/gitrun.py', ' "GIT_ICASE_PATHSPECS",', '', 'tests.test_advice_and_odd_settings.AVault.test_the_persons_git_settings_stop_no_snapshot'),
     ('git_remote_seafile/url.py', '        rest = f"{rest};{parsed.params}"\n', '        pass\n', 'tests.test_url.TestMaskUrl.test_no_part_of_the_path_is_lost_with_the_password'),
     ('git_remote_seafile/url.py', 'return "@" in (url.partition(host)[2] if "@" in host else url)', 'return False', 'tests.test_url.TestMaskUrl.test_a_password_cut_at_its_slash_is_not_taken_for_a_port'),
-    ('git_remote_seafile/client_credentials.py', 're.sub(r"(?i)^(https?://)[^/?#]*@", r"\\1", ', '(', 'tests.test_advice_and_odd_settings.ATokenAndAServer.test_a_server_that_is_no_address_is_no_network_fault'),
+    ('git_remote_seafile/client_credentials.py', 're.sub(r"(?i)^(https?://)[^/?#]*@", r"\\1", ', '(', 'tests.test_advice_and_odd_settings.ATokenAndAServer.test_a_server_that_is_no_address_is_no_network_fault', 'error_ok'),
     ('git_remote_seafile/cli.py', '            if not _doctor_history(helper, set_history, report):\n                report.no()\n', '            _doctor_history(helper, set_history, report)\n', 'tests.test_advice_and_odd_settings.DoctorOnAStore'),
     ('git_remote_seafile/url.py', 'f"seafile://{typed}")', 'typed)', 'tests.test_advice_and_odd_settings.AStore.test_a_password_in_an_address_without_its_scheme'),
     ('git_remote_seafile/snapshot/run_settings.py', ' and not any(key.startswith("remote.") for key in config)', '', 'tests.test_snapshot_tool.MultiMachineTests.test_a_machine_that_is_behind_fast_forwards_first'),
