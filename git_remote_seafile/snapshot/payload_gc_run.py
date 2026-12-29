@@ -421,8 +421,11 @@ def payload_verify(
     started = last_pulse = time.monotonic()
     with git_util.scratch_folder("grs-payload-verify-") as td:
         for index, sha in enumerate(chosen, 1):
-            wrong: list[str] = []
-            why, kept = _verify_one(client, rid, base, {"size": sizes[sha], "sha256": sha}, td, wrong)
+            for size in sorted(history.sizes[sha], reverse=True):          # an earlier version may have written a wrong one beside the right one (W681)
+                wrong: list[str] = []
+                why, kept = _verify_one(client, rid, base, {"size": size, "sha256": sha}, td, wrong)
+                if why is None or kept:
+                    break
             damaged = "".join(f"\n    damaged: {path}" for path in wrong)
             if kept:
                 live = [path for path in payload_restore.live_paths(client, rid, base, sha) if path not in wrong]

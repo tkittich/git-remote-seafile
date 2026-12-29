@@ -105,9 +105,14 @@ class StillWorking(unittest.TestCase):
         def blocked() -> None:
             with still.request(), patch.object(still, "_hushed", True):
                 time.sleep(1.25)
+                after.append(time.monotonic())
                 still.hush(False)
                 time.sleep(0.15)
-        self.assertEqual(self.said(blocked).count("still working"), 1)
+                after.append(time.monotonic())
+        after: "list[float]" = []
+        said = self.said(blocked).count("still working")
+        self.assertGreaterEqual(said, 1)
+        self.assertLessEqual(said, 1 + int((after[1] - after[0]) / 0.2), "several lines were missed")          # a busy Mac slept much longer than 0.15 s
 
     def test_a_command_inside_another_is_watched_once(self) -> None:
         """``git-remote-seafile snapshot`` runs the snapshot tool's own entry point: each watch took the other's lines for output."""

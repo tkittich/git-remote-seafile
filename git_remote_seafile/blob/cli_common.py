@@ -9,7 +9,7 @@ import re
 import socket
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePath
 from typing import Any, TextIO
 
@@ -299,22 +299,53 @@ def _view_at(st: Any, text: "str | None", now: "int | None" = None) -> "dict[str
 def reading_at(st: Any, text: "str | None", now: "int | None" = None) -> "tuple[dict[str, tuple[str, int, int, bool]], dict[str, int]]":
     """The namespace as ``--at`` says: a **layer id** (6 or more hex digits: that layer and the layers it had seen), an **age** (``30d``, ``2w``, ``6h``, ``90min``: by the server's own newest
     listed time, never the client's clock) or an **ISO date** (a date alone is the end of that day).  Every delete record applies in every reading (delete removes from history)."""
+    return st.reading(**_moment(st, text, now))
+
+
+def deleted_since(st: Any, text: "str | None", view: "dict[str, Any]", now: "int | None" = None) -> "list[str]":
+    """The files of the version *text* names that *view*, its reading, does not give back as they were, because of a ``delete`` made after it.  The reading itself leaves them out by
+    design (a delete removes from history); without a word a part of a version was taken for the whole of it, while the time to undo ran out (W682)."""
+    when = _moment(st, text, now)
+    if not when:
+        return []
+    if "upto" in when:
+        seq = next(x.obj["seq"] for x in st.valid_layers() if x.id == when["upto"])
+        before = [d for d in st.deletes if d.obj["seq"] < seq]
+    else:
+        before = [d for d in st.deletes if d.mtime <= when["at_date"]]
+    if len(before) == len(st.deletes):
+        return []
+    whole = replace(st, deletes=before).reading(**when)[0]
+    return sorted(path for path, entry in whole.items() if view.get(path) != entry)
+
+
+def say_deleted_since(p: Printer, gone: "list[str]", at: str, view: "dict[str, Any]") -> None:
+    """*gone* as :func:`deleted_since` gives it, of what the command showed.  With one layer deleted (``delete --at``) an older version of a file is there in its place."""
+    older = [path for path in gone if path in view]
+    for paths, what in (([path for path in gone if path not in view], "left out"), (older, "given as an older version that is still there")):
+        if paths:
+            p.note(f"Note: {_n(len(paths), 'file')} of the version of {at} {'was' if len(paths) == 1 else 'were'} deleted since and {'is' if len(paths) == 1 else 'are'} {what} (first: {paths[0]}): "
+                   "`sfblob ls --deleted` lists what `sfblob undo` can still bring back")
+
+
+def _moment(st: Any, text: "str | None", now: "int | None") -> "dict[str, Any]":
+    """What ``--at`` *text* means, as the arguments of ``Store.reading``."""
     if text is None:
-        return st.reading()
+        return {}
     if overlay_ops.ID_PREFIX.match(text):
         try:
-            return st.reading(upto=overlay_ops.resolve_layer(st, text))
+            return {"upto": overlay_ops.resolve_layer(st, text)}
         except overlay_ops.OpsRefusal as exc:
             raise Refusal(exc.code, exc.reason, exc.hint) from None
     age = _AGE.match(text)
     if age:
-        return st.reading(at_date=int((now if now is not None else overlay_ops.server_floor(st)) - int(age.group(1)) * {"d": 86400, "w": 7 * 86400, "h": 3600, "min": 60}[age.group(2)]))
+        return {"at_date": int((now if now is not None else overlay_ops.server_floor(st)) - int(age.group(1)) * {"d": 86400, "w": 7 * 86400, "h": 3600, "min": 60}[age.group(2)])}
     try:
         from datetime import datetime, time as dtime
         when = parse_iso_time(text.replace(" ", "T"))
         if len(text) == 10:
             when = datetime.combine(when.date(), dtime(23, 59, 59))
-        return st.reading(at_date=int(when.timestamp()))
+        return {"at_date": int(when.timestamp())}
     except ValueError:
         raise Refusal("bad-at", f"{text!r} is not a layer id, an age or a date", "an id is 6 or more hex digits (the id put printed); an age is 30d, 2w, 6h or 90min; a date is 2026-11-01 or 2026-11-01T10:30") from None
 

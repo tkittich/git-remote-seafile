@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import unittest
 
-from git_remote_seafile.url import mask_url, normalize_netloc, parse_seafile_url, typed_address, with_url, without_password
+from git_remote_seafile.url import mask_library, mask_url, normalize_netloc, parse_seafile_url, typed_address, with_url, without_password
 
 
 class TestUrlParsingModule(unittest.TestCase):
@@ -351,6 +351,31 @@ class TestMaskUrl(unittest.TestCase):
             with self.assertRaises(ValueError) as caught:
                 parse_seafile_url(address)
             self.assertNotRegex(str(caught.exception), "'?pa'?[^s]|ss@")
+
+    def test_a_user_name_that_is_an_e_mail_address_hides_no_password(self):
+        """W676: Seafile's logins are e-mail addresses, and the "@" in one kept every check for a cut password from looking further."""
+        for sign in "/?#":
+            for front in ("seafile://", "seafile://https://"):
+                address = f"{front}me@x.org:S3{sign}CR@host.example/lib/p"
+                with self.subTest(address=address):
+                    self.assertNotRegex(mask_url(address), "S3|CR")
+                    with self.assertRaises(ValueError) as caught:
+                        parse_seafile_url(address)
+                    self.assertNotRegex(str(caught.exception), "S3|CR")
+        with self.assertRaises(argparse.ArgumentTypeError):
+            typed_address("seafile://me@x.org:S3CR@files/vault")
+        self.assertEqual(mask_library("me@x.org:S3CR@files"), "***@files")
+        self.assertEqual(mask_library("me:S3@CR@files"), "***@files")
+        self.assertEqual(mask_library("me@x.org:S3"), "***")          # cut at a "/" in the password
+        self.assertNotIn("S3", mask_url("seafile://me@x.org:S3/x@s.example.com"))
+        with self.assertRaises(ValueError) as caught:
+            parse_seafile_url("seafile://me@x.org:S3CR@s.example.com")          # no library
+        self.assertNotIn("S3CR", str(caught.exception))
+        self.assertIn("seafile://s.example.com/<library>/<path>", str(caught.exception))
+        for name in ("team@files", "a: b", "files", "bob@work.example: notes"):
+            self.assertEqual(mask_library(name), name)
+        for address in ("seafile://me@host.example/lib/a@b", "seafile://https://me@host.example:8443/lib/a@b"):
+            self.assertIn("/lib/a@b", mask_url(address))
 
     def test_what_is_typed_and_is_no_address_is_left_alone(self):
         self.assertEqual(without_password("me@work"), "me@work")

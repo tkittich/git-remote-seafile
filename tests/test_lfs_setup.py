@@ -57,6 +57,38 @@ class TestLfsSetup(_Repo):
         _rc, out, err = self.setup_lfs()
         self.assertIn("github", out + err)
 
+    def _with_included(self, text):
+        extra = self.repo.parent / "extra"
+        extra.write_text(text, encoding="utf-8")
+        git(self.repo, "remote", "add", "origin", "seafile://https://sf.example/lib/x")          # first: with a [remote "origin"] in the included file git says it exists
+        git(self.repo, "config", "include.path", str(extra).replace("\\", "/"))
+        git(self.repo, "remote", "add", "github", "https://github.com/x/y.git")
+        rc, out, err = self.setup_lfs()
+        self.assertEqual(rc, 0, err)
+        return out
+
+    def test_an_lfs_address_set_in_an_included_file_is_kept_and_named(self):
+        """W678: Git LFS reads it there; ours was written over it, and nothing was said."""
+        out = self._with_included('[remote "origin"]\n\tlfsurl = https://lfs.example.com/x\n')
+        self.assertEqual(git(self.repo, "config", "--get", "remote.origin.lfsurl").stdout.strip(), "https://lfs.example.com/x")
+        self.assertIn("remote.origin.lfsurl is https://lfs.example.com/x, so the large files of 'origin' go there and not to Seafile", out)
+        self.assertIn("take it out of the file that 'git config --show-origin --get remote.origin.lfsurl' names", out)
+
+    def test_an_agent_selected_in_an_included_file_is_for_every_remote(self):
+        out = self._with_included("[lfs]\n\tstandalonetransferagent = seafile\n")
+        self.assertIn("is 'seafile' here, which is for every remote", out)
+        self.assertIn("take it out of the file that 'git config --show-origin --get lfs.standalonetransferagent' names", out)
+        self.assertNotIn("go where they went before", out)
+
+    def test_an_address_for_pushes_only_is_named_too(self):
+        git(self.repo, "remote", "add", "origin", "seafile://code/proj")
+        git(self.repo, "remote", "add", "github", "https://github.com/x/y.git")
+        git(self.repo, "config", "remote.origin.lfspushurl", "https://lfs.example.com/x")
+        _rc, out, _err = self.setup_lfs()
+        self.assertIn("remote.origin.lfspushurl is https://lfs.example.com/x, so pushed large files of 'origin' go there and not to Seafile", out)
+        self.assertIn("'git config --unset remote.origin.lfspushurl'", out)
+        self.assertEqual(self.cfg("remote.origin.lfsurl"), "https://seafile.invalid", "downloads are still ours")
+
     def test_remotes_git_cannot_read_are_not_no_remotes(self):
         """W568: with a URL given, "no other remotes" selected the agent for GitHub too."""
         from git_remote_seafile import cli, lfs_setup

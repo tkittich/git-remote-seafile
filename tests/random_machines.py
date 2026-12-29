@@ -411,6 +411,8 @@ class Trial(sweep.World):
                 bad.append(f"the list {name} is {kinds.get(name, 'gone')} {(until - now) / 3600:.0f} hours too early")
         self.waiting = {}
         for r in state.retired:
+            if r.kind == "deleting":          # its wait was over and its files are going; an accepted put-back starts the wait of what is left again
+                self.unsure.add(r.name)
             if r.kind not in _KEEP:
                 continue
             until = repolog.entry_at(self.client, self.rid, sweep.REPO, r.since) + _KEEP[r.kind] - 3600

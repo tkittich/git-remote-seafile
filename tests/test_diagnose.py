@@ -50,15 +50,24 @@ class DoctorServerChecksTests(unittest.TestCase):
     def test_conflict_copies_are_found_anywhere_under_the_repository_path(self):
         self.put("/repo/refs/heads/main")
         self.put("/repo/refs/heads/main (SFConflict me 2026-10-12-10-00-00)")
-        self.put("/repo/packs/pack-1.pack")
-        self.put("/repo/packs/pack-1 (SFConflict me 2026-10-12-10-00-00).pack")
+        self.put("/repo/objects/pack/pack-1.pack")
+        self.put("/repo/objects/pack/pack-1 (SFConflict me 2026-10-12-10-00-00).pack")
         self.put("/elsewhere/refs/heads/x (SFConflict me 2026-10-12-10-00-00)")
         found, capped = diagnose.find_conflict_copies(self.client, REPO_ID, "/repo")
         self.assertEqual(found, [
-            "/repo/packs/pack-1 (SFConflict me 2026-10-12-10-00-00).pack",
+            "/repo/objects/pack/pack-1 (SFConflict me 2026-10-12-10-00-00).pack",
             "/repo/refs/heads/main (SFConflict me 2026-10-12-10-00-00)",
         ])
         self.assertFalse(capped)
+
+    def test_a_folder_of_the_persons_own_is_not_the_repository(self):
+        """W683: a copy of their document stopped the upgrade, and the advice was to remove it."""
+        copy = "(SFConflict me 2026-10-12-10-00-00)"
+        self.put(f"/repo/notes/plan {copy}.txt")
+        for path in (f"/repo/refs.pre2-1a/heads/x {copy}", f"/repo/refs (1)/heads/y {copy}", f"/repo/log/00/z {copy}", f"/repo/HEAD {copy}"):
+            self.put(path)
+        found, _capped = diagnose.find_conflict_copies(self.client, REPO_ID, "/repo")
+        self.assertEqual(found, sorted([f"/repo/refs.pre2-1a/heads/x {copy}", f"/repo/refs (1)/heads/y {copy}", f"/repo/log/00/z {copy}", f"/repo/HEAD {copy}"]))
 
     def test_a_folder_carrying_the_conflict_marker_is_found_too(self):
         """gemini-4-hydrogen-2-B3: only files were tested for the marker, so a folder named
@@ -69,7 +78,7 @@ class DoctorServerChecksTests(unittest.TestCase):
 
     def test_a_walk_that_hits_the_directory_cap_says_so(self):
         for n in range(5):
-            self.put(f"/repo/d{n}/f")
+            self.put(f"/repo/refs/d{n}/f")
         found, capped = diagnose.find_conflict_copies(self.client, REPO_ID, "/repo", max_dirs=3)
         self.assertTrue(capped)
 

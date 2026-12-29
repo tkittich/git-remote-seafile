@@ -168,4 +168,4 @@ def steps(folder: str, copied: str) -> str:
         return f"The library as it was is in the folder '{copied.strip('/')}'. To go back, point the old version at that folder."
     name = folder.rsplit("/", 1)[-1]
     return (f"The folder as it was is now also at '{copied.strip('/')}'. To go back: point the old version at that path, or in the web interface rename '{name}' to '{name}-upgraded' "
-            f"and '{copied.rsplit('/', 1)[-1]}' to '{name}'. Delete the copy when you are satisfied: it counts against the quota.")
+            f"and '{copied.rsplit('/', 1)[-1]}' to '{name}'. All of the folder goes back, another repository or store inside it too. Delete the copy when you are satisfied: it counts against the quota.")

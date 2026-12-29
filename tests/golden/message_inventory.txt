@@ -6,6 +6,7 @@ blob/cli_change.py:_say_undone | Warning | p.note | {} is listed again, but
 blob/cli_change.py:cmd_undo | Note | p.note | undoing the latest delete ({}){}
 blob/cli_common.py:Printer.refusal | Error | self.err.write | {}
 blob/cli_common.py:Printer.refusal | Hint | self.err.write | {}
+blob/cli_common.py:say_deleted_since | Note | p.note | {} of the version of
 blob/cli_put.py:cmd_put | Note | p.note | --exclude {} matched nothing, so
 blob/cli_put.py:cmd_put | Note | p.note | and {} more were skipped,
 blob/cli_put.py:cmd_put | Note | p.note | left out by --exclude: {}

@@ -232,6 +232,7 @@ def stageable_paths(
         if path
     }
     entries = [entry for entry in listing.split("\0") if entry]
+    deleted.update(prewrite.behind_a_link(work_tree, entries))
     if nested_out is not None:
         # A trailing slash marks a directory with its own .git.  The caller
         # captures those by walking them; handing them to ``git add`` is what
@@ -240,7 +241,7 @@ def stageable_paths(
         entries = [e for e in entries if not e.endswith("/")]
         retyped, repos = prewrite.retyped_to_directory(git_dir, work_tree)
         if retyped:
-            nested_out.extend(repos)
+            nested_out.extend(repo for repo in repos if repo not in deleted)          # behind a link now: not of this source
             entries = [e for e in entries if e not in set(retyped)]
     return [
         path
@@ -261,6 +262,7 @@ def build_snapshot(
     embedded_report: "list[tuple[str, int]] | None" = None,
     record_mtimes: bool = False,
     staging_bytes: int = 0,
+    skip_changing: bool = False,
 ) -> tuple[str, str | None, list[str]]:
     """Stage the tree into the vault index and write a commit object.
 
@@ -502,6 +504,7 @@ def build_snapshot(
         mtimes.record_mtimes_in_index(git_dir, work_tree, parent)
 
     if manifest is not None:
+        payload_manifest.refuse_a_source_that_changed_shape(git_dir, work_tree, manifest, skip_paths or frozenset(), skip_changing)
         payload_manifest.add_manifest_to_index(git_dir, work_tree, manifest)
     tree = gitrun.git(git_dir, work_tree, ["write-tree"], cwd=work_tree).stdout.strip()
 

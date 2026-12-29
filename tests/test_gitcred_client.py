@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import contextlib
+import http.server
 import io
 import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from git_remote_seafile import gitcred
+from git_remote_seafile import cli, gitcred
 from git_remote_seafile.client import SeafileAPIError, SeafileAuthError, SeafileClient
+from git_remote_seafile.report import CommandReport
 
 URL = "https://sf.example/seafile"
 
@@ -166,6 +169,43 @@ class ApproveAndRejectTests(_StoreCase):
         with self.assertRaises(SeafileAPIError):
             client._resolve_repo_id("x")
         self.assertIsNone(gitcred.fill(URL, "alice").found)
+
+    def test_a_401_from_an_address_the_server_sent_it_on_to_keeps_the_entry(self) -> None:
+        """W677: the token is never sent there, so that answer says nothing about it; it was erased, and scheduled runs stopped."""
+        class Moved(http.server.BaseHTTPRequestHandler):
+            seen: "list[str | None]" = []
+
+            def do_GET(self) -> None:
+                type(self).seen.append(self.headers.get("Authorization"))
+                first = self.server is old
+                self.send_response(301 if first else 401)
+                if first:
+                    self.send_header("Location", f"http://127.0.0.1:{new.server_port}{self.path}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        old, new = (http.server.ThreadingHTTPServer(("127.0.0.1", 0), Moved) for _ in range(2))
+        for server in (old, new):
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{old.server_port}"
+        gitcred.approve(url, "seafile-token+alice", "alices")
+        client = SeafileClient(url, username="alice")
+        with self.assertRaises(SeafileAPIError) as caught:
+            client._resolve_repo_id("x")
+        self.assertEqual(Moved.seen, ["Token alices", None])
+        self.assertEqual(gitcred.fill(url, "alice").found.token, "alices")
+        self.assertIn(f"sent the request on to http://127.0.0.1:{new.server_port}", str(caught.exception))
+        self.assertIn("The login itself was not refused and is kept", str(caught.exception))
+        said = io.StringIO()
+        with patch.object(cli, "SeafileClient", return_value=client), contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+            self.assertEqual(cli._doctor(None, CommandReport()), 1)
+        self.assertIn("The login itself was not refused", said.getvalue())
+        self.assertNotIn("rejected the token", said.getvalue())
 
     def test_a_403_keeps_the_entry(self) -> None:
         gitcred.approve(URL, "seafile-token+alice", "alices")

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from .client_base import SeafileConnectionError, status_of
+from .client_base import _LAYOUT_DIR_NAMES, SeafileConnectionError, status_of
 from .listing import entries_of
 from .refs import is_conflict_copy
 
@@ -34,9 +34,10 @@ def find_conflict_copies(
 ) -> tuple[list[str], bool]:
     """Conflict copies under *repo_path*, and whether the walk stopped at the cap.
 
-    Walks the whole repository path, not just ``refs/``: a copy of a pack or of
+    Walks every folder of the repository, not just ``refs/``: a copy of a pack or of
     the lock ticket is also a sign that two writers raced, and the report names
-    where each one is so the caller can say which of them blocks ``gc``.
+    where each one is so the caller can say which of them blocks ``gc``.  A folder a person
+    put beside them is not walked: a copy of a document of theirs stopped the upgrade, with the advice to remove it (W683).
     """
     found: list[str] = []
     stack = [repo_path.rstrip("/") or "/"]
@@ -53,7 +54,7 @@ def find_conflict_copies(
             # alone skipped it (review dfd2269, gemini-4-hydrogen-2-B3).
             if is_conflict_copy(name):
                 found.append(full)
-            if entry.get("type") == "dir":
+            if entry.get("type") == "dir" and (listed > 1 or name.partition(" (")[0] in _LAYOUT_DIR_NAMES or name.startswith("refs.pre2-")):
                 stack.append(full)
     return sorted(found), False
 

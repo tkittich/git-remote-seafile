@@ -203,7 +203,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `backup` | A copy of a folder as it was, made inside the library before a change the tool cannot take back (`upgrade`, `sfblob upgrade`) | client, listing, repolog |
 | `children` | Child processes: the one place that starts one, waits for it and stops it, with whatever it started itself | still |
 | `cli` | Entry point for git-remote-seafile | __init__, backup, client, config, diagnose, doctor2, fence2, gc2, git_util, helper, lfs, lfs_setup, library_setup, listing, login, remote2, repair2, repolog, report, safety, servertest, settings_report, snapshot.cli, upgrade2, upgrade_all, url |
-| `client` | Seafile Web API v2.1 client for git-remote-seafile | client_base, client_credentials, client_dirs, client_files, git_util, numbering, seafile_paths, snapshot.climb, still |
+| `client` | Seafile Web API v2.1 client for git-remote-seafile | client_base, client_credentials, client_dirs, client_files, git_util, numbering, seafile_paths, snapshot.climb, still, url |
 | `client_base` | the errors and the small pure helpers of the Seafile API client (split out of client.py, unchanged) | numbering |
 | `client_credentials` | Where the token and the server come from: environment, config file, git credential store, the desktop client's accounts | client, client_base, client_host, gitcred, sqlite_read, url |
 | `client_dirs` | Directories: listing, folder ids, making folders, and what the server does with a name that is taken | client, client_base, client_host, listing |

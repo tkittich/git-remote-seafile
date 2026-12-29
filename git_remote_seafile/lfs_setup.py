@@ -106,14 +106,26 @@ def url_from_args(args: str) -> str:
     return rest
 
 
+def _unset(key: str) -> str:
+    """How to take the setting *key* out: ``--unset`` reaches this repository's own file only."""
+    if _git("config", "--local", "--get", key)[1] == 0:
+        return f"run 'git config --unset {key}'"
+    return f"take it out of the file that 'git config --show-origin --get {key}' names"
+
+
 def _select_for(names: "list[str]") -> "tuple[bool, list[str]]":
     """Select the agent for the remotes *names* and no other.  ``(changed, warnings)``; an LFS address set by hand is kept and named."""
     changed, warnings = _set(f"lfs.{SCOPE}.standalonetransferagent", "seafile"), []
     for name in names:
-        own, _ = _git("config", "--local", "--get", f"remote.{name}.lfsurl")
-        if own and own != SCOPE:
-            warnings.append(f"remote.{name}.lfsurl is {mask_url(own)}, so the large files of '{name}' go there and not to Seafile; "
-                            f"if that is not meant, run 'git config --unset remote.{name}.lfsurl' and lfs-setup again")
+        by_hand = {}          # as git-lfs reads them: from an included file or the account's settings too (W678)
+        for key in (f"remote.{name}.lfsurl", f"remote.{name}.lfspushurl"):
+            own, _ = _git("config", "--get", key)
+            if own and own != SCOPE:
+                by_hand[key] = own
+        for key, own in by_hand.items():
+            what = "the large files" if key.endswith(".lfsurl") else "pushed large files"
+            warnings.append(f"{key} is {mask_url(own)}, so {what} of '{name}' go there and not to Seafile; if that is not meant, {_unset(key)} and run lfs-setup again")
+        if f"remote.{name}.lfsurl" in by_hand:          # one for pushes only leaves the downloads to us
             continue
         changed = _set(f"remote.{name}.lfsurl", SCOPE) or changed
     top, _ = _git("rev-parse", "--show-toplevel")
@@ -220,7 +232,7 @@ def run_lfs_setup(rest: list[str]) -> int:
         ours = sorted({n for n, u in remotes if u.lower().startswith("seafile://")})
         others = sorted({f"{n} ({mask_url(u)})" for n, u in remotes if n not in ours})
         mixed = sorted({f"{n} ({mask_url(u)})" for n, u in remotes if n in ours and not u.lower().startswith("seafile://")})
-        everywhere, _ = _git("config", "--local", "--get", "lfs.standalonetransferagent")
+        everywhere, _ = _git("config", "--get", "lfs.standalonetransferagent")
         warnings: "list[str]" = []
         if not others:
             if everywhere and everywhere != "seafile":
@@ -254,8 +266,8 @@ def run_lfs_setup(rest: list[str]) -> int:
             "lfs.standalonetransferagent is 'seafile' here, which is for every remote, and this repository also has "
             + ", ".join(others)
             + ", so their large files go to Seafile too (a clone from there could not resolve them); "
-            + ("to keep them apart, run 'git config --unset lfs.standalonetransferagent' (User Guide, section 11.1)."
-               if ours else "to stop that, run 'git config --unset lfs.standalonetransferagent'.")
+            + (f"to keep them apart, {_unset('lfs.standalonetransferagent')} (User Guide, section 11.1)."
+               if ours else f"to stop that, {_unset('lfs.standalonetransferagent')}.")
         )
     elif others and ours:
         report.say(f"This is for the remote(s) {', '.join(ours)} only: the large files of {', '.join(others)} go where they went before.")

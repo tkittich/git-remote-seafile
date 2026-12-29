@@ -15,6 +15,7 @@ from unittest import mock
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_doctor_library import _Helper, run_doctor  # noqa: E402
+import test_overlay_cli  # noqa: E402
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 from test_snapshot_capture import _Fixture  # noqa: E402
 
@@ -120,6 +121,57 @@ class AStore(_Cli):
     def test_a_password_in_an_address_without_its_scheme(self):
         out = self.ok("init", "me:s3cret@host.example.com/lib/x", "--store", "one")
         self.assertNotIn("s3cret", out + (self.cfg / overlay_session.CONFIG_FILE).read_text(encoding="utf-8"))
+
+    def test_an_older_version_says_what_was_deleted_from_it_since(self):
+        """W682: part of a version came back with "proved 1 file" and exit 0, while the time to undo ran out."""
+        self.ok("init", ADDRESS)
+        for name in ("a", "early", "keep"):
+            self.write(f"d/{name}.txt", name.encode())
+        self.write("d/a.txt.bak")          # `ls d/a.txt` lists names like it when there is no such path
+        self.ok("put", "d")
+        self.ok("delete", "d/early.txt", "--yes")          # before the version that is asked for: never a part of it
+        os.unlink(self.home / "d" / "early.txt")
+        self.write("d/keep.txt", b"kept")
+        self.ok("put", "d/keep.txt")          # not the folder: that would clear what older layers hold in it
+        first = json.loads(self.ok("ls", "--history", "d", "--json"))["history"][0]["layer"]
+        self.stub.clock += 100
+        for argv in (("get", "d", "--at", first, "-o", "q0"), ("ls", "d", "--at", first)):
+            self.assertNotIn("deleted since", "".join(self.sf(*argv)[1:]))
+        self.ok("delete", "d/a.txt", "--yes")
+        for argv in (("get", "d", "--at", first, "-o", "q"), ("ls", "d", "--at", first), ("ls", "/", "--at", first)):
+            code, _out, err = self.sf(*argv)
+            self.assertEqual(code, 0, err)
+            self.assertIn("1 file of the version of", err)
+            self.assertIn("was deleted since and is left out (first: d/a.txt): `sfblob ls --deleted` lists", err)
+        self.stub.clock += 50          # the version of a minute ago: between the put and the delete
+        self.assertIn("(first: d/a.txt)", self.sf("ls", "d", "--at", "1min")[2])
+        self.assertEqual(json.loads(self.ok("get", "d", "--at", first, "-o", "j", "--json"))["deleted_since"], ["d/a.txt"])
+        for argv in (("get", "d/a.txt", "--at", first, "-o", "r"), ("ls", "d/a.txt", "--at", first), ("cat", "d/a.txt"), ("ls", "d/keep.txt", "--at", first)):
+            code, _out, err = self.sf(*argv)
+            if "d/a.txt" in argv and "--at" in argv:
+                self.assertEqual(code, 1)
+                self.assertIn("was in the store as of", err)
+            else:
+                self.assertNotIn("deleted since", err)
+        self.assertIn("(without what was deleted after it)", self.ok("ls", "--history", "d"))
+        self.ok("undo", "d/a.txt")
+        self.assertNotIn("deleted since", self.sf("get", "d", "--at", first, "-o", "s")[2])
+        self.assertEqual((self.home / "s" / "d" / "a.txt").read_bytes(), b"a")
+
+    def test_a_version_whose_layer_was_deleted_says_that_an_older_one_is_given(self):
+        self.ok("init", ADDRESS)
+        for data in (b"one", b"two"):
+            self.write("d/a.txt", data)
+            self.ok("put", "d/a.txt")
+            self.stub.clock += 100
+        second = json.loads(self.ok("ls", "--history", "d/a.txt", "--json"))["history"][0]["layer"]
+        self.ok("delete", "--at", second, "--yes")
+        for argv in (("get", "d", "--at", second, "-o", "q"), ("ls", "d", "--at", second), ("ls", "d/a.txt", "--at", second)):
+            code, _out, err = self.sf(*argv)
+            self.assertEqual(code, 0, err)
+            self.assertIn("was deleted since and is given as an older version that is still there (first: d/a.txt)", err)
+            self.assertNotIn("left out", err)
+        self.assertIn("older version", str(test_overlay_cli.GetToStandardOutput.raw(self, "cat", "d/a.txt", "--at", second)[2]))
 
     def test_undo_of_a_name_that_is_two(self):
         """W657: ``delete`` prints the stored name; pasted in the folder it came from, it is also the name of a file below, and that one came back."""

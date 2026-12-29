@@ -5,10 +5,13 @@ from __future__ import annotations
 import pathlib
 import sys
 import unittest
+import unittest.mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from git_remote_seafile import cli, url  # noqa: E402
+from git_remote_seafile.client import LibraryNotFoundError  # noqa: E402
+from git_remote_seafile.report import CommandReport  # noqa: E402
 
 
 class NoPasswordInAMessage(unittest.TestCase):
@@ -29,6 +32,26 @@ class NoPasswordInAMessage(unittest.TestCase):
             repo_path = "/r"
 
         self.assertNotIn("s3cret", cli._next_step(Helper(), "seafile://alice:s3cret@host/lib/r", old_format=True))
+
+    def test_no_library_is_made_with_a_password_in_its_name(self):
+        """W676: ``seafile://user:password@LIBRARY/PATH``, typed without its server, with ``--create-library``."""
+        class Helper:
+            library_name = "me@x.org:s3cret@files"
+            server_url = None
+            client = None
+
+            @property
+            def repo_id(self):
+                raise LibraryNotFoundError("Seafile library not found: '***@files'.")
+
+        with unittest.mock.patch.object(cli, "make_library", side_effect=AssertionError("made")):
+            said = cli._ensure_library(Helper(), True, CommandReport())
+        self.assertIn("a user name and password do not belong in the address", said)
+        self.assertNotIn("s3cret", said)
+        named = Helper()
+        named.server_url = "https://host.example"          # with the server written out it is the library's name
+        with unittest.mock.patch.object(cli, "make_library", side_effect=RuntimeError("asked for")):
+            self.assertIn("asked for", cli._ensure_library(named, True, CommandReport()))
 
     def test_an_advised_command_names_the_address_and_not_its_password(self):
         """Walk-through of 2026-12-25: a refused push said ``upgrade <url>``, and the person had to know which address was meant."""

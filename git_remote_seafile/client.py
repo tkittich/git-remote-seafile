@@ -25,6 +25,7 @@ from urllib3.util.retry import Retry
 from . import still
 from .git_util import get_git_config_bool
 from .numbering import is_numbered_copy
+from .url import mask_library
 from .seafile_paths import get_candidate_db_paths  # noqa: F401  (the accounts reader in client_credentials looks it up here, so tests can patch it on this module)
 from .client_credentials import _CredentialsMixin
 from .client_dirs import _DirectoryMixin
@@ -541,6 +542,17 @@ class _ScopedSession(_Session):
             prepared_request.headers.pop("Authorization", None)
 
 
+def sent_on_without_login(resp: requests.Response) -> str:
+    """What to say when the server sent the request on to another address, which asked for a login: the token never goes there, so the answer says nothing about it (W677).  Else empty."""
+    history = getattr(resp, "history", None)
+    if not isinstance(history, list) or not history or resp.request.headers.get("Authorization"):
+        return ""
+    from urllib.parse import urlsplit
+    asked, answered = urlsplit(str(history[0].url or "")), urlsplit(str(resp.url or ""))
+    return (f"{asked.scheme}://{asked.netloc} sent the request on to {answered.scheme}://{answered.netloc}{answered.path}, and the saved login is not sent there. "
+            "The login itself was not refused and is kept: if the server has moved, use its new address and log in there; else try again later")
+
+
 #: The longest one retry sleeps for a server's ``Retry-After`` (fable-C1).  urllib3 honours the
 #: header for 429, 500 and 503 with no bound of its own the client sets (one ``list_dir`` against
 #: ``Retry-After: 4`` took 12 s, a ``delete_entry`` 24 s), and the thread that sleeps is the one
@@ -993,6 +1005,8 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
             ) from None
 
     def _login_refused(self, what: str, resp: requests.Response) -> SeafilePermanentError:
+        if elsewhere := sent_on_without_login(resp):
+            return SeafilePermanentError(f"{what}: HTTP {resp.status_code}. {elsewhere}", http_status=resp.status_code)
         hint = ("check or refresh your token with 'git-remote-seafile doctor' "
                 "or log in again with 'git-remote-seafile login' (or the Seafile desktop client).")
         if self._token_source == "SEAFILE_TOKEN":          # it comes before a login, so a new login changed nothing (W643)
@@ -1100,7 +1114,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
         if resp.status_code == 200:
             self._git_credential_worked()
         if resp.status_code != 200:
-            if resp.status_code == 401:
+            if resp.status_code == 401 and not sent_on_without_login(resp):
                 self._git_credential_failed()
             if resp.status_code in (401, 403):
                 raise self._login_refused("Failed to list repos", resp)
@@ -1150,7 +1164,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
             # it from the listing we already fetched avoids a second request.
             self._repos_cache.pop(name_or_id, None)
             names = [r.get("name") for r in repos if r.get("name")]
-            shown = re.sub(r"^[^@]*:[^@]*@", "", name_or_id)          # ``user:password@files``, an address typed without its server
+            shown = mask_library(name_or_id)          # ``user:password@files``, an address typed without its server
             suggestions = difflib.get_close_matches(name_or_id, names, n=3, cutoff=0.5)
             hint = f" Did you mean: {', '.join(suggestions)}?" if suggestions else ""
             available = f" Available libraries: {', '.join(sorted(names))}." if names else ""

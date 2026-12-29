@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import functools
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePath
 from typing import Any
@@ -21,7 +21,7 @@ from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Sessio
                               require_write, session_of)
 from .store import NotInStore, ReadBackMismatch, Store, StoreError, StoreTransportError
 from .names import is_link_or_junction
-from .cli_common import (EXIT_PARTIAL, EXIT_TRANSPORT, Machine, Printer, _candidates, _pure, _quote, _sha256, _size, reading_at, _what, _who_wrote)
+from .cli_common import (EXIT_PARTIAL, EXIT_TRANSPORT, Machine, Printer, _candidates, _pure, _quote, _sha256, _size, deleted_since, reading_at, say_deleted_since, _what, _who_wrote)
 
 
 # ---- reading a name -----------------------------------------------------------------------------------------------------------------------------------
@@ -43,7 +43,7 @@ def paths_under(view: "dict[str, Any]", name: str, home: bool = True) -> "list[s
     return sorted(p for p in view if p == name or p.startswith(pre))
 
 
-def _resolve(m: Machine, entry: "dict[str, Any]", view: "dict[str, Any]", typed: str, at: "str | None" = None) -> _Target:
+def _resolve(m: Machine, entry: "dict[str, Any]", view: "dict[str, Any]", typed: str, at: "str | None" = None, gone: "Sequence[str]" = ()) -> _Target:
     contents = typed.endswith("/") or typed.endswith("\\") or typed == "."
     trimmed = typed.rstrip("/\\") if typed not in ("/", "\\") else ""
     absolute = m.realpath(os.path.join(m.cwd(), typed))
@@ -58,6 +58,8 @@ def _resolve(m: Machine, entry: "dict[str, Any]", view: "dict[str, Any]", typed:
         return _Target(typed, "", "name", None, True, True)
     if paths_under(view, nm):
         return _Target(typed, nm, "name", None, contents)
+    if gone and any(paths_under(dict.fromkeys(gone), word) for word in (as_path, nm) if word):
+        raise Refusal("deleted-since", f"{typed} was in the store as of {at} and was deleted since: `sfblob ls --deleted` lists what `sfblob undo` can still bring back", "sfblob ls --deleted")
     raise Refusal("not-found", f"{typed} is not in the store" + (f" as it was at {at}" if at else ""), f"sfblob ls {_quote(typed.rstrip('/').rstrip(chr(92)))}   (searches the names for it; `sfblob ls` lists what is stored)")
 
 
@@ -276,8 +278,11 @@ def _get_to_stdout(m: Machine, p: Printer, args: argparse.Namespace, sess: Any) 
     else:
         st = sess.writer.read_store()
         _view_warning(st, p)
-        view, _folders = reading_at(st, args.at, overlay_ops.server_now(store, st))
-        tgt = _resolve(m, sess.entry, view, typed, args.at)
+        now = overlay_ops.server_now(store, st)
+        view, _folders = reading_at(st, args.at, now)
+        gone = deleted_since(st, args.at, view, now)
+        tgt = _resolve(m, sess.entry, view, typed, args.at, gone)
+        say_deleted_since(p, [path for path in gone if path == tgt.name], args.at, view)
         matched = paths_under(view, tgt.name, home=not tgt.top)
         if matched != [tgt.name]:
             raise Refusal("one-file", f"{typed} is {'a folder' if matched else 'not stored'}: -o - writes one file", "sfblob ls " + _quote(typed))
@@ -332,7 +337,9 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     _view_warning(st, p)
     if p.view_incomplete and args.overwrite:
         raise Refusal("incomplete-view", "refusing to overwrite local files from an incomplete history", "omit --overwrite and use -o DIR to recover into a new folder")
-    view, folders = reading_at(st, args.at, overlay_ops.server_now(store, st))
+    now = overlay_ops.server_now(store, st)
+    view, folders = reading_at(st, args.at, now)
+    gone = deleted_since(st, args.at, view, now)
     known: "dict[str, Any]" = {**dict.fromkeys(folders), **view}          # a name that is only an empty folder can be asked for
     flavor = m.flavor
     home = m.realpath(m.home)
@@ -343,7 +350,8 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     results: "list[dict[str, Any]]" = []
     folded: "dict[str, list[tuple[str, str]]]" = {}          # case-folded destination -> every (stored name, destination) under it
     times = _FolderTimes()
-    plans = [(typed, _resolve(m, entry, known, typed, args.at)) for typed in args.paths]           # every typed word is resolved before anything is written
+    plans = [(typed, _resolve(m, entry, known, typed, args.at, gone)) for typed in args.paths]           # every typed word is resolved before anything is written
+    gone = sorted({path for _typed, tgt in plans for path in paths_under(dict.fromkeys(gone), tgt.name, home=not tgt.top)})
     if args.overwrite:
         for _typed, tgt in plans:
             if not args.output or _lands_on_the_typed_file(m, tgt, args.output):
@@ -506,7 +514,8 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     if not args.dry_run:
         source = " from the readable history" if p.view_incomplete else ""
         p.line(f"proved {_n(restored, 'file')}{source}, {_size(total)}" + (f"; {skipped} already there" if skipped else "") + (f"; {failed} not restored" if failed else ""))
-    p.result({"store": name, "restored": restored, "already_there": skipped, "failed": failed, "bytes": total, "files": results})
+    say_deleted_since(p, gone, args.at, view)
+    p.result({"store": name, "restored": restored, **({"deleted_since": gone} if args.at else {}), "already_there": skipped, "failed": failed, "bytes": total, "files": results})
     return EXIT_TRANSPORT if transport else (EXIT_PARTIAL if failed else 0)
 
 
@@ -530,19 +539,11 @@ def cmd_ls(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     read_warning(store, p)
     st = sess.writer.read_store()
     _view_warning(st, p)
+    now = overlay_ops.server_now(store, st)
     if args.deleted:
-        rows = []
-        now_ts = overlay_ops.server_now(store, st)
-        for d in overlay_ops.restorable(st, now_ts):
-            until = d.mtime + d.obj["wait"] - ov.DRIFT
-            window = f"undo until {overlay_ops.iso(until)}" if until >= now_ts else f"undo window ended {overlay_ops.iso(until)}"
-            p.line(f"{d.id[:12]}  {_what(d)}  deleted {overlay_ops.iso(d.mtime)}  {window}")
-            rows.append({"id": d.id, "target": _what(d), "deleted": d.mtime, "undo_until": until})
-        if not rows and not p.view_incomplete:
-            p.line("nothing deleted can be undone")
-        p.result({"store": name, "deleted": rows})
-        return 0
-    view, folders = reading_at(st, args.at, overlay_ops.server_now(store, st))
+        return _ls_deleted(p, st, name, now)
+    view, folders = reading_at(st, args.at, now)
+    gone = deleted_since(st, args.at, view, now)
     known: dict[str, Any] = {**dict.fromkeys(folders), **view}
     typed = args.path or "."
     if args.history:
@@ -552,10 +553,12 @@ def cmd_ls(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         base = ""
     else:
         try:
-            tgt = _resolve(m, entry, known, typed, args.at)
+            tgt = _resolve(m, entry, known, typed, args.at, gone)
             base = tgt.name
             top = tgt.top
         except Refusal as exc:
+            if exc.code == "deleted-since":
+                raise
             if args.path is None:                                       # a bare ``ls`` outside every place lists the top, never searches for "."
                 base, top = "", True
             else:
@@ -578,6 +581,7 @@ def cmd_ls(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         if says_freed:
             freed = overlay_ops.freed_by(st, [base], [], overlay_ops.store_wait(st))
             p.line(f"deleting it frees {_size(freed)} of the library's quota once its wait is over; the server's disk follows its own history expiry")
+        say_deleted_since(p, [path for path in gone if path == base], args.at, view)
         p.result({"store": name, "entries": [base]})
         return 0
     if not known and not p.view_incomplete:
@@ -601,7 +605,9 @@ def cmd_ls(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         freed = overlay_ops.freed_by(st, [base], [], overlay_ops.store_wait(st))
         p.line(f"deleting {base} frees {_size(freed)} of the library's quota once its wait is over; the server's disk follows its own history expiry")
     _say_outside_home(p, known, shown=bool(base or top))
-    p.result({"store": name, "entries": sorted(kids)})
+    gone = paths_under(dict.fromkeys(gone), base, home=not top)
+    say_deleted_since(p, gone, args.at, view)
+    p.result({"store": name, "entries": sorted(kids), **({"deleted_since": gone} if args.at else {})})
     return 0
 
 
@@ -609,6 +615,20 @@ def _say_outside_home(p: Printer, known: "dict[str, Any]", *, shown: bool) -> No
     """The home level alone read as the whole store (W358).  It still lists none of the tool's forms (``+abs``, ``+work``): it says where they are."""
     if not shown and any(stored.startswith("+") for stored in known):
         p.line("some files here came from outside home: `sfblob ls /` lists everything")
+
+
+def _ls_deleted(p: Printer, st: Any, name: str, now_ts: int) -> int:
+    """The deletes whose time to undo is not over."""
+    rows = []
+    for d in overlay_ops.restorable(st, now_ts):
+        until = d.mtime + d.obj["wait"] - ov.DRIFT
+        window = f"undo until {overlay_ops.iso(until)}" if until >= now_ts else f"undo window ended {overlay_ops.iso(until)}"
+        p.line(f"{d.id[:12]}  {_what(d)}  deleted {overlay_ops.iso(d.mtime)}  {window}")
+        rows.append({"id": d.id, "target": _what(d), "deleted": d.mtime, "undo_until": until})
+    if not rows and not p.view_incomplete:
+        p.line("nothing deleted can be undone")
+    p.result({"store": name, "deleted": rows})
+    return 0
 
 
 def _ls_history(m: Machine, p: Printer, entry: "dict[str, Any]", st: Any, name: str, typed: "str | None") -> int:
@@ -627,6 +647,6 @@ def _ls_history(m: Machine, p: Printer, entry: "dict[str, Any]", st: Any, name: 
         raise Refusal("not-found", f"no layer has touched {typed}", f"sfblob ls {_quote(typed)}   (searches the names for it)")
     for r in rows:
         p.line(f"{r['layer'][:12]}  {overlay_ops.iso(r['listed'])}  {r['machine']}  {_n(r['files'], 'file')}, {_size(r['bytes'])}")
-    p.line(f"a version comes back with: sfblob get {_quote(typed)} --at ID")
+    p.line(f"a version comes back with: sfblob get {_quote(typed)} --at ID" + (" (without what was deleted after it)" if st.deletes else ""))
     p.result({"store": name, "history": rows})
     return 0

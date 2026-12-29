@@ -12,7 +12,7 @@ from typing import Any
 from urllib.parse import quote
 from .helper import RemoteHelper
 from . import fence2, repolog
-from .client import LibraryNotFoundError, SeafileAPIError, SeafileAuthError, SeafileClient, SeafilePermanentError
+from .client import LibraryNotFoundError, SeafileAPIError, SeafileAuthError, SeafileClient, SeafilePermanentError, sent_on_without_login
 from .safety import (
     SafetyError,
     check_preflight_safety,
@@ -31,7 +31,7 @@ from .library_setup import (
     looks_like_library_id,
 )
 from .report import CommandReport, Usage, local_failure, stderr_may_close
-from .url import mask_url, shell_quote, with_url
+from .url import mask_library, mask_url, shell_quote, with_url
 
 
 # (name, usage, summary, options) for every subcommand, in listing order.
@@ -255,6 +255,8 @@ def _ensure_library(helper: Any, create: bool, report: CommandReport) -> str | N
         name = helper.library_name
         if not isinstance(ex, LibraryNotFoundError) or looks_like_library_id(name):
             return str(ex)
+        if mask_library(name) != name and not helper.server_url:          # never make a library with a password in its name
+            return f"{ex}\nHint: a user name and password do not belong in the address: leave out what is before the @. For a library of that very name, name the server too: seafile://https://SERVER/LIBRARY/PATH"
         if not create and sys.stdin.isatty():
             report.say(f"       {ex}")
             try:
@@ -415,6 +417,8 @@ def _doctor(url: str | None, report: CommandReport, *, create_library: bool = Fa
         return fail(f"no usable login: {ex}")
     if resp.status_code not in (200, 401, 403):          # busy, or down: that says nothing about the token
         return fail(f"{client.server_url} could not answer who is logged in (HTTP {resp.status_code}): the server is busy or not working just now; try again later")
+    if resp.status_code != 200 and (elsewhere := sent_on_without_login(resp)):
+        return fail(elsewhere)
     if resp.status_code != 200:
         return fail(f"{client.server_url} rejected the token (HTTP {resp.status_code}); run 'git-remote-seafile login' to sign in again")
     email = _account_email(resp)
@@ -435,7 +439,7 @@ def _doctor(url: str | None, report: CommandReport, *, create_library: bool = Fa
         return fail(f"cannot resolve {mask_url(url)}: {ex}")
     ok(
         f"{mask_url(url)} is read as: server {helper.client.server_url}, "
-        f"library '{helper.library_name}', path '{helper.repo_path}'"
+        f"library '{mask_library(helper.library_name)}', path '{helper.repo_path}'"
     )
     if helper.path_defaulted:
         report.say(f"       (no path was given; '{helper.repo_path}' is the default)")

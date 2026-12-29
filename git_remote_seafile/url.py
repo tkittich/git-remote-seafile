@@ -22,8 +22,9 @@ _HOSTNAME_RE = re.compile(rf"(?:{_LABEL}\.)+[A-Za-z]{{2,63}}")
 
 
 def _cut_password(host: str, url: str) -> bool:
-    """Whether *host* may be ``user:the start of a password``, cut at a "/" in it: the "@" comes later in *url*."""
-    return "@" not in host and "@" in url
+    """Whether *host* may be ``user:the start of a password``, cut at a "/" in it: the "@" comes later in *url*.
+    The user name may be an e-mail address, with an "@" of its own (W676)."""
+    return "@" in (url.partition(host)[2] if "@" in host else url)
 
 
 def _perhaps_a_password(url: str) -> ValueError:
@@ -128,7 +129,7 @@ def without_password(typed: str) -> str:
 def typed_address(typed: str) -> str:
     """:func:`without_password` for the command line, where ``seafile://user:password@LIBRARY/PATH`` is refused: read as it stands, all before the ``/`` is the library's name, and it would be printed."""
     address = without_password(typed)
-    if re.match(r"(?i)seafile://[^/@]*:[^/@]*@", address):
+    if re.match(r"(?i)seafile://[^/]*:[^/]*@", address):
         raise argparse.ArgumentTypeError("a user name and password do not belong in the address: leave out what is before the @ (`git-remote-seafile login` keeps the account). "
                                          "For a library of that very name, name the server too: seafile://https://SERVER/LIBRARY/PATH")
     return address
@@ -157,9 +158,23 @@ def mask_url(url: str) -> str:
         return without_password(url)
     first, slash, path = body.partition("/")
     user, _, rest = first.rpartition("@") if "@" in first.rstrip("@") else body.rpartition("@")          # else a "/" is in the password
+    if _EMAIL_AND_MORE.match(unquote(body)) and "@" in path:
+        return f"{front}***@{body.rpartition('@')[2]}"
     if ":" not in unquote(user):
         return url
     return f"{front}***@{rest}{slash}{path}" if "@" in first.rstrip("@") else f"{front}***@{rest}"
+
+
+def mask_library(name: str) -> str:
+    """A library name as a message prints it before the library is known to exist: typed without its server, ``user:password@files`` is all read as the name (W676)."""
+    user, at, rest = name.rpartition("@")
+    if at and ":" in user:
+        return f"***@{rest}"
+    return "***" if _EMAIL_AND_MORE.match(name) else name
+
+
+#: An e-mail address, a ":" and more: a login whose password holds a "/", which ended the library's name for the parser.
+_EMAIL_AND_MORE = re.compile(r"[^@\s/]+@[^@\s/:]+\.[^@\s/:]+:[^\s/]")
 
 
 def _without_userinfo(url: str) -> str:
@@ -179,10 +194,11 @@ def _without_userinfo(url: str) -> str:
         parsed = urlparse(body if "://" in body else f"//{body}")
     except ValueError:          # a "[" that opens no IPv6 address
         return _cut_to_the_last_at(url)
+    said = parsed.netloc.rpartition("@")[2]
+    said = said.partition("]")[2] if said.startswith("[") else said
+    if ":" in said and not said.partition(":")[2].isdigit() and "@" in body.partition(parsed.netloc)[2]:
+        return _cut_to_the_last_at(url)          # "user:pass/word@host": a "/", "?" or "#" in the password ends the host for the parser (W641); the user may be an e-mail address (W676)
     if not parsed.username and not parsed.password:
-        said = parsed.netloc.partition("]")[2] if parsed.netloc.startswith("[") else parsed.netloc
-        if "@" not in parsed.netloc and ":" in said and not said.partition(":")[2].isdigit():
-            return _cut_to_the_last_at(url)          # "user:pass/word@host": a "/", "?" or "#" in the password ends the host for the parser (W641)
         return url      # ``:secret@host`` has an empty user name and a password to redact
     host = _bracketed((parsed.hostname or "").lower())
     netloc = host
@@ -449,10 +465,11 @@ def parse_seafile_url(url: str) -> SeafileURL:
 
     # A lone hostname-shaped segment is a server with no library named.
     if server_url is None and len(path_parts) == 1 and _looks_like_host(path_parts[0]):
+        host = path_parts[0].rpartition("@")[2]
         raise ValueError(
             f"'{_without_userinfo(url)}' names a server but no library. Write "
-            f"seafile://{path_parts[0]}/<library>/<path>, or "
-            f"seafile://https://{path_parts[0]}/<library>/<path> to be explicit."
+            f"seafile://{host}/<library>/<path>, or "
+            f"seafile://https://{host}/<library>/<path> to be explicit."
         )
 
     library_name = path_parts[0]

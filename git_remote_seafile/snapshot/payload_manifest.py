@@ -366,6 +366,29 @@ PAYLOAD_README_TEXT = (
 )
 
 
+def refuse_a_source_that_changed_shape(
+    git_dir: Path, work_tree: Path, manifest: "dict[str, Any]", large: "frozenset[str]", dropped_on_purpose: bool
+) -> None:
+    """Stop when the large files, read first, and the small ones, staged after every upload, tell of two different sources (W679).
+
+    A folder replaced by a link in between gave a snapshot with the link *and* the large file behind it, which no restore could write; and a large file that was
+    absent while the large ones were read and is back now is in neither list.  Compared as written: both lists have the disk's spelling."""
+    from . import payload_restore
+    listed = gitrun.git(git_dir, work_tree, ["ls-files", "-s", "-z"], cwd=work_tree).stdout.split("\0")
+    staged = {path: meta.startswith("160000") for meta, _, path in (entry.partition("\t") for entry in listed if entry)}
+    folders: "set[str]" = set()
+    for path in staged:
+        while (path := path.rpartition("/")[0]) and path not in folders:
+            folders.add(path)
+    here = {item["path"] for item in manifest["files"]}
+    moved = [path for path in sorted(here) if path in staged or path in folders
+             or any(staged.get(path[:at]) is False for at, sign in enumerate(path) if sign == "/")]          # a nested repository kept as its commit id may hold large files
+    if not dropped_on_purpose:          # ``--payload-skip-changing`` has said which it left out
+        moved += [path for path in sorted(large - here) if path not in staged and path not in folders and not os.path.isdir(payload_restore.extended_path(work_tree / path)) and prewrite.lstat_says(work_tree / path) != "gone"]
+    if moved:
+        raise common.SnapshotError(f"{len(moved)} large file(s), or a folder they are in, were being replaced while the run read the tree (first: {moved[0]}); no snapshot was made: run again")
+
+
 def add_manifest_to_index(
     git_dir: Path, work_tree: Path, manifest: dict[str, Any]
 ) -> None:

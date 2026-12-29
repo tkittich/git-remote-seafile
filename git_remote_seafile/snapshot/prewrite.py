@@ -464,6 +464,20 @@ def prewrite_objects(
     return written, time.monotonic() - start
 
 
+def behind_a_link(work_tree: Path, listed: "list[str]") -> "set[str]":
+    """The stored paths among *listed* whose folder is a link now, and listed itself: they are gone from the source, but where the link leads to a file of that name git says neither
+    that they are deleted nor adds them ("beyond a symbolic link"), and every run stopped there (W680)."""
+    from . import payload_restore
+    known = {ignorecase_key(path) for path in listed}          # only a first sieve, whatever the volume does with case: the disk is asked
+    links: "dict[str, bool]" = {}
+
+    def a_link(folder: str) -> bool:
+        if folder not in links:
+            links[folder] = ignorecase_key(folder) in known and os.path.islink(payload_restore.extended_path(Path(work_tree) / folder))
+        return links[folder]
+    return {path for path in listed if any(a_link(path[:at]) for at, sign in enumerate(path) if sign == "/")}
+
+
 def retyped_to_directory(git_dir: Path, work_tree: Path) -> tuple[list[str], list[str]]:
     """Tracked files that are now directories, and which of those hold their own ``.git``.
 

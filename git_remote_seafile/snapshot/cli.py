@@ -344,7 +344,7 @@ def run_command(args: argparse.Namespace) -> int:
                 make_commit=not args.dry_run,
                 skip_paths=payload_skip or None, manifest=manifest,
                 embedded_report=embedded_report,
-                staging_bytes=staging_expect,
+                staging_bytes=staging_expect, skip_changing=args.payload_skip_changing,
                 record_mtimes=mtimes.resolve_record_mtimes(
                     args, vault, remote=remote, no_push=args.no_push,
                     parent_has_record=mtimes.parent_has_mtimes(git_dir, source, base),
