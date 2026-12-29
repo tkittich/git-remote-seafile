@@ -7,6 +7,7 @@ from ..client import SeafileAPIError
 from ..git_util import delete_scratch, write_atomic
 from . import prewrite
 
+import errno
 import functools
 import hashlib
 import json
@@ -306,41 +307,70 @@ def windows_name_problem(rel: str) -> str | None:
     return None
 
 
+class Landing:
+    """Whether a path of a restored tree stays where its words say.  A committed link (``tool -> .git``) makes a path with no ".git" in it an executable hook.
+
+    Every folder on the way is asked whether it is a link, and one that is refuses the path: git stores nothing below a link, so no honest snapshot has such an entry.  Where a link leads
+    is not asked: Windows follows a chain of links at a long path that does not exist yet only in part, and what came back looked harmless (W735)."""
+
+    def __init__(self, into: Path) -> None:
+        from . import payload_restore, payload_upload
+        self.root = payload_restore.extended_path(into)
+        self.guarded = (".git", payload_upload.PAYLOAD_RESERVED_DIR)
+        self.known: "dict[tuple[str, ...], str]" = {(): ""}
+
+    def problem(self, rel: str) -> "str | None":
+        """Why nothing may be written at *rel* (``path_security_problem`` has passed it), or ``None``."""
+        parts = Path(rel).parts
+        if found := next((name for name in self.guarded if self._one_folder(parts[0], name)), None):          # by another case (macOS) or a short name
+            return f"reaches {found}"
+        for end in range(1, len(parts)):
+            folder = parts[:end]
+            if folder not in self.known:
+                self.known[folder] = "goes through a link" if self._is_link(self.root.joinpath(*folder)) else ""
+            if self.known[folder]:
+                return f"{self.known[folder]} ({'/'.join(folder)})"
+        return None
+
+    @staticmethod
+    def _is_link(folder: Path) -> bool:
+        try:
+            return git_util.leads_elsewhere(os.lstat(folder))
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+        except OSError as exc:          # 123, EINVAL, ENAMETOOLONG: no such name can be here; anything else is not known to be harmless
+            return getattr(exc, "winerror", None) != 123 and exc.errno not in (errno.EINVAL, errno.ENAMETOOLONG)
+
+    def _one_folder(self, first: str, name: str) -> bool:
+        """Whether the disk holds one folder under both names; the disk is asked, not the spelling."""
+        key = (first, "", name)
+        if key not in self.known:
+            try:
+                one, other = os.stat(self.root / first), os.stat(self.root / name)
+                self.known[key] = "one" if one.st_ino != 0 and os.path.samestat(one, other) else ""
+            except OSError:
+                self.known[key] = ""
+        return bool(self.known[key])
+
+
 def validate_manifest(manifest: Any, into: Path) -> list[dict[str, Any]]:
     """The manifest's file entries, or ``SnapshotError`` if any is unsafe.
 
     A restore writes wherever a manifest entry says, and a manifest arrives from
     a remote that anyone with write access to the library could have altered.
     """
-    from . import payload_upload
     files = check_manifest_shape(manifest)
-    root = into.resolve()
+    landing = Landing(into)
     for item in files:
         rel = item["path"]
         problem = path_security_problem(rel)
         if problem is not None:
             raise common.SnapshotError(f"the payload manifest names a path that {problem}: {rel!r}")
         if os.name == "nt" and ":" in rel:
-            continue      # never written there (windows_name_problem), and "Q: x" would resolve to a drive
-        resolved = (into / rel).resolve()
-        try:
-            resolved.relative_to(root)
-        except ValueError:
-            raise common.SnapshotError(
-                f"the payload manifest names a path outside the restore: {rel!r}"
-            ) from None
-        # A symlink the checkout created (``tool -> .git``) makes a path with no
-        # ".git" in it land inside the repository: ``tool/hooks/post-checkout``
-        # would be an executable hook.  Inside the tree is not enough; the
-        # protected directories are refused after links are followed.
-        folded = os.path.normcase(str(resolved))
-        for guarded in (root / ".git", root / payload_upload.PAYLOAD_RESERVED_DIR):
-            prefix = os.path.normcase(str(guarded))
-            if folded == prefix or folded.startswith(prefix + os.sep):
-                raise common.SnapshotError(
-                    f"the payload manifest names a path that reaches {guarded.name} "
-                    f"through a link: {rel!r}"
-                )
+            continue      # never written there (windows_name_problem), and "Q: x" would be a drive
+        problem = landing.problem(rel)
+        if problem is not None:
+            raise common.SnapshotError(f"the payload manifest names a path that {problem}: {rel!r}")
     return files
 
 

@@ -338,7 +338,7 @@ def apply_recorded_mtimes(
     except (OSError, ValueError, KeyError, TypeError, RecursionError, AttributeError) as exc:
         print(f"Warning: the record of file times cannot be read ({exc}); no modification time was restored", file=sys.stderr, flush=True)
         return 0, 0
-    root, applied, skipped = into.resolve(), 0, 0
+    landing, applied, skipped = payload_manifest.Landing(into), 0, 0
     for rel, stamp in files.items():
         if skip and rel in skip:
             continue
@@ -356,17 +356,7 @@ def apply_recorded_mtimes(
         plain = into / rel
         target = payload_restore.extended_path(plain)  # past 260 characters on Windows too
         try:
-            # Resolved in the extended-length form: a plain ``resolve`` of a folder past 260 characters raised on
-            # a Windows without LongPathsEnabled and the time was skipped (review c305b0a gemini-S2-6 b).
-            parent = os.path.normcase(_without_extended_prefix(str(payload_restore.extended_path(plain.parent).resolve())))
-            if os.path.commonpath([os.path.normcase(str(root)), parent]) != os.path.normcase(str(root)):
-                skipped += 1
-                continue
-            # A committed link (``tool -> .git``) must not carry an entry into the repository's own files or
-            # the reserved directory; validate_manifest refuses the same shape (review c305b0a, fable-S2-5).
-            if any(parent == guarded or parent.startswith(guarded + os.sep)
-                   for guarded in (os.path.normcase(str(root / ".git")),
-                                   os.path.normcase(str(root / payload_upload.PAYLOAD_RESERVED_DIR)))):
+            if landing.problem(rel) is not None:          # a committed link must not carry an entry out of the tree or into the repository's own files
                 skipped += 1
                 continue
             if target.is_symlink():

@@ -485,6 +485,8 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
     for names in lists.values():
         retired_names |= set(names)          # whole repository paths: `payload/objects/ab/<sha>` is not `payload2/ab/<sha>` (round 12, P2-1: class P)
     check = _recheck(client, repo_id, base, head)
+    kept, held = _why_unnamed_packs_are_kept(head.state), False
+    pack_check = _recheck(client, repo_id, base, head, packs=True)
     for entry in client.list_dir(repo_id, f"{base}/objects/pack2", fresh=True):
         name = entry.get("name", "") if isinstance(entry, dict) else ""
         match = _START.search(numbering.original_of(name) or name)          # ``<pack> (1).idx``: what a retried upload leaves; judged by the upload it copies
@@ -493,16 +495,25 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
         if match is None and _OLD_NAME_COPY.fullmatch(numbering.original_of(name) or ""):
             # ``pack-<hash> (1).pack``: a numbered copy of what ``upgrade`` copied under the old name (a lost answer on the copy, two upgrades at once).  No entry or list ever names a
             # numbered name, and no reader opens one, so it is judged by nothing but what it is (round 12, P2-11: it carried no start number, so the sweep above never took it).
-            if _delete(client, repo_id, f"{base}/objects/pack2/{name}", report, before=check):
-                report.swept += 1
+            pass
+        elif not match or not guard <= int(match.group(1)) < head.state.floor:
             continue
-        if not match:
-            continue
-        if guard <= int(match.group(1)) < head.state.floor and _delete(client, repo_id, f"{base}/objects/pack2/{name}", report, before=check):
+        if kept:
+            held = True
+        elif _delete(client, repo_id, f"{base}/objects/pack2/{name}", report, before=pack_check):
             report.swept += 1
+    if held:
+        report.wait(kept)
     _sweep_large_files(client, repo_id, base, head.state, retired_names, report, guard, before=check)
     if folders:          # a folder is deleted whole: not by an account that may not see all of the library (W15; round 4, F3)
         _sweep_temporaries(client, repo_id, base, head.state.floor, report, before=check)
+
+
+def _why_unnamed_packs_are_kept(state: repolog.State) -> str:
+    """Why no packfile that no entry names is swept now, or "": an upload that never got its entry can be the last whole copy of what a branch needs (W736)."""
+    if state.broken:
+        return f"uploads of packfiles that no entry names are kept while {', '.join(state.broken[:3])} cannot be read to the end: run `repair` in a clone that has it, or delete the branch if nobody has it"
+    return ""
 
 
 _NUMBERED_ENTRY = re.compile(r"(\d{10}) \([1-9][0-9]*\)")

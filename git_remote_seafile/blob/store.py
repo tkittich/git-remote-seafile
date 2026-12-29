@@ -472,6 +472,11 @@ class Store:
         object nothing named was freed (W684)."""
         return self.locked and NAMES_OWED in self.marker.get("compat", [])
 
+    def names_owed_now(self) -> bool:
+        """``names_owed``, from the marker as it is this moment: `status --repair` on another machine writes the note before it deletes the record that told (W739)."""
+        self._read_marker()
+        return self.names_owed
+
     def lock(self, *, names_owed: bool = False) -> None:
         """Put ``LOCK`` into the marker, and prove it by reading the marker back.  *names_owed*: an upgrade's, which still has to name what 0.11 stored before it."""
         if self.locked:

@@ -51,6 +51,7 @@ blob/cli_setup.py:cmd_migrate | Note | p.note | pins that name objects the
 blob/cli_setup.py:cmd_migrate | Note | p.note | {}
 blob/cli_status.py:_losses | Note | p.note | {} is not a name
 blob/cli_status.py:_losses | Note | p.note | {} looks like a copy
+blob/cli_status.py:_losses | Note | p.note | {} looks like a renamed
 blob/cli_status.py:_repair | Note | p.note | whether layer {} was recorded
 blob/cli_status.py:cmd_status | Note | p.note | the library was restored to
 blob/cli_status.py:cmd_status | Note | p.note | {}

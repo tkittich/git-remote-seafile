@@ -408,11 +408,12 @@ class Housekeeper:
             report.blocked = True
             report.blocked_why = pins_message(pinned)
             notes.append(report.blocked_why)
+        owed = self.store.names_owed_now()              # the marker, asked after the read of the records that this run decides from (W739); the lock is judged by the same read
         if not self.store.locked:                       # a 0.11 object is referenced from outside the store, so while 0.11 may write here nothing is known to be unneeded
             report.blocked = True
             report.blocked_why = UNLOCKED
             notes.append(UNLOCKED)
-        elif self.store.names_owed:
+        elif owed:
             report.blocked = True
             report.blocked_why = NAMES_OWED
             notes.append(NAMES_OWED)

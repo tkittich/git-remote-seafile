@@ -277,10 +277,26 @@ class TheLock(_Old):
     def test_nor_in_a_store_that_had_nothing_to_name_at_its_upgrade(self):
         self.a_damaged_record_of_owed_names()
 
+    def test_a_free_that_was_running_sees_the_note_of_a_repair_elsewhere(self):
+        """W739: it judged by the marker it had read when it began."""
+        self.a_damaged_record_of_owed_names(free_first=True)
+
+    def test_a_renamed_record_is_not_called_a_file_to_delete(self):
+        files = self.stub.files[self.rid]
+        self.write("x.txt", b"x")
+        self.ok("put", "x.txt")
+        self.ok("delete", "x.txt", "--yes")
+        name = next(n for n in files if "/deletes/" in n)
+        files[name.replace(".", " (SFConflict a@example.com 2026-12-30).", 1) if "." in name.rsplit("/", 1)[1] else name + " (SFConflict a@example.com 2026-12-30)"] = files.pop(name)
+        self.stub.listing_cache.clear()
+        said = "".join(map(str, self.sf("status", "--repair", "--yes")[1:]))
+        self.assertIn("looks like a renamed record of this store: do not delete it", said)
+        self.assertNotIn("Only if no newer version", said)
+
     def test_a_store_this_version_made_owes_no_names(self):
         self.assertFalse(self.store.was_of_0_11)          # nor does a damaged file under pending/ there send anybody to `upgrade`
 
-    def a_damaged_record_of_owed_names(self) -> None:
+    def a_damaged_record_of_owed_names(self, *, free_first: bool = False) -> None:
         self.ok("upgrade")
         late = self.old_put("late.txt", b"stored by 0.11 after the lock")
         files = self.stub.files[self.rid]
@@ -294,10 +310,26 @@ class TheLock(_Old):
         files[record] = files[record][:-3]
         self.stub.listing_cache.clear()
         self.stub.clock += 40 * 86400
-        self.assertIn("nothing is freed until `sfblob upgrade` has named them", self.ok("status", "--repair", "--yes"))
+        said: "list[str]" = []
+
+        def repair() -> None:
+            if not said:
+                said.append("")
+                before = self.store.marker
+                said[0] = self.ok("status", "--repair", "--yes")
+                self.store.marker = before          # the repair is another machine's: this one still has what it read
+        real = overlay_put.OverlayWriter.read_store
+
+        def after_a_repair(writer, *args, **kwargs):
+            repair()
+            return real(writer, *args, **kwargs)
+        if not free_first:
+            repair()
+            self.store._marker_checked = False
+        with mock.patch.object(overlay_put.OverlayWriter, "read_store", after_a_repair):
+            self.assertIn("run `sfblob upgrade` again", "".join(map(str, self.sf("free")[1:])))
+        self.assertIn("nothing is freed until `sfblob upgrade` has named them", said[0])
         self.assertNotIn(record, files)
-        self.store._marker_checked = False
-        self.assertIn("run `sfblob upgrade` again", "".join(map(str, self.sf("free")[1:])))
         self.assertTrue(any(name.endswith("/" + late) for name in self.blob_names()))
         self.ok("upgrade")
         self.assertIn(late[:12], self.ok("ls", "migrated/_unpinned"))

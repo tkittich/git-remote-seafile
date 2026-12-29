@@ -1238,7 +1238,40 @@ class PayloadManifestAndSelectionTests(_PayloadFixture):
         manifest = {"format": 2, "files": [_good_entry(path="tool/hooks/pre-commit", mode="100755")]}
         with self.assertRaises(snap.SnapshotError) as ctx:
             snap.validate_manifest(manifest, into)
-        self.assertIn("through a link", str(ctx.exception))
+        self.assertIn("reaches .git", str(ctx.exception))
+
+    def test_a_path_through_a_link_is_refused_wherever_the_link_leads(self):
+        """W735: links past 260 characters were not followed, and a chain of two only in part, so the restore wrote an executable hook into ``.git`` or left its folder."""
+        for depth in (1, 4):
+            into = self.case / f"linked-far-{depth}"
+            (into / ".git" / "hooks").mkdir(parents=True)
+            rel = "/".join(letter * 60 for letter in "abcd"[:depth])
+            deep = snap.payload_restore.extended_path(into / rel)
+            os.makedirs(deep)
+            up = [".."] * depth
+            try:
+                for name, target in (("one", os.path.join(*up, ".git")), ("two", os.path.join("one", "hooks")), ("out", os.path.join(*up, "..", "..")), ("same", "."), ("dangling", "nowhere")):
+                    os.symlink(target, deep / name, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest("cannot create a symlink here")
+            self.assertTrue((deep / "one").is_symlink())
+            for name in ("one/hooks/pre-commit", "one/config", "two/pre-commit", "two/new/pre-commit", "out/x", "out/new/x", "same/x", "dangling/x"):
+                with self.subTest(name, depth=depth), self.assertRaisesRegex(snap.SnapshotError, "goes through a link"):
+                    snap.validate_manifest({"format": 2, "files": [_good_entry(path=f"{rel}/{name}", mode="100755")]}, into)
+            snap.validate_manifest({"format": 2, "files": [_good_entry(path=f"{rel}/new/x"), _good_entry(path="top")]}, into)
+
+    def test_dot_git_under_another_name_is_dot_git_where_the_disk_says_so(self):
+        """W735: macOS keeps the spelling of a name, so ``.GIT`` was another folder to the comparison."""
+        into = self.case / "linked-case"
+        (into / ".git" / "hooks").mkdir(parents=True)
+        (into / "other").mkdir()
+        landing = snap.payload_manifest.Landing(into)
+        self.assertEqual([landing.problem(rel) for rel in ("other/x", "absent/x", "top")], [None] * 3)
+        landing = snap.payload_manifest.Landing(into)
+        with unittest.mock.patch.object(os.path, "samestat", return_value=True):
+            self.assertEqual(landing.problem("other/hooks/x"), "reaches .git")
+        if (into / ".GIT").exists():
+            self.assertEqual(landing.problem(".GIT/hooks/x"), "reaches .git")
 
     def test_a_restore_never_overwrites_something_already_there(self):
         # A manifest entry whose path is a file git already restored (or a name this

@@ -206,6 +206,110 @@ class RepairTypeTests(UpgradeCase):
         run_git(["clone", "--mirror", URL, str(self.work / f"mirror-{self.tag}")], self.src, self.env)
 
 
+class APackNoEntryNames(UpgradeCase):
+    """W736: what a writer that was stopped before its entry had uploaded may be the last whole copy."""
+
+    def setUp(self):
+        super().setUp()
+        self.files.clear()
+        self.stub.listing_cache.clear()
+        run_git(["push", "-q", "origin", "main"], self.src, self.env)
+        self.addCleanup(os.chdir, os.getcwd())
+
+    def packs(self) -> "set[str]":
+        return {n for n in self.files if "/objects/pack2/" in n and n.endswith(".pack")}
+
+    def push(self, name: str, size: int = 10) -> None:
+        (self.src / name).write_bytes(os.urandom(size))
+        run_git(["add", "."], self.src, self.env)
+        run_git(["commit", "-q", "-m", name], self.src, self.env)
+        run_git(["push", "-q", "origin", "main"], self.src, self.env)
+
+    def damage(self, path: str) -> None:
+        data = self.files[path]
+        self.files[path] = data[:40] + bytes([data[40] ^ 255]) + data[41:]
+        self.stub.listing_cache.clear()
+
+    def empty_clone(self, name: str) -> pathlib.Path:
+        return init_repo(self.work / f"{name}-{self.tag}", self.env)
+
+    def merged(self, **more) -> None:
+        gc2.merge_small(self.client, self.rid, REPO, gc2.Report(), threshold=1, freeze_bytes=10**12, **more)
+
+    def a_merge_that_died(self) -> "tuple[str, str]":
+        """``(a packfile in use, the merged one that no entry names)``"""
+        self.push("b.bin")
+        before = self.packs()
+        with patch.object(repolog, "commit", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.merged()
+        (unnamed,) = self.packs() - before
+        self.push("c.bin")
+        return sorted(before)[0], unnamed
+
+    def test_repair_finds_it(self):
+        used, _unnamed = self.a_merge_that_died()
+        self.damage(used)
+        os.chdir(self.empty_clone("none"))
+        self.assertTrue(repair2.repair(self.client, self.rid, REPO).succeeded)
+        self.assertEqual(self.head().state.broken, ())
+        run_git(["clone", "--mirror", "-q", URL, str(self.work / f"mirror-{self.tag}")], self.work, self.env)
+
+    def test_gc_keeps_it_while_a_branch_is_broken(self):
+        _used, unnamed = self.a_merge_that_died()
+        later = time.time() + 100 * 86400
+        repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, broken=("refs/heads/main",)), started_from=None)
+        self.assertIn("cannot be read to the end", gc2.summary(gc2.gc(self.client, self.rid, REPO, now=later)))
+        self.assertIn(unnamed, self.files)
+        repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, broken=()), started_from=None)
+        gc2.gc(self.client, self.rid, REPO, now=later)
+        self.assertNotIn(unnamed, self.files, "one that nothing needs goes")
+
+    def test_what_repair_takes_from_retired_packs_keeps_to_the_size_limit(self):
+        """W738: one packfile of all of it was more than the server took, at every run."""
+        for name in ("x", "y", "z"):
+            self.push(name, 700_000)
+        self.merged(max_pack_bytes=1 << 20)          # the least that git takes
+        for pack in self.head().state.packs:
+            del self.files[f"{REPO}/objects/pack2/{pack.name}"]
+        self.stub.listing_cache.clear()
+        os.chdir(self.src)
+        before = self.packs()
+        self.assertTrue(repair2.repair(self.client, self.rid, REPO, max_pack_bytes=1 << 20).succeeded)
+        made = [len(self.files[n]) for n in self.packs() - before]
+        self.assertTrue(len(made) > 1 and max(made) <= 1 << 20, made)
+
+    def test_a_branch_that_is_broken_already_does_not_stop_the_repair_of_another(self):
+        """W737: a retired packfile that did not come stopped it all, over a branch nobody has."""
+        run_git(["checkout", "-q", "--orphan", "old"], self.src, self.env)
+        before = self.packs()
+        commit_file(self.src, "o.txt", "old\n", "old", self.env)
+        run_git(["push", "-q", "origin", "old"], self.src, self.env)
+        (gone,) = self.packs() - before
+        del self.files[gone]
+        self.stub.listing_cache.clear()
+        run_git(["checkout", "-q", "main"], self.src, self.env)
+        clone = self.empty_clone("main-only")
+        run_git(["checkout", "-q", "--orphan", "none"], clone, self.env)
+        run_git(["fetch", "-q", str(self.src), "main:main"], clone, self.env)
+        os.chdir(clone)
+        repair2.repair(self.client, self.rid, REPO)
+        self.assertEqual(self.head().state.broken, ("refs/heads/old",))
+        self.push("c.bin")
+        self.merged()
+        run_git(["fetch", "-q", str(self.src), "main:main"], clone, self.env)
+        used = {p.name for p in self.head().state.packs}
+        self.damage(f"{REPO}/objects/pack2/{min(used)}")
+        fetch = upgrade2.fetch_and_verify_pack_pair
+
+        def dropped(client, repo_id, folder, name, *rest):
+            return fetch(client, repo_id, folder, name, *rest) if name in used else "the connection was closed"
+        with patch.object(upgrade2, "fetch_and_verify_pack_pair", dropped):
+            told = str(repair2.repair(self.client, self.rid, REPO))
+        self.assertIn("Repaired 1 ref(s)", told)
+        self.assertIn("is listed and did not come", told)
+        self.assertEqual(self.head().state.broken, ("refs/heads/old",))
+
+
 class SetAsideByAnOldCleanup(UpgradeCase):
     """0.10's cleanup moved what no ref reached to ``objects/aside/``; a branch brought back afterwards is still whole there."""
 
@@ -1050,11 +1154,23 @@ class APackThatGitCouldNotCheck(UpgradeCase):
         def unread(*args):
             with patch.object(lists2, "read_list", side_effect=SeafileAPIError("HTTP 503")):
                 return real(*args)
+        retired = {n: self.files.pop(n) for n in list(self.files) if n.startswith(f"{REPO}/objects/pack2/")}
+        self.assertTrue(retired)
+        self.files[f"{REPO}/objects/pack2/kept.txt"] = b"the folder is there"
+        self.stub.listing_cache.clear()
         with patch.object(repair2, "_from_retired", unread), self.assertRaisesRegex(upgrade2.UpgradeError, "a list of the packfiles taken out of use earlier could not be read"):
             repair2.repair(self.client, self.rid, REPO)
         self.assertEqual(self.head().state.broken, ())
-        self.assertTrue(repair2.repair(self.client, self.rid, REPO).succeeded)
+        self.files.update(retired)
+        self.stub.listing_cache.clear()
+        with patch.object(repair2, "_from_retired", unread):          # the packfile itself is in the folder: found there, without the list (W736)
+            told = repair2.repair(self.client, self.rid, REPO)
+        self.assertTrue(told.succeeded, told)
         self.assertEqual(self.head().state.broken, ())
+        self.stub.listing_cache.clear()
+        again = repair2.repair(self.client, self.rid, REPO)          # reads everything the log names afresh
+        self.assertTrue(again.succeeded, again)
+        self.assertNotIn("Took the missing objects", str(again))
 
     def test_an_upgrade_that_git_was_stopped_in_says_how_the_lock_out_is_lifted(self):
         """W720: it was a traceback, and the older clients stayed locked out without a word."""

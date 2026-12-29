@@ -296,6 +296,9 @@ def _losses(p: Printer, writer: OverlayWriter, st: Any, ours: "list[dict[str, An
     for x in left:
         if x["path"] in copies:
             p.note(f"Note: {x['path']} looks like a copy of layer {copies[x['path']][:12]}: do not delete it, rename it back in the library's web interface")
+        elif x["path"].startswith(("pending/", "deletes/", "settings/")) and ov.AN_ID.search(x["path"]):          # renamed or conflicted too: what it says counts for nothing under this name (W740)
+            p.note(f"Note: {x['path']} looks like a renamed record of this store: do not delete it, rename it back in the library's web interface (delete it only when the same record is also "
+                   "there under its own name and can be read)")
         else:
             p.note(f"Note: {x['path']} is not a name this version knows: left alone, and nothing is freed while it is there. A newer version may have made it: upgrade git-remote-seafile here and look again. "
                    "Only if no newer version uses this store, delete it in the library's web interface")

@@ -200,7 +200,7 @@ def _pack_folder_gone(client: SeafileClient, repo_id: str, base: str, state: rep
             which = f" (this one lacks {', '.join(lacks[:3])})" if state.refs else ""
             raise CannotTell(f"none of the packfiles the log names is in {base}/{remote2.PACK_FOLDER}, and it holds others (a repair or a push that was stopped may have left them), so nothing was changed: "
                              f"take the earlier files back from the library's trash or history, or run repair in a clone that has the whole history of every branch and tag{which}. "
-                             "If they are gone for good and no such clone is left, move what is in that folder to another one, then run repair again")
+                             "If they are gone for good and no such clone is left, move what is in that folder to another one, then run repair again (if it then says that a branch is not repaired, move them back and run it once more: they are looked through too)")
     except FolderGone as exc:
         lacks = _lacks(state)
         if state.refs and not lacks:
@@ -424,12 +424,14 @@ def _walk_of_retired(client: SeafileClient, repo_id: str, folder: str, state: re
 
 
 def _from_retired(client: SeafileClient, repo_id: str, base: str, state: repolog.State, good: "list[repolog.Pack]", tmp: Path, usable: Walk,
-                  incomplete: "list[str]", invalid: set[str], head: repolog.Head, run: "_Run", say: "Callable[[str], None]") -> "tuple[list[str], list[repolog.Pack]]":
+                  incomplete: "list[str]", invalid: set[str], head: repolog.Head, run: "_Run", say: "Callable[[str], None]",
+                  max_pack_bytes: "int | None" = None) -> "tuple[list[str], list[repolog.Pack]]":
     """Refs whose missing objects are in a packfile the log has retired but not yet forgotten: the objects they need are packed out of it under a new name (never the retired name, whose
     delete may be on its way).  Returns ``(the refs repaired, the new packs)``.  Retired lists that cannot be read, and packs that are gone, are simply not a source.
     What ``repair`` took out of use as damaged or missing is looked through too: such a file may be back from the trash, or have been whole all the time (git checks every object it reads);
     so is what a ``gc`` that stopped had begun to forget, and every packfile in the folders of the older layouts, whether a list names it or not: what an upgrade replaced (W709), what a
-    take-in left out as damaged and somebody restored, what 0.10 had set aside (W716)."""
+    take-in left out as damaged and somebody restored, what 0.10 had set aside (W716); and what is in the pack folder and no entry names: an upload whose writer was stopped before its
+    entry may be the last whole copy (W736)."""
     folder = f"{base}/{remote2.PACK_FOLDER}"
     listed = _present(client, repo_id, base)
     old: "set[str]" = set()
@@ -450,6 +452,7 @@ def _from_retired(client: SeafileClient, repo_id: str, base: str, state: repolog
             leaf = name.rsplit("/", 1)[-1]
             if name.startswith("objects/pack2/") and leaf.endswith(".pack") and leaf in listed:
                 (doubted if item.kind in ("damaged", "deleting") else old).add(leaf)
+    doubted |= {n for n in listed if n.endswith(".pack") and numbering.original_of(n) is None and n not in {p.name for p in state.packs}}
     sizes = file_sizes(client.list_dir(repo_id, folder, fresh=True)) if old | doubted else {}
     one_by_one = {(folder, n): sizes[n] for n in doubted - old if n in sizes}
     for before in (f"{base}/objects/pack", f"{base}/{upgrade2.ASIDE}"):
@@ -474,7 +477,7 @@ def _from_retired(client: SeafileClient, repo_id: str, base: str, state: repolog
     invalid.update(salvage.not_a_commit({n: state.refs[n] for n in fixed}))
     out = tmp / "from-retired"
     out.mkdir()
-    run_git_checked([*git_util.inside(salvage.bare), "pack-objects", str(out / "pack")], salvage.env, input="".join(f"{o}\n" for o in sorted(needed - have)), capture_output=True, text=True)
+    run_git_checked([*git_util.inside(salvage.bare), "pack-objects", str(out / "pack"), *([f"--max-pack-size={max_pack_bytes}"] if max_pack_bytes else [])], salvage.env, input="".join(f"{o}\n" for o in sorted(needed - have)), capture_output=True, text=True)
     packs = [push2.upload_pack(client, repo_id, folder, p, p.with_suffix(".idx"), p.name[len("pack-"):-len(".pack")], head.top + 1) for p in sorted(out.glob("pack-*.pack"))]
     say(f"Took the missing objects of {len(fixed)} ref(s) from retired packfiles the log still keeps.")
     return fixed, packs
@@ -651,7 +654,7 @@ def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, run: _
                 index_note += _invalid_note(invalid) + " "
             return Told(index_note + (f"{len(bad)} packfile(s) are missing or damaged ({', '.join(list(bad)[:3])}); {len(incomplete)} ref(s) cannot be read to the end"
                         f" ({', '.join(incomplete[:5])}). Run it again without --dry-run, in a clone that has the objects."), WOULD_FIX)
-        salvaged, salvaged_packs = ([], []) if folder_gone else _from_retired(client, repo_id, base, state, [p for p in state.packs if p.name not in bad], tmp, usable, incomplete, invalid, head, run, say)
+        salvaged, salvaged_packs = ([], []) if folder_gone else _from_retired(client, repo_id, base, state, [p for p in state.packs if p.name not in bad], tmp, usable, incomplete, invalid, head, run, say, max_pack_bytes)
         incomplete = [n for n in incomplete if n not in salvaged]
         try:
             git_dir = get_git_dir()
@@ -676,10 +679,12 @@ def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, run: _
                 invalid.add(name)
             else:
                 repaired.append(name)
-        if run.unread and still:
+        # One that is recorded as broken already stops nobody: nothing new would be said of it, and the others are repaired (W737)
+        in_doubt = bool(set(still) - set(state.broken) or still and not repaired)
+        if run.unread and in_doubt:
             raise CannotTell(f"not everything that {', '.join(still[:3])} needs was found, so nothing was changed: run repair again, on a computer with more memory and room or "
                              f"another network if it says this again, or in a clone that has the history. The reason: {run.unread}")
-        if run.folder_went and still:
+        if run.folder_went and in_doubt:
             raise CannotTell(f"{folder} was gone, and this clone does not have all of {', '.join(still[:3])}; nothing was changed: restore the folder from the library's trash, or run repair in a clone that has it")
         new_packs: list[repolog.Pack] = list(salvaged_packs)
         if needed - have:
@@ -725,7 +730,7 @@ def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, run: _
             parts.append(f"{len(damaged) - len(absent)} damaged packfile(s) were taken out of use and are kept (never deleted)."
                          + (" Where the library's history holds an earlier version of one, restore it and run repair again." if still else ""))
         if still:
-            parts.append(f"{NOT_REPAIRED} {', '.join(still)} (this clone does not have their objects either). Run repair in a clone that has them; deleting or replacing those branches still works.")
+            parts.append(f"{NOT_REPAIRED} {', '.join(still)} (this clone does not have their objects either{', and ' + run.unread if run.unread else ''}). Run repair in a clone that has them; deleting or replacing those branches still works.")
         if invalid:
             parts.append(_invalid_note(invalid))
         return Told(" ".join(parts), PARTIAL if still or invalid else FIXED)
