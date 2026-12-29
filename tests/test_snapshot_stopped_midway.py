@@ -67,7 +67,7 @@ class ALargeFile(_PayloadFixture):
         with unittest.mock.patch.object(snap.payload_upload, "hash_and_size", sha), unittest.mock.patch.object(snap.prewrite, "lstat_says", says):
             rc, out, err = self.snapshot()
         self.assertEqual(rc, 1)
-        self.assertIn("being replaced", out + err)
+        self.assertIn("1 large file(s) were being replaced", out + err)          # said before anything is uploaded, not by the later look (W679)
         self.assertEqual(self.snapshot()[0], 0)
         into = self.restore("r")[3]
         self.assertEqual((into / "big1.bin").read_bytes(), new)

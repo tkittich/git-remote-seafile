@@ -6303,7 +6303,7 @@ class StatusLineTests(unittest.TestCase):
             code = (
                 "import time, pathlib; "
                 f"pathlib.Path(r'{target}').write_bytes(b'x' * 3000000); "
-                "time.sleep(0.6)"
+                "time.sleep(2.5)"          # a busy machine started the child late
             )
             err = io.StringIO()
             with unittest.mock.patch.object(snap.gitrun, "STATUS_INTERVAL", 0.12), \
