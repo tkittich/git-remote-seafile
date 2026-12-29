@@ -10,6 +10,7 @@ import sys
 import time
 import tempfile
 import unittest
+from dataclasses import replace
 from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -921,6 +922,49 @@ class ATakeInAfterGcMergedTheOldPacksAway(UpgradeCase):
         gone = [n for n in live if f"{REPO}/objects/pack2/{n}" not in self.files]
         self.assertEqual(gone, [], "a live pack was deleted")
         self.assertEqual([n for n in first if f"{REPO}/objects/pack2/{n}" in self.files], [], "the retired packs are the ones that go")
+
+
+class ATakeInOfALargeFileThatWasOutOfUse(UpgradeCase):
+    """W710: a cleanup had taken it out of use, an older version then wrote a branch that names it, and it was recorded as lost and deleted with its month."""
+
+    def setUp(self):
+        super().setUp()
+        self.data = b"precious"
+        self._vault_with([self.data], [self.data])
+        self.snap = self.sha("HEAD")
+        self.upgrade()
+        head = self.head()
+        self.names = [n for ns in payload2.read_listing(self.client, self.rid, REPO, head.state.indexes).names.values() for n in ns]
+        out = lists2.write_lists(self.client, self.rid, REPO, "removed", head.top + 1, [f"payload2/{n[:2]}/{n}" for n in self.names])
+        before = self.sha("HEAD~1")
+        repolog.commit(self.client, self.rid, REPO, lambda state, seq: replace(state, refs={n: before if v == self.snap else v for n, v in state.refs.items()}, indexes=(),
+                       retired=state.retired + lists2.retired(out, "removed", seq)), started_from=repolog.start_of(head))          # what `payload gc` writes when no branch names it
+        for name in [n for n in self.files if n.startswith(f"{REPO}/payload/objects/")]:          # forgotten a month after the upgrade
+            del self.files[name]
+        self.files[f"{REPO}/refs/heads/keep"] = f"{self.snap}\n".encode()
+
+    def test_it_is_copied_back_into_use(self):
+        done = run_helper(["upgrade", URL, "--yes"], self.src, self.env)
+        self.assertNotIn("recorded as lost", done.stdout + done.stderr)
+        state = self.head().state
+        self.assertEqual((state.refs["refs/heads/keep-from-old-client"], state.lost), (self.snap, ()))
+        listed = [n for ns in payload2.read_listing(self.client, self.rid, REPO, state.indexes).names.values() for n in ns]
+        self.assertEqual([self.files[f"{REPO}/payload2/{n[:2]}/{n}"] for n in listed], [self.data])
+        self.assertFalse(set(listed) & set(self.names), "under a new name: a delete of the old one may be on its way")
+        gc2.gc(self.client, self.rid, REPO, now=time.time() + 31 * 86400)
+        self.assertEqual(self.files[f"{REPO}/payload2/{listed[0][:2]}/{listed[0]}"], self.data)
+
+    def test_a_list_that_cannot_be_asked_for_records_nothing_as_lost(self):
+        real = lists2.read_list
+
+        def unread(client, repo_id, base, name, sha):
+            if name.startswith("removed-"):
+                raise SeafileAPIError("injected")
+            return real(client, repo_id, base, name, sha)
+        before = self.head().seq
+        with patch.object(lists2, "read_list", unread), self.assertRaisesRegex(upgrade2.UpgradeError, "nothing was recorded as lost"):
+            upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None)
+        self.assertEqual(self.head().seq, before)
 
 
 class TakeInGuards(UpgradeCase):

@@ -1430,6 +1430,25 @@ M = [
     ('git_remote_seafile/url.py', '    if address.server_url is None and ":" in address.library_name', '    if ":" in address.library_name', 'tests.test_url_mask.NoPasswordInAMessage.test_a_place_is_named_without_the_start_of_a_password'),
     ('git_remote_seafile/snapshot/restore_run.py', '        stop_at([folder for folder, at in above.items()', '        list([folder for folder, at in above.items()', 'tests.test_snapshot_changes_shape.WhileARestoreWrites.test_names_that_meet_put_no_other_file_at_risk'),
     ('git_remote_seafile/url.py', ' or "%40" in parsed.netloc:', ':', 'tests.test_url_mask.NoPasswordInAMessage.test_an_at_sign_written_as_40_and_an_https_with_one_slash'),
+    # release review 8, 2026-12-29 (W703 to W710)
+    ('git_remote_seafile/snapshot/cli.py', '        if (vault / ".git").is_dir():          # not only', '        if False:          # not only', 'tests.test_snapshot_changes_shape.ARunThatFails'),
+    ('git_remote_seafile/snapshot/cli.py', '        keep_excludes(vault_config)          # a vault made just now\n', '', 'tests.test_snapshot_changes_shape.ARunThatFails'),
+    ('git_remote_seafile/snapshot/restore_run.py', 'if "-f" not in options:          # whatever', 'if proc.returncode and "-f" not in options:          # whatever', 'tests.test_snapshot_changes_shape.WhileARestoreWrites'),
+    ('git_remote_seafile/cli.py', 'args = [command, *map(without_password, args[1:])]', 'pass', 'tests.test_url_mask'),
+    ('git_remote_seafile/lfs_setup.py', '    url = without_password(url)          # one taken', '    # one taken', 'tests.test_lfs_setup.NoPasswordInTheSettings'),
+    ('git_remote_seafile/cli.py', 'mask_url(library_address(url, helper.client.server_url)), start,', 'url.rstrip("/").removesuffix(start), start,', 'tests.test_upgrade_all.HowTheFolderWasTyped'),
+    ('git_remote_seafile/upgrade_all.py', 'sfblob init {shell_quote(url + path_as_typed(folder))}', 'sfblob init {shell_quote(url + folder)}', 'tests.test_upgrade_all.HowTheFolderWasTyped'),
+    ('git_remote_seafile/blob/overlay_migrate.py', '        writer.store.owe_names()', '        pass', 'tests.test_overlay_migrate.TheLock.test_a_name_all_that_stops_before_its_layer_makes_nothing_garbage'),
+    ('git_remote_seafile/blob/cli_setup.py', '        if not there and store.locked:\n', '        if False:\n', 'tests.test_overlay_migrate.TheLock.test_a_library_put_back_just_before_the_note_is_taken_out'),
+    ('git_remote_seafile/repair2.py', 'elif name.startswith("objects/pack/") and', 'elif False and', 'tests.test_repair2.Repair2Tests.test_a_lost_pack_is_taken_back_from_what_the_upgrade_replaced'),
+    ('git_remote_seafile/repair2.py', 'if item.kind not in ("replaced", "removed", "damaged", "deleting"):', 'if item.kind not in ("replaced", "removed", "damaged"):', 'tests.test_repair2.Repair2Tests.test_a_lost_pack_is_taken_back_from_a_list_that_gc_had_begun_to_forget'),
+    ('git_remote_seafile/gc2.py', 'if head.state.broken and (needed :=', 'if False and (needed :=', 'tests.test_repair2.Repair2Tests.test_no_packfile_is_forgotten_while_a_branch_is_broken'),
+    ('git_remote_seafile/gc2.py', ' and not (state.broken and _names_packs(lists[r.name]))]', ']', 'tests.test_repair2.Repair2Tests.test_no_packfile_is_forgotten_while_a_branch_is_broken', 'error_ok'),
+    ('git_remote_seafile/upgrade2.py', '    if kept:\n        again, skipped', '    if False:\n        again, skipped', 'tests.test_upgrade2.ATakeInOfALargeFileThatWasOutOfUse'),
+    ('git_remote_seafile/upgrade2.py', '            raise UpgradeError(f"the retired list {item.name} could not be read ({exc}), so nothing was taken in', '            continue\n            raise UpgradeError(f"the retired list {item.name} could not be read ({exc}), so nothing was taken in', 'tests.test_upgrade2.ATakeInOfALargeFileThatWasOutOfUse'),
+    ('git_remote_seafile/blob/overlay_migrate.py', 'if plan.every and writer.store.locked', 'if writer.store.locked', 'tests.test_overlay_migrate.TheLock.test_a_plain_run_over_an_upgraded_store_sets_no_note'),
+    ('git_remote_seafile/gc2.py', '        if packs and current.state.broken:', '        if False:', 'tests.test_repair2.Repair2Tests.test_a_branch_recorded_as_broken_while_gc_deletes_stops_it'),
+    ('git_remote_seafile/url.py', '== (None, meant.library_name):', '!= (0, 0):', 'tests.test_url_mask'),
 ]
 
 def main() -> None:

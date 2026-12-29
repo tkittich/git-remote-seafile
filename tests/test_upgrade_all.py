@@ -18,6 +18,7 @@ from test_upgrade2 import REPO, URL, UpgradeCase  # noqa: E402
 
 from git_remote_seafile import backup, doctor2, repolog, upgrade2, upgrade_all  # noqa: E402
 from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
+from git_remote_seafile.url import parse_seafile_url, shell_quote  # noqa: E402
 
 
 ALL = "seafile://testlib"
@@ -191,6 +192,28 @@ class WholeLibrary(TwoRepositories):
         clone = self.work / f"clone-{self.tag}"
         run_git(["clone", "-q", ALL + OTHER, str(clone)], self.work, self.env)
         self.assertTrue((clone / "o.txt").exists())
+
+
+class HowTheFolderWasTyped(UpgradeCase):
+    """W706: the names printed were cut out of the address by its text, and the advised command made an empty store at one that is nowhere."""
+
+    def test_every_name_printed_is_an_address_of_the_place(self):
+        src = init_repo(self.work / f"other-{self.tag}", self.env)
+        commit_file(src, "o.txt", "other\n", "other", self.env)
+        format1.push(self.client, self.rid, "/my team/other", src, self.env, ["refs/heads/main"])
+        self.files["/my team/50% $x/.seafile-store"] = b"{}"
+        server = "seafile://" + self.stub.base_url
+        for typed, base in (("seafile://testlib/my%20team", "seafile://testlib"), ("seafile://testlib//my team/", "seafile://testlib"), ("seafile://testlib", "seafile://testlib"),
+                            (server.replace("http://", "http://me:s3cret@") + "/testlib/my%20team", server + "/testlib")):
+            with self.subTest(typed=typed):
+                done = run_helper(["upgrade", typed, "--all", "--dry-run"], self.src, self.env)
+                self.assertIn(f"  {base}/my team/other: old format", done.stdout)
+                store = f"{base}/my team/50%25 $x"
+                self.assertIn(f"converted with two commands: sfblob init {shell_quote(store)}, then sfblob upgrade", done.stdout)
+                self.assertEqual(parse_seafile_url(store).repo_path, "/my team/50% $x")
+                self.assertNotIn("s3cret", done.stdout + done.stderr)
+        done = run_helper(["upgrade", "seafile://testlib/my%20team", "--all", "--yes"], self.src, self.env)
+        self.assertIn("1 of 1 converted.", done.stdout)
 
 
 class WhatGoesWrongInTheMiddle(TwoRepositories):

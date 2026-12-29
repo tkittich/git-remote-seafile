@@ -11,7 +11,7 @@ from typing import Any, Callable
 
 from . import backup, doctor2, repolog, upgrade2
 from .client import SeafileAPIError, SeafileClient
-from .url import with_url
+from .url import path_as_typed, shell_quote, with_url
 
 #: folders looked into before the search gives up: a library of code holds far fewer
 MAX_FOLDERS = 20_000
@@ -86,12 +86,12 @@ def _dry_run(client: SeafileClient, repo_id: str, url: str, old: "list[str]", sa
     """Check every repository of *old* without changing it; the ones whose upgrade would not go through."""
     failed: "list[str]" = []
     for folder in old:
-        say_here = _named(say, url + folder)
-        say(f"Checking {url}{folder}...")
+        say_here = _named(say, url + path_as_typed(folder))
+        say(f"Checking {url}{path_as_typed(folder)}...")
         try:
-            say_here("  " + upgrade2.upgrade(client, repo_id, folder, say=_named(say, url + folder, "  "), check_only=True, no_backup=no_backup))
+            say_here("  " + upgrade2.upgrade(client, repo_id, folder, say=_named(say, url + path_as_typed(folder), "  "), check_only=True, no_backup=no_backup))
         except Exception as exc:          # noqa: BLE001 - said, counted, and the others are still looked at
-            failed.append(url + folder)
+            failed.append(url + path_as_typed(folder))
             say_here(f"  would not go through: {exc}")
     return failed
 
@@ -99,14 +99,14 @@ def _dry_run(client: SeafileClient, repo_id: str, url: str, old: "list[str]", sa
 def _what_stopped(client: SeafileClient, repo_id: str, url: str, folder: str, exc: Exception, late: bool) -> "tuple[str, str]":
     """``(which list of the summary, what to say)`` of an upgrade that raised.  Whether it was converted is what its log says, not how the run ended (upgrade review 2026-12-25, 1)."""
     if late:
-        return "Not taken in", f"Error: {url}{folder} was converted before, and what an older version wrote into it since was not taken in: {exc}"
+        return "Not taken in", f"Error: {url}{path_as_typed(folder)} was converted before, and what an older version wrote into it since was not taken in: {exc}"
     try:
         converted = repolog.has_entries(client, repo_id, folder)
     except (SeafileAPIError, OSError) as unread:
-        return "Not known", f"Error: {url}{folder} stopped, and it cannot be told whether it was converted ({unread}): {exc}"
+        return "Not known", f"Error: {url}{path_as_typed(folder)} stopped, and it cannot be told whether it was converted ({unread}): {exc}"
     if converted:
-        return "Converted, but to be checked", f"Error: {url}{folder} was converted, and then something failed ({exc}): run 'git-remote-seafile doctor {url}{folder}'"
-    return "Not converted", f"Error: {url}{folder} was not converted: {exc}"
+        return "Converted, but to be checked", f"Error: {url}{path_as_typed(folder)} was converted, and then something failed ({exc}): run 'git-remote-seafile doctor {shell_quote(url + path_as_typed(folder))}'"
+    return "Not converted", f"Error: {url}{path_as_typed(folder)} was not converted: {exc}"
 
 
 def _convert(client: SeafileClient, repo_id: str, url: str, old: "list[str]", late: "set[str]", failed: "list[str]", unlooked: int, *, say: Callable[[str], None],
@@ -115,8 +115,8 @@ def _convert(client: SeafileClient, repo_id: str, url: str, old: "list[str]", la
     unchecked: "list[str]" = []          # converted, and the look afterwards failed or found something wrong
     lists: "dict[str, list[str]]" = {"Not converted": failed, "Not taken in": [], "Not known": [], "Converted, but to be checked": unchecked}
     for number, folder in enumerate(old, 1):
-        say_here = _named(say, url + folder)          # an advised command names this repository
-        say(f"[{number}/{len(old)}] {url}{folder}")
+        say_here = _named(say, url + path_as_typed(folder))          # an advised command names this repository
+        say(f"[{number}/{len(old)}] {url}{path_as_typed(folder)}")
         converted_it = False
         try:
             say_here(upgrade2.upgrade(client, repo_id, folder, say=say_here, confirm=confirm, no_backup=no_backup))
@@ -124,17 +124,17 @@ def _convert(client: SeafileClient, repo_id: str, url: str, old: "list[str]", la
             checked = doctor2.check(client, repo_id, folder)          # ``None``: there is no log, so nothing was converted (the single ``upgrade`` calls that an error)
             bad = ["it has no log after the upgrade"] if checked is None else [text for level, text in checked if level == "FAIL"]
             if bad:
-                unchecked.append(url + folder)
-                say_here(f"Error: {url}{folder} was converted and then did not check: {bad[0]}")
+                unchecked.append(url + path_as_typed(folder))
+                say_here(f"Error: {url}{path_as_typed(folder)} was converted and then did not check: {bad[0]}")
         except Exception as exc:          # noqa: BLE001 - said, counted, and the next one still runs
             if converted_it:          # only the look after it failed: not "was not converted" (W392)
-                unchecked.append(url + folder)
-                say(f"Error: {url}{folder} was converted, but could not be checked afterwards ({exc}): run 'git-remote-seafile doctor {url}{folder}'")
+                unchecked.append(url + path_as_typed(folder))
+                say(f"Error: {url}{path_as_typed(folder)} was converted, but could not be checked afterwards ({exc}): run 'git-remote-seafile doctor {shell_quote(url + path_as_typed(folder))}'")
             else:
                 what, text = _what_stopped(client, repo_id, url, folder, exc, folder in late)
-                lists[what].append(url + folder)
+                lists[what].append(url + path_as_typed(folder))
                 say_here(text)
-    converted = len(old) - sum(1 for what in ("Not converted", "Not taken in", "Not known") for name in lists[what] if name[len(url):] in old)
+    converted = len(old) - sum(1 for what in ("Not converted", "Not taken in", "Not known") for name in lists[what] if name in {url + path_as_typed(folder) for folder in old})
     again = " Run the same command again when that is put right." if any(lists.values()) else ""
     say(f"{converted} of {len(old) + unlooked} converted.{_unlooked_note(unlooked)}" + "".join(f" {what}: {', '.join(names)}." for what, names in lists.items() if names) + again)
     return sum(len(names) for names in lists.values())
@@ -145,17 +145,13 @@ def run(client: SeafileClient, repo_id: str, url: str, start: str, *, say: Calla
     """Show every repository of the library and, unless *dry_run*, convert the old ones after one question.  Returns the number that failed."""
     say("Looking for repositories and file stores...")
     found = find(client, repo_id, start)
-    def at(folder: str) -> str:          # as typed back into a shell; *url* is what the person typed, without the folder
-        full = url + folder
-        return f'"{full}"' if " " in full else full
-
     old: "list[str]" = []
     late: "set[str]" = set()          # those of *old* that are converted already and hold something an older version wrote since
     needed = 0
     failed: "list[str]" = []
     unlooked = 0          # these are in *failed* too: they may need the upgrade, so no count may leave them out
     for folder in found.repositories:
-        name = url + folder
+        name = url + path_as_typed(folder)
         try:
             state, lines = upgrade2.describe(client, repo_id, folder)
             if state == "old":
@@ -174,11 +170,11 @@ def run(client: SeafileClient, repo_id: str, url: str, start: str, *, say: Calla
             unlooked += 1
             say(f"  {name}: cannot be looked at ({with_url(str(exc), name)})")
     for folder, reason in found.skipped:
-        say(f"  {url}{folder}: left alone, a git folder copied into the library ({reason})")
+        say(f"  {url}{path_as_typed(folder)}: left alone, a git folder copied into the library ({reason})")
     for folder in found.stores:
-        say(f"  {url}{folder}: a file store, converted with: sfblob init {at(folder)} ; sfblob upgrade")
+        say(f"  {url}{path_as_typed(folder)}: a file store, converted with two commands: sfblob init {shell_quote(url + path_as_typed(folder))}, then sfblob upgrade")
     for folder in found.copies:
-        say(f"  {url}{folder}: left alone, a backup copy nobody wrote to since it was made. If an older version uses it, convert it by its address, without --all")
+        say(f"  {url}{path_as_typed(folder)}: left alone, a backup copy nobody wrote to since it was made. If an older version uses it, convert it by its address, without --all")
     if not found.repositories:
         say("No repository was found.")
     if not old:

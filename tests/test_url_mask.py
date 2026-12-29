@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import pathlib
 import sys
 import unittest
@@ -47,6 +48,41 @@ class NoPasswordInAMessage(unittest.TestCase):
         for typed in ("https:/me:s3cret@host", "seafile://https:/host/lib"):
             with self.assertRaisesRegex(ValueError, "with two slashes before the server's name"):
                 url.parse_seafile_url(typed)
+
+    def test_no_command_is_handed_one(self):
+        """W705: each command had to hide it itself, and five places did not."""
+        typed, clean = "seafile://https://me:s3cret@host/lib/x", "seafile://https://host/lib/x"
+        for command in cli._HANDLERS:
+            if command in ("snapshot", "login"):          # these read their own command lines
+                continue
+            given: "list[list[str]]" = []
+            err = io.StringIO()
+            with self.subTest(command=command), unittest.mock.patch.dict(cli._HANDLERS, {command: lambda rest, given=given: given.append(rest) or 0}), \
+                    unittest.mock.patch.object(sys, "argv", ["git-remote-seafile", command, typed]), unittest.mock.patch.object(cli, "_is_git_invoking_the_helper", return_value=False), \
+                    unittest.mock.patch("sys.stderr", err):
+                cli._main()
+            self.assertIn(given, ([[clean]], []), command)          # none: the command takes no address, and said so
+            self.assertNotIn("s3cret", err.getvalue())
+
+    def test_what_is_refused_is_said_without_it(self):
+        for args in (["doctor", "seafile://lib/x", "seafile://me:s3cret@files/x"], ["lfs-transfer", "seafile://https://me:s3cret@host/my", "team"], ["lfs-setup", "https://me:s3cret@host/x"],
+                     ["origin", "seafile::https://me:s3::cret@host/lib/x"], ["origin", "https://me:s3cret@host/lib"], ["https://me:s3cret@host/lib"]):
+            err = io.StringIO()
+            with self.subTest(args=args), unittest.mock.patch.object(sys, "argv", ["git-remote-seafile", *args]), unittest.mock.patch("sys.stderr", err), \
+                    unittest.mock.patch.object(cli, "_a_program_is_talking", return_value=True):
+                self.assertNotEqual(cli._main(), 0)
+            self.assertIn("Error: ", err.getvalue())
+            self.assertNotRegex(err.getvalue(), "s3cret|cret@|me:s3")
+
+    def test_the_address_of_a_library_stays_that_library_with_a_path_behind_it(self):
+        """W706: ``my.lib/team`` is a library and a folder, and with one folder more ``my.lib`` was read as a server."""
+        for typed, base in (("seafile://my.lib/team", "seafile://https://srv.example/my.lib"), ("seafile://team@files/team", "seafile://https://srv.example/team@files"),
+                            ("seafile://testlib/my%20team", "seafile://testlib"), ("seafile://a%2525b/x", "seafile://a%2525b"), ("seafile://https://h:8443/my.lib/x", "seafile://https://h:8443/my.lib"),
+                            ("seafile://host.example/lib/x", "seafile://https://host.example/lib")):
+            with self.subTest(typed=typed):
+                got = url.library_address(typed, "https://srv.example/")
+                self.assertEqual((got, url.mask_url(got)), (base, base))
+                self.assertEqual(url.parse_seafile_url(f"{got}/a/b").library_name, url.parse_seafile_url(typed).library_name)
 
     def test_a_place_is_named_without_the_start_of_a_password(self):
         for typed, place in (("seafile://me:s3c/ret@files", ("***", "files")), ("seafile://lib/a@b", ("lib", "/a@b")), ("seafile://https://host/Notes: 2026/me@home", ("Notes: 2026", "/me@home"))):

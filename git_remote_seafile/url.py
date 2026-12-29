@@ -121,6 +121,21 @@ def _place(address: str) -> "SeafileURL | None":
         return None
 
 
+def path_as_typed(path: str) -> str:
+    """The name of a library or folder as it is written in an address: what the parser reads otherwise is encoded."""
+    return re.sub("[%#?;\\x00-\\x1f]", lambda sign: f"%{ord(sign.group()):02X}", path)
+
+
+def library_address(address: str, server: str) -> str:
+    """The address of the library *address* is in: a folder's path goes behind it (W706).  *server* is written out where the library's name would be read as a server's with a longer path."""
+    meant = parse_seafile_url(address)
+    bare = "seafile://" + path_as_typed(meant.library_name)
+    longer = _place(f"{bare}/a/b")
+    if meant.server_url is None and longer is not None and (longer.server_url, longer.library_name) == (None, meant.library_name):
+        return bare
+    return f"seafile://{(meant.server_url or server).rstrip('/')}/{path_as_typed(meant.library_name)}"
+
+
 def without_password(typed: str) -> str:
     """An address as this tool keeps and prints it, taken where it is typed or read back: the user name and password in it are never used, and what is not kept is in no
     message, no setting and no reflog (W641).  An address stays as it is when what is left would name another place: ``team@files`` is a library name too."""
@@ -134,8 +149,7 @@ def without_password(typed: str) -> str:
         return bare
     if meant.server_url is None:
         return typed
-    path = re.sub("[%#?;\\x00-\\x1f]", lambda sign: f"%{ord(sign.group()):02X}", f"{meant.library_name}{meant.repo_path}")
-    return f"seafile://{meant.server_url}/{path}"          # ``me:pw@host/lib/path``: without the @, ``host`` alone would be a library
+    return f"seafile://{meant.server_url}/{path_as_typed(meant.library_name + meant.repo_path)}"          # ``me:pw@host/lib/path``: without the @, ``host`` alone would be a library
 
 
 def typed_address(typed: str) -> str:

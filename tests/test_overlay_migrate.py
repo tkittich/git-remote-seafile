@@ -192,6 +192,105 @@ class TheLock(_Old):
         self.assertNotIn("interrupted", "".join(map(str, self.sf("free")[1:])))
 
 
+    def _stored_after_the_lock(self) -> str:
+        """By a 0.11 put that looked at the marker before the upgrade locked the store."""
+        self.old_put("a.txt", b"alpha")
+        self.assertFalse(self.store.locked)
+        self.ok("upgrade")
+        return self.old_put("late.txt", b"stored by 0.11 after the lock")
+
+    def _held_after_forty_days(self, sha: str) -> bool:
+        self.stub.clock += 40 * 86400
+        self.sf("free")
+        return any(name.endswith("/" + sha) for name in self.blob_names())
+
+    def test_a_name_all_that_stops_before_its_layer_makes_nothing_garbage(self):
+        """W707: only the run that locked the store noted that names were owed; a later one left its pending file, and `free` took what that names."""
+        class PowerCut(BaseException):
+            pass
+        late = self._stored_after_the_lock()
+        real = type(self.store.client).upload_file
+
+        def upload(client, repo_id, folder, name, *args, **kwargs):
+            if "/layers" in folder:
+                raise PowerCut
+            return real(client, repo_id, folder, name, *args, **kwargs)
+        with mock.patch.object(type(self.store.client), "upload_file", upload), self.assertRaises(PowerCut):
+            self.sf("upgrade", "--name-all")
+        self.assertTrue([name for name in self.stub.files[self.rid] if "/pending/" in name])
+        self.assertTrue(self.old_client().names_owed)
+        self.assertTrue(self._held_after_forty_days(late))
+        self.ok("upgrade")          # the plain one finishes it
+        self.assertIn(late[:12], self.ok("ls", "migrated/_unpinned"))
+        self.assertFalse(self.old_client().names_owed)
+        self.assertTrue(self._held_after_forty_days(late))
+
+    def test_a_run_over_the_pins_alone_leaves_the_note_of_another_run(self):
+        """Independent review of W707: it had planned before the other set the note, found it there, and took it out though it had not named everything; the other was killed."""
+        a = self.old_put("a.txt", b"alpha")
+        pins.write(self.store, "trip", [refs.parse("sha256:" + a)])
+        self.assertFalse(self.store.locked)
+        self.ok("upgrade")
+        late = self.old_put("late.txt", b"stored by 0.11 after the lock")
+        self.ok("delete", "--yes", "migrated/trip")
+        real = overlay_migrate.write_plan
+
+        def another_first(writer, plan, **kwargs):
+            self.assertFalse(plan.every)
+            self.old_client().owe_names()          # a `--name-all` on another machine, which then dies
+            return real(writer, plan, **kwargs)
+        with mock.patch.object(overlay_migrate, "write_plan", another_first):
+            self.ok("upgrade")
+        self.assertTrue(self.old_client().names_owed)
+        self.store._marker_checked = False          # the next command is a new process
+        self.ok("upgrade")
+        self.assertIn(late[:12], self.ok("ls", "migrated/_unpinned"))
+        self.assertFalse(self.old_client().names_owed)
+
+    def test_a_plain_run_over_an_upgraded_store_sets_no_note(self):
+        """With the note a later plain run names everything, and what a person had deleted was back."""
+        a = self.old_put("a.txt", b"alpha")
+        pins.write(self.store, "trip", [refs.parse("sha256:" + a)])
+        self.ok("upgrade")
+        self.ok("delete", "--yes", "migrated/trip")
+        with mock.patch.object(store_mod.Store, "owe_names", side_effect=AssertionError("a note")):
+            self.ok("upgrade")
+        self.assertIn(a[:12], self.ok("ls", "migrated/trip"))
+
+    def test_a_delete_on_another_machine_just_after_the_last_pass_stands(self):
+        late = self._stored_after_the_lock()
+        real = store_mod.Store.all_named
+
+        def all_named(store):
+            real(store)
+            self.ok("delete", "--yes", f"migrated/_unpinned/sha256-{late[:12]}")
+        with mock.patch.object(store_mod.Store, "all_named", all_named):
+            self.ok("upgrade", "--name-all")
+        self.assertFalse(self.old_client().names_owed)
+        self.assertNotIn(late[:12], self.ok("ls", "migrated/_unpinned"))
+
+    def test_a_library_put_back_just_before_the_note_is_taken_out(self):
+        """W708: the names went with it, and then the note that they are owed."""
+        late = self._stored_after_the_lock()
+        real, before = store_mod.Store.all_named, {}
+
+        def owe(store, real=store_mod.Store.owe_names):
+            real(store)
+            before.setdefault("files", dict(self.stub.files[self.rid]))
+
+        def all_named(store):
+            self.stub.files[self.rid] = dict(before["files"])
+            self.stub.listing_cache.clear()
+            real(store)
+        with mock.patch.object(store_mod.Store, "owe_names", owe), mock.patch.object(store_mod.Store, "all_named", all_named):
+            code, out, err = self.sf("upgrade", "--name-all")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("was put back to an earlier state", err)
+        self.assertTrue(self.old_client().names_owed)
+        self.assertTrue(self._held_after_forty_days(late))
+        self.ok("upgrade")
+        self.assertIn(late[:12], self.ok("ls", "migrated/_unpinned"))
+
     def test_the_end_of_an_upgrade_that_was_not_written_down_is_said(self):
         self.old_put("a.txt", b"alpha")
         real = store_mod.Store._replace_marker
@@ -775,6 +874,7 @@ class TheWayFrom011(_Old):
         x = self.old_put("x.txt", b"pinned bytes")
         pins.write(self.store, "keep", [refs.full(f"sha256:{x}")])
         empty = overlay.Store()
+        self.ok("upgrade")
         with mock.patch("git_remote_seafile.blob.overlay_ops.proved_read", return_value=empty):
             code, out, err = self.sf("upgrade", "--forget-pins")
         self.assertIn("the pin keep is kept, because it holds 1 object with no name yet", out + err)

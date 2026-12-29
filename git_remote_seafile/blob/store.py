@@ -484,6 +484,14 @@ class Store:
         if LOCK not in self.marker.get("ro_compat", []):
             raise StoreError(f"{self.root}/{MARKER} does not show the lock written a moment ago: run the command again")
 
+    def owe_names(self) -> None:
+        """Before a naming pass over a store that is locked already: a pass that stops leaves a pending file, and once that is old ``free`` took every object it names for garbage (W707)."""
+        self._read_marker()
+        if self.locked and not self.names_owed:
+            self._replace_marker(dict(self.marker, compat=sorted({*self.marker.get("compat", []), NAMES_OWED})), "note in the store that objects are being named")
+        if not self.names_owed:
+            raise StoreError(f"{self.root}/{MARKER} does not show what was written into it a moment ago: run the command again")
+
     def all_named(self) -> None:
         """The last naming pass ended: take ``NAMES_OWED`` out of the marker as it is now."""
         self._read_marker()

@@ -167,6 +167,11 @@ def run_command(args: argparse.Namespace) -> int:
         if args.dry_run and remote:
             print(f"dry run -- would push the vault to {remote}")
 
+        def keep_excludes(config: "dict[str, list[str]]") -> None:
+            if not args.dry_run and not args.no_push:
+                run_settings.remember_new_excludes(vault, exclude, config, derived=getattr(args, "derived_excludes", None),
+                                                   default_excludes=bool(getattr(args, "default_excludes_on", False)), exclude_anchor=bool(getattr(args, "exclude_anchor_on", False)))
+
         branches.refuse_a_confusing_name(vault / ".git", branch)
         size_typed = args.payload_min_size is not None and not args.no_payload
         args.payload_min_size, payload_default = payload_cli.resolve_payload_value(
@@ -174,11 +179,14 @@ def run_command(args: argparse.Namespace) -> int:
             no_payload=args.no_payload,
         )
         payload_ratio = payload_cli.resolve_payload_ratio(args.payload_auto_ratio, vault)
+        def before_walk() -> None:
+            if (vault / ".git").is_dir():          # not only when the run ends: the walk may stop it (W703)
+                keep_excludes(run_settings._read_local_config_map(vault))
         payload_survey = payload_upload.new_survey()
         payload_min, payload_candidates, payload_rule = payload_cli.plan_payload(
             args.payload_min_size, remote, source, exclude,
             ratio=payload_ratio, ratio_typed=args.payload_auto_ratio is not None,
-            survey=payload_survey, size_typed=size_typed,
+            survey=payload_survey, size_typed=size_typed, before_walk=before_walk,
         )
         tuning_kind = placement.tuning_mode(
             args.payload_auto_ratio, vault, dry_run=args.dry_run,
@@ -208,6 +216,7 @@ def run_command(args: argparse.Namespace) -> int:
         # the remembered settings below: none of them writes a key another one
         # compares against, so the map cannot go stale between the three.
         vault_config = run_settings._read_local_config_map(vault)
+        keep_excludes(vault_config)          # a vault made just now
         if payload_tuning and payload_tuning.get("upload"):
             # Just measured, not yet remembered (that waits for a complete run).
             vault_config["snapshot.uplink"] = [str(payload_tuning["upload"])]
@@ -229,9 +238,6 @@ def run_command(args: argparse.Namespace) -> int:
                 with lock.VaultLock(git_dir):
                     vault_store.drop_index(git_dir)
             vault_store.ensure_byte_exact(vault, git_dir, vault_config=vault_config)
-            if not args.no_push:          # before anything that can fail: a server that does not answer, a full disk
-                run_settings.remember_new_excludes(vault, exclude, vault_config, derived=getattr(args, "derived_excludes", None),
-                                                   default_excludes=bool(getattr(args, "default_excludes_on", False)), exclude_anchor=bool(getattr(args, "exclude_anchor_on", False)))
             vault_store.ensure_case_rule(vault, git_dir, source, vault_config, exclude)
             vault_store.say_if_modes_are_lost(vault_config)
             if args.no_object_compression:

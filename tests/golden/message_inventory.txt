@@ -36,6 +36,7 @@ blob/cli_setup.py:_forget_pins | Note | p.note | the pin {} is kept: | x2
 blob/cli_setup.py:_keep_a_way_back | Note | p.note | the copy an earlier run
 blob/cli_setup.py:_keep_a_way_back | Note | p.note | the copy is not checked
 blob/cli_setup.py:_keep_a_way_back | Warning | p.note | no copy is made (--no-backup):
+blob/cli_setup.py:_say_empty_pins | Note | p.note | empty pins, nothing to name:
 blob/cli_setup.py:_say_made_or_found | Note | p.note | this machine already has store
 blob/cli_setup.py:_say_missing | Warning | p.note | {} {} no stored object,
 blob/cli_setup.py:_say_plan | Warning | p.note | --forget-pins would keep {}: an
@@ -46,7 +47,6 @@ blob/cli_setup.py:_why_not_stored | Note | value | {}/ was not written: {}
 blob/cli_setup.py:_why_not_stored | Note | value | {}/ was written, and stored
 blob/cli_setup.py:cmd_free | Note | p.note | {}
 blob/cli_setup.py:cmd_init | Note | p.note | {}
-blob/cli_setup.py:cmd_migrate | Note | p.note | empty pins, nothing to name:
 blob/cli_setup.py:cmd_migrate | Note | p.note | pins that name objects the
 blob/cli_setup.py:cmd_migrate | Note | p.note | {}
 blob/cli_status.py:_losses | Note | p.note | {} is not a name

@@ -289,7 +289,7 @@ def _set_config(vault: Path, key: str, *args: str, ok_rc: tuple[int, ...] = (0,)
 
 def remember_new_excludes(vault: Path, exclude: "list[str]", vault_config: "dict[str, list[str]]", *, derived: "list[str] | None", default_excludes: bool,
                           exclude_anchor: bool) -> None:
-    """Add what this run leaves out to what the vault remembers, before the server is asked for anything.  The other settings wait for a complete run; an exclude that a failed or stopped run
+    """Add what this run leaves out to what the vault remembers, before the source is walked or the server asked.  The other settings wait for a complete run; an exclude that a failed or stopped run
     forgot was no longer there for the next one, a scheduled job with nothing typed, and it uploaded the private files for good (W699).  *vault_config* is kept in step."""
     stored = vault_config.setdefault("snapshot.exclude", [])
     new = [value for value in _typed_excludes(exclude, derived) if value not in stored]

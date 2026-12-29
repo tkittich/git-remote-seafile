@@ -31,7 +31,7 @@ from .library_setup import (
     looks_like_library_id,
 )
 from .report import CommandReport, Usage, local_failure, stderr_may_close
-from .url import SeafileURL, mask_place, mask_url, parse_seafile_url, shell_quote, with_url
+from .url import SeafileURL, library_address, mask_place, mask_url, parse_seafile_url, shell_quote, with_url, without_password
 
 
 # (name, usage, summary, options) for every subcommand, in listing order.
@@ -714,10 +714,7 @@ def _upgrade_all(url: str, rest: list[str], report: CommandReport) -> int:
     try:
         helper = RemoteHelper("upgrade", url)
         start = "" if helper.path_defaulted else helper.repo_path
-        base = url.rstrip("/")
-        if not helper.path_defaulted:
-            base = base.removesuffix(start)
-        failed = upgrade_all.run(helper.client, helper.repo_id, base, start, say=report.routed, confirm=confirm, dry_run=checking,          # the list is what was asked for, so it goes to stdout
+        failed = upgrade_all.run(helper.client, helper.repo_id, mask_url(library_address(url, helper.client.server_url)), start, say=report.routed, confirm=confirm, dry_run=checking,          # the list is what was asked for, so it goes to stdout
                                  no_backup="--no-backup" in rest)
     except Exception as ex:          # noqa: BLE001 - whatever stops the search or the run is said, with the exit code
         report.error(str(ex), prefix=False)
@@ -863,7 +860,7 @@ def _cmd_lfs_transfer(rest: list[str]) -> int:
         # unquoted by lfs-setup before 0.9.23, arrives in pieces, and taking the first
         # piece stored large files in the wrong place (triage T24).
         return _error(
-            "lfs-transfer was given more than one URL (" + " ".join(positional) + "); a space in "
+            "lfs-transfer was given more than one URL (" + " ".join(map(mask_url, positional)) + "); a space in "
             "the URL was probably split by git-lfs. Run 'git-remote-seafile lfs-setup' again, "
             "which writes it so that it stays whole"
         )
@@ -1159,7 +1156,9 @@ def _run_helper(args: list[str]) -> int:
     """
     if not any(arg.lower().startswith("seafile://") for arg in args):
         if len(args) == 2 and _a_program_is_talking():          # git, which reads what is printed here: the help read as an empty repository, and `git clone seafile::LIBRARY/PATH` ended well
-            sys.stderr.write(f"Error: git-remote-seafile: '{args[1]}' is no address of ours: write seafile://LIBRARY/PATH, with one colon and two slashes\n")
+            front, colons, rest = args[1].partition("::")
+            shown = f"{front}::{mask_url(rest)}" if colons else mask_url(front)
+            sys.stderr.write(f"Error: git-remote-seafile: '{shown}' is no address of ours: write seafile://LIBRARY/PATH, with one colon and two slashes\n")
             return 1
         return _unknown_command(args[0])
     remote_name = args[0]
@@ -1174,7 +1173,7 @@ def _run_helper(args: list[str]) -> int:
 
 
 def _unknown_command(word: str) -> int:
-    sys.stderr.write(f"Error: git-remote-seafile: unknown command '{word}'\n\n")
+    sys.stderr.write(f"Error: git-remote-seafile: unknown command '{mask_url(word)}'\n\n")
     print_help()
     return 2
 
@@ -1352,6 +1351,8 @@ def _main() -> int:
     if command in REMOVED_COMMANDS:
         return _refuse(f"{command} was removed in 0.12; type: {REMOVED_COMMANDS[command]}")
     if command in _HANDLERS:
+        if command not in ("snapshot", "login"):          # which clean theirs; here once for all, so no command prints or stores a password typed in the address (W705)
+            args = [command, *map(without_password, args[1:])]
         # `snapshot` has a full help of its own; every other command is rendered
         # from the table above.
         if command != "snapshot" and any(arg in ("-h", "--help") for arg in args[1:]):
@@ -1369,7 +1370,7 @@ def _main() -> int:
                 )
             extra = _extra_word(command, args[1:])
             if extra is not None:
-                return _refuse(f"the {command} command takes no '{extra}'; see: git-remote-seafile {command} --help")
+                return _refuse(f"the {command} command takes no '{mask_url(extra)}'; see: git-remote-seafile {command} --help")
         return _HANDLERS[command](args[1:])
 
     # A misspelt command before an address has the shape of git's own call, and ended 0 without a word (walk-through of

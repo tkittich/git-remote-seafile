@@ -14,7 +14,7 @@ import shutil
 
 from .git_util import run_git
 from .report import CommandReport, Usage
-from .url import mask_url
+from .url import mask_url, without_password
 
 _URL_KEY = re.compile(r"^remote\.(.+)\.(url|pushurl)$")
 USAGE = "git-remote-seafile lfs-setup [<seafile://url>]"
@@ -200,6 +200,7 @@ def run_lfs_setup(rest: list[str]) -> int:
         )
         return report.finish()
 
+    url = without_password(url)          # one taken from a remote holds it still, and git-lfs would put it on a command line (W705)
     if '"' in url:
         # No Seafile name holds one, and a value that ends with one is read as a quoted value of an earlier version.
         return report.usage(Usage(f"the URL {mask_url(url)} contains a double quote, which git-lfs "
@@ -249,7 +250,7 @@ def run_lfs_setup(rest: list[str]) -> int:
     if previous and what_the_shell_changes(previous):
         report.warn(f"the address was written so that the shell Git LFS uses changed it: large files pushed before now may be missing from {mask_url(url)}, "
                     "or be in a folder with a shorter name. Run 'git lfs push --all <remote>' in a clone that has them")
-    elif previous and _shell_safe(old) != _shell_safe(url):
+    elif previous and _shell_safe(without_password(old)) != _shell_safe(url):
         report.note(f"the LFS destination was {mask_url(old)}; it is now {mask_url(url)}.")
     report.say(
         f"Git LFS in this repository now stores large files in {mask_url(url)}."

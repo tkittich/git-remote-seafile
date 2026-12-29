@@ -8,7 +8,9 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from dataclasses import replace
 from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -75,6 +77,71 @@ class Repair2Tests(unittest.TestCase):
         run_git(["clone", URL, str(dst)], self.work, self.env)
         self.assertEqual(run_git(["rev-parse", "HEAD"], dst, self.env).stdout.strip(), run_git(["rev-parse", "main"], self.src, self.env).stdout.strip())
 
+    def _originals(self) -> "list[str]":
+        return sorted(name for name, data in self.files.items() if name.startswith(f"{REPO}/objects/pack/") and name.endswith(".pack") and "da39a3" not in name and data)
+
+    def _elsewhere(self) -> pathlib.Path:
+        other = init_repo(self.work / f"other-{self.tag}", self.env)
+        commit_file(other, "z.txt", "z\n", "another history", self.env)
+        return other
+
+    def _taken_back_in(self, folder):
+        self.assertEqual(len(self._originals()), 2)
+        for pack in self.head().state.packs:
+            del self.files[f"{REPO}/objects/pack2/{pack.name}"]
+        self.files[f"{REPO}/objects/pack2/keep.txt"] = b""          # the folder itself is there
+        done = self.repair(cwd=folder)
+        self.assertIn("Took the missing objects of 1 ref(s) from retired packfiles the log still keeps.", done.stdout + done.stderr)
+        self.assertEqual(self.head().state.broken, ())
+        dst = self.work / f"clone-{self.tag}"
+        run_git(["clone", URL, str(dst)], self.work, self.env)
+        self.assertTrue((dst / "a.txt").exists() and (dst / "b.txt").exists())
+
+    def test_a_lost_pack_is_taken_back_from_what_the_upgrade_replaced(self):
+        """W709: the originals are kept for a month in the older layout's folder, and repair said that nobody had the objects."""
+        self._taken_back_in(self._elsewhere())
+
+    def test_a_lost_pack_is_taken_back_from_a_list_that_gc_had_begun_to_forget(self):
+        repolog.commit(self.client, self.rid, REPO, lambda state, seq: replace(state, retired=tuple(replace(r, kind="deleting") for r in state.retired)),
+                       started_from=repolog.start_of(self.head()))
+        self._taken_back_in(self.src.parent)
+
+    def test_no_packfile_is_forgotten_while_a_branch_is_broken(self):
+        for pack in self.head().state.packs:
+            del self.files[f"{REPO}/objects/pack2/{pack.name}"]
+        self.files[f"{REPO}/objects/pack2/keep.txt"] = b""
+        gone, kept = self._originals()
+        del self.files[gone]
+        self.repair(cwd=self._elsewhere(), check=False)
+        self.assertEqual(self.head().state.broken, ("refs/heads/main",))
+        later = time.time() + 31 * 86400
+        report = gc2.gc(self.client, self.rid, REPO, now=later)
+        self.assertIn(kept, self.files)
+        self.assertIn("run `repair`, in a clone that has the history, or delete the branch", gc2.summary(report))
+        repolog.commit(self.client, self.rid, REPO, lambda state, seq: replace(state, retired=tuple(replace(r, kind="deleting") if r.kind == "removed" else r for r in state.retired)),
+                       started_from=repolog.start_of(self.head()))
+        gc2.gc(self.client, self.rid, REPO, now=later)          # one that an earlier gc had begun to forget
+        self.assertIn(kept, self.files)
+        self.repair()          # the way out
+        self.assertEqual(self.head().state.broken, ())
+        gc2.gc(self.client, self.rid, REPO, now=later)
+        self.assertNotIn(kept, self.files)
+
+    def test_a_branch_recorded_as_broken_while_gc_deletes_stops_it(self):
+        """Its lists were judged before."""
+        originals = self._originals()
+        real = gc2._delete_batches
+
+        def broken_meanwhile(*args, **kwargs):
+            repolog.commit(self.client, self.rid, REPO, lambda state, seq: replace(state, broken=("refs/heads/main",)), started_from=repolog.start_of(self.head()))
+            return real(*args, **kwargs)
+        with patch.object(gc2, "_delete_batches", broken_meanwhile), self.assertRaisesRegex(repolog.LogError, "recorded as broken while this ran"):
+            gc2.gc(self.client, self.rid, REPO, now=time.time() + 31 * 86400)
+        self.assertEqual(self._originals(), originals)
+        report = gc2.gc(self.client, self.rid, REPO, now=time.time() + 31 * 86400)          # the lists are marked by now
+        self.assertIn("are kept while refs/heads/main cannot be read", gc2.summary(report))
+        self.assertEqual(self._originals(), originals)
+
     def test_a_dry_run_says_every_damage_it_found_not_only_the_last(self):
         """Round 10, R10-11: the note of the index replaced the note of the retired lists."""
         from dataclasses import replace
@@ -130,7 +197,13 @@ class Repair2Tests(unittest.TestCase):
         self.assertIn("inside a clone that has the objects", section)
         self.assertNotIn("then push the branch again", section)
 
+    def forget_the_originals(self) -> None:
+        """What a ``gc`` a month after the upgrade does: until then they are a source of objects (W709)."""
+        for name in self._originals():
+            del self.files[name]
+
     def lose_the_newest_pack(self) -> str:
+        self.forget_the_originals()
         pack = self.head().state.packs[-1].name
         del self.files[f"{REPO}/objects/pack2/{pack}"]
         return pack
@@ -447,6 +520,7 @@ class Repair2Tests(unittest.TestCase):
 
     def test_a_pack_that_comes_back_after_it_was_recorded_as_lost_is_used_again(self):
         """Second review: a clone that lacks the history recorded the branch as broken, and bringing the file back from the trash changed nothing."""
+        self.forget_the_originals()
         name = self.head().state.packs[-1].name
         saved = {k: self.files.pop(k) for k in list(self.files) if k.startswith(f"{REPO}/objects/pack2/{name[:-5]}")}
         self.stub.listing_cache.clear()
@@ -463,6 +537,7 @@ class Repair2Tests(unittest.TestCase):
 
     def test_a_damaged_pack_that_was_kept_hides_no_other(self):
         """Third review: the packs set aside earlier were added in one go with the sound ones, so a damaged one, or the room it takes, kept those from being used."""
+        self.forget_the_originals()
         name = self.head().state.packs[-1].name
         saved = {k: self.files.pop(k) for k in list(self.files) if k.startswith(f"{REPO}/objects/pack2/{name[:-5]}")}
         self.stub.listing_cache.clear()
@@ -723,12 +798,15 @@ class Repair2Tests(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0, done.stdout)
         self.assertEqual({k for k in self.files if "/log/" in k}, entries, "nothing was written to the log")
 
-    def test_a_list_that_is_being_deleted_is_no_source_of_objects(self):
-        from dataclasses import replace
+    def test_a_list_that_is_being_deleted_is_a_source_while_its_packs_are_there(self):
+        """What it holds is read, checked and packed again under a new name, so the delete that is on its way takes nothing from it."""
         self._merged()
         repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, retired=tuple(replace(r, kind="deleting") for r in s.retired)), started_from=None)
         self.lose_the_newest_pack()
-        self._repair_refused_outside_a_clone()
+        outside = self.work / f"outside-{self.tag}"
+        outside.mkdir()
+        self.assertIn("Took the missing objects of 1 ref(s)", self.repair(cwd=outside).stdout)
+        self.assertEqual(self.head().state.broken, ())
 
     def test_retired_packs_that_do_not_fit_on_disk_are_not_downloaded(self):
         from unittest.mock import patch

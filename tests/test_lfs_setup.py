@@ -316,6 +316,19 @@ class TestLfsSetup(_Repo):
         self.assertIn("Git LFS itself is not installed", out)
 
 
+class NoPasswordInTheSettings(_Repo):
+    """W705: git-lfs puts what stands there on the agent's command line."""
+
+    def test_an_address_with_a_password_is_stored_without_it(self):
+        for args in ((), ("seafile://https://me:s3cret@cloud.example.com/lib/st",)):
+            with self.subTest(args=args):
+                git(self.repo, "remote", "add", "origin", "seafile://https://me:s3cret@cloud.example.com/lib/st")
+                rc, out, err = self.setup_lfs(*args)
+                self.assertEqual(rc, 0, err)
+                self.assertEqual(self.cfg("lfs.customtransfer.seafile.args"), "lfs-transfer seafile://https://cloud.example.com/lib/st")
+                self.assertNotIn("s3cret", out + err)
+
+
 class RealGitLfs(unittest.TestCase):
     """What git-lfs itself does with the settings: a push to each remote, and where its large file lands."""
 

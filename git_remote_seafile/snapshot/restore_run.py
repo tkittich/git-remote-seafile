@@ -154,7 +154,7 @@ def _write_out(repo: Path, rev: str, only: "bytes | None") -> None:
         said = proc.stdout.decode("utf-8", errors="surrogateescape")
         lines = set(git_util.lines(said))
         failed = {line.partition(": ")[2] for line in lines}
-        if proc.returncode and "-f" not in options:
+        if "-f" not in options:          # whatever the exit code: Git before 2.30 ends with 0 here (W704)
             theirs = [path for path in names if f"{path} already exists, no checkout" in lines or f"unable to create file {path}: File exists" in failed]
             theirs += [found[1] for line in lines if (found := re.fullmatch(r"fatal: cannot create directory at '(.*)': File exists", line))]          # a file where a folder goes
             stop_at(theirs)

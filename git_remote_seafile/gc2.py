@@ -148,10 +148,10 @@ def _listed_names(client: SeafileClient, repo_id: str, base: str, head: repolog.
     return head, why[min(bad)] if bad else {item.name: out[item.name] for item in head.state.retired}
 
 
-def _recheck(client: SeafileClient, repo_id: str, base: str, observed: repolog.Head, work: "Iterable[repolog.Retired]" = ()) -> Callable[[], None]:
+def _recheck(client: SeafileClient, repo_id: str, base: str, observed: repolog.Head, work: "Iterable[repolog.Retired]" = (), *, packs: bool = False) -> Callable[[], None]:
     """What must still be true just before a delete: a restore between requests invalidates the decision even inside one folder (R13-01), and so does its acceptance on another machine, which
     writes a normal entry and starts the wait of every retired list again.  *work*: the lists whose files are being deleted; each must still be judged by the entry it was aged by.  One that
-    another gc has forgotten meanwhile had all its files deleted, so it says nothing."""
+    another gc has forgotten meanwhile had all its files deleted, so it says nothing.  *packs*: packfiles are among them, and a branch that a ``repair`` found broken meanwhile may need them."""
     since = {r.name: r.since for r in work}
 
     def check() -> None:
@@ -160,6 +160,8 @@ def _recheck(client: SeafileClient, repo_id: str, base: str, observed: repolog.H
         assert current is not None          # a log that is gone was refused above
         fence2.require_nothing_waiting(client, repo_id, base, current.state)
         repolog.require_nothing_gone(client, repo_id, base, current.state, "nothing more is deleted")          # what is about to go may be the last copy
+        if packs and current.state.broken:
+            raise repolog.LogError(f"{', '.join(current.state.broken[:3])} was recorded as broken while this ran, so no more packfiles are deleted: run `repair` in a clone that has the history")
         for r in current.state.retired:
             if since.get(r.name, r.since) != r.since:
                 raise repolog.LogError(f"the wait of the retired list {r.name} was started again while this ran (another machine accepted a library restore, at entry {r.since}), "
@@ -205,6 +207,10 @@ class _LastCopies:
                 + f"move this one into the folder {path.rpartition('/')[0]} and give it the name {path.rpartition('/')[2]}")
 
 
+def _names_packs(names: "Iterable[str]") -> bool:
+    return any(name.endswith(".pack") for name in names)
+
+
 class _PutBack(Exception):
     """What ``forget`` saw gone is there again, or the lists it forgets were started again."""
 
@@ -242,6 +248,10 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
             report.wait(f"{len(waiting)} retired list(s) name a folder, and a folder delete removes what the account cannot see, so only the library's owner "
                         "does it (W15): they were left for the owner's next `gc`")
         due = [r for r in due if r not in waiting]
+    if head.state.broken and (needed := [r for r in head.state.retired if (r in due or r.kind == "deleting") and _names_packs(lists[r.name])]):          # what a branch lacks may be in them alone (W709)
+        report.wait(f"{len(needed)} retired list(s) with packfiles are kept while {', '.join(head.state.broken[:3])} cannot be read to the end: run `repair`, in a clone that has the history, "
+                    "or delete the branch")
+        due = [r for r in due if r not in needed]
     state = head.state
     marked = head          # the newest entry this run relies on: the one that marked its lists, once it wrote it
     if due:
@@ -261,7 +271,7 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
             report.note(f"a retired list made meanwhile could not be read, so nothing was deleted in this run: {lists}")
             return
         state = marked.state
-    work = [r for r in state.retired if r.kind == "deleting" and (folders or not any(n.endswith("/") for n in lists[r.name]))]
+    work = [r for r in state.retired if r.kind == "deleting" and (folders or not any(n.endswith("/") for n in lists[r.name])) and not (state.broken and _names_packs(lists[r.name]))]
     if not work:
         return
     protected: "set[str]" = set()          # a name that a list we are not working on still holds (damaged above all) is not ours to delete
@@ -274,7 +284,7 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
     held: "set[str]" = set()          # large files not deleted in this run, on purpose: their list stays
     settled: "dict[str, set[str]]" = {}          # list -> names that need no delete (left alone on purpose)
     batches: "dict[str, list[str]]" = {}          # folder -> the file names to delete from it, sent a folder at a time
-    check = _recheck(client, repo_id, base, marked, work)
+    check = _recheck(client, repo_id, base, marked, work, packs=any(_names_packs(lists[r.name]) for r in work))
     for item in work:
         settled[item.name] = set()
         for name in lists[item.name]:

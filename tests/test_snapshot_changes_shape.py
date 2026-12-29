@@ -13,7 +13,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from _helpers import requires_non_ascii_names  # noqa: E402
 from test_snapshot_payload import _PayloadFixture  # noqa: E402
 
-from git_remote_seafile.snapshot import branches, common, gitrun, hashing, payload_cli, prewrite, restore_run, vault_store  # noqa: E402
+from git_remote_seafile.snapshot import branches, common, gitrun, hashing, payload_cli, payload_upload, prewrite, restore_run, vault_store  # noqa: E402
 
 
 class WhileTheLargeFilesUpload(_PayloadFixture):
@@ -242,6 +242,19 @@ class WhileARestoreWrites(_PayloadFixture):
                 self.assertNotIn("delete", err)
                 shutil.rmtree(into, onerror=WhileARestoreClones._writable)
 
+    def test_a_file_saved_meanwhile_is_told_from_what_git_says_not_from_its_exit_code(self):
+        """W704: before Git 2.30 ``checkout-index --stdin`` ends with 0 when it could not write a file, and the advice was to delete the folder that holds the person's own."""
+        real = gitrun._run
+
+        def old_git(args, **kwargs):
+            done = real(args, **kwargs)
+            return subprocess.CompletedProcess(done.args, 0, done.stdout, done.stderr) if "--stdin" in args and "checkout-index" in args else done
+        with unittest.mock.patch.object(gitrun, "_run", old_git):
+            rc, out, err, into = self._restore_while({"docs/small.txt": b"mine"}, "--only", "docs")
+        self.assertEqual((rc, (into / "docs/small.txt").read_bytes()), (1, b"mine"), out + err)
+        self.assertIn("while this restore was writing", err)
+        self.assertNotIn("delete", err)
+
     def _in_the_way(self, names, saved, *, folds):
         """git itself writes a tree of *names* that no disk here need hold, with the file *saved* put there first."""
         repo = self.case / "by-hand"
@@ -324,6 +337,31 @@ class ARunThatFails(_PayloadFixture):
         listed = subprocess.run(["git", "-C", str(self.vault), "ls-tree", "-r", "--name-only", "snapshot"], capture_output=True, text=True, check=True).stdout
         self.assertIn("small.txt", listed)
         self.assertNotIn("private/key.txt", listed)
+
+    def test_its_excludes_are_remembered_when_the_walk_over_the_source_stops_it(self):
+        """W703: a file that is only in the cloud, or Ctrl-C, ended the run before they were kept."""
+        self.assertEqual(self.snapshot("--exclude", "tmp")[0], 0)
+        for number, stop in enumerate((common.SnapshotError("1 payload file(s) are cloud placeholders"), KeyboardInterrupt())):
+            with self.subTest(stop=stop), unittest.mock.patch.object(payload_upload, "find_payload_files", side_effect=stop):
+                try:
+                    rc = self.snapshot("--exclude", "tmp", "--exclude", f"private{number}")[0]
+                except KeyboardInterrupt:
+                    rc = 130
+                self.assertNotEqual(rc, 0)
+                self.assertIn(f"private{number}", self._excludes())
+        self.assertEqual(self._excludes(), ["tmp", "private0", "private1"])
+
+    def test_a_command_line_that_is_refused_is_remembered_in_nothing(self):
+        self.assertEqual(self.snapshot("--exclude", "tmp")[0], 0)
+        for wrong in (("--branch", "HEAD"), ("--payload-min-size", "banana")):
+            rc, _out, err = self.run_tool(self.src, "--vault", self.vault, "--exclude", "small.txt", *wrong)
+            self.assertNotEqual(rc, 0, err)
+            self.assertEqual(self._excludes(), ["tmp"], wrong)
+
+    def test_the_excludes_of_a_first_run_are_remembered_when_it_stops_at_its_identity(self):
+        with unittest.mock.patch.object(vault_store, "ensure_identity", side_effect=common.SnapshotError("no identity")):
+            self.assertEqual(self.snapshot("--exclude", "private")[0], 1)
+        self.assertEqual(self._excludes(), ["private"])
 
     def test_a_server_that_does_not_answer(self):
         self.assertEqual(self.snapshot("--exclude", "tmp")[0], 0)

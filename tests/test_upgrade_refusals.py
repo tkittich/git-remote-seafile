@@ -75,6 +75,7 @@ TABLE: "dict[tuple[str, str], tuple[str, str]]" = {
     ("_needed_by_taken_in", "a payload manifest in the history could "): ("rerun", "nothing was copied or recorded as lost; `doctor`"),
     ("_needed_by_taken_in", "what an older version pushed cannot be t"): ("rerun", "nothing was copied; a newer version finishes it, or its folder is moved out: test_later_versions.AnOlderClientPushedALaterManifest"),
     ("_take_in_old_payload", "could not be listed ("): ("rerun", "nothing was recorded as lost; run again"),
+    ("_out_of_use", "the retired list"): ("rerun", "nothing was taken in and nothing was recorded as lost; run again (a damaged list is passed over, not refused)"),
     ("_take_in_payload", "large file(s) could not be copied to a n"): ("rerun", "copies again under new names; the originals are untouched, the staging folder is swept later"),
     ("_take_in_old_payload", "large file(s) could not be copied, so no"): ("rerun", "nothing was taken in or recorded as lost; run again"),
 }

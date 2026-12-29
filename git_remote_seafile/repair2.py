@@ -17,7 +17,7 @@ from . import fence2, lists2, numbering, payload2, push2, remote2, repolog
 from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient
 from . import git_util
 from .git_util import create_packfile, get_git_dir, remove_tree, run_git, run_git_checked
-from .listing import file_sizes, folder_entries, judged, listed_size
+from .listing import entries_of, file_sizes, folder_entries, judged, listed_size
 from . import upgrade2
 from .report import local_failure
 from .upgrade2 import UpgradeError, Walk
@@ -366,9 +366,9 @@ def _scratch_objects(walk: Walk) -> "set[str]":
     return set(done.stdout.split())
 
 
-def _walk_of_retired(client: SeafileClient, repo_id: str, folder: str, state: repolog.State, good: "dict[str, int]", old: "dict[str, int]", doubted: "dict[str, int]", tmp: Path,
+def _walk_of_retired(client: SeafileClient, repo_id: str, folder: str, state: repolog.State, good: "dict[str, int]", old: "dict[str, int]", doubted: "dict[tuple[str, str], int]", tmp: Path,
                      incomplete: "list[str]", say: "Callable[[str], None]") -> "Walk | None":
-    """The good packs and the *old* ones in one scratch repository, and, for a ref that is still not whole and that this clone lacks too, the *doubted* ones one by one: one that is really
+    """The good packs and the *old* ones in one scratch repository, and, for a ref that is still not whole and that this clone lacks too, the *doubted* ones (by folder and name) one by one: one that is really
     damaged hides no other, and the room they take never keeps the old ones from being looked through."""
     from .scratch import scratch_needed, scratch_shortfall
 
@@ -376,7 +376,7 @@ def _walk_of_retired(client: SeafileClient, repo_id: str, folder: str, state: re
     walk = Walk(client, repo_id, tmp / "s", state.object_format)
     room = sum(good.values())
 
-    def fits(more: "dict[str, int]") -> bool:
+    def fits(more: "dict[Any, int]") -> bool:
         short = scratch_shortfall(scratch_needed((0 if walk.hashes else room) + sum(more.values()), read_back=room))          # downloaded beside the first walk's copies
         if short:
             say(f"The retired packfiles are not looked through ({len(more)} of them): {short}. The clone is asked for what is missing.")
@@ -393,9 +393,9 @@ def _walk_of_retired(client: SeafileClient, repo_id: str, folder: str, state: re
     except (SeafileAPIError, UpgradeError) as exc:
         say(f"A retired packfile could not be read ({exc}); the clone is asked for what is missing.")
         return None
-    for name, size in sorted(doubted.items()):
+    for (where, name), size in sorted(doubted.items()):
         try:
-            walk.add(folder, {name: size}, {})
+            walk.add(where, {name: size}, {})
         except (SeafileAPIError, UpgradeError) as exc:
             say(f"A packfile taken out of use earlier could not be read ({exc}); it is passed over.")
     return walk if walk.bare is not None else None
@@ -405,13 +405,15 @@ def _from_retired(client: SeafileClient, repo_id: str, base: str, state: repolog
                   incomplete: "list[str]", invalid: set[str], head: repolog.Head, say: "Callable[[str], None]") -> "tuple[list[str], list[repolog.Pack]]":
     """Refs whose missing objects are in a packfile the log has retired but not yet forgotten: the objects they need are packed out of it under a new name (never the retired name, whose
     delete may be on its way).  Returns ``(the refs repaired, the new packs)``.  Retired lists that cannot be read, and packs that are gone, are simply not a source.
-    What ``repair`` took out of use as damaged or missing is looked through too: such a file may be back from the trash, or have been whole all the time (git checks every object it reads)."""
+    What ``repair`` took out of use as damaged or missing is looked through too: such a file may be back from the trash, or have been whole all the time (git checks every object it reads);
+    so is what an upgrade replaced, in the older layout's folder (W709), and what a ``gc`` that stopped had begun to forget."""
     folder = f"{base}/{remote2.PACK_FOLDER}"
     listed = _present(client, repo_id, base)
     old: "set[str]" = set()
     doubted: "set[str]" = set()
+    earlier: "set[str]" = set()          # in the older layout's folder
     for item in state.retired:
-        if item.kind not in ("replaced", "removed", "damaged"):
+        if item.kind not in ("replaced", "removed", "damaged", "deleting"):
             continue
         try:
             names = lists2.read_list(client, repo_id, base, item.name, item.sha256)
@@ -424,11 +426,17 @@ def _from_retired(client: SeafileClient, repo_id: str, base: str, state: repolog
         for name in names:
             leaf = name.rsplit("/", 1)[-1]
             if name.startswith("objects/pack2/") and leaf.endswith(".pack") and leaf in listed:
-                (doubted if item.kind == "damaged" else old).add(leaf)
-    if not old | doubted:
+                (doubted if item.kind in ("damaged", "deleting") else old).add(leaf)
+            elif name.startswith("objects/pack/") and leaf.endswith(".pack"):
+                earlier.add(leaf)
+    if not old | doubted | earlier:
         return [], []
-    sizes = file_sizes(client.list_dir(repo_id, folder, fresh=True))
-    salvage = _walk_of_retired(client, repo_id, folder, state, {p.name: p.size for p in good}, {n: sizes[n] for n in old if n in sizes}, {n: sizes[n] for n in doubted - old if n in sizes},
+    sizes = file_sizes(client.list_dir(repo_id, folder, fresh=True)) if old | doubted else {}
+    one_by_one = {(folder, n): sizes[n] for n in doubted - old if n in sizes}
+    if earlier:
+        before = f"{base}/objects/pack"
+        one_by_one.update({(before, n): size for n, size in file_sizes(entries_of(client, repo_id, before), earlier).items()})
+    salvage = _walk_of_retired(client, repo_id, folder, state, {p.name: p.size for p in good}, {n: sizes[n] for n in old if n in sizes}, one_by_one,
                                tmp, incomplete, say)
     if salvage is None:
         return [], []

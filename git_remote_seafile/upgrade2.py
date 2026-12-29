@@ -1347,6 +1347,30 @@ def _needed_by_taken_in(walk: "_Walk", head: repolog.Head, tips: "list[str]", fo
     return needed
 
 
+def _out_of_use(client: SeafileClient, repo_id: str, base: str, state: repolog.State, wanted: "set[str]") -> "dict[str, dict[str, int]]":
+    """One copy of each *wanted* large file that a cleanup took out of use and that is still there, as ``{fan-out folder: {name: size}}``: recorded as lost it was deleted with its month (W710)."""
+    found: "dict[str, dict[str, int]]" = {}
+    if not wanted:
+        return found
+    named: "dict[str, set[str]]" = {}
+    for item in state.retired:
+        try:
+            names = lists2.read_list(client, repo_id, base, item.name, item.sha256)
+        except lists2.DamagedList:          # it cannot be read now or later; `doctor` says so
+            continue
+        except SeafileAPIError as exc:
+            raise UpgradeError(f"the retired list {item.name} could not be read ({exc}), so nothing was taken in and nothing was recorded as lost; run the command again") from exc
+        for name in names:
+            leaf = name.rpartition("/")[2]
+            if name.startswith(f"{payload2.FOLDER}/") and leaf[:64] in wanted and payload2.parse_name(leaf) is not None:
+                named.setdefault(leaf[:2], set()).add(leaf)
+    for prefix, leaves in sorted(named.items()):
+        one = {name[:64]: (name, size) for name, size in sorted(file_sizes(entries_of(client, repo_id, f"{base}/{payload2.FOLDER}/{prefix}"), leaves).items())}
+        if one:
+            found[prefix] = dict(one.values())
+    return found
+
+
 def _take_in_old_payload(client: SeafileClient, repo_id: str, base: str, head: repolog.Head, needed: "set[str]",
                          say: Callable[[str], None]) -> "tuple[tuple[repolog.Listed, ...], tuple[str, ...], list[str], list[str]]":
     """The large files an older snapshot client wrote into ``payload/objects`` after the upgrade, for the values being taken in: copied inside the library under new
@@ -1369,6 +1393,12 @@ def _take_in_old_payload(client: SeafileClient, repo_id: str, base: str, head: r
         adopted, skipped = payload2.copy_under_new_names(client, repo_id, base, old_root, pick, head.top + 1)
         if skipped:          # they are on the server: recorded as lost they would never be tried again
             raise UpgradeError(f"{skipped} large file(s) could not be copied, so nothing was taken in and nothing was recorded as lost; run the command again")
+    kept = _out_of_use(client, repo_id, base, head.state, wanted - {n[:64] for n in adopted})
+    if kept:
+        again, skipped = payload2.copy_under_new_names(client, repo_id, base, f"{base}/{payload2.FOLDER}", kept, head.top + 1)
+        if skipped:
+            raise UpgradeError(f"{skipped} large file(s) could not be copied, so nothing was taken in and nothing was recorded as lost; run the command again")
+        adopted += again
     indexes = tuple(payload2.write_indexes(client, repo_id, base, head.top + 1, sorted(adopted)))
     copied = {n[:64] for n in adopted}
     old_paths = sorted(f"payload/objects/{prefix}/{n}" for prefix, names in pick.items() for n in names if n[:64] in copied)

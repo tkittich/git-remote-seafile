@@ -43,6 +43,7 @@ class Plan:
     missing: "list[str]" = field(default_factory=list)                  # migrated names whose stored object is gone
     named: int = 0                                                      # files named from a record file or the put log
     notes: "list[str]" = field(default_factory=list)
+    every: bool = False                                                 # it names every object nothing names, not only what pins hold
 
     @property
     def files(self) -> int:
@@ -135,7 +136,7 @@ def make_plan(store: Store, st: Any, records: "list[Path]", *, every: "bool | No
     to tell what is already named.  *every* (default: while the store is not locked, or an upgrade that locked it did not finish) names under ``_unpinned/`` every object no ``migrated/`` name holds, **also one another layer or a
     pending file already names**: 0.11 may refer to it from outside the store, and naming too much costs nothing.  *blobs*: as for ``gcreport.scan``."""
     every = not store.locked or store.names_owed if every is None else every
-    plan = Plan()
+    plan = Plan(every=every)
     report = gcreport.scan(store, blobs)
     held = pins.read_all(store, strict=True)
     recorded: "set[str]" = set()
@@ -193,6 +194,8 @@ def make_plan(store: Store, st: Any, records: "list[Path]", *, every: "bool | No
 def write_plan(writer: OverlayWriter, plan: Plan, *, now_ns: "int | None" = None) -> "Iterator[tuple[Layer, Any]]":
     """One put per layer that is not already there; gives ``(layer, PutResult)`` after each, so that what is written is said when a later one stops.  The objects are in the store: a spec has a hash and a size and no source."""
     when = now_ns if now_ns is not None else time.time_ns()
+    if plan.every and writer.store.locked and any(not layer.already and not layer.hollow for layer in plan.layers):
+        writer.store.owe_names()          # before a pending file names anything.  A pass over the pins alone needs no note: the pins keep what it names, and it could take out another run's
     for layer in plan.layers:
         if layer.already or layer.hollow:          # a hollow one cannot be written (the put refuses it); it is in ``plan.missing``, and the others go on
             continue

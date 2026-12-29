@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable
 
 from ..url import with_url
 from . import common
@@ -275,9 +275,9 @@ def plan_payload(
     value: str | None, remote: str | None, source: Path, excludes: list[str],
     ratio: float = payload_upload._AUTO_INCOMPRESSIBLE, ratio_typed: bool = False,
     survey: dict[str, Any] | None = None, sampled: dict[str, float] | None = None,
-    size_typed: bool = True,
+    size_typed: bool = True, before_walk: Callable[[], None] = lambda: None,
 ) -> tuple[int | None, dict[str, payload_upload.Candidate], str]:
-    """``(min_size, candidates, rule)``; ``(None, {}, "size")`` when payload mode is off."""
+    """``(min_size, candidates, rule)``; ``(None, {}, "size")`` when payload mode is off.  *before_walk* is called once the command line is judged: the walk over the source can refuse, or be stopped."""
     auto = value is not None and value.strip().lower() == "auto"
     if ratio_typed and not auto and value is not None and value.strip() != "0":
         # The vault remembers a size rule and this run typed only the ratio: the
@@ -302,6 +302,7 @@ def plan_payload(
             "payload mode needs a remote to upload to: pass --remote "
             "seafile://<library>/<path> (or run from a source with a seafile:// remote)"
         )
+    before_walk()
     return min_size, payload_upload.find_payload_files(source, excludes, min_size, auto, ratio, survey, sampled), rule
 
 
