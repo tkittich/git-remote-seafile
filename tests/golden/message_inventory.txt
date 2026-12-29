@@ -36,6 +36,7 @@ blob/cli_setup.py:_forget_pins | Note | p.note | the pin {} is kept: | x2
 blob/cli_setup.py:_keep_a_way_back | Note | p.note | the copy an earlier run
 blob/cli_setup.py:_keep_a_way_back | Note | p.note | the copy is not checked
 blob/cli_setup.py:_keep_a_way_back | Warning | p.note | no copy is made (--no-backup):
+blob/cli_setup.py:_note_that_all_is_named | Note | p.note | another `sfblob upgrade` began meanwhile,
 blob/cli_setup.py:_say_empty_pins | Note | p.note | empty pins, nothing to name:
 blob/cli_setup.py:_say_made_or_found | Note | p.note | this machine already has store
 blob/cli_setup.py:_say_missing | Warning | p.note | {} {} no stored object,

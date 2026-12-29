@@ -43,6 +43,7 @@ class Plan:
     missing: "list[str]" = field(default_factory=list)                  # migrated names whose stored object is gone
     named: int = 0                                                      # files named from a record file or the put log
     notes: "list[str]" = field(default_factory=list)
+    covered: "set[str]" = field(default_factory=set)                    # the notes of upgrades that were in the store before the objects were listed
     every: bool = False                                                 # it names every object nothing names, not only what pins hold
 
     @property
@@ -136,7 +137,7 @@ def make_plan(store: Store, st: Any, records: "list[Path]", *, every: "bool | No
     to tell what is already named.  *every* (default: while the store is not locked, or an upgrade that locked it did not finish) names under ``_unpinned/`` every object no ``migrated/`` name holds, **also one another layer or a
     pending file already names**: 0.11 may refer to it from outside the store, and naming too much costs nothing.  *blobs*: as for ``gcreport.scan``."""
     every = not store.locked or store.names_owed if every is None else every
-    plan = Plan(every=every)
+    plan = Plan(every=every, covered=store.upgrades_noted())          # as last read: one read earlier covers fewer, never more
     report = gcreport.scan(store, blobs)
     held = pins.read_all(store, strict=True)
     recorded: "set[str]" = set()

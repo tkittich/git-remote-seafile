@@ -342,7 +342,7 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         _stop_and_name_again(p, store, sess, args, write, failed)
         p.line("0.11 machines can still read this store and can no longer write to it (stop any that is writing now, and run `sfblob upgrade --name-all` once more if one was)")
     if not failed:
-        _note_that_all_is_named(sess, last)          # only now: until then `free` frees nothing and a plain rerun names again
+        _note_that_all_is_named(p, sess, last)          # only now: until then `free` frees nothing and a plain rerun names again
     hollow_pins = _forget_pins(p, sess) if args.forget_pins and not failed else 0
     if plan.holes:
         by_pin: "dict[str, int]" = {}
@@ -364,13 +364,14 @@ def _say_empty_pins(p: Printer, names: "list[str]") -> None:
         p.note("Note: empty pins, nothing to name: " + ", ".join(names))
 
 
-def _note_that_all_is_named(sess: Session, last: Any) -> None:
+def _note_that_all_is_named(p: Printer, sess: Session, last: Any) -> None:
     """Take the note that names are owed out of the store, and then look once more at what the *last* pass named: a library put back just before had taken those names away, and the note with
     them would have been the only thing that keeps the objects (W708).  One put back later brings the note back too."""
     store = sess.store
     if not store.names_owed:          # as this run read it: one that another run set since is that run's to take out
         return
-    store.all_named()
+    if not store.all_named(last.covered):
+        p.note("Note: another `sfblob upgrade` began meanwhile, so `free` frees nothing until it is done: if it was stopped, run `sfblob upgrade` again")
     there = False
     try:
         named = {(path, h) for layer in overlay_ops.proved_read(sess.writer).valid_layers() for path, h in overlay.files_of(layer).items()}          # deleted since by another machine: its delete stands

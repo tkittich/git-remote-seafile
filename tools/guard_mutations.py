@@ -1380,7 +1380,7 @@ M = [
     ('git_remote_seafile/snapshot/payload_gc_run.py', 'size in history.sizes.get(name[:64], (size,))', 'size == sizes_by_hash.get(name[:64], size)', 'tests.test_snapshot_payload.AFileThatIsStillBeingCopied.test_a_wrong_size_that_an_earlier_version_recorded_loses_no_file'),
     ('git_remote_seafile/url.py', 'if ":" not in unquote(user):', 'if ":" not in user:', 'tests.test_url.TestMaskUrl.test_what_is_printed_names_the_same_place'),
     ('git_remote_seafile/blob/cli_setup.py', 'store.lock(names_owed=True)', 'store.lock()', 'tests.test_overlay_migrate.TheLock.test_an_upgrade_that_died_after_the_lock_is_finished_by_the_next_and_frees_nothing_until_then'),
-    ('git_remote_seafile/blob/cli_setup.py', '        store.all_named()          # only now', '        pass          # only now', 'tests.test_overlay_migrate.TheLock.test_an_upgrade_that_died_after_the_lock_is_finished_by_the_next_and_frees_nothing_until_then'),
+    ('git_remote_seafile/blob/cli_setup.py', '        _note_that_all_is_named(p, sess, last)          # only now', '        pass          # only now', 'tests.test_overlay_migrate.TheLock.test_an_upgrade_that_died_after_the_lock_is_finished_by_the_next_and_frees_nothing_until_then'),
     ('git_remote_seafile/blob/overlay_hk.py', '        elif self.store.names_owed:', '        elif False:', 'tests.test_overlay_migrate.TheLock.test_an_upgrade_that_died_after_the_lock_is_finished_by_the_next_and_frees_nothing_until_then'),
     ('git_remote_seafile/blob/overlay_migrate.py', 'not store.locked or store.names_owed if', 'not store.locked if', 'tests.test_overlay_migrate.TheLock.test_an_upgrade_that_died_after_the_lock_is_finished_by_the_next_and_frees_nothing_until_then'),
     ('git_remote_seafile/blob/cli_common.py', 'for path in whole.keys() | view.keys() if', 'for path in whole.keys() if', 'tests.test_advice_and_odd_settings.AStore.test_a_file_the_deleted_version_did_not_hold_is_named_too'),
@@ -1400,7 +1400,7 @@ M = [
     ('git_remote_seafile/url.py', '    host, url = unquote(host), unquote(url)', '    host, url = host, url', 'tests.test_url.TestMaskUrl.test_a_user_name_that_is_an_e_mail_address_hides_no_password'),
     ('git_remote_seafile/snapshot/restore_run.py', ' or payload_restore.is_junction(os.path.join(folder, name))]', ']', 'tests.test_snapshot_changes_shape.WhileARestoreClones.test_a_junction_is_not_written_through', 'nt'),
     ('git_remote_seafile/snapshot/restore_run.py', '(selection.payload_selected if selection is not None else restore_only.payload_paths(repo, rev))', '[]', 'tests.test_snapshot_changes_shape.WhileARestoreClones.test_a_file_where_one_of_the_snapshot_goes_is_kept'),
-    ('git_remote_seafile/blob/store.py', '        if self.names_owed:\n            raise', '        if False:\n            raise', 'tests.test_overlay_migrate.TheLock.test_the_end_of_an_upgrade_that_was_not_written_down_is_said'),
+    ('git_remote_seafile/blob/store.py', '        if self.upgrades_noted() & done or not others and NAMES_OWED in self.upgrades_noted():\n            raise', '        if False:\n            raise', 'tests.test_overlay_migrate.TheLock.test_the_end_of_an_upgrade_that_was_not_written_down_is_said'),
     ('git_remote_seafile/login.py', "{raw.rpartition('@')[2]}", '{raw}', 'tests.test_login.TestLogin.test_an_address_nobody_can_read_and_a_password_with_a_slash'),
     ('git_remote_seafile/login.py', 'if holds_login(old) else old', 'if False else old', 'tests.test_login.TestLogin.test_a_settings_file_with_a_server_nobody_can_read'),
     ('git_remote_seafile/url.py', '        return "@" in server\n    return "@" in parsed.netloc', '        return "@" in server\n    return "@" in server', 'tests.test_login.TestLogin.test_an_address_nobody_can_read_and_a_password_with_a_slash', 'error_ok'),
@@ -1449,6 +1449,8 @@ M = [
     ('git_remote_seafile/blob/overlay_migrate.py', 'if plan.every and writer.store.locked', 'if writer.store.locked', 'tests.test_overlay_migrate.TheLock.test_a_plain_run_over_an_upgraded_store_sets_no_note'),
     ('git_remote_seafile/gc2.py', '        if packs and current.state.broken:', '        if False:', 'tests.test_repair2.Repair2Tests.test_a_branch_recorded_as_broken_while_gc_deletes_stops_it'),
     ('git_remote_seafile/url.py', '== (None, meant.library_name):', '!= (0, 0):', 'tests.test_url_mask'),
+    ('git_remote_seafile/blob/store.py', '        others = self.upgrades_noted() - done - {NAMES_OWED}', '        others = set()', 'tests.test_overlay_migrate.TheLock.test_two_runs_that_name_everything_do_not_take_out_each_others_note'),
+    ('git_remote_seafile/blob/store.py', 'done = (covered | {self._our_note}) - {NAMES_OWED}', 'done = {self._our_note}', 'tests.test_overlay_migrate.TheLock.test_two_runs_that_name_everything_do_not_take_out_each_others_note'),
 ]
 
 def main() -> None:

@@ -247,6 +247,25 @@ class TheLock(_Old):
         self.assertIn(late[:12], self.ok("ls", "migrated/_unpinned"))
         self.assertFalse(self.old_client().names_owed)
 
+    def test_two_runs_that_name_everything_do_not_take_out_each_others_note(self):
+        """The second look at W707: an object stored after the first had listed them, named by the second alone, which then dies."""
+        self._stored_after_the_lock()
+        real = overlay_migrate.write_plan
+
+        def another_meanwhile(writer, plan, **kwargs):
+            self.last = self.old_put("last.txt", b"stored after the plan")
+            self.old_client().owe_names()
+            return real(writer, plan, **kwargs)
+        with mock.patch.object(overlay_migrate, "write_plan", another_meanwhile):
+            _code, _out, err = self.sf("upgrade", "--name-all")
+        self.assertIn("another `sfblob upgrade` began meanwhile", err)
+        self.assertEqual(len(self.old_client().upgrades_noted()), 2, "the word every version knows, and the other's own")
+        self.assertTrue(self._held_after_forty_days(self.last))
+        self.store._marker_checked = False
+        self.ok("upgrade")
+        self.assertIn(self.last[:12], self.ok("ls", "migrated/_unpinned"))
+        self.assertEqual(self.old_client().upgrades_noted(), set())
+
     def test_a_plain_run_over_an_upgraded_store_sets_no_note(self):
         """With the note a later plain run names everything, and what a person had deleted was back."""
         a = self.old_put("a.txt", b"alpha")
@@ -261,9 +280,10 @@ class TheLock(_Old):
         late = self._stored_after_the_lock()
         real = store_mod.Store.all_named
 
-        def all_named(store):
-            real(store)
+        def all_named(store, covered):
+            left = real(store, covered)
             self.ok("delete", "--yes", f"migrated/_unpinned/sha256-{late[:12]}")
+            return left
         with mock.patch.object(store_mod.Store, "all_named", all_named):
             self.ok("upgrade", "--name-all")
         self.assertFalse(self.old_client().names_owed)
@@ -278,10 +298,10 @@ class TheLock(_Old):
             real(store)
             before.setdefault("files", dict(self.stub.files[self.rid]))
 
-        def all_named(store):
+        def all_named(store, covered):
             self.stub.files[self.rid] = dict(before["files"])
             self.stub.listing_cache.clear()
-            real(store)
+            return real(store, covered)
         with mock.patch.object(store_mod.Store, "owe_names", owe), mock.patch.object(store_mod.Store, "all_named", all_named):
             code, out, err = self.sf("upgrade", "--name-all")
         self.assertEqual(code, 1, out + err)
