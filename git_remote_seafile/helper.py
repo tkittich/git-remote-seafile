@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -81,7 +82,25 @@ def _flatten(text: object) -> str:
     otherwise be read as a second, arbitrary protocol line, which is how a
     failed push turns into an invented one.
     """
-    return str(text).replace("\r", " ").replace("\n", " ").strip()
+    return str(text).replace("\r", " ").replace("\n", " ").strip(" \t")
+
+
+def _command(line: str) -> str:
+    """One line git sent, without its end.  No more than that: ``str.strip()`` also takes U+00A0 or U+3000, which may end a branch's name, and a push of ``foo<U+3000>`` moved ``foo`` (W693)."""
+    return line.strip(" \t\r\n")
+
+
+def _rest_of_the_push() -> "list[str]":
+    """The other lines of a push, up to the empty line that ends it."""
+    specs: "list[str]" = []
+    while True:
+        line = sys.stdin.readline()
+        if not line:          # git ended first, perhaps in the middle of a name: half of ``feature-old`` deleted ``feature`` (W694)
+            raise GitError("git stopped before it had sent the whole push: nothing was pushed")
+        if not (line := _command(line)):
+            return specs
+        if line.startswith("push "):
+            specs.append(line.removeprefix("push "))
 
 
 #: Options git sends for something the user asked for and this helper cannot do.
@@ -148,6 +167,8 @@ def _destination_error(dst: str) -> str | None:
         return "refusing to push outside refs/heads and refs/tags"
     if not name or name.endswith("/"):
         return "refusing to push a ref name with an empty or trailing component"
+    if re.search(r"\s", dst) and is_valid_ref_name(re.sub(r"\s", "-", dst)):          # git takes U+3000 or U+00A0 in a name, this helper takes no kind of space
+        return "refusing to push a name with a space in it, of any kind: rename the branch"
     if not is_valid_ref_name(dst):
         return "refusing to push a name git would reject (git-check-ref-format)"
     for component in name.split("/"):
@@ -512,7 +533,7 @@ class RemoteHelper:
         # first pusher is making right now looks like that: the folder is asked for first, and only its absence ("not found") is "no HEAD".
         raw_head = (file_of(self.client, self.repo_id, self._full_path("HEAD"), max_bytes=MAX_TEXT_FILE_BYTES)          # no bytes at all is "no HEAD", as it was
                     if self.client.dir_exists(self.repo_id, self._full_path("")) or folder_is_there_in_parent(self.client, self.repo_id, self._full_path("")) else None)
-        head_content = raw_head.decode("utf-8", errors="replace").strip() if raw_head else None
+        head_content = raw_head.decode("utf-8", errors="replace").strip(" \t\r\n") if raw_head else None
         self._advertised = dict(self._refs_cache)
 
         # A ref this clone fetched before, listed now but unreadable, is not "a planted file":
@@ -646,7 +667,7 @@ class RemoteHelper:
         # remote as having no default branch, which is exactly what a HEAD we
         # cannot parse means.
         if head_content and head_content.startswith("ref:"):
-            target_ref = head_content.split(":", 1)[1].strip()
+            target_ref = head_content.split(":", 1)[1].strip(" \t")
             # A HEAD naming a deleted branch made ``git clone`` exit 0 and leave a ``.git`` with no
             # HEAD, so no restore of the library worked (review r54).  An empty repository keeps it:
             # the clone takes the branch name from it.
@@ -764,7 +785,7 @@ class RemoteHelper:
         default).  A value that cannot be read is answered ``unsupported`` and
         remembered, so the push that follows is refused.
         """
-        text = value.strip()
+        text = value.strip(" \t")
         if text.startswith('"'):
             text = c_unquote(text) or ""
         ref, sep, sha = text.partition(":")
@@ -1206,7 +1227,7 @@ class RemoteHelper:
             line = sys.stdin.readline()
             if not line:
                 break
-            line = line.strip()
+            line = _command(line)
             if not line:
                 continue
 
@@ -1273,15 +1294,7 @@ class RemoteHelper:
                     sys.stderr.write(f"Note: {self.nothing_here}.\n")
                     sys.stderr.flush()
             elif command == "push":
-                push_specs = [line.removeprefix("push ").strip()]
-                # Collect all remaining push lines until empty line
-                while True:
-                    next_line = sys.stdin.readline()
-                    if not next_line or not next_line.strip():
-                        break
-                    if next_line.startswith("push "):
-                        push_specs.append(next_line.removeprefix("push ").strip())
-                self.cmd_push(push_specs)
+                self.cmd_push([line.removeprefix("push "), *_rest_of_the_push()])
             elif command == "fetch":
                 fetch_specs = [line.removeprefix("fetch ").strip()]
                 while True:

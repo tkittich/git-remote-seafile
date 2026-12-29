@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable
 
 from . import pins
 from .store import MARKER
@@ -43,7 +43,8 @@ class Report:
     missing: "list[str]" = field(default_factory=list)              # named by a pin, not in the store
 
 
-def scan(store: "Store") -> Report:
+def scan(store: "Store", blobs: "Callable[[str], list[dict[str, Any]]] | None" = None) -> Report:
+    """*blobs*: lists ``blobs/`` (asked for ``""``) and each folder in it (its name) for a caller that must know its listings are not from before a write."""
     store.check_root(create=False)
     report = Report()
     held = pins.read_all(store, strict=True)          # what gc decides from: fresh listings, and a vanished pin folder stops it
@@ -71,12 +72,12 @@ def scan(store: "Store") -> Report:
             for inner in store._list_listed(f"{store.root}/pins/{name}"):
                 if inner.get("type") == "dir":
                     report.foreign.append(f"pins/{name}/{inner.get('name', '')}")
-    for fan in sorted(of("blobs"), key=lambda e: str(e.get("name", ""))):
+    for fan in sorted(blobs("") if blobs else of("blobs"), key=lambda e: str(e.get("name", ""))):
         fan_name = str(fan.get("name", ""))
         if fan.get("type") != "dir" or not _FANOUT.fullmatch(fan_name):
             report.foreign.append(f"blobs/{fan_name}")
             continue
-        for entry in store._list_listed(f"{store.root}/blobs/{fan_name}"):
+        for entry in blobs(fan_name) if blobs else store._list_listed(f"{store.root}/blobs/{fan_name}"):
             name, size = str(entry.get("name", "")), entry.get("size")
             size = size if isinstance(size, int) and not isinstance(size, bool) else 0
             if entry.get("type") == "dir":

@@ -134,6 +134,34 @@ class TheLock(_Old):
         self.ok("init", ADDRESS)
         self.assertTrue(self.old_client().locked)
 
+    def test_the_last_naming_pass_does_not_believe_a_listing_from_before_a_put(self):
+        """W695: a 0.11 put ended just before the lock, and ``blobs/`` was then listed as it had been before it."""
+        late = b"put by 0.11 just before the lock"
+        for where in ("/blobs/", "/"):
+            with self.subTest(lagging=where):
+                self.setUp()
+                self.old_put("a.txt", b"alpha")
+                real = store_mod.Store.lock
+
+                def lock(store, real=real, where=where, **kw):
+                    before = self.stub.snapshot()
+                    self.late = self.old_put("late.txt", late)
+                    real(store, **kw)
+                    self.stub.lagging_replica(before, lambda path, _actor: where in path + "/")
+
+                with mock.patch.object(store_mod.Store, "lock", lock):
+                    code, out, err = self.sf("upgrade")
+                self.assertNotEqual(code, 0, out + err)
+                if where == "/blobs/":          # a server that lags for everything already fails at the record just written
+                    self.assertIn("nothing is decided from it", out + err)
+                code, out, err = self.sf("upgrade")          # the server still lags: the plain rerun does not end it either
+                self.assertNotEqual(code, 0, out + err)
+                self.stub.lag.clear()
+                self.assertTrue(self.old_client().names_owed)
+                self.ok("upgrade")
+                self.assertFalse(self.old_client().names_owed)
+                self.assertIn(self.late[:12], self.ok("ls", "migrated/_unpinned"))
+
     def test_an_upgrade_that_died_after_the_lock_is_finished_by_the_next_and_frees_nothing_until_then(self):
         """W684: a 0.11 put that ended just before the lock.  The power went; the lock alone said "upgraded", the next run named nothing, and `free` took the object."""
         class PowerCut(BaseException):

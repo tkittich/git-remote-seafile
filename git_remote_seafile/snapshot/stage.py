@@ -506,7 +506,7 @@ def build_snapshot(
         mtimes.record_mtimes_in_index(git_dir, work_tree, parent)
 
     if manifest is not None:
-        payload_manifest.refuse_a_source_that_changed_shape(git_dir, work_tree, manifest, skip_paths or frozenset(), skip_changing, prewrite.ignorecase_key if folded else str)
+        payload_manifest.refuse_a_source_that_changed_shape(git_dir, work_tree, manifest, skip_paths or frozenset(), skip_changing, folded)
         payload_manifest.add_manifest_to_index(git_dir, work_tree, manifest)
     tree = gitrun.git(git_dir, work_tree, ["write-tree"], cwd=work_tree).stdout.strip()
 

@@ -160,6 +160,11 @@ def ignorecase_key(path: str) -> str:
     return path.translate(_GIT_CASE_FOLD)
 
 
+def volume_key(path: str) -> str:
+    """*path* with every letter that has a capital of its own as that capital: a first sieve for names a disk may take for one (it knows ``\u0131`` from ``I``, this does not, so the disk is asked)."""
+    return "".join(up if len(up := sign.upper()) == 1 else sign for sign in path)
+
+
 def spell_like_index(paths: list[str], indexed: list[str], work_tree: Path) -> list[str]:
     """*paths*, each spelled the way the index already spells it or its directories.
 

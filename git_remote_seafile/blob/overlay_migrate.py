@@ -130,13 +130,13 @@ def _named_before(view: "dict[str, tuple[str, int, int, bool]]", folder: str, re
     return {leaf: entry for leaf, entry in have.items() if not (entry[0] in recorded and leaf.startswith(f"sha256-{entry[0][:12]}"))}
 
 
-def make_plan(store: Store, st: Any, records: "list[Path]", *, every: "bool | None" = None) -> Plan:
+def make_plan(store: Store, st: Any, records: "list[Path]", *, every: "bool | None" = None, blobs: "Any" = None) -> Plan:
     """What would be written, from the store as it is now: pins read strictly (a vanished pin stops the plan), object sizes from the whole ``blobs/`` listing, and the view of the overlay
     to tell what is already named.  *every* (default: while the store is not locked, or an upgrade that locked it did not finish) names under ``_unpinned/`` every object no ``migrated/`` name holds, **also one another layer or a
-    pending file already names**: 0.11 may refer to it from outside the store, and naming too much costs nothing."""
+    pending file already names**: 0.11 may refer to it from outside the store, and naming too much costs nothing.  *blobs*: as for ``gcreport.scan``."""
     every = not store.locked or store.names_owed if every is None else every
     plan = Plan()
-    report = gcreport.scan(store)
+    report = gcreport.scan(store, blobs)
     held = pins.read_all(store, strict=True)
     recorded: "set[str]" = set()
     names = _names_from(records, store, plan.notes, recorded)

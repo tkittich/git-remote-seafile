@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from ..client import SeafileAPIError
 from . import freshness, names, overlay, overlay_hk as hk_mod, overlay_ops, overlay_put, refs, settings as settings_mod
@@ -135,6 +135,22 @@ def _pin_witness(writer: overlay_put.OverlayWriter, view: overlay.Store) -> over
         raise StoreError(str(exc)) from None
     pending, _ = writer.write_pending(seq, [], overlay_put.DEFAULT_TTL)
     return pending
+
+
+def _blobs_now(sess: Session, view: overlay.Store) -> "Callable[[str], list[dict[str, Any]]]":
+    """Lists ``blobs/`` (``""``) and the folders in it, each through a root that shows a record written now.  The last naming pass takes the store's word for "everything is named", and a listing
+    from before a 0.11 put left that file without a name, for ``free`` to delete (W695)."""
+    writer, store = sess.writer, sess.store
+    writer.witness(_pin_witness(writer, view))
+    top: "list[tuple[freshness.Listing, freshness.Listing | None]]" = []          # the last root and its ``blobs/``: one more request for a new root, not for each folder
+
+    def look(root: freshness.Listing, name: str) -> "list[dict[str, Any]]":
+        if not top or top[0][0] is not root:
+            top[:] = [(root, freshness.object_folder(store, root, ""))]
+        at = freshness.object_folder(store, root, name, top[0][1]) if name else top[0][1]
+        return [] if at is None else list(at.entries)
+
+    return lambda name: writer.descend(lambda root: look(root, name))
 
 
 def _pin_proof(sess: Session, view: overlay.Store, pin: str, files: dict[str, list[refs.Ref]], gone: set[str]) -> overlay.Store:
@@ -294,7 +310,7 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             record_mod.parse(Path(given).read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, record_mod.RecordError) as exc:
             raise Refusal("bad-record", f"{given} is not a record file ({exc})", "name a record file 0.11 wrote (its `put -r DIR --record FILE`), or leave --record out") from None
-    plan = overlay_migrate.make_plan(store, st, [Path(x) for x in args.record], every=True if getattr(args, "name_all", False) else None)
+    plan = _first_plan(sess, st, args)
     for note in plan.notes:
         p.note(f"Note: {note}")
     _say_missing(p, plan.missing)
@@ -371,6 +387,14 @@ def _say_plan(p: Printer, name: str, store: Store, plan: Any, hollow_pins: "list
     return 1 if plan.missing or hollow_pins else 0
 
 
+def _first_plan(sess: Session, st: overlay.Store, args: argparse.Namespace) -> Any:
+    """What this run names.  In a store that is locked already no pass follows this one, so its listings of the objects are proved."""
+    from . import overlay_migrate
+    store, every = sess.store, True if getattr(args, "name_all", False) else None
+    last = store.locked and (every or store.names_owed) and not args.dry_run
+    return overlay_migrate.make_plan(store, st, [Path(x) for x in args.record], every=every, blobs=_blobs_now(sess, st) if last else None)
+
+
 def _stop_and_name_again(p: Printer, store: Store, sess: Any, args: argparse.Namespace, write: Any, failed: "list[str]") -> None:
     """Stop 0.11 machines writing, then name once more what one added meanwhile; a pass that fails is said with the way to finish it, because the store is locked now and a plain rerun names nothing more
     (round 8, W167 row 1)."""
@@ -383,7 +407,8 @@ def _stop_and_name_again(p: Printer, store: Store, sess: Any, args: argparse.Nam
         raise
     before, ended = len(failed), False
     try:
-        write(overlay_migrate.make_plan(store, overlay_ops.require_known_format(sess.writer.read_store()), [Path(x) for x in args.record], every=True))
+        now = overlay_ops.require_known_format(sess.writer.read_store())
+        write(overlay_migrate.make_plan(store, now, [Path(x) for x in args.record], every=True, blobs=_blobs_now(sess, now)))
         ended = len(failed) == before
     finally:
         if not ended:

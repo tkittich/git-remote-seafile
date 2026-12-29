@@ -62,6 +62,26 @@ class WhileTheLargeFilesUpload(_PayloadFixture):
         self.assertEqual((into / "SUB").read_bytes(), b"x")
 
     @unittest.skipUnless(os.name == "nt", "a disk that folds names")
+    def test_a_folder_that_became_a_file_in_other_case_with_an_accent(self):
+        """W697: git folds A to Z alone, the disk every letter."""
+        (self.src / "sub").rename(self.src / "\u00dcx")
+
+        def change():
+            shutil.rmtree(self.src / "\u00dcx")
+            (self.src / "\u00fcx").write_bytes(b"x")
+        into = self._refused_and_whole_afterwards(change, "\u00dcx/big2.bin", "--payload-skip-changing")
+        self.assertEqual((into / "\u00fcx").read_bytes(), b"x")
+
+    def test_two_names_the_disk_keeps_apart_are_no_change(self):
+        """Large ones beside small ones, in letters Python takes for one and the disk does not (Turkish, the two kinds of mu)."""
+        for large, small in (("s\u0131n\u0131r.dat", "sinir.dat"), ("5\u00b5m.dat", "5\u03bcm.dat"), ("stra\u00dfe/a.dat", "strasse/a.dat")):
+            for name, body in ((large, os.urandom(300_000)), (small, b"x")):
+                (self.src / name).parent.mkdir(exist_ok=True)
+                (self.src / name).write_bytes(body)
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+
+    @unittest.skipUnless(os.name == "nt", "a disk that folds names")
     def test_a_large_file_that_became_a_folder_in_other_case(self):
         shutil.copy(self.src / "big1.bin", self.src / "BIG3.bin")
 

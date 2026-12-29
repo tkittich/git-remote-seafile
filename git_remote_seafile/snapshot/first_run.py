@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+import re
 import subprocess
 import sys
 import time
@@ -40,13 +41,24 @@ _VENV_ENTRIES = frozenset({
 })
 
 
+#: What lies directly in a virtualenv's ``lib``: Python's own folders, and what tools and packages with compiled parts install beside them (nodeenv, Tcl, PyPy).
+_VENV_LIB = re.compile(r"(?:lib-?)?(?:python|pypy|graalpy|tcl|tk|itcl|tdbc|thread|girepository-)\d.*|site-packages|dist-packages|node_modules|lib-python|lib_pypy|pkgconfig|cmake|udev|systemd|__pycache__"
+                       r"|\.DS_Store|.+\.(?:so|dll|dylib|a|la|lib|pyd|pdb|rtl)(?:\.\d+)*", re.IGNORECASE)
+
+
 def not_part_of_a_virtualenv(source: Path, rel: str) -> list[str]:
     """The entries of the folder *rel* (which holds a ``pyvenv.cfg``) that no virtualenv makes; empty when it is a pure one.  A folder that cannot be read is not pure."""
     try:
         names = os.listdir(payload_restore.extended_path(source / rel))
     except OSError:
         return ["(the folder could not be read)"]
-    return sorted(n for n in names if n.lower() not in _VENV_ENTRIES)
+    foreign = [n for n in names if n.lower() not in _VENV_ENTRIES]
+    for lib in (n for n in names if n.lower() in ("lib", "lib64")):          # a project's own folder may be called ``lib`` too (W696)
+        try:
+            foreign += [f"{lib}/{n}" for n in os.listdir(payload_restore.extended_path(source / rel / lib)) if not _VENV_LIB.fullmatch(n)]
+        except OSError:
+            foreign.append(f"{lib} (it could not be read)")
+    return sorted(foreign)
 
 
 def is_reproducible_directory(source: Path, rel: str) -> bool:

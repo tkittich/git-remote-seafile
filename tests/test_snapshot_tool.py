@@ -1920,9 +1920,9 @@ class WarningAndTipTests(_SnapshotFixture):
 
     def test_a_virtualenv_is_suggested_for_exclusion_whatever_its_name(self):
         venv = self.code / ".venv-audit"
-        (venv / "Lib").mkdir(parents=True)
+        (venv / "Lib" / "site-packages").mkdir(parents=True)
         (venv / "pyvenv.cfg").write_bytes(b"home = x\n")
-        (venv / "Lib" / "mod.py").write_bytes(b"x = 1\n")
+        (venv / "Lib" / "site-packages" / "mod.py").write_bytes(b"x = 1\n")
         rc, out, err = self.snapshot("--dry-run")
         self.assertEqual(rc, 0, out + err)
         self.assertIn("--exclude '.venv-audit'", out)
@@ -1932,14 +1932,14 @@ class WarningAndTipTests(_SnapshotFixture):
 
     def test_default_excludes_cover_a_virtualenv_under_any_name(self):
         venv = self.code / ".venv-audit"
-        (venv / "Lib").mkdir(parents=True)
+        (venv / "Lib" / "site-packages").mkdir(parents=True)
         (venv / "pyvenv.cfg").write_bytes(b"home = x\n")
-        (venv / "Lib" / "mod.py").write_bytes(b"x = 1\n")
+        (venv / "Lib" / "site-packages" / "mod.py").write_bytes(b"x = 1\n")
         nested = self.code / "tools" / "py312"
         nested.mkdir(parents=True)
         (nested / "pyvenv.cfg").write_bytes(b"home = y\n")
-        (nested / "Lib").mkdir()
-        (nested / "Lib" / "x.py").write_bytes(b"y = 2\n")          # a virtualenv keeps its modules under Lib/lib: a .py at its root is somebody's file (round 11b, B2)
+        (nested / "Lib" / "site-packages").mkdir(parents=True)
+        (nested / "Lib" / "site-packages" / "x.py").write_bytes(b"y = 2\n")          # a .py at its root or directly in Lib is somebody's file (round 11b, B2; W696)
         rc, out, err = self.snapshot("--dry-run", "--default-excludes")
         self.assertEqual(rc, 0, out + err)
         self.assertNotIn("Warning: the snapshot includes reproducible build output", out)
@@ -1952,9 +1952,9 @@ class WarningAndTipTests(_SnapshotFixture):
         """Round 9 (Opus): the venv branch ignored the walk's "cannot tell", and the first-run offer recommended what --default-excludes would not do."""
         from git_remote_seafile.snapshot import embedded, first_run, stage
         venv = self.code / ".venv-audit"
-        (venv / "Lib").mkdir(parents=True)
+        (venv / "Lib" / "site-packages").mkdir(parents=True)
         (venv / "pyvenv.cfg").write_bytes(b"home = x\n")
-        (venv / "Lib" / "mod.py").write_bytes(b"x = 1\n")
+        (venv / "Lib" / "site-packages" / "mod.py").write_bytes(b"x = 1\n")
         with unittest.mock.patch.object(stage, "source_tracked_paths", lambda _source: [embedded.CANNOT_TELL]):
             self.assertEqual(first_run.reproducible_candidates(self.code), [])
             rc, out, err = self.snapshot("--dry-run", "--default-excludes")
@@ -2241,8 +2241,12 @@ class FirstRunExcludePromptTests(_SnapshotFixture):
         venv = self.code / "env-audit"
         venv.mkdir()
         (venv / "pyvenv.cfg").write_bytes(b"home = x\n")
-        (venv / "lib").mkdir()
-        (venv / "lib" / "lib.py").write_bytes(b"x = 1\n")
+        inside = venv / "lib" / "python3.12" / "site-packages"
+        inside.mkdir(parents=True)
+        (inside / "lib.py").write_bytes(b"x = 1\n")
+        (venv / "lib" / "libthing.so.1.2").write_bytes(b"")
+        (venv / "lib" / "node_modules" / "npm").mkdir(parents=True)          # nodeenv
+        (venv / "lib" / "tcl8.6").mkdir()
         found = dict(snap.reproducible_candidates(self.code))
         self.assertIn("env-audit", found)
         self.assertEqual(found["env-audit"], len(b"home = x\n") + len(b"x = 1\n"))
@@ -3621,6 +3625,18 @@ class BareRunTests(_SnapshotFixture):
         # the rest of the list still applies, and untracked output is still left out
         self.assertNotIn("node_modules/pkg/a.js", tree)
         self.assertNotIn("dist/bundle.js", tree)
+
+    def test_default_excludes_keep_a_project_with_its_code_in_lib_that_is_a_virtualenv_too(self):
+        """W696: ``python -m venv .`` in a project laid out as ``lib/`` and ``bin/``: the code nobody had committed was left out."""
+        for number, lib in enumerate(("lib", "Lib")):
+            project = self.code / f"proj{number}"
+            (project / lib / "site-packages").mkdir(parents=True)
+            (project / "pyvenv.cfg").write_bytes(b"home = x\n")
+            (project / lib / "mycode.py").write_bytes(b"x = 1\n")
+        rc, out, err = self.run_tool("--source", self.code, "--vault", self.vault, "--default-excludes")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(len([path for path in self.tree() if path.endswith("mycode.py")]), 2)
+        self.assertIn("also lib/mycode.py, which no virtualenv makes", out)
 
     def test_default_excludes_keep_a_virtualenv_shaped_folder_that_holds_committed_files(self):
         """Review of the classes K (W161): a committed test fixture with a ``pyvenv.cfg`` was dropped with no more than a count; the guide says committed files are kept."""

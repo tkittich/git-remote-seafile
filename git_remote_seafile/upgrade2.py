@@ -981,7 +981,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         if short:
             raise UpgradeError(f"not started: {short}")
     raw_head = file_of(client, repo_id, f"{base}/HEAD", max_bytes=MAX_TEXT_FILE_BYTES)
-    head_text = raw_head.decode("utf-8", errors="replace").strip() if raw_head else None
+    head_text = raw_head.decode("utf-8", errors="replace").strip(" \t\r\n") if raw_head else None
     tmp = git_util.new_scratch("git-seaf-upgrade-")
     moved_before = [n for n in pre2 if seen_before[n]]          # an empty folder is no sign that the branches are aside
     facts = _Facts(refs_moved=bool(moved_before))          # what a refusal may say about lifting the lock-out follows from these facts
@@ -1071,7 +1071,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         payload_indexes, payload_lost, payload_old, payload_names = _take_in_payload(client, repo_id, base, walk, sorted({v for n, v in {**refs, **side}.items() if n not in broken}), say)          # a broken ref's history cannot be walked
         old_files = sorted([f"objects/pack/{n}" for n in (*packs, *idx)] + [f"{f}/" for f in folders] + payload_old)
         retired = lists2.retired(lists2.write_lists(client, repo_id, base, "retired", 0, old_files), "removed", 0)
-        head_ref = head_text.split(":", 1)[1].strip() if head_text and head_text.startswith("ref:") else "refs/heads/main"
+        head_ref = head_text.split(":", 1)[1].strip(" \t") if head_text and head_text.startswith("ref:") else "refs/heads/main"
         seen: "repolog.Listed | None" = None
         seen_tips, seen_unreadable = _old_cleanup_record(client, repo_id, base) if "payload" in root else ({}, False)
         if seen_tips:

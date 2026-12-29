@@ -200,8 +200,8 @@ _KEPT_KEY = "seafilesnapshot.keptpushed"
 def kept_not_sent(git_dir: Path, work_tree: Path, remote: str, branch: str) -> "list[tuple[str, str]]":
     """``(name, tip)`` of the branches this vault set aside and has no record of having sent to *remote*."""
     refs = gitrun.git(git_dir, work_tree, ["for-each-ref", "--format=%(refname:strip=2) %(objectname)", f"refs/heads/{branch}-kept-*"], cwd=work_tree).stdout
-    sent = set(gitrun.config_said(git_dir, work_tree, ["--get-all", _KEPT_KEY], cwd=work_tree).splitlines())
-    pairs = [(name, tip) for name, _sep, tip in (line.partition(" ") for line in refs.splitlines())]
+    sent = set(gitrun.config_said(git_dir, work_tree, ["--get-all", _KEPT_KEY], cwd=work_tree).split("\n"))
+    pairs = [(name, tip) for name, _sep, tip in (line.partition(" ") for line in refs.split("\n") if line)]
     return [(name, tip) for name, tip in pairs if f"{name} {tip} {remote}" not in sent]          # sent once: if somebody deleted it on the remote since, that was meant
 
 

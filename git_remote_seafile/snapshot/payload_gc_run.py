@@ -259,10 +259,10 @@ def _hashes_in_history(
             )
         payload_guards.require_complete_history(repo, walk=in_place)
         tips: dict[str, str] = {}
-        for line in gitrun.git(
+        for line in git_util.lines(gitrun.git(
             repo, None, ["for-each-ref", "--format=%(objectname) %(refname)",
                          "refs/remotes/remote/", "refs/remotes/remote-tags/"], cwd=Path(td),
-        ).stdout.splitlines():
+        ).stdout):
             oid, _, name = line.partition(" ")
             if wanted is not None:
                 if name in named:          # reading the vault alone lists the vault's own refs, which are none of the log's

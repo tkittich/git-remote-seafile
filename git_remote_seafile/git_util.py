@@ -671,7 +671,7 @@ def remote_tracking_refs(remote: str) -> list[str]:
                 return []
         raise GitError(f"git could not list this clone's tracking branches of '{remote}', so it cannot be told whether a prune would delete them: "
                        f"{err.decode('utf-8', errors='replace').strip()}")
-    return [line for line in out.decode("utf-8", errors="replace").splitlines() if line.strip()]
+    return [line for line in lines(out.decode("utf-8", errors="replace")) if line]
 
 
 #: Where a clone remembers what a remote advertised (ROADMAP Z27), under its git directory.
@@ -835,8 +835,8 @@ def tracked_remote_names(remote: str) -> set[str]:
         out, err, code = _repo_git("for-each-ref", "--format=%(refname)", prefix)
         if code != 0:
             raise GitError(f"git could not list this clone's refs of '{remote}': {err.decode('utf-8', 'replace').strip()}")
-        for line in out.decode("utf-8", errors="replace").splitlines():
-            rest = line.strip()[len(prefix):]
+        for line in lines(out.decode("utf-8", errors="replace")):
+            rest = line[len(prefix):]
             if not rest or rest == "HEAD":
                 continue
             # A mirror stores a ref as itself, so *rest* has lost the ``refs/``

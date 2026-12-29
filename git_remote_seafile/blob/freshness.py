@@ -123,6 +123,17 @@ def any_object_copy(store: "Store", root: Listing, wanted: set[str]) -> bool:
     return False
 
 
+def object_folder(store: "Store", root: Listing, name: str, blobs: "Listing | None" = None) -> "Listing | None":
+    """``blobs/`` (*name* is ``""``; ``None`` when the root has none) or the folder *name* in it, reached from *root*.  *blobs*: that folder, when it was listed through this root already."""
+    if blobs is None and root.entry("blobs") is not None:
+        blobs = _child(store, root, "blobs", "the blobs folder")
+    if not name:
+        return blobs
+    if blobs is None:
+        raise NotFresh("the blobs folder was listed a moment ago and is gone; nothing is decided from it (run it again)")
+    return _child(store, blobs, name, f"the object folder {name}")
+
+
 def pins_view(store: "Store", root: Listing) -> "dict[str, Listing]":
     """Every pin folder's listing, each proved against its parent's id.  No ``pins/`` folder in a proved root is no pins."""
     if root.entry(PINS) is None:
