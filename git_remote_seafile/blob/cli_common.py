@@ -262,10 +262,20 @@ def _rewritten(spelled: str, on_disk: str, windows: bool) -> bool:
     return len(one) == len(two) and all(names.fold(a) == names.fold(b) or windows and (names.fold(a.rstrip(". ")) == names.fold(b) or re.search(r"~\d", a) is not None) for a, b in zip(one, two, strict=True))
 
 
+def _through_a_link(path: str, windows: bool) -> bool:
+    """Whether a folder of *path*, or its end, is a link: it then names another place, however alike the two are spelled."""
+    at = Path(os.path.normpath(path) if windows else path)          # Windows takes the ``..`` out before it looks at the disk
+    return any(names.is_link_or_junction(part) for part in (at, *at.parents))
+
+
 def as_typed(m: Machine, typed: str, on_disk: str) -> "str | None":
-    """The name of the path *typed* as it was typed, where the disk spells it *on_disk* and it is the same path: that may be another stored file (W713)."""
+    """The name of the path *typed* as it was typed, where the disk spells it *on_disk* and it is the same path: that may be another stored file (W713).  Not through a link: ``put`` stored
+    what is behind a link ``Docs -> docs`` as ``docs``, and an older ``Docs`` was given back for it (W776)."""
+    full = os.path.join(m.realpath(m.cwd()), typed)
+    if _through_a_link(full, m.flavor == "windows"):
+        return None
     try:
-        spelled = names.name_of(os.path.normpath(os.path.join(m.realpath(m.cwd()), typed)), flavor=m.flavor, home=m.realpath(m.home), wsl_mounts=m.wsl_mounts)
+        spelled = names.name_of(os.path.normpath(full), flavor=m.flavor, home=m.realpath(m.home), wsl_mounts=m.wsl_mounts)
     except NamesError:          # typed through a link whose own name is none (``/c`` for ``/mnt/c``): the path it leads to has one, and that is what `put` stored (W730)
         return None
     return spelled if spelled != on_disk and _rewritten(spelled, on_disk, m.flavor == "windows") else None

@@ -26,6 +26,7 @@ from . import profile
 from . import climb
 from . import payload_guards
 from . import payload_manifest
+from . import prewrite
 
 if TYPE_CHECKING:
     from .. import payload2
@@ -235,8 +236,7 @@ class _HashingFile(HashingReader):
 def _sample_ratio(path: Path, size: int) -> float | None:
     """Compressed / raw over three 256 KiB chunks of *path* under a fast deflate.
 
-    ``None`` when nothing could be read: unreadable here is unreadable later, and
-    git reports it.  Incompressible data comes out a little *above* 1 (stored
+    ``None`` when it could not be read, 0 when nothing is in it any more.  Incompressible data comes out a little *above* 1 (stored
     blocks cost bytes), up to about 1.06.
     """
     from . import payload_restore
@@ -251,7 +251,7 @@ def _sample_ratio(path: Path, size: int) -> float | None:
                 comp += len(zlib.compress(chunk, 1))
     except OSError:
         return None
-    return comp / raw if raw > 0 else None
+    return comp / raw if raw > 0 else 0.0
 
 
 def new_survey() -> dict[str, Any]:
@@ -261,6 +261,22 @@ def new_survey() -> dict[str, Any]:
 
 
 _CLOUD_PLACEHOLDER_ATTRS = 0x1000 | 0x400000  # OFFLINE | RECALL_ON_DATA_ACCESS
+
+
+def _refuse_unreadable(unreadable: "list[str]") -> None:
+    if unreadable:          # git may read them a moment later, and would then store a large file in its history, for good (W784)
+        raise common.SnapshotError(f"{len(unreadable)} path(s) could not be read while the run looked for large files: {', '.join(unreadable[:10])}. "
+                                   "Run it again; if it says so again, make them readable (another program may hold them), or leave them out with --exclude")
+
+
+def _refuse_placeholders(placeholders: "list[str]") -> None:
+    if placeholders:
+        shown = ", ".join(placeholders[:5]) + (" ..." if len(placeholders) > 5 else "")
+        raise common.SnapshotError(
+            f"{len(placeholders)} payload file(s) are cloud placeholders (not stored locally), "
+            f"and reading them would download them: {shown}. Make them available offline, "
+            "or --exclude them"
+        )
 
 
 def find_payload_files(
@@ -287,8 +303,9 @@ def find_payload_files(
     placeholders: list[str] = []
     reserved_by_git: list[str] = []
     shifted: list[str] = []
+    unreadable: list[str] = []
     floor = _AUTO_LOWER if auto else min_size
-    for size, rel in profile._walk_sizes(source, excludes):
+    for size, rel in profile._walk_sizes(source, excludes, unreadable=unreadable):
         if payload_manifest.is_reserved_folder(rel):
             continue
         if payload_manifest.looks_like_git(rel):
@@ -297,6 +314,7 @@ def find_payload_files(
         try:
             st = os.lstat(payload_restore.extended_path(source / rel))
         except OSError:
+            unreadable += [rel] if prewrite.lstat_says(source / rel) != "gone" else []
             continue
         if not stat.S_ISREG(st.st_mode):
             continue
@@ -318,6 +336,8 @@ def find_payload_files(
             measured = sampled[rel] if sampled and rel in sampled else _sample_ratio(source / rel, size)
             if survey is not None and measured is not None:
                 survey["mid"].append((size, measured, rel))
+            if measured is None and prewrite.lstat_says(source / rel) != "gone":
+                unreadable.append(rel)
             if measured is None or measured < ratio:
                 continue
         if survey is not None and auto and size >= _AUTO_UPPER:
@@ -328,16 +348,11 @@ def find_payload_files(
             shifted.append(rel)
         found[rel] = (st.st_size, payload_mtime(st.st_mtime_ns), mode, st.st_ino, st.st_dev,
                       payload_guards.change_time_ns(source / rel, st))
+    _refuse_unreadable(unreadable)
     payload_manifest.say_reserved_by_git(reserved_by_git)
     if shifted:
         print(f"Note: {len(shifted)} large file(s) have a time before 1970 or after 2115, for example {shown_name(shifted[0])}: a restore gives them the nearest time that can be recorded.", file=sys.stderr, flush=True)
-    if placeholders:
-        shown = ", ".join(placeholders[:5]) + (" ..." if len(placeholders) > 5 else "")
-        raise common.SnapshotError(
-            f"{len(placeholders)} payload file(s) are cloud placeholders (not stored locally), "
-            f"and reading them would download them: {shown}. Make them available offline, "
-            "or --exclude them"
-        )
+    _refuse_placeholders(placeholders)
     return found
 
 

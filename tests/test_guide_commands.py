@@ -136,7 +136,7 @@ CANNOT_RUN: "dict[tuple[str, str], str]" = {
         "needs the tool installed under this home; test_snapshot_schedule runs the cron recipe with an empty environment",
     ("SNAPSHOT_GUIDE.md", "$action  = New-ScheduledTaskAction -Execute cmd.exe -Argument $run"): _WINDOWS,
     ("SNAPSHOT_GUIDE.md", "$trigger = New-ScheduledTaskTrigger -Daily -At 2:30am"): _WINDOWS,
-    ("SNAPSHOT_GUIDE.md", "$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RunOnlyIfNetworkAvailable"): _WINDOWS,
+    ("SNAPSHOT_GUIDE.md", "$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RunOnlyIfNetworkAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)"): _WINDOWS,
     ("SNAPSHOT_GUIDE.md", "Register-ScheduledTask -TaskName 'Seafile snapshot myproject' -Action $action -Trigger $trigger -Settings $settings"): _WINDOWS,
 }
 #: (guide, command) -> (the status it ends with, why that is right)

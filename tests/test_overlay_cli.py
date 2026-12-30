@@ -19,7 +19,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_overlay_hk import _WithAStore  # noqa: E402
 
-from git_remote_seafile.blob import names, overlay_cli  # noqa: E402
+from git_remote_seafile.blob import names, overlay_cli, store as store_mod  # noqa: E402
 from git_remote_seafile.blob import cli_common, cli_put  # noqa: E402
 from git_remote_seafile.blob import overlay_put, overlay_session
 
@@ -166,6 +166,44 @@ class ThePutAndGet(_Cli):
         self.assertEqual(f.read_bytes(), b"alpha bytes")
         self.assertEqual(f.stat().st_mtime_ns // 10**9, 1_700_000_000)
         self.assertIn("proved 1 file, 11 bytes", out)
+
+    def test_a_copy_that_stops_part_way_says_so_and_not_that_the_file_was_there(self):
+        """W777: the second try met the part that the first had left, and `already exists` took the place of the true message; the next `put` stored the part."""
+        f = self.write("d/b", b"x" * 5000)
+        self.ok("put", "d")
+        f.unlink()
+
+        def half(temp, target, *, atomic_only=False):
+            if target.exists():
+                return False
+            target.write_bytes(temp.read_bytes()[:1000])
+            raise OSError(28, f"copy failed (No space left on device). Check {target} for a partial copy")
+
+        with patch.object(store_mod, "place_new", half):
+            code, out, err = self.sf("get", "d")
+        self.assertNotEqual(code, 0)
+        self.assertIn("No space left on device", out + err)
+        self.assertIn("for a partial copy", out + err)
+        self.assertNotIn("already exists", out + err)
+
+    def test_a_cached_copy_that_vanishes_before_it_is_read_is_fetched_again(self):
+        """Check of W777: a fault of the copy was taken for one of the place it goes to, and was not tried again."""
+        f = self.write("d/b", b"x" * 5000)
+        self.ok("put", "d")
+        f.unlink()
+        real, lost = store_mod.Store.get, []
+
+        def get(store, *args, **kwargs):
+            source, cached = real(store, *args, **kwargs)
+            if not lost:
+                lost.append(source)
+                return source.with_name("gone"), cached
+            return source, cached
+
+        with patch.object(store_mod.Store, "get", get):
+            self.ok("get", "d")
+        self.assertEqual(f.read_bytes(), b"x" * 5000)
+        self.assertTrue(lost)
 
     def test_a_stored_name_typed_from_another_folder_restores_into_home(self):
         f = self.write("docs/a.txt", b"x")

@@ -54,6 +54,7 @@ class _CredentialsMixin(ClientHost):
         not on a network path, and warning on every `git push` for those users
         would train them to ignore the message.
         """
+        self._require_usable_server()
         self.token = token
         self._token_source = source
         if not token or not self.server_url.lower().startswith("http://"):
@@ -67,20 +68,30 @@ class _CredentialsMixin(ClientHost):
         )
         sys.stderr.flush()
 
+    def _refuse_an_unclear_login(self) -> None:
+        if holds_login(server_without_login(str(self.server_url or ""))):
+            raise SeafileAuthError("the server's address has a user name and password in it, or an \"@\" that may end one, and it cannot be told where the server's name begins: "
+                                   "write it without them, as in https://seafile.example.com (they are never used)")
+
+    def _require_usable_server(self) -> None:
+        """Refuse a server that is no address, or one whose login cannot be told from its host, before a token is looked for or sent (W692, W779)."""
+        self.server_url = server_without_login(str(self.server_url).strip().rstrip("/"))          # a user name and password there are never used, and it is printed
+        self._refuse_an_unclear_login()
+        try:
+            server = urlparse(self.server_url)
+            known = server.scheme in ("http", "https") and bool(server.hostname)
+        except ValueError:
+            known = False
+        if not known:
+            raise SeafileAuthError(f"'{shown_server(self.server_url)}' is not the address of a Seafile server: one looks like https://seafile.example.com")
+
     def _require_usable_login(self) -> None:
         """Refuse a server that is no address and a token that no header can carry, before anything is asked.
 
         The library behind the requests names a header it cannot send in its error, value and all: a token
         file that ended in a line break printed the token.  And an address without its ``https://`` read as
         a network fault, which sent the person looking for one."""
-        self.server_url = server_without_login(str(self.server_url).strip().rstrip("/"))          # a user name and password there are never used, and it is printed
-        try:
-            server = urlparse(self.server_url)
-            known = server.scheme in ("http", "https") and bool(server.hostname) and not holds_login(self.server_url)          # one that is left: a "/" in a password ended the host (W692)
-        except ValueError:
-            known = False
-        if not known:
-            raise SeafileAuthError(f"'{shown_server(self.server_url)}' is not the address of a Seafile server: one looks like https://seafile.example.com")
+        self._require_usable_server()
         if self.token:
             self.token = str(self.token).strip()
             if not re.fullmatch("[!-~]+", self.token):
@@ -119,6 +130,7 @@ class _CredentialsMixin(ClientHost):
         found, cfg_server, cfg_token = self._credentials_from_config_file(config_path, require_token)
         if found:
             return
+        self._refuse_an_unclear_login()          # an address without its ``https://`` may still be completed by the sources below
         # A file that says "credential_store": "git" for this server asks git first, so the desktop
         # client's account for the same server cannot outrank what `login --store credential` wrote.
         asked_git = self._config_wants_git
@@ -197,7 +209,7 @@ class _CredentialsMixin(ClientHost):
                 pass
         try:
             cfg = json.loads(config_path.read_text(encoding="utf-8-sig"))          # Windows PowerShell writes a mark first
-            cfg_server = cfg.get("server")
+            cfg_server = server_without_login(str(cfg.get("server") or "").strip()) or None          # before anything reads it: a parser's error repeats it (W780)
             cfg_token = cfg.get("token")
             cfg_user = str(cfg.get("username") or cfg.get("user") or "")
             # The account name belongs to the server the file names (CREDENTIAL.md D2): a file
@@ -206,7 +218,7 @@ class _CredentialsMixin(ClientHost):
                 self.username = cfg_user
             if cfg_server and (cfg_token or not require_token):
                 if self._may_replace_server_url(cfg_server):
-                    self.server_url = server_without_login(cfg_server).rstrip("/")
+                    self.server_url = cfg_server.rstrip("/")
                     self._adopt_token(cfg_token, f"the token in {config_path}")
                     if cfg_token:
                         self._note_plaintext_token(config_path)
@@ -214,7 +226,7 @@ class _CredentialsMixin(ClientHost):
             elif cfg_server and not cfg_token and cfg.get("credential_store") == "git":
                 # `login --store credential` wrote this: the host is known, the token is in git's store.
                 if self._may_replace_server_url(cfg_server):
-                    self.server_url = server_without_login(cfg_server).rstrip("/")
+                    self.server_url = cfg_server.rstrip("/")
                     self._config_wants_git = True
         except Exception as ex:
             # Not fatal -- accounts.db may still authenticate -- but silence

@@ -81,6 +81,14 @@ class TheDesktopClientsAccount(test_gitcred_client._StoreCase):
     def settings(self, **more: str) -> None:
         (self.home / ".git-seafile.json").write_text(json.dumps({"server": URL, **more}), encoding="utf-8")
 
+    def test_completes_a_server_that_was_named_without_its_scheme(self) -> None:
+        """Check of W779: ``SEAFILE_SERVER=cloud.example`` was refused before the account that names it in full was looked at."""
+        self.accounts("bob@x.org")
+        for typed in (URL.partition("://")[2], "me:pw@" + URL.partition("://")[2]):
+            with self.subTest(typed), patch.dict("os.environ", {"SEAFILE_SERVER": typed}):
+                client = SeafileClient()
+                self.assertEqual((client.server_url, client.token), (URL, "token-of-bob@x.org"))
+
     def test_is_not_used_for_the_one_the_settings_name(self) -> None:
         for more in ({"credential_store": "git"}, {}):
             with self.subTest(more):

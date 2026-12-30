@@ -14,6 +14,7 @@ from typing import NamedTuple
 
 from .config import RemoteConfig
 from .git_util import _trusted_config_value, get_git_config, run_git
+from .url import mask_url
 
 
 class Setting(NamedTuple):
@@ -149,5 +150,5 @@ def format_learned_caps(caps: list[tuple[str, str]]) -> str:
     if not caps:
         return ""
     lines = ["", "Learned per-remote pack caps (a refused upload taught them; they win over seafile.gcmaxpackmib):"]
-    lines += [f"  remote.{name}.seafilegcmaxpackmib  {mib}" for name, mib in caps]
+    lines += [f"  remote.{mask_url(name) if '://' in name else name}.seafilegcmaxpackmib  {mib}" for name, mib in caps]
     return "\n".join(lines)

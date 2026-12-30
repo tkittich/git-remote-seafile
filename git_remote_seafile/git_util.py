@@ -14,7 +14,7 @@ import time
 import tempfile
 from pathlib import Path
 from typing import Any, Iterator
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from . import children
 from .children import GitError, GitNotFound  # noqa: F401  (its callers know them from here)
@@ -142,6 +142,11 @@ def get_git_timeout() -> int:
     return _GIT_TIMEOUT
 
 
+def _as_said(args: "list[str]") -> str:
+    """The words of a git command as a message repeats them: a setting that holds a login is among them (W781)."""
+    return " ".join("***" if re.search(":.*[@\uff20\ufe6b]", unquote(arg), re.DOTALL) else arg for arg in args)
+
+
 def _communicate(
     cmd: list[str],
     input_bytes: bytes | None,
@@ -194,7 +199,7 @@ def run_git(
         out, err, code = _communicate(["git"] + args, input_bytes, timeout, env=env)
     except subprocess.TimeoutExpired:
         raise GitStopped(
-            f"git {' '.join(args)} did not finish within {timeout:g}s and was killed. "
+            f"git {_as_said(args)} did not finish within {timeout:g}s and was killed. "
             f"If this repository legitimately needs longer, raise seafile.gittimeout "
             f"in the system or global git config."
         ) from None
@@ -335,11 +340,11 @@ def run_git_checked(
             detail = detail.decode("utf-8", errors="replace")
         detail = (detail or "").strip() or "(no output)"
         raise (GitStopped if was_stopped(exc.returncode, exc.stderr) else RuntimeError)(
-            f"git {' '.join(args[:4])} failed (exit {exc.returncode}): {detail}"
+            f"git {_as_said(args[:4])} failed (exit {exc.returncode}): {detail}"
         ) from None
     except subprocess.TimeoutExpired:
         raise GitStopped(
-            f"git {' '.join(args)} did not finish within {limit:g}s; aborting. "
+            f"git {_as_said(args)} did not finish within {limit:g}s; aborting. "
             f"If this repository legitimately needs longer, raise seafile.gittimeout "
             f"in the system or global git config."
         ) from None

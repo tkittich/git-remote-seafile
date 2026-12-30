@@ -106,7 +106,7 @@ class GitFallbackTests(_StoreCase):
     def test_a_hostile_server_address_is_not_sent_to_git(self) -> None:
         with patch.object(gitcred, "_run", side_effect=AssertionError("must be refused first")):
             with self.assertRaises(SeafileAuthError):
-                SeafileClient("https://user:pw@sf.example/")
+                SeafileClient("https://user:p@w/x@sf.example/")
 
 
 class PlaintextTokenNoticeTests(_StoreCase):

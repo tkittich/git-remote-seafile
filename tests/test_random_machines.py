@@ -205,6 +205,14 @@ class WhatPayloadGcAdvises(unittest.TestCase):
         self.assertEqual((self.trial.follow(play, False).returncode, self.trial.bad), (0, []), self.trial.log)
         self.assertEqual({p.name: p.read_bytes() for p in folder.iterdir()}, before, "the folder is the one that lost its file")
 
+    def test_a_record_that_was_set_aside_is_accepted_as_it_says(self):
+        """Seed 25076 on GitHub, 2026-12-31: a library put back, ``repair``, and the refusal that names the option was taken for one without advice."""
+        self.trial.accepted = []
+        record = f"--payload-accept-rewrite refs/cleanup-record={'a' * 12}"
+        self.assertTrue(self.trial.do_as_told("m", subprocess.CompletedProcess([], 1, record, ""), "payload gc"))
+        self.assertEqual(self.trial.accepted, record.split())
+        self.assertFalse(self.trial.do_as_told("m", subprocess.CompletedProcess([], 1, f"--payload-accept-rewrite refs/heads/x={'a' * 12}", ""), "payload gc"))
+
     def test_advice_that_brings_nothing_back_is_noticed(self):
         with mock.patch.object(self.trial, "snapshot", lambda who, changed=True: (subprocess.CompletedProcess([], 0, "", ""), None)):
             (self.trial.work / "b" / "tree" / "big.bin").write_bytes(b"b")

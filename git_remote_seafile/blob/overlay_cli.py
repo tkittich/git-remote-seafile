@@ -20,7 +20,7 @@ import requests
 from .. import __version__, utf8_mode
 from ..client import SeafileAPIError, SeafileAuthError, SeafileConnectionError
 from ..report import stderr_may_close
-from ..url import store_address
+from ..url import AddressParser, refuse_address, store_address
 from . import format_v1 as fmt
 from . import names
 from .names import NamesError
@@ -58,11 +58,22 @@ def _typed_verb(argv: "list[str]") -> str:
     return ""
 
 
+def _parsed_line(argv: "list[str]") -> argparse.Namespace:
+    parser = _parser()
+    args = parser.parse_args(argv)
+    refuse_address(parser, [word for name in ("name", "folder", "paths", "path", "output", "store") for word in _words(getattr(args, name, None))])
+    return args
+
+
+def _words(value: object) -> "list[str]":
+    return [str(word) for word in value] if isinstance(value, list) else [] if value is None else [str(value)]
+
+
 def _parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="sfblob", description="Store files and get them back.")
+    ap = AddressParser(prog="sfblob", description="Store files and get them back.")
     ap.add_argument("--version", action="version", version=f"sfblob {__version__}")
     _add_common(ap, False)
-    common = argparse.ArgumentParser(add_help=False)
+    common = AddressParser(add_help=False)
     _add_common(common, True)
     sub = ap.add_subparsers(dest="verb", required=True)
     a = sub.add_parser("init", parents=[common], help="set up a store on this machine (--remove forgets one here)")
@@ -199,7 +210,7 @@ def run(argv: "list[str]", m: Machine, out: "TextIO | None" = None, err: "TextIO
         err.write(f"Error: `sfblob {typed}` was removed in 0.12: {instead} (UPGRADING.md, Coming from 0.11)\n")
         return EXIT_USAGE
     try:
-        args = _parser().parse_args(argv)
+        args = _parsed_line(argv)
     except SystemExit as exc:
         return EXIT_USAGE if exc.code else 0
     p = Printer(bool(args.json), out, err)

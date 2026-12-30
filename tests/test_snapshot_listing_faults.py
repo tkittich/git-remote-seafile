@@ -14,7 +14,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_snapshot_payload import _PayloadFixture  # noqa: E402
 
-from git_remote_seafile.snapshot import gitrun, prewrite, stage  # noqa: E402
+from git_remote_seafile.snapshot import common, embedded, gitrun, payload_restore, payload_upload, prewrite, stage  # noqa: E402
 
 _ROOT = pathlib.Path(__file__).resolve().parent.parent
 _NO_RIGHTS = os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0)
@@ -38,7 +38,6 @@ class AListingThatIsWrongForAMoment(_PayloadFixture):
 
     def test_nor_one_whose_path_is_longer_than_260(self):
         """The second look at the disk took the plain form of the path, which Windows does not open."""
-        from git_remote_seafile.snapshot import payload_restore
         name = "/".join(["deep" + "x" * 60] * 5) + "/new.txt"
         made = payload_restore.extended_path(self.src.resolve() / name)
         os.makedirs(os.path.dirname(made))
@@ -53,6 +52,78 @@ class AListingThatIsWrongForAMoment(_PayloadFixture):
         self.assertIn(name, self.stored())
         if os.name == "nt":
             self.assertEqual([p for p in looked if p.endswith("new.txt") and not p.startswith("\\\\?\\")], [])
+
+    def test_a_new_repository_that_cannot_be_looked_at_is_not_empty(self):
+        """W783: ``is_dir`` says no for any error, and the files of a nested repository were left out with exit 0."""
+        repo = self.src / "d" / "rep"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", str(repo)], check=True, env=self.env)
+        (repo / "work.txt").write_bytes(b"work\n")
+        real = embedded._folder_is_there
+        for error in (PermissionError(13, "Permission denied"), OSError(5, "Input/output error")):
+            def looked(root, link, unreadable, error=error):
+                with patch.object(embedded.os, "stat", side_effect=error), patch.object(prewrite.os, "lstat", side_effect=error):
+                    return real(root, link, unreadable)
+
+            with self.subTest(error=error), patch.object(embedded, "_folder_is_there", looked):
+                rc, out, err = self.snapshot()
+                self.assertEqual(rc, 1, out + err)
+                self.assertIn("d/rep", err)
+                self.assertNotIn("push complete", out)
+        self.assertEqual(self.snapshot()[0], 0)
+        self.assertIn("d/rep/work.txt", self.stored())
+
+    def test_large_files_that_cannot_be_looked_for_stop_the_run(self):
+        """W784: a folder or file that could not be read while the run looked for large files was stored by git a moment later, in its history for good."""
+        (self.src / "film").mkdir()
+        (self.src / "film" / "one.bin").write_bytes(os.urandom(300_000))
+        real_lstat, real_walk, denied = os.lstat, payload_restore.walk_long, PermissionError(13, "Permission denied")
+
+        def lstat_of(name):
+            def lstat(path, *args, **kwargs):
+                if str(path).replace("\\", "/").endswith(name) and sys._getframe(1).f_code.co_name in ("_walk_sizes", "_keep", "find_payload_files"):
+                    raise denied
+                return real_lstat(path, *args, **kwargs)
+            return patch.object(os, "lstat", lstat)
+
+        def walk(root, onerror=None):
+            for dirpath, folders, files in real_walk(root):
+                if dirpath.endswith("film") and onerror is not None:
+                    onerror(PermissionError(13, "Permission denied", dirpath))
+                    continue
+                yield dirpath, folders, files
+
+        for name, fault in (("the file", lambda: lstat_of("/one.bin")), ("the folder", lambda: lstat_of("/film")), ("the listing", lambda: patch.object(payload_restore, "walk_long", walk))):
+            with self.subTest(name), fault():
+                with self.assertRaisesRegex(common.SnapshotError, "could not be read while the run looked for large files: film"):
+                    payload_upload.find_payload_files(self.src, [], 100_000)
+                self.assertEqual(payload_upload.find_payload_files(self.src, ["film"], 100_000), {})          # left out on purpose: nobody needs to read it
+        with patch.object(payload_upload, "_AUTO_LOWER", 100_000), patch.object(payload_upload, "_sample_ratio", return_value=None), self.assertRaises(common.SnapshotError):
+            payload_upload.find_payload_files(self.src, [], 100_000, True)
+        self.assertEqual(list(payload_upload.find_payload_files(self.src, [], 100_000)), ["film/one.bin"])
+
+    @unittest.skipIf(os.name != "nt" and _NO_RIGHTS, "every folder can be read")
+    def test_a_folder_that_really_cannot_be_listed(self):
+        """Check of W784: Windows names it with its long prefix, and the run ended in a traceback, for an excluded folder too."""
+        locked = self.src / "film" / "locked"
+        locked.mkdir(parents=True)
+        (self.src / "film" / "one.bin").write_bytes(os.urandom(300_000))
+        if os.name == "nt":          # held by another program that shares nothing
+            import ctypes
+            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel.CreateFileW.restype = ctypes.c_void_p
+            handle = kernel.CreateFileW(str(locked), 0x80000000, 0, None, 3, 0x02000000, None)
+            self.assertNotEqual(handle, ctypes.c_void_p(-1).value)
+            self.addCleanup(kernel.CloseHandle, ctypes.c_void_p(handle))
+        else:
+            locked.chmod(0)
+            self.addCleanup(locked.chmod, 0o700)
+        with self.assertRaises(PermissionError):
+            os.listdir(locked)
+        with self.assertRaisesRegex(common.SnapshotError, "looked for large files: film/locked[.] "):
+            payload_upload.find_payload_files(self.src, [], 100_000)
+        for exclude in ("locked", "film/locked", "/film/locked", "film/l*"):
+            self.assertEqual(list(payload_upload.find_payload_files(self.src, [exclude], 100_000)), ["film/one.bin"], exclude)
 
     def test_one_that_cannot_be_stored_ends_the_run_and_says_why(self):
         real = gitrun.git
@@ -159,10 +230,13 @@ class AListingThatIsWrongForAMoment(_PayloadFixture):
     @unittest.skipIf(os.name == "nt", "the locale names files on POSIX only")
     def test_a_locale_that_is_not_utf_8_leaves_nothing_out(self):
         """W768: git names files in UTF-8 and the disk was asked for them in the locale; the installed command never switched."""
+        def named(name):          # this test may itself run in the C locale
+            return self.src / os.fsdecode(name.encode("utf-8"))
+
         if sys.platform != "darwin":
-            (self.src / "\u0e44\u0e17\u0e22.txt").write_bytes(b"thai\n")
-        (self.src / "caf\u00e9").mkdir()
-        (self.src / "caf\u00e9" / "x.txt").write_bytes(b"x\n")
+            named("\u0e44\u0e17\u0e22.txt").write_bytes(b"thai\n")
+        named("caf\u00e9").mkdir()
+        (named("caf\u00e9") / "x.txt").write_bytes(b"x\n")
         env = {k: v for k, v in self.env.items() if k not in ("LC_ALL", "LANG", "LC_CTYPE", "PYTHONUTF8", "PYTHONIOENCODING")}
         env.update(LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0")
         done = subprocess.run([sys.executable, "-W", "ignore", str(_ROOT / "tools" / "seafile_snapshot.py"), str(self.src), "--vault", str(self.vault), "--remote", self.remote],

@@ -44,7 +44,7 @@ class ATokenAndAServer(unittest.TestCase):
         """The "/" ends the host for a parser, so nothing before it looked like a password (W692)."""
         for server in ("https://me:S3cret/x@h.example", "http://me:S3cret#x@h.example", "http://me:S3cret/x@h.example/seafile"):
             err = io.StringIO()
-            with self.subTest(server), contextlib.redirect_stderr(err), self.assertRaisesRegex(SeafileAuthError, "is not the address of a Seafile server") as caught:
+            with self.subTest(server), contextlib.redirect_stderr(err), self.assertRaisesRegex(SeafileAuthError, "write it without them, as in https://") as caught:
                 SeafileClient(server, "abc123")
             self.assertNotIn("S3cret", str(caught.exception) + err.getvalue())
             with self.subTest(server, by="the environment"), contextlib.redirect_stderr(err), mock.patch.dict("os.environ", {"SEAFILE_SERVER": server, "SEAFILE_TOKEN": "abc123"}):

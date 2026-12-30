@@ -342,7 +342,7 @@ class TestMaskUrl(unittest.TestCase):
         self.assertEqual(mask_url("seafile://me:pw@files/proj"), "seafile://***@files/proj")
         self.assertEqual(mask_url("seafile://me:pw@files/lib/proj"), "seafile://https://files/lib/proj")
         self.assertEqual(mask_url("https://me:pw@github.com/a/b"), "https://github.com/a/b")
-        self.assertEqual(mask_url("seafile://me:pw@files/pro@j"), "seafile://***@files/pro@j")
+        self.assertEqual(mask_url("seafile://me:pw@files/pro@j"), "seafile://j")          # the password may go on behind the "/" (W779)
         for address in ("seafile://me%3Apw@files/lib", "seafile://me:p@/pw@host/lib", "me:pw@host.example.com/lib/x", "seafile://me:p/pw@host/lib", "seafile://me:pw@files", "seafile://a@b:pw@files/x"):
             self.assertNotIn("pw", mask_url(address))
 

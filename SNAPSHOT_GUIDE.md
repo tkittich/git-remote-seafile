@@ -494,7 +494,8 @@ systemctl --user status snapshot-myproject.service     # a run that exited 1 or 
 journalctl --user -u snapshot-myproject.service        # its output
 ```
 
-`Persistent=true` runs a missed snapshot at the next opportunity (the machine was off at 02:30).
+`Persistent=true` runs a missed snapshot at the next opportunity (the machine was off at 02:30). A user timer runs only
+while you are logged on, unless you allow it once with `loginctl enable-linger`.
 
 ### Windows: Task Scheduler
 
@@ -504,11 +505,13 @@ From PowerShell, as the user whose Seafile login the job should use:
 $run     = '/c "cd /d "C:\code\myproject" && "%USERPROFILE%\.local\bin\git-seafile-snapshot.exe" --exit-warnings >> "%USERPROFILE%\snapshot-myproject.log" 2>&1"'
 $action  = New-ScheduledTaskAction -Execute cmd.exe -Argument $run
 $trigger = New-ScheduledTaskTrigger -Daily -At 2:30am
-$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RunOnlyIfNetworkAvailable
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RunOnlyIfNetworkAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
 Register-ScheduledTask -TaskName 'Seafile snapshot myproject' -Action $action -Trigger $trigger -Settings $settings
 ```
 
-`-StartWhenAvailable` runs a missed snapshot when the machine is next on. The task's *Last Run Result*
+`-StartWhenAvailable` runs a missed snapshot when the machine is next on. Without the two battery settings Windows does not
+start the task on battery, and stops it when the plug is pulled; without the last one it stops a run after 72 hours, which a
+first upload may need. The task runs only while you are logged on. The task's *Last Run Result*
 in Task Scheduler is the exit code (`0`, `1` or `3`). The `cmd.exe /c` wrapper exists only to keep a log; without it the
 output is discarded. Keep the quotation marks round each path: a user name such as `Ann Lee` puts a space in
 `%USERPROFILE%`. (`cmd.exe` removes only the first and the last mark of what follows `/c`.)

@@ -102,6 +102,7 @@ class Trial(sweep.World):
         self.told: "dict[str, list[str]]" = {}          # ref -> the commits a push of it was told are stored
         self.moments: "list[tuple[dict[str, Any], dict[str, list[str]], bool]]" = []          # the library, what was told, and whether damage was recorded in it then
         self.backs = self.counts = 0
+        self.accepted: "list[str]" = []          # the options the last refusal of ``payload gc`` named, for its next run only
         self.lengths: "dict[str, tuple[int, int]]" = {}
         self.deleted: "dict[str, int]" = {}          # ref -> how often it was deleted, counted before and after each delete
         self.running: "list[str]" = []
@@ -173,6 +174,8 @@ class Trial(sweep.World):
         elif kept := re.findall(r"((?:payload2|grs-tmp)/[^:;]+?) is in no list and was kept(?: with its folder)?, because the log records it as lost [^;]*; if nobody needs it, delete it in the "
                                 r"web interface", said):
             self.put_back_or_delete(kept)
+        elif name == "payload gc" and "--payload-accept-rewrite" in said and (accept := re.findall(r"--payload-accept-rewrite [\"']?(refs/cleanup-record=[0-9a-f]+)", said)):
+            self.accepted = ["--payload-accept-rewrite", accept[-1]]          # only the record that was set aside: a branch that was dropped is asked about for a reason
         elif name == "payload gc" and "A snapshot of a folder that holds those files as they were uploads them again" in said:
             self.take_again()
         elif self.profile == "git" and re.search(r"fetch first|non-fast-forward|stale info|moved since|was deleted since", said):
@@ -332,6 +335,7 @@ class Trial(sweep.World):
                 self.bad.append(f"{play.name} of {play.who} ran alone and is refused without advice: {(str(done.stdout) + str(done.stderr))[-600:]}")
                 return done
             done, rounds = self.run_it(play.who, play.name, play.act, play.deletes, "  again ").done, rounds + 1
+            self.accepted = []
             if self.may_lose and "are NOT on the server" in str(done.stdout):          # said rightly: the library was put back to before it was stored
                 return done
         if rounds == 5:

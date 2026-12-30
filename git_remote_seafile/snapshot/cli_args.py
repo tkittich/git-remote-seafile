@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from ..url import typed_address
+from ..url import AddressParser, refuse_address, typed_address
 from . import common
 from . import mtimes
 from . import payload_cli
@@ -317,7 +317,7 @@ def build_parser(
     from . import cli_checks
     command = subcommands.BY_MODE[mode]
     snapshot = mode == "snapshot"
-    parser = argparse.ArgumentParser(
+    parser = AddressParser(
         prog="git-seafile-snapshot" + ("" if snapshot else " " + subcommands.name(mode)),
         description=(_DESCRIPTION + "\n\n" + command_list()) if snapshot else command.summary + ".",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -397,6 +397,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     # so the sentinel is compared by its text: otherwise SOURCE looked typed on every command (CI, Python 3.10 and 3.11).
     typed = {dest: value for dest, value in vars(build_parser(mode, suppress=True).parse_args(rest)).items()
              if str(value) != argparse.SUPPRESS}
+    refuse_address(build_parser(mode), [word for dest, value in typed.items() if dest not in ("remote", "message", "exclude") for word in (value if isinstance(value, list) else [value])])
     table = option_table()
     args.given = frozenset(dest for dest in typed if dest in table)
     args.mode = mode

@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import os
 import pathlib
 import posixpath
 import sys
@@ -322,6 +323,36 @@ class TwoNamesThatDifferByCase(_Cli):
             self.assertEqual(self.sf("delete", "--yes", "DOCS/a.txt")[0], 0)          # stored nowhere as it is typed: the file on the disk says which
             self.assertEqual(sorted(writer.read_store().view()), ["docs/A.txt"])
 
+
+    def test_a_link_to_the_other_spelling_is_what_it_leads_to(self):
+        """W776: ``put Docs/f`` through a link ``Docs -> docs`` stored ``docs/f``, and ``get Docs/f`` gave back an older ``Docs/f`` as proved."""
+        self.assertEqual(self.sf("init", ADDRESS)[0], 0)
+        op.OverlayWriter(self.store, "linux").put([op.FileSpec("Docs/f", self.write("one", b"OLD", base=self.elsewhere), 1)])
+        self.write("docs/f", b"NEW work")
+        try:
+            os.symlink("docs", self.home / "Docs")
+        except OSError:
+            self.skipTest("no links, or a disk that takes both names for one")
+        self.ok("put", "Docs/f")
+        (self.home / "docs/f").unlink()
+        self.ok("get", "Docs/f")
+        self.assertEqual((self.home / "docs/f").read_bytes(), b"NEW work")
+        self.ok("get", "--overwrite", "Docs")
+        self.assertEqual((self.home / "docs/f").read_bytes(), b"NEW work")
+        self.assertEqual(self.sf("delete", "--yes", "Docs/f")[0], 0)
+        self.assertEqual(sorted(op.OverlayWriter(self.store, "linux").read_store().view()), ["Docs/f"])
+
+    def test_no_name_through_a_link_is_the_one_that_is_typed(self):
+        """W776, without a link on the disk: the rule itself, on every system."""
+        self.write("docs/a.txt")
+        machine = self.machine
+        self.assertEqual(cli_common.as_typed(machine, "DOCS/a.txt", "docs/a.txt"), "DOCS/a.txt")
+        for link in ("DOCS", "docs"):
+            with self.subTest(link), patch.object(cli_common.names, "is_link_or_junction", lambda path, link=link: path.name == link):
+                self.assertIsNone(cli_common.as_typed(machine, f"{link}/a.txt", "docs/a.txt" if link == "DOCS" else "DOCS/a.txt"))
+        if sys.platform != "win32":
+            with patch.object(cli_common.names, "is_link_or_junction", lambda path: path.name == "l"):
+                self.assertIsNone(cli_common.as_typed(machine, "l/../DOCS/a.txt", "docs/a.txt"))
 
     @unittest.skipUnless(sys.platform == "win32", "only Windows reads these names as another file")
     def test_a_dot_a_blank_or_a_short_name_is_the_stored_one_that_is_typed(self):

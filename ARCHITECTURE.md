@@ -239,7 +239,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `scratch` | what a command that reads every pack of a repository needs: a scratch repository, packs downloaded and checked into it, room for it | client, git_util, packs, units |
 | `seafile_paths` | Unified discovery of Seafile client data and database paths | - |
 | `servertest` | A test the tool makes of the server before it relies on it | client, numbering |
-| `settings_report` | what `git-remote-seafile doctor` says about settings: each one, its value, its source | config, git_util |
+| `settings_report` | what `git-remote-seafile doctor` says about settings: each one, its value, its source | config, git_util, url |
 | `sqlite_read` | open a Seafile client database without disturbing it | git_util |
 | `still` | Tells a person at a terminal that a command which has printed nothing for a while still works, and what it waits for | - |
 | `units` | How the tool writes a byte count | - |
@@ -273,10 +273,10 @@ Made from the code. The description is the first sentence of the module's docstr
 | `snapshot.payload_manifest` | The manifest, a snapshot's list of its large files: made, checked and read; and the cache of their hashes | client, git_util, payload2, climb, common, gitrun, hashing, payload_guards, payload_restore, payload_upload, prewrite, remote_ops |
 | `snapshot.payload_repair` | Repair of a damaged payload object, without deleting or renaming anything (ported from 0.10.18) | git_util, climb, common, payload_restore, payload_upload, remote_ops |
 | `snapshot.payload_restore` | Fetches the large files of a snapshot, checks each against its hash and puts it in place; also continues a restore that stopped | blob.store, client, client_base, git_util, listing, payload2, common, gitrun, mtimes, payload_guards, payload_manifest, payload_upload, remote_ops, restore_names, restore_only, runreport, still, url |
-| `snapshot.payload_upload` | Finds, hashes and uploads the large files of a snapshot, and checks before and after the push that the server has them | client, git_util, lists2, payload2, repolog, report, scratch, climb, common, gitrun, payload_guards, payload_manifest, payload_repair, payload_restore, profile, remote_ops, url |
+| `snapshot.payload_upload` | Finds, hashes and uploads the large files of a snapshot, and checks before and after the push that the server has them | client, git_util, lists2, payload2, repolog, report, scratch, climb, common, gitrun, payload_guards, payload_manifest, payload_repair, payload_restore, prewrite, profile, remote_ops, url |
 | `snapshot.placement` | Which files go to the large-file store and which to git: what the automatic rule did, and the measurements it rests on | payload2, payload_restore, payload_upload, remote_ops, run_settings, vault_store |
 | `snapshot.prewrite` | Writes git's loose objects several at a time before `git add`, and works out what there is to stage | climb, common, embedded, gitrun, payload_restore, remote_ops, stage |
-| `snapshot.profile` | How the vault stores its objects (compressed or raw), the space a run needs, and packing the vault | git_util, common, gitrun, lock, payload_manifest, payload_restore, remote_ops, run_settings, stage, url |
+| `snapshot.profile` | How the vault stores its objects (compressed or raw), the space a run needs, and packing the vault | git_util, common, gitrun, lock, payload_manifest, payload_restore, prewrite, remote_ops, run_settings, stage, url |
 | `snapshot.remote_ops` | The remote of a vault: whether it is the right one, pushing a snapshot to it, and what was last pushed | branches, common, gitrun, payload_guards, payload_upload, runreport, url |
 | `snapshot.restore_names` | Names and links the target volume cannot hold as the snapshot has them | common, gitrun, payload_manifest, payload_restore |
 | `snapshot.restore_only` | `restore --only PATH`: which part of a snapshot a restore writes | common, gitrun, payload_manifest, payload_upload |

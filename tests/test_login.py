@@ -292,6 +292,49 @@ class TestLoginStoreCredential(_Fixture):
         self.assertNotIn("None", out + err)
         self.assertEqual(home, Path(self._tmp.name))
 
+    def _linked(self):
+        shared = self.config.parent / "dotfiles"
+        shared.mkdir()
+        (shared / "s.json").write_text(json.dumps({"server": "https://s.example", "token": "old-token", "username": "x"}), encoding="utf-8")
+        try:
+            os.symlink(shared / "s.json", self.config)
+        except OSError:
+            self.skipTest("no symbolic links here")
+        return shared / "s.json"
+
+    def test_behind_a_link_the_file_it_leads_to_loses_the_token(self):
+        """W778: the link was replaced, the message said that the file holds no token, and the old one stayed behind the link."""
+        self._git_home("helper = store --file " + str(Path(self._tmp.name) / "cred").replace("\\", "/"))
+        shared = self._linked()
+        rc, _out, err = self._login()
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(self.config.is_symlink())
+        self.assertNotIn("token", json.loads(shared.read_text(encoding="utf-8")))
+
+    def test_behind_a_link_into_a_folder_that_cannot_be_written(self):
+        """Check of W778: this login could never succeed, where it had before; now the link is replaced and the file with the old token named."""
+        from git_remote_seafile import login
+        shared, real = self._linked(), login._write_settings
+
+        def write(path, settings):
+            if path != self.config:
+                raise PermissionError(13, "Permission denied")
+            real(path, settings)
+
+        with patch.object(login, "_write_settings", write):
+            note = save_credentials(self.config, "https://s.example", None, "u", credential_store="git")
+        self.assertIn(f"{shared.name} still holds the token of an earlier login", note or "")
+        self.assertEqual(json.loads(self.config.read_text(encoding="utf-8")), {"server": "https://s.example", "username": "u", "credential_store": "git"})
+
+    def test_a_new_token_does_not_go_behind_a_link_and_the_old_one_is_named(self):
+        shared = self._linked()
+        note = save_credentials(self.config, "https://s.example", "new-token", "u")
+        self.assertFalse(self.config.is_symlink())
+        self.assertIn("still holds the token of an earlier login", note or "")
+        self.assertIn("s.json", note or "")
+        self.assertNotIn("new-token", shared.read_text(encoding="utf-8"))
+        self.assertNotIn("old-token", note or "")
+
     def test_no_helper_leaves_the_existing_token_and_fails(self):
         self._git_home("helper =")
         original = json.dumps({"server": "https://s.example", "token": "old", "username": "x"})

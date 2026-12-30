@@ -43,7 +43,7 @@ WRITES = {
     "client.py:*": "a download into the caller's scratch file, checked by the caller",
     "gc2.py:full": "a scratch folder",
     "lfs.py:_copy_hashed": "the agent's temporary folder",
-    "login.py:save_credentials": "mkstemp, then os.replace",
+    "login.py:_write_settings": "mkstemp, then os.replace",
     "packs.py:fetch_pack_artifact": "a scratch folder; checked before it is installed",
     "snapshot/gitrun.py:_known_as_deleter": "a line about a running git; its reader takes one that is cut short for none",
     "snapshot/lock.py:__enter__": "the lock: made in one act, deleted when its holder cannot be written",

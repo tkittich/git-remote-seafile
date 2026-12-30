@@ -88,7 +88,13 @@ def walk_long(root: "Path | str", onerror: "Callable[[OSError], Any] | None" = N
     bs = chr(92)
     prefix = bs * 2 + "?" + bs
     long_root = extended_path(Path(os.path.abspath(str(root))))
-    for dirpath, dirnames, filenames in os.walk(long_root, onerror=onerror):
+
+    def told(exc: OSError) -> None:          # its path loses the prefix as well: compared with the source as it was, it ended the run in a traceback (check of W784)
+        if onerror is not None:
+            exc.filename = _plain(Path(os.fspath(exc.filename))) if exc.filename else exc.filename
+            onerror(exc)
+
+    for dirpath, dirnames, filenames in os.walk(long_root, onerror=told):
         if dirpath.startswith(prefix + "UNC" + bs):
             dirpath = bs + dirpath[len(prefix) + 3:]
         elif dirpath.startswith(prefix):

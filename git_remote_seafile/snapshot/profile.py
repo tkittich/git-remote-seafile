@@ -162,17 +162,22 @@ def apply_large_payload_profile(vault: Path, git_dir: Path) -> None:
 
 
 def _walk_sizes(
-    source: Path, excludes: list[str], skip: "frozenset[str] | None" = None
+    source: Path, excludes: list[str], skip: "frozenset[str] | None" = None, unreadable: "list[str] | None" = None,
 ) -> list[tuple[int, str]]:
-    """``(size, relative posix path)`` for every regular file under *source*.
+    """``(size, relative posix path)`` for every regular file under *source*.  What cannot be looked at, and is not gone or excluded, is added to *unreadable*.
 
     Stat only -- no content is read.  ``.git`` directories are skipped (a source
     that is itself a repository), and excluded paths are skipped, so the
     decision describes what will actually be staged.
     """
-    from . import stage, payload_restore, payload_manifest
+    from . import stage, payload_restore, payload_manifest, prewrite
     found: list[tuple[int, str]] = []
     root = str(source)
+
+    def _missed(path: str) -> None:
+        rel = payload_restore.below(path, root).replace(os.sep, "/") if path else "."
+        if unreadable is not None and prewrite.lstat_says(source / rel) != "gone" and not (excludes and stage.is_left_out(rel, excludes)):
+            unreadable.append(rel)
 
     def _keep(d: str) -> bool:
         if d == ".git":
@@ -180,10 +185,10 @@ def _walk_sizes(
         try:
             return not git_util.leads_elsewhere(os.lstat(payload_restore.extended_path(Path(dirpath, d))))
         except OSError:
-            # Vanished between the listing and the stat: nothing to walk.
+            _missed(os.path.join(dirpath, d))
             return False
 
-    for dirpath, dirnames, filenames in payload_restore.walk_long(root):
+    for dirpath, dirnames, filenames in payload_restore.walk_long(root, onerror=lambda exc: _missed(os.fspath(exc.filename or ""))):
         # A junction or mount point is a directory to os.walk but not a symlink,
         # and git does not follow it: neither may a walk that decides what is
         # uploaded, or one junction to a drive root would hash the drive.
@@ -198,6 +203,7 @@ def _walk_sizes(
             try:
                 st = os.lstat(payload_restore.extended_path(Path(full)))
             except OSError:
+                _missed(full)
                 continue
             if stat.S_ISREG(st.st_mode):
                 found.append((st.st_size, rel))

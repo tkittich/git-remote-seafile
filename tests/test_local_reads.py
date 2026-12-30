@@ -142,7 +142,7 @@ OPENED = {
     "snapshot/embedded.py:_points_at_a_repository": "yes: left as a repository",
     "snapshot/lock.py:machine_token": "that part of the machine's name is left out",
     "snapshot/mtimes.py:_changed_since_staged": "it changed: no time is recorded for it",
-    "snapshot/payload_upload.py:_sample_ratio": "a sample for advice; the upload says it",
+    "snapshot/payload_upload.py:_sample_ratio": "said: the run stops (W784)",
     "snapshot/payload_upload.py:one": "said: run again",
     "snapshot/placement.py:measure_deflate_mibs": "a sample for a speed",
     "snapshot/prewrite.py:index_entry_count": "the other of two routes to the same index",

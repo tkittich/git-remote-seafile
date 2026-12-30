@@ -60,7 +60,7 @@ Coming from 0.10: this holds what 0.11 changed (see [0.11.0]) and what is listed
   - **A snapshot on Linux or macOS no longer stops at one file with a name git refuses** (`git~1`), or at a stored file that has become a named pipe: it leaves it out and names it.
   - **Folders that link to each other on Windows (pnpm, lerna) no longer make a snapshot take minutes or never end.**
   - A folder named `.git` that is no repository is always named, times that cannot be recorded are said, and a source folder that is suddenly empty is a warning.
-  - **A password typed in an address is no longer printed or kept** by `git seafile-snapshot` and `sfblob`. Leave it out of the address: it is never used.
+  - **A password typed in an address is no longer printed or kept** by `git seafile-snapshot` and `sfblob`. Leave it out of the address: it is never used. An address with a password and another `@` behind it is refused, for nobody can tell where such a password ends.
   - What a stopped command left behind is taken away by a later run: downloads in the temporary folder, the file with the token beside the login, a partial file of `sfblob get`. A failed `drill` keeps its folder until the next drill, half a day later or more.
   - `gc` keeps an unfinished upload of a large file when the copy the repository lists is damaged.
   - A lock file that a killed git left in the vault is named, with what to do, whichever it is.

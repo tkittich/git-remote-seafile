@@ -192,6 +192,8 @@ def save_credentials(
     outrank the store), and the file says where to look.
     """
     existing, note = _held(config_path), None
+    left = Path(os.path.realpath(config_path)) if config_path.is_symlink() else None          # a settings folder that is shared or backed up
+    behind = left if left is not None and credential_store and existing.get("token") else None          # no token is written, and the old one must go where it is (W778)
     old = existing.get("server")
     if isinstance(old, str) and old and not _same_server(old, server):
         note = f"the file held an account for {shown_server(old)}; it now holds {server} (one account per file)"
@@ -201,11 +203,25 @@ def save_credentials(
     else:
         existing.pop("credential_store", None)          # a file token replaces a git-credential one: leaving both would keep a note that no token is in the file
         existing.update({"server": server, "token": token, "username": username})
+    if behind is not None:
+        try:
+            _write_settings(behind, existing)
+            return note
+        except OSError:
+            pass          # a folder that cannot be written: said below
+    if left is not None and _held(left).get("token"):
+        told = f"{config_path} was a link and is a file of its own now; {left} still holds the token of an earlier login"
+        note = f"{note}. {told}" if note else told
+    _write_settings(config_path, existing)
+    return note
+
+
+def _write_settings(config_path: Path, settings: "dict[str, Any]") -> None:
     drop_leftovers(config_path.parent, re.compile(r"\.git-seafile-[0-9a-z_]{8}\.tmp"))          # it holds a token
     fd, tmp_name = tempfile.mkstemp(prefix=".git-seafile-", suffix=".tmp", dir=str(config_path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(existing, handle, indent=2)
+            json.dump(settings, handle, indent=2)
             handle.write("\n")
         if os.name != "nt":
             os.chmod(tmp_name, 0o600)
@@ -216,7 +232,6 @@ def save_credentials(
         except OSError:
             pass
         raise
-    return note
 
 
 def _store_in_git(path: Path, server: str, token: str, username: str, *, required: bool, report: CommandReport) -> "int | None":

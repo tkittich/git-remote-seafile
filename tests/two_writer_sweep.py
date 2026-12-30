@@ -291,7 +291,7 @@ PUT_BACK = Command(lambda w: None)
 FETCH = Command(lambda w: _whole(w, w.git("f", "fetch", "origin", check=False), w.work / "f"))
 SNAP_A, SNAP_B = _snapshot("a"), _snapshot("b")
 PGC = Command(lambda w: w.snapshot_tool("payload", "gc", "--remote", URL, "--vault", str(w.work / ("b" if (w.work / "b").exists() else "a") / "vault.git"),
-                                        "--payload-delete", "--payload-keep", "1", "--payload-accept-loss"))
+                                        "--payload-delete", "--payload-keep", "1", "--payload-accept-loss", *getattr(w, "accepted", ())))
 GC, FULL, GC_R, FULL_R = cli("gc"), cli("gc", "--full"), cli("gc", who="r"), cli("gc", "--full", who="r")
 REPAIR, REPAIR_R, REPAIR_EMPTY, REPAIR_M = cli("repair", who="a"), cli("repair", who="r"), cli("repair", who="empty"), cli("repair")
 DOCTOR, SET_HEAD = cli("doctor"), cli("set-head", "topic", who="r")

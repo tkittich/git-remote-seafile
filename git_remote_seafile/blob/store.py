@@ -109,6 +109,19 @@ class DestinationExists(StoreError):
     """``get`` found the destination taken (before the copy, or when the placing found it taken): never overwritten."""
 
 
+class NotWritten(StoreError):
+    """A write on this machine failed (a full disk, no rights): asking the server again cannot help, and there may be a part of the file under its name (W777)."""
+
+
+def _blocks_of(source: Path) -> "Iterator[bytes]":
+    """What is in the copy at *source*.  A fault here is one of the copy, which can be fetched again, and none of the place it goes to (:class:`NotWritten`)."""
+    try:
+        with open(source, "rb") as src:
+            yield from iter(lambda: src.read(1 << 20), b"")
+    except OSError as exc:
+        raise StoreError(f"cannot read the copy that was downloaded: {exc}") from None
+
+
 class ReadBackMismatch(StoreError):
     """The bytes that were read are not the object's, as opposed to a read, or a write on this machine, that failed: the only proof that an object is damaged."""
 
@@ -987,8 +1000,8 @@ class Store:
             stage = destination.with_name(f".sfblob-part-{os.urandom(8).hex()}")
             digest = hashlib.sha256()
             try:
-                with open(source, "rb") as src, open(stage, "xb") as dst:
-                    for block in iter(lambda: src.read(1 << 20), b""):
+                with open(stage, "xb") as dst:
+                    for block in _blocks_of(source):
                         digest.update(block)
                         dst.write(block)
                     dst.flush()
@@ -1003,7 +1016,7 @@ class Store:
                         raise DestinationExists(f"{destination} already exists; get does not overwrite")
                     return destination
             except OSError as exc:
-                raise StoreError(f"cannot write {destination}: {exc}") from None
+                raise NotWritten(f"cannot write {destination}: {exc}") from None
             finally:
                 delete_scratch(stage)
             if again or not cached:

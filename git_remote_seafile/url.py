@@ -6,7 +6,10 @@ import argparse
 import ipaddress
 import os
 import re
+import sys
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
+from typing import Any, NoReturn
 from urllib.parse import ParseResult, SplitResult, unquote, urlparse
 
 # One DNS label: alphanumeric, may carry inner hyphens, 1-63 characters.
@@ -28,18 +31,25 @@ def _cut_password(host: str, url: str) -> bool:
     return "@" in (url.partition(host)[2] if "@" in host else url)
 
 
+#: What parts a login from the host: "@", that sign written %40, and the two wide ones an East Asian keyboard types, which a parser takes for it.
+_AT = "@|%40|\uff20|\ufe6b"
+
+
+def _at_the_host(address: str) -> "tuple[str | None, str, str]":
+    """*address* (what follows the scheme) as: what stands before the last "@" of the part a parser takes for the host (``None`` without one), the host, and all behind it."""
+    first = re.split("[/?#]", address)[0]          # as typed: a "/" in the password written %2F ends no host
+    signs = list(re.finditer(f"(?i){_AT}", first))
+    at = signs[-1] if signs else None
+    return (first[:at.start()], first[at.end():], address[len(first):]) if at else (None, first, address[len(first):])
+
+
 def holds_login(server: str) -> bool:
-    """Whether a server's address has a user name or password in it.  A "/", "?" or "#" in the password ends the host for a parser, which then reads the start of it as a port (W692).
-    An "@" further on is a folder's name.  One written ``%40`` counts, and any scheme, or none, may stand before it (W773)."""
-    rest = server[_schemes(server):]
-    first = re.split("[/?#]", rest)[0]          # as typed: a "/" in the password written %2F ends no host
-    if "@" in unquote(first):
+    """Whether a server's address has a user name or password in it, or may have.  A "/", "?" or "#" in the password ends the host for a parser, which then reads the start of it as a host and a
+    port (W692, W779), so an "@" further on counts too, unless what stands before it is a plain host name (``https://host/team@files``)."""
+    login, host, rest = _at_the_host(server[_schemes(server):])
+    if login is not None:
         return True
-    try:
-        urlparse(f"//{first}").port  # noqa: B018 - read for its error
-    except ValueError:
-        return "@" in unquote(rest)
-    return False
+    return bool(re.search(f"(?i){_AT}", rest)) and ":" in host and not re.fullmatch(r"\[[^]]*\](?::\d*)?", host)
 
 
 def _schemes(server: str) -> int:
@@ -49,16 +59,59 @@ def _schemes(server: str) -> int:
 
 
 def server_without_login(server: str) -> str:
-    """A server's address without a user name and password: they are never used, and the address is printed.  **Whoever takes an address from a source does this first** (W772).  One whose
-    password holds a "/" is left as it is, for the host cannot be told for certain; it is refused later, and :func:`shown_server` prints it."""
+    """A server's address without a user name and password: they are never used, and the address is printed.  **Whoever takes an address from a source does this first** (W772).
+    Only where it is certain which "@" ends the login: with another one behind the host (``me:p@ss/word@host``) the token would go to a piece of the password (W779).  That address is
+    left as it is, so :func:`holds_login` still says yes, and **who sends anything asks that first**; :func:`shown_server` prints it."""
     at = _schemes(server)
-    return server[:at] + re.sub(r"(?i)^[^/?#]*(?:@|%40)", "", server[at:])
+    login, host, rest = _at_the_host(server[at:])
+    if login is None or re.search(f"(?i){_AT}", rest):
+        return server
+    return server[:at] + host + rest
 
 
 def shown_server(server: str) -> str:
     """A server's address as a message may print it."""
     server = server_without_login(server)
-    return server[:_schemes(server)] + re.split("(?i)@|%40", server)[-1] if holds_login(server) else server
+    return server[:_schemes(server)] + re.split(f"(?i){_AT}", server)[-1] if holds_login(server) else server
+
+
+def _signs_behind_a_password(body: str) -> int:
+    """How many "@" stand behind ``name:not a port`` at the start of *body*, a typed address behind its scheme: there a "/", "?" or "#" in a password ended the host.  0 where the host is one."""
+    _, host, rest = _at_the_host(body)
+    if re.fullmatch(r"[^:]*(?::\d+)?|\[[^]]*\](?::\d*)?", unquote(host)):
+        return 0
+    return len(re.findall(f"(?i){_AT}", rest))
+
+
+def _uncertain(url: str) -> bool:
+    """Whether *url*, a typed address, holds a password that nobody can say the end of, or the parser would not: another "@" behind the one that may end it, the wide "@", or, where the
+    server is not written with its scheme, a "/", "?" or "#" written with a percent sign (that form is decoded before it is split)."""
+    url = url[len(_gits_prefix(url)):]
+    at = _schemes(url)
+    login, _, rest = _at_the_host(body := url[at:])
+    login = unquote(login or "")
+    if ":" in login and (re.search(f"(?i){_AT}", rest) or "http" not in url[:at].lower() and re.search("[/?#]", login) or re.search("\uff20|\ufe6b", body[:len(body) - len(rest)])):
+        return True
+    signs = _signs_behind_a_password(body)
+    no_port = re.match(r"(?i)[^/?#]*(?:%3a|:(?=[/?#])|\s)", body)          # ``me:/word@host``, ``Notes: 2026/lib/a@b/c`` and ``me%3Apass/word@host``: a parser takes ``me`` or all of it for a host
+    if signs < (1 if no_port else 2) or not re.search("(?i)seafile|http", url[:at]):
+        return False
+    parts = [part for part in unquote(body).split("/") if part]
+    return "http" in url[:at].lower() or len(parts) >= 3          # ``Notes: 2026/a@b`` without a server is a library and a folder
+
+
+def _refuse_uncertain(url: str) -> None:
+    if _uncertain(url):
+        raise ValueError("Invalid Seafile URL format: there is a user name and password in the address, and it cannot be told where the password ends. Leave them out: "
+                         "they are never used (`git-remote-seafile login` keeps the account)")
+
+
+def _parsed(address: str, typed: str) -> ParseResult:
+    """``urlparse`` whose error repeats nothing: its own text names the host with the password before it (W780)."""
+    try:
+        return urlparse(address)
+    except ValueError:
+        raise ValueError(f"Invalid Seafile URL format: a character there is in no host name: {_without_userinfo(typed)}") from None
 
 
 def _perhaps_a_password(url: str) -> ValueError:
@@ -130,7 +183,7 @@ def normalize_netloc(url_or_netloc: str) -> str:
     original = url_or_netloc
     if "://" not in url_or_netloc:
         url_or_netloc = f"http://{url_or_netloc}"
-    parsed = urlparse(url_or_netloc)
+    parsed = _parsed(url_or_netloc, original)
     host = _bracketed(host_of(parsed))
     port = _port_or_none(parsed, original)
     if port and not ((parsed.scheme == "https" and port == 443) or (parsed.scheme == "http" and port == 80)):
@@ -143,9 +196,18 @@ def _bracketed(host: str) -> str:
     return f"[{host}]" if ":" in host and not host.startswith("[") else host
 
 
+def _pasted(url: str) -> str:
+    """*url* without blanks before it: they came with a paste, and name no other place."""
+    return re.sub(r"(?i)^\s+(?=(?:seafile|https?):)", "", url)
+
+
+def _scheme_as_kept(url: str) -> str:
+    front = re.match(r"(?i)(?:(?:seafile|https?)://+)*(?:[a-z][a-z0-9+.-]*://+)?", url)          # not the last "://": there may be one in the password
+    return re.sub("://+", "://", front.group() if front else "")
+
+
 def _cut_to_the_last_at(url: str) -> str:
-    front, scheme, rest = url.rpartition("://")
-    return front + scheme + rest.rpartition("@")[2]
+    return _scheme_as_kept(url := url.lstrip()) + re.split(f"(?i){_AT}", url)[-1]
 
 
 def _place(address: str) -> "SeafileURL | None":
@@ -175,8 +237,11 @@ def library_address(address: str, server: str) -> str:
 def without_password(typed: str) -> str:
     """An address as this tool keeps and prints it, taken where it is typed or read back: the user name and password in it are never used, and what is not kept is in no
     message, no setting and no reflog (W641).  An address stays as it is when what is left would name another place: ``team@files`` is a library name too."""
+    typed = _pasted(typed)
     if gits := _gits_prefix(typed):
         return gits + without_password(typed[len(gits):])
+    if _uncertain(typed):
+        return typed          # the parser refuses it
     bare = _without_userinfo(typed)
     if not re.search("://|(?i:https?:/)", typed) or bare == typed and "@" not in typed:
         return typed
@@ -193,7 +258,7 @@ def without_password(typed: str) -> str:
 def typed_address(typed: str) -> str:
     """:func:`without_password` for the command line, where ``seafile://user:password@LIBRARY/PATH`` is refused: read as it stands, all before the ``/`` is the library's name, and it would be printed."""
     address = without_password(typed)
-    if re.match(r"(?i)seafile://[^/]*:[^/]*@", address):
+    if re.match(r"(?i)seafile://[^/]*:[^/]*@", address) or _uncertain(address):
         raise argparse.ArgumentTypeError("a user name and password do not belong in the address: leave out what is before the @ (`git-remote-seafile login` keeps the account). "
                                          "For a library of that very name, name the server too: seafile://https://SERVER/LIBRARY/PATH")
     return address
@@ -201,7 +266,7 @@ def typed_address(typed: str) -> str:
 
 def store_address(typed: str) -> str:
     """:func:`typed_address` for ``sfblob``, which takes an address without its ``seafile://`` too (``--remote`` may be one of ssh, and stays)."""
-    return typed_address(typed if "://" in typed or "@" not in typed else f"seafile://{typed}")
+    return typed_address(typed if "@" not in typed or re.match(r"(?i)\s*[a-z][a-z0-9+.-]*:(?://|:)", typed) else f"seafile://{typed}")
 
 
 def mask_url(url: str) -> str:
@@ -211,7 +276,10 @@ def mask_url(url: str) -> str:
     in lock messages, in status lines, in commands to paste.  Where the address cannot be written without its
     user name (``team@files`` is a library), the name stays, and a password there becomes ``***``.
     """
+    url = _pasted(url)
     bare = _without_userinfo(url)
+    if _uncertain(url):
+        return bare
     front, body = (url[:10], url[10:]) if url[:10].lower() == "seafile://" else ("", url)
     if bare == url or not front or body.lower().startswith(("http://", "https://")):          # the server is written out: the same place without the user name
         return bare
@@ -252,6 +320,9 @@ _EMAIL_AND_MORE = re.compile(r"[^@\s/]+@[^@\s/:]+\.[^@\s/:]+:[^\s/]")
 
 def _gits_prefix(url: str) -> str:
     """What stands before an address of ours that has git's ``seafile::``, a prefix twice or one cut short; ``""`` for ``seafile://https://``, which is an ordinary spelling."""
+    other = re.match(r"(?i)\s*(?:[a-z][a-z0-9+.-]*::)+(?=[a-z][a-z0-9+.-]*:/)", url)          # another helper's: ``gcrypt::https://`` (W781)
+    if other and other.group().strip().lower() != "seafile::":
+        return other.group()
     found = re.match(r"(?i)(?:\s*seafile:(?://|:)?\s*)+(?=https?:/|seafile:)", url)
     return found.group() if found and found.group().lower() != "seafile://" else ""
 
@@ -263,6 +334,7 @@ def _without_userinfo(url: str) -> str:
     parsing and put back: urlparse then sees the *inner* scheme's authority, which is where a password is.
     So is git's own ``seafile::`` before an address (W760).
     """
+    url = _pasted(url)
     if gits := _gits_prefix(url):
         return gits + _without_userinfo(url[len(gits):])
     prefix = ""
@@ -270,24 +342,25 @@ def _without_userinfo(url: str) -> str:
     if url[:10].lower() == "seafile://":
         prefix = url[:10]
         body = url[10:]
-    typed = re.match(r"(?i)https?:/*|[a-z][a-z0-9+.-]*://|", body)          # with one slash or three too
+    typed = re.match(r"(?i)(?:https?|seafile):/*|[a-z][a-z0-9+.-]*://|", body)          # with one slash or three too
     scheme = typed.group() if typed else ""
+    if _uncertain(url):
+        return prefix + scheme + re.split(f"(?i){_AT}", body)[-1]
     first, slash, path = body[len(scheme):].partition("/")
     login, at, host = re.sub("(?i)%40", "%40", first).rpartition("%40")
     if at and ":" in unquote(login) and "@" not in host:          # the "@" is written %40, and what stands before it is a login all the same
         return f"{prefix}{scheme}{host}{slash}{path}"
-    if "@" not in body:
-        return shown_server(url) if "http" in scheme.lower() and holds_login(body) else url          # ``https://me:pass/word%40host``
-    if scheme.endswith(":///"):          # ``https:///me:password@host``
+    if _signs_behind_a_password(body[len(scheme):]):          # ``me:pass/word@host``, the "@" written %40 too; the user may be an e-mail address (W641, W676)
         return _cut_to_the_last_at(url)
+    if "@" not in body:
+        return url
+    if re.search(":(?:/|///+)$", scheme):          # ``https:///me:password@host``, and with one slash
+        before, name, rest = _at_the_host(body[len(scheme):])
+        return url if before is None else _scheme_as_kept(url) + name + rest          # never at an "@" behind the host: that is a folder's
     try:
-        parsed = urlparse(body if "://" in body else f"//{body}")
+        parsed = urlparse(body if "://" in scheme else f"//{body}")
     except ValueError:          # a "[" that opens no IPv6 address
         return _cut_to_the_last_at(url)
-    said = parsed.netloc.rpartition("@")[2]
-    said = said.partition("]")[2] if said.startswith("[") else said
-    if ":" in said and not said.partition(":")[2].isdigit() and "@" in body.partition(parsed.netloc)[2]:
-        return _cut_to_the_last_at(url)          # "user:pass/word@host": a "/", "?" or "#" in the password ends the host for the parser (W641); the user may be an e-mail address (W676)
     if not parsed.username and not parsed.password:
         return url      # ``:secret@host`` has an empty user name and a password to redact
     host = _bracketed(host_of(parsed))
@@ -526,11 +599,11 @@ def parse_seafile_url(url: str) -> SeafileURL:
     # and be silently mis-parsed (e.g. "SEAFILE:" looking host-like).
     stripped = url[10:] if url[:10].lower() == "seafile://" else url
     server_url = None
-
+    _refuse_uncertain(url)
     # Scheme comparison is case-insensitive per RFC 3986; urlparse normalizes the
     # scheme to lowercase while leaving host/path casing untouched.
     if stripped.lower().startswith(("http://", "https://")):
-        parsed = urlparse(stripped)
+        parsed = _parsed(stripped, url)
         if parsed.fragment or parsed.query or parsed.params:
             # urlparse cuts the path at '#', '?' and ';', so ``.../code/project#2`` named ``/project`` while the bare form names ``/project#2`` (review of classes P, W154)
             raise ValueError(f"Invalid Seafile URL format: a '#', '?' or ';' in the path is not part of a place here; write it as %23, %3F or %3B: {_without_userinfo(url)}")
@@ -578,3 +651,44 @@ def parse_seafile_url(url: str) -> SeafileURL:
         repo_path=repo_path, raw_url=url,
         path_defaulted=path_defaulted,
     )
+
+
+class AddressParser(argparse.ArgumentParser):
+    """A command line whose errors repeat no address with its password: an address in the wrong place was printed as it was typed (W782)."""
+
+    _typed: "tuple[str, ...]" = ()
+
+    def parse_known_args(self, args: Any = None, namespace: Any = None) -> Any:
+        self._typed = tuple(str(word) for word in (args if args is not None else sys.argv[1:]))
+        return super().parse_known_args(args, namespace)
+
+    def _refuse(self, message: str) -> "NoReturn":
+        values = {part for word in self._typed for part in (word, word.partition("=")[2], word[2:]) if part}          # argparse repeats ``--option=VALUE`` as the word, or VALUE alone
+        for word in sorted(values, key=len, reverse=True):
+            shown = mask_word(word)
+            if shown != word:
+                message = message.replace(repr(word), repr(shown)).replace(word, shown)
+        super().error(message)
+
+    error = _refuse
+
+
+def _is_an_address_with_a_login(word: str) -> bool:
+    return bool(re.search(f"(?i){_AT}", word) and re.match(r"(?i)\s*(?:[a-z][a-z0-9+.-]*::?)*(?:(?:seafile|https?):[\\/]|[a-z][a-z0-9+.-]+://)", word))
+
+
+def mask_word(word: str) -> str:
+    """A word of a command line as an error may repeat it: what may be a login in it is taken out, whatever else is wrong with it."""
+    option, is_set, value = word.partition("=") if word.startswith("-") and "=" in word else ("", "", word)
+    if _is_an_address_with_a_login(value):
+        return option + is_set + _cut_to_the_last_at(value)
+    if re.match(r"[A-Za-z]:[\\/]", value) or ":" not in unquote(re.split(f"(?i){_AT}", value)[0]) or not re.search(f"(?i){_AT}", value):
+        return word
+    return f"{option}{is_set}***@{re.split(f'(?i){_AT}', value)[-1]}"          # ``me:password@host/lib`` without a scheme
+
+
+def refuse_address(parser: argparse.ArgumentParser, values: "Iterable[object]") -> None:
+    """End the command when one of *values*, where a file, a folder or a name belongs, is an address with a login in it: every later message would repeat it (W782)."""
+    for value in values:
+        if _is_an_address_with_a_login(str(value)):
+            parser.error(f"{mask_word(str(value))} is an address, and this place takes none (leave the user name and password out of an address)")

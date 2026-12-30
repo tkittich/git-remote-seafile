@@ -19,7 +19,7 @@ from . import overlay as ov
 from .names import NamesError
 from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
                               require_write, session_of)
-from .store import NotInStore, ReadBackMismatch, Store, StoreError, StoreTransportError
+from .store import DestinationExists, NotInStore, NotWritten, ReadBackMismatch, Store, StoreError, StoreTransportError
 from .names import is_link_or_junction
 from .cli_common import (EXIT_PARTIAL, EXIT_TRANSPORT, Machine, Printer, as_typed, _candidates, _pure, _quote, _sha256, _size, deleted_since, reading_at, say_deleted_since, _what, _who_wrote)
 
@@ -162,7 +162,7 @@ def _fetch(store: Store, p: Printer, stored: str, h: str, tpath: Path, overwrite
         try:
             store.get_to(ref, dest, size=size, finish=finish)
         except StoreError as exc:
-            if size is None or isinstance(exc, (StoreTransportError, NotInStore)):
+            if size is None or isinstance(exc, (StoreTransportError, NotInStore, DestinationExists, NotWritten)):
                 raise
             store.get_to(ref, dest, finish=finish)                     # the layer's size may be wrong: ask the server's, the bytes are hashed either way
 

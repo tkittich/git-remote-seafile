@@ -153,7 +153,7 @@ def inline_embedded_repositories(
     The index is written with ``update-index`` rather than ``add`` because
     ``add`` goes through the same directory scan that refuses to look inside.
     """
-    from . import payload_manifest, payload_restore
+    from . import payload_manifest
     links = embedded_repositories(git_dir, work_tree)
     for extra in extra_dirs or ():
         if extra not in links and not any(_one_directory(work_tree, extra, link) for link in links):
@@ -166,9 +166,7 @@ def inline_embedded_repositories(
     junctions: list[str] = []
     for link in links:
         root = work_tree / link
-        # extended_path: a plain is_dir past 260 characters answers False on a Windows without
-        # LongPathsEnabled and the repository vanished from the snapshot, exit 0 (fable-G0.1).
-        files = _files_of_repository(root, link, unreadable, excludes, junctions) if payload_restore.extended_path(root).is_dir() else []
+        files = _files_of_repository(root, link, unreadable, excludes, junctions) if _folder_is_there(root, link, unreadable) else []
         files = [
             path for path in files
             if not stage.is_left_out(path, excludes)
@@ -196,6 +194,23 @@ def inline_embedded_repositories(
               + "\n  ".join(junctions[:10]) + (f"\n  ... and {len(junctions) - 10} more" if len(junctions) > 10 else "")
               + "\nMove what they point at inside the tree, or --exclude the junction.")
     return report
+
+
+def _folder_is_there(root: Path, link: str, unreadable: "list[str] | None") -> bool:
+    """Whether the repository at *root* can be walked.  ``is_dir`` says no for a folder that cannot be looked at, and also past 260 characters without ``extended_path`` (fable-G0.1): the
+    repository was left out with exit 0 (W783).  Only one that is gone holds nothing; one that cannot be looked at stops the run, and so does another thing in its place."""
+    from . import payload_restore
+    try:
+        if stat.S_ISDIR(os.stat(payload_restore.extended_path(root)).st_mode):
+            return True
+    except OSError:
+        said = prewrite.lstat_says(root)
+        if said == "gone":
+            return False
+        if unreadable is not None:
+            unreadable.append(link)
+            return False
+    raise common.SnapshotError(f"{link} was a git repository when the run listed the tree and is something else now, or cannot be read. Run it again")
 
 
 def not_repositories(work_tree: Path, report: "list[tuple[str, int]]") -> list[tuple[str, int]]:
