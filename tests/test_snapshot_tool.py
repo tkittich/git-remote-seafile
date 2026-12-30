@@ -37,6 +37,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unicodedata
 import unittest
 import unittest.mock
@@ -7086,7 +7087,10 @@ class ModificationTimeTests(_SnapshotFixture):
         (into / ".seafile-payload").mkdir(parents=True)
         record = {"format": 1, "files": {"a:b.txt": 1_500_000_000_000_000_000}}
         (into / ".seafile-payload" / "mtimes.json").write_text(json.dumps(record), encoding="utf-8")
-        with unittest.mock.patch.object(snap.payload_manifest, "windows_name_problem", side_effect=AssertionError("asked")),                 unittest.mock.patch.object(snap.os, "name", "posix"):
+        # Only this module is told "posix": with ``os.name`` itself changed, ``Path`` of Python 3.10 on Windows refuses to be made
+        elsewhere = types.SimpleNamespace(**{**vars(os), "name": "posix"})
+        with unittest.mock.patch.object(snap.payload_manifest, "windows_name_problem", side_effect=AssertionError("asked")), \
+                unittest.mock.patch.object(snap.mtimes, "os", elsewhere):
             applied, skipped = snap.apply_recorded_mtimes(into)       # no such file here: skipped, not refused
         self.assertEqual((applied, skipped), (0, 1))
 

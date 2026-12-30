@@ -85,8 +85,14 @@ class CorruptChunkTests(unittest.TestCase):
 
     def test_a_retry_is_framed_longer_than_the_attempt_before(self):
         """N8: attempt 1 must not repeat attempt 0's length when attempt 0 had to be lengthened already."""
-        size = next(n for n in range(1, 99999)          # 1 length in 512: with 999 to try, one run in seven found none
-                    if client_mod.StreamingMultipartFile({"parent_dir": "/d", "replace": "1"}, "file", "o.bin", io.BytesIO(b""), n).pad_used > 0)
+        pinned = patch.object(client_mod, "_new_boundary", return_value="----GRSBoundary" + "a" * 16)          # its length is random: the size found for one boundary is not lengthened for the next
+        pinned.start()
+        self.addCleanup(pinned.stop)
+
+        def framed(length):
+            return client_mod.StreamingMultipartFile({"parent_dir": "/d", "replace": "1"}, "file", "o.bin", io.BytesIO(b""), length)
+
+        size = next(n for n in range(1, 513) if framed(n).pad_used > 0)          # below the 1000 bytes of ``setUp``, above which an upload goes in chunks and not through ``_xfer``
         data, lengths, real = os.urandom(size), [], self.client._xfer
 
         def refusing(method, url, **kwargs):
@@ -99,6 +105,7 @@ class CorruptChunkTests(unittest.TestCase):
 
         with patch.object(self.client, "_xfer", refusing):
             self.client.upload_file(self.rid, "/d", "o.bin", io.BytesIO(data), replace=True)
+        self.assertEqual(int(lengths[0]), framed(size).total_len)          # attempt 0 was the lengthened one
         self.assertEqual(len(set(lengths)), 3, lengths)          # three attempts, three different lengths
 
     def test_the_blob_store_starts_the_object_again_under_a_new_name(self):

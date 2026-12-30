@@ -535,6 +535,31 @@ class Repair2Tests(unittest.TestCase):
         run_git(["clone", "-q", URL, str(dst)], self.work, self.env)
         run_git(["fsck", "--full"], dst, self.env)
 
+    def test_no_branch_is_recorded_as_broken_over_a_list_of_damaged_packs_that_did_not_come(self):
+        """The packs are found without their list since W736; that the list was not read must still stop the repair, as for the other kinds (W733)."""
+        self.lose_the_newest_pack()
+        self.repair()          # in the clone that has everything
+        damaged = {r.name for r in self.head().state.retired if r.kind == "damaged"}
+        self.assertTrue(damaged)
+        self.assertEqual(self.head().state.broken, ())
+        self.lose_the_newest_pack()
+        self.stub.listing_cache.clear()
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(init_repo(self.work / f"lacking-{self.tag}", self.env))
+        real, read = repair2._from_retired, lists2.read_list
+
+        def not_now(client, repo_id, base, name, sha256):
+            if name in damaged:
+                raise SeafileAPIError("HTTP 503")
+            return read(client, repo_id, base, name, sha256)
+
+        def unread(*args):
+            with patch.object(lists2, "read_list", not_now):
+                return real(*args)
+        with patch.object(repair2, "_from_retired", unread), self.assertRaisesRegex(upgrade2.UpgradeError, "a list of the packfiles taken out of use earlier could not be read"):
+            repair2.repair(self.client, self.rid, REPO)
+        self.assertEqual(self.head().state.broken, ())
+
     def test_a_damaged_pack_that_was_kept_hides_no_other(self):
         """Third review: the packs set aside earlier were added in one go with the sound ones, so a damaged one, or the room it takes, kept those from being used."""
         self.forget_the_originals()
