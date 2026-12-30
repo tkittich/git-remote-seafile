@@ -59,6 +59,7 @@ READS = {
     "snapshot/first_run.py:warn_about_secrets": "warned once more",
     "snapshot/gitrun.py:repository_at": "yes, there is one: git is asked, and says why",
     "snapshot/embedded.py:_changes_seen": "every file is read again, and the run says so",
+    "snapshot/lock.py:_refuse_beside_a_deleter": "cannot be read: refused; cut short as it was written: there is none",
     "snapshot/lock.py:process_start_token": "no start time: a live pid keeps the lock",
     "snapshot/lock.py:read": "/proc, /etc: that part of the machine's name is left out",
     "snapshot/lock.py:_holder": "held by an unknown run",

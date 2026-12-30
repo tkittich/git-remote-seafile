@@ -45,6 +45,7 @@ WRITES = {
     "lfs.py:_copy_hashed": "the agent's temporary folder",
     "login.py:save_credentials": "mkstemp, then os.replace",
     "packs.py:fetch_pack_artifact": "a scratch folder; checked before it is installed",
+    "snapshot/gitrun.py:_known_as_deleter": "a line about a running git; its reader takes one that is cut short for none",
     "snapshot/lock.py:__enter__": "the lock: made in one act, deleted when its holder cannot be written",
     "snapshot/lock.py:_reclaim_guard": "an empty file that is only locked",
     "remote2.py:_record": "an empty file that is only locked",

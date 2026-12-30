@@ -3950,7 +3950,7 @@ class AutoRepackTests(_SnapshotFixture):
                 rc, out, err = command()
                 self.assertNotEqual(rc, 0, out)
                 self.assertIn(f"git still tidies this vault for a run that was stopped (pid {still.pid})", out + err)
-                self.assertIn(f"delete {record}", out + err)
+                self.assertRegex(out + err, rf"delete .*{re.escape(record.name)} and retry")          # the folder may be spelled another way (RUNNER~1)
             with unittest.mock.patch.object(snap.lock, "process_start_token", return_value=None):          # another account's process
                 self.assertNotEqual(self.snapshot()[0], 0)
         finally:

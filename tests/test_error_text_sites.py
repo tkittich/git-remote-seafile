@@ -25,7 +25,7 @@ SITES: "dict[tuple[str, str], tuple[int, str]]" = {
     ("client.py", "_upload_chunked"): (1, "reply"),          # 400: the offset is not where the partial ends, or the framing of the body was refused
     ("client_dirs.py", "mkdir_p"): (1, "reply"),             # 400: the folder is there already, or the name is not allowed
     ("report.py", "error"): (1, "level"),
-    ("snapshot/gitrun.py", "git"): (7, "git"),
+    ("snapshot/gitrun.py", "git"): (8, "git"),
     ("snapshot/prewrite.py", "add_retrying"): (2, "git"),
     ("snapshot/stage.py", "build_snapshot"): (2, "git"),
 }
