@@ -257,7 +257,7 @@ class AdaptiveUploadTests(unittest.TestCase):
 
     def _upload(self, server: _FakeServer):
         out = io.StringIO()
-        fake_run = types.SimpleNamespace(start=0, note_uploaded=lambda sha, name: None, deleted_folder=lambda adding: None)
+        fake_run = types.SimpleNamespace(start=0, fresh={}, note_uploaded=lambda sha, name: None, deleted_folder=lambda adding: None)
         with unittest.mock.patch.object(snap.payload_upload, "_open_client", return_value=server), \
                 unittest.mock.patch.object(snap.payload_upload, "_session", return_value=fake_run):
             with contextlib.redirect_stdout(out):

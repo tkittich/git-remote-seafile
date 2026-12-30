@@ -104,6 +104,7 @@ class TheDesktopClientsAccount(test_gitcred_client._StoreCase):
                 self.assertEqual(SeafileClient(URL).token, "token-of-old@x.org")
         self.assertEqual(err.getvalue().count(f"{damaged} could not be read"), 1, err.getvalue())
         self.assertIn("the login of old@x.org in", err.getvalue())
+        self.assertIn("accounts.db is used instead", err.getvalue())
         with patch("git_remote_seafile.client.get_candidate_db_paths", return_value=[damaged]), self.assertRaises(SeafileAuthError) as caught:
             SeafileClient()          # an address without a server
         self.assertIn(f"{damaged} could not be read", str(caught.exception))

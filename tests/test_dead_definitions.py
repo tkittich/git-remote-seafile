@@ -22,7 +22,6 @@ TESTS_ONLY = {
     "write_witness": "the freshness tests' second writer",
     "own_place": "the naming rule's inverse, checked against name_of",
     "VERBS": "the message tests check advised verbs against it",
-    "access": "what a session knows about this account, asked by tests",
     "render": "writes the records the reader tests read",
     "presence_cached": "the one-folder-run listing cache of 0.11 stores",
     "_is_our_landing": "the upload name rule, table-tested",

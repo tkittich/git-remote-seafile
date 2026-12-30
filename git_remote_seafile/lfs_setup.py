@@ -67,9 +67,9 @@ def _set(key: str, value: str) -> bool:
     return changed
 
 
-def _shown(value: str) -> str:
+def _shown(value: str, quote: str = "'") -> str:
     """A setting as a message prints it.  The value holds more than an address, so a login in it cannot be cut out safely: it is not shown."""
-    return "another value (not shown here, for it may hold a password)" if "@" in value or "%40" in value else f"'{value}'"
+    return "another value (not shown here, for it may hold a password)" if "@" in value or "%40" in value else f"{quote}{value}{quote}"
 
 
 def _another_wins(key: str, used: str) -> str:
@@ -294,7 +294,7 @@ def run_lfs_setup(rest: list[str]) -> int:
                 return report.finish()
             before = command[0] if command else ""
             if before:
-                report.note(f"keeping what {AGENT}.args starts with: {_shown(before.strip())}")
+                report.note(f"keeping what {AGENT}.args starts with: {_shown(before.strip(), '')}")
         own_direction = _setting("--local", "--get", f"{AGENT}.direction")          # a direction set by hand is kept, as the path is (round 8, W167 row 9)
         if own_direction and own_direction != "both":
             report.note(f"keeping {AGENT}.direction = {own_direction}")
