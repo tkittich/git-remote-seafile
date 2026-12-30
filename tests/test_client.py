@@ -2029,6 +2029,8 @@ class TestSeafileClientOperations(unittest.TestCase):
         client.layout_root = layout_root
         client.session = MagicMock()
         client._known_dirs.add(("repo1", "/r"))
+        if not copy_listing:          # the server's id for a folder that holds nothing
+            siblings = [{"id": "0" * 40, **e} for e in siblings]
         if before is None:
             before = [e for e in siblings if "(" not in e["name"]]
         parent_listings = []
@@ -2075,6 +2077,15 @@ class TestSeafileClientOperations(unittest.TestCase):
         self.assertEqual(len(deleted), 1, deleted)
         self.assertIn(quote("/r/.git-lock (1).d", safe="/"), deleted[0])
         self.assertIn(("repo1", "/r/.git-lock.d"), client._known_dirs)
+
+    def test_mkdir_p_leaves_a_copy_that_only_its_own_listing_calls_empty(self):
+        """W758: one wrong empty listing, and the folder went with what was in it."""
+        siblings = [{"type": "dir", "name": ".git-lock.d"}, {"type": "dir", "name": ".git-lock (2).d", "id": "a" * 40}]
+        err = io.StringIO()
+        with patch("sys.stderr", err):
+            _client, deleted = self._mkdir_with_siblings(siblings, copy_listing=[])
+        self.assertEqual(deleted, [])
+        self.assertIn(".git-lock (2).d", err.getvalue())
 
     def test_mkdir_p_leaves_a_copy_that_holds_something_and_says_so(self):
         siblings = [{"type": "dir", "name": ".git-lock.d"}, {"type": "dir", "name": ".git-lock (2).d"}]

@@ -490,7 +490,8 @@ def continue_restore(remote: str, into: Path, branch: str, ref: "str | None", br
         print(f"Note: an earlier run left partial downloads in {into / '.git'} ({', '.join(leftovers[:5])}); "
               "delete them to get the space back, once no other restore is using this folder.", flush=True)
     if verify:
-        proc = gitrun.git(into / ".git", into, ["fsck", "--no-progress", "--no-dangling"], cwd=into, check=False)
+        proc = gitrun.git(into / ".git", into, ["fsck", "--no-progress", "--no-dangling"], cwd=into, check=False,
+                          status="checking the restored object store", stall_limit=None)          # W759
         if proc.returncode != 0:
             raise common.SnapshotError(
                 f"git fsck failed in {into} (rc={proc.returncode})\n{(proc.stdout + proc.stderr).strip()}")

@@ -216,7 +216,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `freshcopy` | Copy files inside a library to names nobody has used (one place for what `payload2` and `upgrade2` both did) | client, listing |
 | `gc2` | `gc` for a repository in format 2: forget what is old enough, sweep uploads nobody named, merge small packs | client, client_base, fence2, git_util, leftovers, listing, lists2, numbering, payload2, push2, remote2, repolog, scratch, upgrade2 |
 | `git_util` | Git subprocess utilities for git-remote-seafile | children |
-| `gitcred` | the `git credential` fallback | children |
+| `gitcred` | the `git credential` fallback | children, url |
 | `helper` | Git remote helper protocol implementation for Seafile | client, config, fence2, git_util, listing, packs, push2, refs, remote2, repolog, report, safety, still, url |
 | `later` | What says that a file was written by a later version of this program: asked before anything calls such a file damaged, or takes it for one this version understands | __init__ |
 | `leftovers` | What a stopped command left in a repository's folder, and the packfiles and large files in it: the one place that `repair`, `gc` and `doctor` ask | client, listing, numbering, packs, payload2 |

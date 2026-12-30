@@ -230,19 +230,23 @@ class Round21StubTests(Base):
             self.stub._tl.view = None
         self.assertEqual(self.stub.clock, 5000)
 
-    def test_every_empty_folder_has_an_id_of_its_own_and_it_changes_on_every_write(self):
+    def test_an_empty_folder_has_the_id_of_nothing_and_any_other_changes_on_every_write(self):
         self.stub.explicit_dirs = True
         try:
             self.http.post(self.url("dir", "/d"), data={"operation": "mkdir"})
             self.http.post(self.url("dir", "/d/empty"), data={"operation": "mkdir"})
             self.assertNotEqual(self.stub.dir_id(self.rid, "/d"), self.stub.dir_id(self.rid, "/d/empty"), "a parent holding only an empty folder is not its child")
-            before = self.stub.dir_id(self.rid, "/e")
             self.http.post(self.url("dir", "/e"), data={"operation": "mkdir"})
             after_mkdir = self.stub.dir_id(self.rid, "/e")
-            self.assertNotEqual(before, after_mkdir)
+            self.assertEqual(after_mkdir, "0" * 40, "measured on CE 13.0 (tests/server_contract.py)")
             self.client.upload_file(self.rid, "/e", "a.txt", b"x", replace=True)
             self.client.delete_entry(self.rid, "/e/a.txt")
-            self.assertNotEqual(self.stub.dir_id(self.rid, "/e"), after_mkdir, "upload and delete leave the folder empty and changed (F7)")
+            self.assertEqual(self.stub.dir_id(self.rid, "/e"), after_mkdir)
+            self.client.upload_file(self.rid, "/e", "kept.txt", b"x", replace=True)
+            before = self.stub.dir_id(self.rid, "/e")
+            self.client.upload_file(self.rid, "/e", "a.txt", b"x", replace=True)
+            self.client.delete_entry(self.rid, "/e/a.txt")
+            self.assertNotEqual(self.stub.dir_id(self.rid, "/e"), before, "upload and delete leave the folder changed (F7)")
         finally:
             self.stub.explicit_dirs = False
 

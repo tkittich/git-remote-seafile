@@ -173,7 +173,17 @@ class ResumedRestoreTests(_Fixture):
     def test_a_continued_restore_says_what_differs_and_does_not_call_itself_complete(self):
         into = self._failed_restore()
         (into / "notes.txt").unlink()
-        rc, out, err, _ = self.restore("partial", "--verify")
+        limits: "list[object]" = []
+        spawn = snap.gitrun._spawn
+
+        def watched(cmd, **how):
+            if "fsck" in cmd:
+                limits.append((bool(how["status"]), how["stall_limit"]))
+            return spawn(cmd, **how)
+
+        with unittest.mock.patch.object(snap.gitrun, "_spawn", watched):
+            rc, out, err, _ = self.restore("partial", "--verify")
+        self.assertEqual(limits, [(True, None)], "a large one was killed after ten minutes (W759)")
         self.assertEqual(rc, 3, out + err)          # "is not complete" and a success status were two answers to one question (round 11b, B1)
         self.assertIn("git fsck: object store intact", out, "--verify is not dropped")
         self.assertIn("differ from the snapshot", out)

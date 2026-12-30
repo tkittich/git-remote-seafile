@@ -2580,9 +2580,19 @@ class RestoreVerificationTests(_SnapshotFixture):
 
     def test_verify_also_runs_fsck(self):
         self.snapshot("--remote", str(self.remote))
-        rc, out, err = self.restore_to(self.restored, "--verify")
+        limits: "list[object]" = []
+        spawn = snap.gitrun._spawn
+
+        def watched(cmd, **how):
+            if "fsck" in cmd:
+                limits.append((bool(how["status"]), how["stall_limit"]))
+            return spawn(cmd, **how)
+
+        with unittest.mock.patch.object(snap.gitrun, "_spawn", watched):
+            rc, out, err = self.restore_to(self.restored, "--verify")
         self.assertEqual(rc, 0, err)
         self.assertIn("git fsck", out)
+        self.assertEqual(limits, [(True, None)], "a large one was killed after ten minutes (W759)")
 
     def test_verification_catches_a_mangled_checkout(self):
         # The bug the check exists for: bytes on disk that disagree with the

@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 from . import children
+from .url import host_of
 
 #: The username of every credential this module stores or asks for.
 USERNAME = "seafile-token"
@@ -95,6 +96,14 @@ def _clean(name: str, value: str) -> str:
     return value
 
 
+def _as_the_request_goes(host: str) -> str:
+    """The ASCII form of *host* that the HTTP requests use.  Python's own codec makes ``ss`` of the German sharp s, which is another domain: git was asked for the token of that one,
+    and it went to this one (W757)."""
+    import requests
+
+    return urlsplit(str(requests.Request("GET", f"https://{host}/").prepare().url)).hostname or ""
+
+
 def build_request(server_url: str, username: str) -> dict[str, str]:
     """The ``key=value`` fields of one credential request, validated.
 
@@ -113,15 +122,15 @@ def build_request(server_url: str, username: str) -> dict[str, str]:
     if _BAD.search(server_url):
         raise CredentialRequestError("the server address has a control character")
     try:
-        host = parts.hostname
+        host = host_of(parts)
         port = parts.port
     except ValueError as ex:
         raise CredentialRequestError(f"the server address {server_url!r} is not valid: {ex}") from ex
     if not host:
         raise CredentialRequestError(f"the server address {server_url!r} has no host")
     try:
-        host = host.encode("idna").decode("ascii")
-    except UnicodeError as ex:
+        host = host.encode("idna").decode("ascii") if host.isascii() else _as_the_request_goes(host)
+    except (UnicodeError, ValueError) as ex:
         raise CredentialRequestError(f"the host {host!r} is not a valid name") from ex
     host = _clean("host", host.lower())
     if ":" in host and not host.startswith("["):

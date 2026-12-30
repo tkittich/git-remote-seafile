@@ -125,9 +125,11 @@ def make_again(client: "SeafileClient", repo_id: str, parent: str, names: "set[s
     """What the folder :data:`GONE_FOR_GOOD` in *parent* asks for: the folders *names* are there again, and it is taken away, so that the next folder somebody deletes is noticed.
     Returns what to tell the person; *files* is how many stored files are given up with it."""
     client.mkdir_many(repo_id, parent, sorted(names))
-    if entries_of(client, repo_id, f"{parent}/{GONE_FOR_GOOD}"):
+    gone = False if entries_of(client, repo_id, f"{parent}/{GONE_FOR_GOOD}") else client.delete_empty_folder(repo_id, f"{parent}/{GONE_FOR_GOOD}")
+    if gone is None:          # one that stayed would agree to a later deletion (W635)
+        raise SeafileAPIError(f"{parent}/{GONE_FOR_GOOD} was there and is not listed now, so whether it is gone is not known: run the command again")
+    if not gone:
         raise SeafileAPIError(f"{parent}/{GONE_FOR_GOOD} is not empty: move what is in it elsewhere, then run the command again")
-    client.delete_entry(repo_id, f"{parent}/{GONE_FOR_GOOD}")
     said = f"as the folder {parent}/{GONE_FOR_GOOD} asked, {len(names)} deleted folder(s) were made again and {files} file(s) that were in them are given up" if files else "nothing was missing"
     return f"Note: {said}. That folder is taken away again"
 

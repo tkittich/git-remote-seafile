@@ -628,10 +628,6 @@ def _sweep_temporaries(client: SeafileClient, repo_id: str, base: str, state: re
             report.swept += 1
 
 
-#: The id the server gives a folder that holds nothing (tests/server_contract.py).
-_EMPTY_FOLDER = "0" * 40
-
-
 def _delete_empty_folder(client: SeafileClient, repo_id: str, parent: str, name: str, report: Report, *, before: "Callable[[], None]") -> bool:
     """Delete the folder *name* of *parent*, and the empty ones in it, when the server's id for it says that it is empty: an empty listing alone may be a wrong answer (W754).  One that is not
     stays for the next gc."""
@@ -644,13 +640,7 @@ def _delete_empty_folder(client: SeafileClient, repo_id: str, parent: str, name:
         return False
     before()
     try:
-        ids = [e.get("id") for e in client.list_dir(repo_id, parent, fresh=True) if isinstance(e, dict) and e.get("name") == name and e.get("type") == "dir"]
-        if ids and ids != [_EMPTY_FOLDER]:
-            return False
-        if not ids:
-            return True          # gone already
-        client.delete_entry(repo_id, f"{parent}/{name}")
-        return True
+        return client.delete_empty_folder(repo_id, f"{parent}/{name}") is not False
     except (SeafileAPIError, OSError) as exc:
         report.note(f"{parent}/{name} is empty and could not be deleted ({exc}); the next gc tries again")
         return False

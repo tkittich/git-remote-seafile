@@ -7,7 +7,7 @@ import ipaddress
 import os
 import re
 from dataclasses import dataclass, replace
-from urllib.parse import ParseResult, unquote, urlparse
+from urllib.parse import ParseResult, SplitResult, unquote, urlparse
 
 # One DNS label: alphanumeric, may carry inner hyphens, 1-63 characters.
 _LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
@@ -63,6 +63,17 @@ def _port_or_none(parsed: ParseResult, url: str) -> int | None:
         ) from None
 
 
+def _lower_name(name: str) -> str:
+    """*name* in lower case, label by label, as the HTTP requests do it: over the whole name a capital sigma at the end of a label becomes another letter, and so another domain (W757)."""
+    return ".".join(label.lower() for label in name.split("."))
+
+
+def host_of(parsed: "ParseResult | SplitResult") -> str:
+    """The host of a parsed address, by :func:`_lower_name`; ``""`` without one.  ``hostname`` lower-cases the whole name."""
+    host = parsed.hostname or ""
+    return host if host.isascii() else _lower_name(parsed.netloc.rpartition("@")[2].partition(":")[0])          # no IPv6 address: those are ASCII
+
+
 def is_loopback_host(host: str) -> bool:
     """True for ``localhost`` and for a loopback *address* (127.0.0.0/8, ::1), never for a name.
 
@@ -96,7 +107,7 @@ def normalize_netloc(url_or_netloc: str) -> str:
     if "://" not in url_or_netloc:
         url_or_netloc = f"http://{url_or_netloc}"
     parsed = urlparse(url_or_netloc)
-    host = _bracketed((parsed.hostname or "").lower())
+    host = _bracketed(host_of(parsed))
     port = _port_or_none(parsed, original)
     if port and not ((parsed.scheme == "https" and port == 443) or (parsed.scheme == "http" and port == 80)):
         return f"{host}:{port}"
@@ -244,7 +255,7 @@ def _without_userinfo(url: str) -> str:
         return _cut_to_the_last_at(url)          # "user:pass/word@host": a "/", "?" or "#" in the password ends the host for the parser (W641); the user may be an e-mail address (W676)
     if not parsed.username and not parsed.password:
         return url      # ``:secret@host`` has an empty user name and a password to redact
-    host = _bracketed((parsed.hostname or "").lower())
+    host = _bracketed(host_of(parsed))
     netloc = host
     try:
         port = parsed.port
@@ -416,7 +427,7 @@ def _server_url_from_bare_host(segment: str) -> str:
         return f"{scheme}://[{v6.lower()}]:{port}"
 
     if ":" not in host:
-        return f"https://{host.lower()}"
+        return f"https://{_lower_name(host)}"
 
     hostname, _, port_s = host.rpartition(":")
     if not hostname:
@@ -436,8 +447,8 @@ def _server_url_from_bare_host(segment: str) -> str:
     # :80 is HTTP, everything else is assumed HTTPS (the tool's default).
     scheme = "http" if port == 80 else "https"
     if port == (80 if scheme == "http" else 443):
-        return f"{scheme}://{hostname.lower()}"
-    return f"{scheme}://{hostname.lower()}:{port}"
+        return f"{scheme}://{_lower_name(hostname)}"
+    return f"{scheme}://{_lower_name(hostname)}:{port}"
 
 
 @dataclass(frozen=True)
@@ -489,7 +500,7 @@ def parse_seafile_url(url: str) -> SeafileURL:
             # urlparse cuts the path at '#', '?' and ';', so ``.../code/project#2`` named ``/project`` while the bare form names ``/project#2`` (review of classes P, W154)
             raise ValueError(f"Invalid Seafile URL format: a '#', '?' or ';' in the path is not part of a place here; write it as %23, %3F or %3B: {_without_userinfo(url)}")
         scheme = parsed.scheme
-        host = (parsed.hostname or "").lower()
+        host = host_of(parsed)
         if not host or host in (".", "..") or "%40" in host:          # an encoded "@": a login
             raise _perhaps_a_password(url) if "%40" in host else ValueError(f"Invalid Seafile URL format: invalid host '{host}': {_without_userinfo(url)}")
         port = _port_or_none(parsed, url)

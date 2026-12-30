@@ -12,7 +12,7 @@ import pathlib
 import unittest
 
 PACKAGE = pathlib.Path(__file__).resolve().parent.parent / "git_remote_seafile"
-KINDS = ("delete_entry", "delete_file_checked", "batch_delete_files", "rename_entry", "rename_entry_result", "rename_dir",
+KINDS = ("delete_entry", "delete_empty_folder", "delete_file_checked", "batch_delete_files", "rename_entry", "rename_entry_result", "rename_dir",
          "move_entries", "copy_entries", "upload_parts", "set_history_limit", "remove_leftover")
 
 #: (file, function, call) -> (how many, pattern, verdict, what it removes or overwrites)
@@ -45,7 +45,6 @@ INVENTORY: "dict[tuple[str, str, str], tuple[int, str, str, str]]" = {
     ("blob/store.py", "_drop", "remove_leftover"): (1, "own", "safe", "the own temporary"),
     ("blob/store.py", "_upload_temporary", "overwrite"): (1, "own", "safe", "the own temporary"),
     ("blob/store.py", "_replace_marker", "overwrite"): (1, "shared", "residual", "the store's marker, read back"),
-    ("client_dirs.py", "_drop_mkdir_copies", "delete_entry"): (1, "folder", "residual", "a numbered folder a concurrent mkdir made, after listing it empty"),
     ("client_files.py", "delete_file_checked", "delete_entry"): (1, "shared", "safe", "a wrapper: its callers are listed"),
     ("client_files.py", "remove_leftover", "delete_entry"): (1, "own", "safe", "a wrapper: its callers are listed, and each names a file or folder of its own"),
     ("client_files.py", "remove_leftover", "delete_file_checked"): (1, "own", "safe", "a wrapper: its callers are listed"),
@@ -55,7 +54,6 @@ INVENTORY: "dict[tuple[str, str, str], tuple[int, str, str, str]]" = {
     ("servertest.py", "_store_probe", "overwrite"): (1, "own", "safe", "the doctor's probe file"),
     ("client_files.py", "copy_entries", "copy_entries"): (1, "content", "safe", "itself, fifty names a request: what each caller asks for is that caller's row"),
     ("client_files.py", "move_entries", "move_entries"): (1, "content", "safe", "itself, fifty names a request: what each caller asks for is that caller's row"),
-    ("listing.py", "make_again", "delete_entry"): (1, "own", "safe", "the folder made to learn whether a deleted folder of that name can be made again, listed empty before it goes"),
     ("fence2.py", "take_lock_file", "overwrite"): (1, "shared", "residual", "a lock file of an old version whose lease has run out by the server's clock, replaced by the fence's and read back; an old push that takes it in between is found as a stray"),
     ("gc2.py", "_delete_batches", "batch_delete_files"): (1, "own", "safe", "names of a retired list that an entry read back as ours no longer names, a fresh listing showing each as a file, a folder at a time; what is gone is decided by a listing after, never by the answer"),
     ("gc2.py", "_delete", "delete_entry"): (1, "folder", "residual", "a refs.pre2- folder (the allowlist) named by a hash-checked retired list that an entry read back as ours no longer names; the name is never used again, so a late or repeated delete removes nothing newer (3.6)"),
@@ -75,7 +73,10 @@ INVENTORY: "dict[tuple[str, str, str], tuple[int, str, str, str]]" = {
     ("snapshot/payload_upload.py", "_commit_object", "remove_leftover"): (1, "own", "safe", "the own temporary"),
     ("snapshot/payload_upload.py", "_commit_object", "rename_entry"): (1, "content", "safe", "temporary onto the object name: a taken name makes a copy"),
     ("snapshot/payload_upload.py", "one", "remove_leftover"): (5, "own", "safe", "the own temporary"),
-    ("gc2.py", "_delete_empty_folder", "delete_entry"): (1, "folder", "residual", "a staging folder that did not finish, emptied by _sweep_temporaries: only when the server's id for it says that it holds nothing (W754). A file put back between that listing and the delete goes with it, to the trash (2 of 1,292 points)"),
+    ("gc2.py", "_delete_empty_folder", "delete_empty_folder"): (1, "folder", "residual", "a staging folder that did not finish, emptied by _sweep_temporaries; the one delete of an empty folder, below"),
+    ("listing.py", "make_again", "delete_empty_folder"): (1, "folder", "residual", "the folder gone-for-good, which the person made empty to answer a refusal; one that holds something stops the run"),
+    ("client_dirs.py", "_drop_mkdir_copies", "delete_empty_folder"): (1, "folder", "residual", "a numbered folder a concurrent mkdir made; one that holds something is named and stays"),
+    ("client_files.py", "delete_empty_folder", "delete_entry"): (1, "folder", "residual", "a leftover staging folder (gc), a numbered copy a concurrent mkdir made, the folder gone-for-good: only when the server's id for it says that it holds nothing (W754, W758). A file put there between that listing and the delete goes with it, to the trash"),
     ("gc2.py", "forget", "_delete"): (2, "own", "safe", "(1) a name of a retired list that an entry read back as ours has stopped naming as live, and no index or remaining entry names; (2) the list file itself, after its names. A failed delete of either is said"),
     ("gc2.py", "sweep", "_delete"): (1, "own", "safe", "(1) an unnamed pack whose start is below the floor (an upload no entry can name any more, 3.6.6); (2) a numbered copy of an old-name pack (round 12, P2-11): no entry or list ever names a numbered name"),
     ("gc2.py", "_sweep_lost_entries", "_delete"): (1, "own", "safe", "``<entry> (n)`` in the log folder, the copy a lost race left (round 12, P1-10): the plain entry it copies is listed beside it, and no reader opens a numbered name"),

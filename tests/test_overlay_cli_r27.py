@@ -710,6 +710,47 @@ class WhereToLook(_Cli):
         """Contents that are stored in the same folder."""
         return next(data for data in (f"beside {i}".encode() for i in range(100000)) if hashlib.sha256(data).hexdigest()[:2] == stored.split("/")[-2])
 
+    def test_the_folder_gone_for_good_is_not_deleted_with_a_file_in_it(self):
+        """W758: one wrong empty listing, and the person's file went with the folder, at exit 0."""
+        from unittest.mock import patch
+        from git_remote_seafile.client import SeafileClient
+        folder = self._stored("blobs").partition("/blobs/")[0] + "/blobs/gone-for-good"
+        files = next(iter(self.stub.files.values()))
+        files[f"{folder}/mine.txt"] = b"mine"
+        self.stub.listing_cache.clear()
+        self.write("new.txt", b"new")
+        real = SeafileClient.list_dir_checked
+        for wrong in (False, True):
+            with self.subTest(wrong=wrong), patch.object(SeafileClient, "list_dir_checked", lambda c, r, p="/", wrong=wrong, **k: [] if wrong and p.rstrip("/") == folder else real(c, r, p, **k)):
+                code, out, err = self.sf("put", "new.txt")
+                self.assertNotEqual(code, 0, out + err)
+                self.assertIn("gone-for-good is not empty", out + err)
+                self.assertEqual(files.get(f"{folder}/mine.txt"), b"mine")
+
+    def test_the_folder_gone_for_good_that_one_listing_leaves_out_is_not_called_taken_away(self):
+        """Check of W758: it stayed, and agreed to a deletion of months later."""
+        root = self._stored("blobs").partition("/blobs/")[0]
+        self.stub.explicit_dirs = True
+        self.addCleanup(setattr, self.stub, "explicit_dirs", False)
+        made = self.stub.dirs.setdefault(next(iter(self.stub.files)), set())
+        made.add(f"{root}/blobs/gone-for-good")
+        self.stub.listing_cache.clear()
+        self.write("new.txt", b"new")
+        real = SeafileClient.delete_empty_folder
+
+        def short(client, repo, path):
+            listed = client.list_dir
+            with patch.object(client, "list_dir", lambda *a, **k: [e for e in listed(*a, **k) if e["name"] != "gone-for-good"]):
+                return real(client, repo, path)
+
+        with patch.object(SeafileClient, "delete_empty_folder", short):
+            code, out, err = self.sf("put", "new.txt")
+        self.assertNotEqual(code, 0, out + err)
+        self.assertIn("whether it is gone is not known", out + err)
+        self.assertNotIn("taken away", out + err)
+        self.ok("put", "new.txt")
+        self.assertNotIn(f"{root}/blobs/gone-for-good", made)
+
     def test_a_folder_that_is_gone_for_good_is_got_past_as_the_refusal_says(self):
         root = self._stored("blobs").partition("/blobs/")[0]
         beside = self._beside(self._stored("blobs"))

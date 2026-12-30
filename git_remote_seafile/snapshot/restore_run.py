@@ -1002,6 +1002,7 @@ def _restore(
             errors="replace",
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
+            status="checking the restored object store", stall_limit=None,          # reads everything and writes nothing: a large one was killed after ten minutes (W759)
         )
         if proc.returncode != 0:
             raise common.SnapshotError(

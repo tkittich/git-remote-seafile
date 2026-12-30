@@ -1198,6 +1198,8 @@ class SeafileStub:
     def dir_id(self, repo_id: str, path: str) -> str:
         """A directory id that changes only when something under it changes (PROTOCOL.md F7), from the files' content ids."""
         prefix = _norm(path).rstrip("/") + "/"
+        if not any(key.startswith(prefix) for key in [*self.files.get(repo_id, {}), *self.dirs.get(repo_id, ())]):
+            return "0" * 40          # measured: tests/server_contract.py
         stamp = self.touched.get((repo_id, _norm(path).rstrip("/") or "/"), 0)
         if self.clock is not None:
             rows = sorted((k[len(prefix):], stamp, self.file_id(v), self.birth.setdefault((repo_id, k), self.clock), self.mtimes.get((repo_id, k))) for k, v in list(self.files.get(repo_id, {}).items())

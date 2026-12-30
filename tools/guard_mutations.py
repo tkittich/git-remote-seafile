@@ -1244,7 +1244,7 @@ M = [
     ('git_remote_seafile/blob/overlay_put.py', 'current.pop() if current else self.witness(pending, 1)', 'current.pop() if current else self.witness(pending)', 'tests.test_overlay_put.APendingFileThatIsGone.test_nor_by_a_read_under_a_root_that_must_show_it'),
     ('git_remote_seafile/blob/overlay_put.py', 'root, lambda: self.witness(pending, 1), listed', 'root, lambda: self.witness(pending), listed', 'tests.test_overlay_put.APendingFileThatIsGone.test_it_is_waited_for_once'),
     ('git_remote_seafile/blob/overlay_put.py', '(given_up or h[:2] in folders)', '(h[:2] in folders)', 'tests.test_overlay_cli_r27.WhereToLook.test_a_folder_that_is_gone_for_good_is_got_past_as_the_refusal_says'),
-    ('git_remote_seafile/listing.py', '    client.delete_entry(repo_id, f"{parent}/{GONE_FOR_GOOD}")\n', '', 'tests.test_overlay_cli_r27.WhereToLook.test_a_folder_that_is_gone_for_good_is_got_past_as_the_refusal_says'),
+    ('git_remote_seafile/client_files.py', '        self.delete_entry(repo_id, clean_path)\n        return True\n', '        return True\n', 'tests.test_overlay_cli_r27.WhereToLook.test_a_folder_that_is_gone_for_good_is_got_past_as_the_refusal_says'),
     ('git_remote_seafile/payload2.py', 'make_again(client, repo_id, base, {sha[:2] for sha in given_up}, len(given_up))', 'make_again(client, repo_id, base, set(), len(given_up))', 'tests.test_snapshot_payload.ADeletedFolderOfLargeFiles.test_gone_for_good_is_said_once_for_all_of_them'),
     ('git_remote_seafile/client_base.py', '    if status != 443:', '    if status:', 'tests.test_overlay_put.AFullAccount.test_the_refusal_says_what_helps'),
     ('git_remote_seafile/cli.py', 'if resp.status_code not in (200, 401, 403):', 'if False:', 'tests.test_cli.TestDoctorChecksTheLogin.test_a_rejected_token_and_a_network_error_fail'),
@@ -1577,9 +1577,17 @@ M = [
     ('git_remote_seafile/snapshot/lock.py', '                        self._refuse_beside_a_deleter()', '                        pass', 'tests.test_snapshot_tool.AutoRepackTests.test_no_run_starts_while_the_git_of_a_killed_one_still_deletes'),
     ('git_remote_seafile/snapshot/lock.py', 'in (token, None)          # None: another', 'is not False          # None: another', 'tests.test_snapshot_tool.AutoRepackTests.test_no_run_starts_while_the_git_of_a_killed_one_still_deletes'),
     ('git_remote_seafile/snapshot/gitrun.py', 'deleter=git_dir / DELETER if args[:1] and args[0] in _DELETES_OBJECTS else None', 'deleter=None', 'tests.test_snapshot_tool.AutoRepackTests.test_no_run_starts_while_the_git_of_a_killed_one_still_deletes'),
-    ('git_remote_seafile/gc2.py', '        if ids and ids != [_EMPTY_FOLDER]:', '        if False:', 'tests.test_upgrade2.APackNoEntryNames.test_a_leftover_folder_goes_only_when_the_server_calls_it_empty'),
+    ('git_remote_seafile/client_files.py', ' or entry.get("id") != "0" * 40:', ':', 'tests.test_upgrade2.APackNoEntryNames.test_a_leftover_folder_goes_only_when_the_server_calls_it_empty'),
     ('git_remote_seafile/gc2.py', '== len(holds) and _delete_empty_folder(client, repo_id, folder_path, name, report, before=before):', '== len(holds) and client.delete_entry(repo_id, f"{folder_path}/{name}") is None:', 'tests.test_upgrade2.APackNoEntryNames.test_a_leftover_folder_goes_only_when_the_server_calls_it_empty'),
     ('git_remote_seafile/gc2.py', '            if another:', '            if False:', 'tests.test_first_push_overtaken.ARepositoryThatIsAlreadyInsideAnother.test_a_cleanup_does_not_delete_it_with_the_folder'),
+    ('git_remote_seafile/gitcred.py', ' if host.isascii() else _as_the_request_goes(host)', '', 'tests.test_gitcred.RequestTests.test_git_is_asked_for_the_host_the_request_goes_to'),
+    ('git_remote_seafile/listing.py', 'else client.delete_empty_folder(repo_id, f"{parent}/{GONE_FOR_GOOD}")', 'else client.delete_entry(repo_id, f"{parent}/{GONE_FOR_GOOD}") is None', 'tests.test_overlay_cli_r27.WhereToLook.test_the_folder_gone_for_good_is_not_deleted_with_a_file_in_it'),
+    ('git_remote_seafile/client_dirs.py', '== [] and bool(self.delete_empty_folder(repo_id, copy_path))', '== [] and self.delete_entry(repo_id, copy_path) is None', 'tests.test_client.TestSeafileClientOperations.test_mkdir_p_leaves_a_copy_that_only_its_own_listing_calls_empty'),
+    ('git_remote_seafile/snapshot/restore_run.py', 'status="checking the restored object store", stall_limit=None', 'status=None', 'tests.test_snapshot_tool.RestoreVerificationTests.test_verify_also_runs_fsck'),
+    ('git_remote_seafile/snapshot/payload_restore.py', 'status="checking the restored object store", stall_limit=None', 'status=None', 'tests.test_snapshot_capture.ResumedRestoreTests.test_a_continued_restore_says_what_differs_and_does_not_call_itself_complete'),
+    ('git_remote_seafile/listing.py', '    if gone is None:', '    if False:', 'tests.test_overlay_cli_r27.WhereToLook.test_the_folder_gone_for_good_that_one_listing_leaves_out_is_not_called_taken_away'),
+    ('git_remote_seafile/gitcred.py', 'host = host_of(parts)', 'host = parts.hostname', 'tests.test_gitcred.RequestTests.test_git_is_asked_for_the_host_the_request_goes_to'),
+    ('git_remote_seafile/url.py', 'return ".".join(label.lower() for label in name.split("."))', 'return name.lower()', 'tests.test_gitcred.RequestTests.test_git_is_asked_for_the_host_the_request_goes_to'),
 ]
 
 def main() -> None:

@@ -18,6 +18,7 @@ from pathlib import Path
 from unittest import mock
 
 from git_remote_seafile import gitcred
+from git_remote_seafile.url import parse_seafile_url
 
 
 def _posix(path: Path) -> str:
@@ -84,6 +85,23 @@ class RequestTests(unittest.TestCase):
 
     def test_an_international_name_becomes_ascii(self) -> None:
         self.assertEqual(gitcred.build_request("https://bücher.example", "u")["host"], "xn--bcher-kva.example")
+
+    def test_git_is_asked_for_the_host_the_request_goes_to(self):
+        """W757: Python's codec makes ``ss`` of a sharp s: the token stored for fass.example went to another domain, and its refusal erased the entry."""
+        import requests
+        from urllib.parse import urlsplit
+        for host in ("faß.example", "ΣΟΦΟΣ.example", "ΣΟΦΟΣ.ΟΔΟΣ:8443", "FAß.example", "ός.example", "é.example", "日本.example", "example.com", "a_b.example"):
+            with self.subTest(host):
+                sent = urlsplit(str(requests.Request("GET", f"https://{host}/api2/ping/").prepare().url)).netloc
+                self.assertEqual(gitcred.build_request(f"https://{host}", "u")["host"], sent)
+                for address in (f"seafile://https://{host}/lib/x", f"seafile://{host}/lib/x"):          # the address of a repository names the same domain
+                    named = parse_seafile_url(address).server_url
+                    if named is None and "://http" not in address:          # without a scheme, only an ASCII name with a dot is a server
+                        continue
+                    self.assertEqual(urlsplit(str(requests.Request("GET", f"{named}/").prepare().url)).netloc, sent, address)
+        self.assertNotEqual(gitcred.build_request("https://faß.example", "u")["host"], "fass.example")
+        with self.assertRaises(gitcred.CredentialRequestError):          # requests sends nothing there
+            gitcred.build_request("https://fa\u200dss.example", "u")
 
     def test_hostile_input_is_refused_before_any_call(self) -> None:
         for url in (

@@ -255,6 +255,20 @@ class _FileOpsMixin(ClientHost):
         # "no folder of that name" is not why the file stayed: the first answer is, then
         raise self._not_done(f"delete {clean_path}", resp if resp_dir.status_code == 404 and resp.status_code != 404 else resp_dir)
 
+    def delete_empty_folder(self, repo_id: str, path: str) -> "bool | None":
+        """Delete the folder *path* when the server's id for it says that it holds nothing (tests/server_contract.py): ``False`` when it stays, ``None`` when
+        its parent does not list it, which one wrong answer does too.  An empty listing alone may be a wrong answer,
+        and the delete takes what is in the folder (W754, W758).  A file put there between this look and the delete goes to the library's trash."""
+        clean_path = "/" + path.strip("/")
+        parent, _, leaf = clean_path.rpartition("/")
+        entry = next((e for e in self.list_dir(repo_id, parent or "/", fresh=True) if e.get("name") == leaf), None)
+        if entry is None:
+            return None
+        if entry.get("type") != "dir" or entry.get("id") != "0" * 40:
+            return False
+        self.delete_entry(repo_id, clean_path)
+        return True
+
     def remove_leftover(self, repo_id: str, path: str, *, file_only: bool = False) -> bool:
         """Delete a leftover of this program's own, which nothing depends on: never raises.  ``False`` when it stays, which is said once a process."""
         global _LEFTOVER_SAID
