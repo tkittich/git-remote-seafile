@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import unittest
@@ -34,6 +35,24 @@ class AListingThatIsWrongForAMoment(_PayloadFixture):
             rc, out, err = self.snapshot("--exclude", "nothing")
         self.assertEqual(rc, 0, out + err)          # it is there again: stored in the second try
         self.assertIn("d/a.txt", self.stored())
+
+    def test_nor_one_whose_path_is_longer_than_260(self):
+        """The second look at the disk took the plain form of the path, which Windows does not open."""
+        from git_remote_seafile.snapshot import payload_restore
+        name = "/".join(["deep" + "x" * 60] * 5) + "/new.txt"
+        made = payload_restore.extended_path(self.src.resolve() / name)
+        os.makedirs(os.path.dirname(made))
+        self.addCleanup(shutil.rmtree, payload_restore.extended_path(self.src.resolve() / name.split("/")[0]), True)
+        with open(made, "wb") as out_file:
+            out_file.write(b"new")
+        looked = []
+        real = os.path.isfile
+        with patch.object(prewrite, "_listed_changes", lambda *args, **kwargs: {}), patch.object(stage.os.path, "isfile", lambda p: looked.append(str(p)) or real(p)):
+            rc, out, err = self.snapshot("--exclude", "nothing")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn(name, self.stored())
+        if os.name == "nt":
+            self.assertEqual([p for p in looked if p.endswith("new.txt") and not p.startswith("\\\\?\\")], [])
 
     def test_one_that_cannot_be_stored_ends_the_run_and_says_why(self):
         real = gitrun.git

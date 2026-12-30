@@ -266,12 +266,13 @@ def _not_stored(work_tree: Path, kept: "set[str]", indexed: "list[str]", folded:
 
 def _store_what_was_missed(git_dir: Path, work_tree: Path, kept: "set[str]", indexed: "list[str]", folded: bool) -> "list[str]":
     """Give what :func:`_not_stored` finds a second try, for a lock file or a journal comes and goes.  Returns the paths that cannot be read; one that can and is not stored ends the run."""
+    from . import payload_restore
     missed = _not_stored(work_tree, kept, indexed, folded)
-    files = [path for path in missed if os.path.isfile(work_tree / path) and not os.path.islink(work_tree / path)]
+    files = [path for path in missed if os.path.isfile(payload_restore.extended_path(work_tree / path)) and not os.path.islink(payload_restore.extended_path(work_tree / path))]
     if files:
         gitrun.git(git_dir, work_tree, ["update-index", "--add", "--remove", "-z", "--stdin"], cwd=work_tree, stdin="\0".join(files) + "\0", check=False)
         missed = _not_stored(work_tree, set(missed), gitrun.git(git_dir, work_tree, ["ls-files", "-z"], cwd=work_tree).stdout.split("\0"), folded)
-    changed = [path for path in missed if prewrite.lstat_says(work_tree / path) == "there" and os.access(work_tree / path, os.R_OK, **({"follow_symlinks": False} if os.access in os.supports_follow_symlinks else {}))]
+    changed = [path for path in missed if prewrite.lstat_says(work_tree / path) == "there" and os.access(payload_restore.extended_path(work_tree / path), os.R_OK, **({"follow_symlinks": False} if os.access in os.supports_follow_symlinks else {}))]
     if changed:
         raise common.SnapshotError(f"{len(changed)} path(s) changed while the run was in progress (a file that became a folder or a link, or one that came and went), so they are not in the snapshot: "
                                    f"{', '.join(changed[:10])}. Run it again")

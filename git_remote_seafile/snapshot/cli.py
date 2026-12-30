@@ -43,7 +43,7 @@ from . import runreport
 
 @stderr_may_close()
 def main(argv: list[str] | None = None) -> int:
-    if argv is None:          # a command of its own; ``git-remote-seafile snapshot`` has done it
+    if argv is None:          # a command of its own; ``git-remote-seafile`` has done it for its subcommand
         utf8_mode.restart_if_needed(refuse=True)
     # A path that is not UTF-8 reaches us as lone surrogates (see git()); the
     # default strict stdout would turn naming it into a UnicodeEncodeError.

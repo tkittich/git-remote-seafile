@@ -5200,8 +5200,8 @@ class LongListStagingTests(_SnapshotFixture):
         (self.code / "fresh.txt").write_bytes(b"fresh\n")
         real = snap.paths_to_stage
 
-        def listed_then_deleted(git_dir, work_tree, kept):
-            found = real(git_dir, work_tree, kept)
+        def listed_then_deleted(git_dir, work_tree, kept, *unreadable):
+            found = real(git_dir, work_tree, kept, *unreadable)
             os.unlink(self.code / ("f09.txt" if tracked else "fresh.txt"))
             return found + (["f09.txt"] if tracked else [])
 
@@ -5228,8 +5228,8 @@ class LongListStagingTests(_SnapshotFixture):
         """``add`` stops on an empty list (``empty string is not a valid pathspec``)."""
         real = snap.paths_to_stage
 
-        def listed_then_deleted(git_dir, work_tree, kept):
-            found = real(git_dir, work_tree, kept)
+        def listed_then_deleted(git_dir, work_tree, kept, *unreadable):
+            found = real(git_dir, work_tree, kept, *unreadable)
             os.unlink(self.code / "fresh.txt")
             return found
 
