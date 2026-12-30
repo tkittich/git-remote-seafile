@@ -9,8 +9,10 @@ every time.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
+from pathlib import Path
 
 from .git_util import GitError, run_git
 from .report import CommandReport, Usage
@@ -54,14 +56,40 @@ def repository_remotes() -> list[tuple[str, str]]:
 
 
 def _set(key: str, value: str) -> bool:
-    """Set *key* locally; True when it changed."""
+    """Set *key* locally; True when it changed.  An error when git, and so Git LFS, reads another value all the same: large files went there (W762)."""
     current, code = _git("config", "--local", "--get", key)
-    if code == 0 and current == value:
-        return False
-    _out, code = _git("config", "--local", key, value)
-    if code != 0:
-        raise RuntimeError(f"git config {key} failed")
-    return True
+    changed = code != 0 or current != value
+    if changed and _git("config", "--local", key, value)[1] != 0:
+        raise RuntimeError(f"git config {key} failed; if the setting stands there more than once, run 'git config --local --unset-all {key}' and lfs-setup again")
+    used = _setting("--get", key)
+    if used != value:
+        raise RuntimeError(f"{_another_wins(key, used)}, then run lfs-setup again")
+    return changed
+
+
+def _shown(value: str) -> str:
+    """A setting as a message prints it.  The value holds more than an address, so a login in it cannot be cut out safely: it is not shown."""
+    return "another value (not shown here, for it may hold a password)" if "@" in value or "%40" in value else f"'{value}'"
+
+
+def _another_wins(key: str, used: str) -> str:
+    return f"{key} is still {_shown(used)} for Git LFS, from a place that wins over .git/config, so large files may go somewhere else: {_unset_elsewhere(key)}"
+
+
+def settings_that_lose() -> "list[str]":
+    """What to say of each setting of the agent in ``.git/config`` that Git LFS does not use, for another one wins (W762)."""
+    found = []
+    for key in (f"{AGENT}.path", "lfs.standalonetransferagent", f"lfs.{SCOPE}.standalonetransferagent"):
+        ours, used = _git("config", "--local", "--get", key)[0], _git("config", "--get", key)[0]
+        if ours and used != ours:
+            found.append(_another_wins(key, used))
+    return found
+
+
+def _args_here() -> str:
+    """The agent's ``args`` that Git LFS uses in this repository; empty when only the account's settings name one, which is one library for every repository by the person's own choice."""
+    used = _git("config", "--get", f"{AGENT}.args")[0]
+    return "" if used == _git("config", "--global", "--get", f"{AGENT}.args")[0] and _git("config", "--local", "--get", f"{AGENT}.args")[1] != 0 else used
 
 
 def agent_args(url: str) -> str:
@@ -118,7 +146,35 @@ def _unset(key: str) -> str:
     """How to take the setting *key* out: ``--unset`` reaches this repository's own file only."""
     if _git("config", "--local", "--get", key)[1] == 0:
         return f"run 'git config --unset {key}'"
+    return _unset_elsewhere(key)
+
+
+def _unset_elsewhere(key: str) -> str:
     return f"take it out of the file that 'git config --show-origin --get {key}' names"
+
+
+def hook_without_lfs() -> "str | None":
+    """What to say when this repository's pre-push hook is not the one of Git LFS: that hook is what uploads the large files, so a push left them in this clone only,
+    and nothing said so (W761).  ``None`` when it is, and when there is no hook and no file is tracked yet: Git LFS puts its own there with ``git lfs track``."""
+    shown, code = _git("rev-parse", "--git-path", "hooks/pre-push")          # it follows core.hooksPath
+    if code != 0 or not shown:
+        return None
+    hook = Path(shown)
+    try:
+        said = hook.read_bytes()
+    except (FileNotFoundError, NotADirectoryError):
+        if _git("grep", "-q", "filter=lfs", "--", ":(top,glob)**/.gitattributes")[1] != 0:
+            return None
+        return (f"there is no hook {shown}, and that hook is what uploads large files: a push leaves them in this clone only and does not say so. "
+                "'git lfs install --local' puts it there, unless core.hooksPath says otherwise; then 'git lfs push --all <remote>' uploads what is missing")
+    except OSError as ex:
+        return f"the hook {shown} could not be read ({ex.strerror}), so whether a push uploads large files is not known"
+    calls = re.search(rb"(?m)^[^#\n]*git[- ]lfs", said) is not None
+    if calls and (os.name == "nt" or os.access(hook, os.X_OK)):
+        return None
+    why = "is not executable, so git does not run it" if calls else "does not name Git LFS"
+    return (f"the hook {shown} {why}, and that hook is what uploads large files: unless something it starts runs 'git lfs pre-push', a push leaves them in this clone only and does not say so. "
+            "'git lfs update --manual' shows the lines to add to it; then 'git lfs push --all <remote>' uploads what is missing")
 
 
 def _select_for(names: "list[str]") -> "tuple[bool, list[str]]":
@@ -161,8 +217,8 @@ def stale_lfs_destination() -> tuple[str, list[str]] | None:
     _dir, code = _git("rev-parse", "--git-dir")
     if code != 0:
         return None
-    args, code = _git("config", "--local", "--get", f"{AGENT}.args")
-    if code != 0 or _command_of(args) is None:
+    args = _args_here()          # as Git LFS reads it (W762)
+    if _command_of(args) is None:
         return None
     configured = url_from_args(args)
     remotes = sorted({url for _n, url in repository_remotes() if url.lower().startswith("seafile://")})
@@ -171,10 +227,15 @@ def stale_lfs_destination() -> tuple[str, list[str]] | None:
     return configured, remotes
 
 
+def lfs_agent_is_set() -> bool:
+    """Whether Git LFS is told of this program in the repository we are in."""
+    return _git("rev-parse", "--git-dir")[1] == 0 and _command_of(_args_here()) is not None
+
+
 def broken_lfs_address() -> "str | None":
     """The address this repository's LFS agent is given in a form the shell changes (see :func:`what_the_shell_changes`)."""
-    args, code = _git("config", "--local", "--get", f"{AGENT}.args")
-    return what_the_shell_changes(args) if code == 0 and _command_of(args) else None
+    args = _args_here()
+    return what_the_shell_changes(args) if _command_of(args) else None
 
 
 def run_lfs_setup(rest: list[str]) -> int:
@@ -197,7 +258,7 @@ def run_lfs_setup(rest: list[str]) -> int:
     if positional:
         url = positional[0]
         if not url.lower().startswith("seafile://"):
-            return report.usage(Usage(f"'{url}' is not a seafile:// URL."))
+            return report.usage(Usage(f"'{mask_url(url)}' is not a seafile:// URL."))
     elif len(seafile_urls) == 1:
         url = seafile_urls[0]
     elif not seafile_urls:
@@ -228,7 +289,7 @@ def run_lfs_setup(rest: list[str]) -> int:
             report.note(f"keeping {AGENT}.path = {own_path}")
             command = _command_of(previous)
             if previous and command is None:
-                report.error(f"{AGENT}.path is {own_path}, set by hand, and {AGENT}.args is '{mask_url(previous)}', which does not say where the address goes. "
+                report.error(f"{AGENT}.path is {own_path}, set by hand, and {AGENT}.args is {_shown(previous)}, which does not say where the address goes. "
                              f"Nothing was changed. Either end the arguments with 'lfs-transfer {_shell_safe(url)}', or let lfs-setup write both: "
                              f"run 'git config --local --remove-section {AGENT}' and lfs-setup again")
                 return report.finish()
@@ -302,5 +363,7 @@ def run_lfs_setup(rest: list[str]) -> int:
         report.warn("Git LFS itself is not installed; get it from https://git-lfs.com, then 'git lfs install'.")
     elif not _git("config", "--get", "filter.lfs.process")[0]:          # without it `git lfs track` succeeds and the file goes into git whole
         report.warn("Git LFS is installed but not switched on for your account, so tracked files would go into git whole; run 'git lfs install' once.")
+    if hook := hook_without_lfs():
+        report.warn(hook)
     report.say("Next: git lfs track \"*.bin\"   (use your own patterns), then git add .gitattributes")
     return report.finish()

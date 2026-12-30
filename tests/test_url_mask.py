@@ -74,6 +74,22 @@ class NoPasswordInAMessage(unittest.TestCase):
             self.assertIn("Error: ", err.getvalue())
             self.assertNotRegex(err.getvalue(), "s3cret|cret@|me:s3")
 
+    def test_gits_own_prefix_hides_nothing_of_a_login(self):
+        """W760: behind ``seafile::`` the address was not read as one, and its password was printed."""
+        for prefix in ("seafile::", "SEAFILE::", "seafile::seafile://", "seafile::seafile::", "seafile://seafile::", "seafile:", " seafile:: "):
+            for scheme in ("https://", "http://", "HTTPS://"):
+                for login in ("me:s3cret@", "me%40x.org:s3cret@", "me:s3cret/x@", ":s3cret@"):
+                    typed = f"{prefix}{scheme}{login}host.example/lib/x"
+                    with self.subTest(typed=typed):
+                        for said in (url.mask_url(typed), url.without_password(typed), url.typed_address(typed)):
+                            self.assertNotIn("s3cret", said)
+                            self.assertIn("host.example/lib/x", said)
+                    for short in (typed.partition("/lib/x")[0], typed.partition("/lib/x")[0] + "/"):          # a server and no library
+                        for said in (url.mask_url(short), url.without_password(short), url.typed_address(short)):
+                            self.assertNotIn("s3cret", said, short)
+        for kept in ("seafile::https://host.example/lib/x", "seafile://seafile::lib/x"):
+            self.assertEqual(url.mask_url(kept), kept)
+
     def test_the_address_of_a_library_stays_that_library_with_a_path_behind_it(self):
         """W706: ``my.lib/team`` is a library and a folder, and with one folder more ``my.lib`` was read as a server."""
         for typed, base in (("seafile://my.lib/team", "seafile://https://srv.example/my.lib"), ("seafile://team@files/team", "seafile://https://srv.example/team@files"),

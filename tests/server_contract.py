@@ -117,6 +117,16 @@ class ServerContract:
         self.client.delete_entry(self.rid, f"{self.folder}/empty-id/a.txt")  # type: ignore[attr-defined]
         self.assertEqual(shown(), "0" * 40)  # type: ignore[attr-defined]
 
+    def test_contract_a_copy_of_a_folder_keeps_the_empty_folders_in_it(self):
+        """``upgrade`` compares its backup copy with the original, folders too: one left out made every later upgrade refuse (release review 17)."""
+        self._put("copied/full", "a.txt", b"a")
+        self.client.mkdir_p(self.rid, f"{self.folder}/copied/empty/deeper")  # type: ignore[attr-defined]
+        self.client.mkdir_p(self.rid, f"{self.folder}/copies")  # type: ignore[attr-defined]
+        self.client.copy_entries(self.rid, self.folder, ["copied"], f"{self.folder}/copies")  # type: ignore[attr-defined]
+        self.assertEqual(self._names("copies/copied"), ["empty", "full"])
+        self.assertEqual(self._names("copies/copied/empty"), ["deeper"])
+        self.assertEqual(self._read("copies/copied/full", "a.txt"), "a")
+
     def test_contract_a_delete_removes_a_file_and_a_folder_with_its_contents(self):
         self._put("delete/inner", "f", b"x")
         self._put("delete", "g", b"y")

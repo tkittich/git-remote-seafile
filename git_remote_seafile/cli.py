@@ -311,15 +311,18 @@ def _doctor_history(helper: Any, set_history: int | None, report: CommandReport)
 
 def _doctor_lfs(report: CommandReport) -> None:
     """Warn when this repository's Git LFS settings point at a library its remote no longer names."""
-    from .lfs_setup import broken_lfs_address, stale_lfs_destination
+    from .lfs_setup import broken_lfs_address, hook_without_lfs, lfs_agent_is_set, settings_that_lose, stale_lfs_destination
     try:
         broken, stale = broken_lfs_address(), stale_lfs_destination()
+        more = [*settings_that_lose(), hook_without_lfs()] if lfs_agent_is_set() else []
     except RuntimeError as exc:
         report.warn(f"where Git LFS sends large files was not checked: {exc}")
         return
     if broken:
         report.warn(f"Git LFS runs its agent through a shell, which changes the address this repository gives it ({mask_url(broken)}): large files go "
                     "to another place, or cannot be pushed; run 'git-remote-seafile lfs-setup' to write it so that it arrives whole")
+    for text in filter(None, more):
+        report.warn(text)
     if stale:
         configured, remotes = stale
         report.warn(

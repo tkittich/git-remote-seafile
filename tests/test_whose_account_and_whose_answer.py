@@ -92,6 +92,22 @@ class TheDesktopClientsAccount(test_gitcred_client._StoreCase):
                 self.assertIn("git credential helper had nothing", str(caught.exception))
                 self.assertIn("login", str(caught.exception))
 
+    def test_that_an_older_client_left_is_not_used_in_silence(self) -> None:
+        """W763: the newer client's file could not be read, and every request went out as the account of the older one."""
+        self.accounts("old@x.org")
+        damaged = self.home / "new" / "accounts.db"
+        damaged.parent.mkdir()
+        damaged.write_bytes(b"no database at all" * 100)
+        with patch("git_remote_seafile.client.get_candidate_db_paths", return_value=[damaged, self.home / "accounts.db"]), patch.object(client_credentials, "_SAID_PASSED_OVER", []), \
+                patch("sys.stderr", io.StringIO()) as err:
+            for _again in range(2):
+                self.assertEqual(SeafileClient(URL).token, "token-of-old@x.org")
+        self.assertEqual(err.getvalue().count(f"{damaged} could not be read"), 1, err.getvalue())
+        self.assertIn("the login of old@x.org in", err.getvalue())
+        with patch("git_remote_seafile.client.get_candidate_db_paths", return_value=[damaged]), self.assertRaises(SeafileAuthError) as caught:
+            SeafileClient()          # an address without a server
+        self.assertIn(f"{damaged} could not be read", str(caught.exception))
+
     def test_that_the_settings_name_is_found_behind_a_later_one(self) -> None:
         self.settings(username="Alice@x.org", credential_store="git")
         self.accounts("alice@x.org", "bob@x.org")

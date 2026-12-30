@@ -129,7 +129,7 @@ def quota_note(client: SeafileClient, need_bytes: int, *, action: str = "uploads
         f"Warning: this run {action} {remote_ops.human_bytes(need_bytes)} but the account has "
         f"{remote_ops.human_bytes(max(free, 0))} of quota left ({remote_ops.human_bytes(usage)} of "
         f"{remote_ops.human_bytes(total)} used); it will probably fail partway. Free space, or "
-        "ask for more, first -- already stored objects are kept and the next run resumes."
+        "ask for more, first."
     )
 
 

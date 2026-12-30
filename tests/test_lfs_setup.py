@@ -13,6 +13,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from git_remote_seafile import cli  # noqa: E402
+from git_remote_seafile.report import CommandReport  # noqa: E402
 from git_remote_seafile.lfs_setup import broken_lfs_address, run_lfs_setup, stale_lfs_destination  # noqa: E402
 
 
@@ -42,6 +44,14 @@ class _Repo(unittest.TestCase):
         with patch("sys.stdout", out), patch("sys.stderr", err):
             rc = run_lfs_setup(list(args))
         return rc, out.getvalue(), err.getvalue()
+
+    def doctor(self):
+        report = CommandReport()
+        out, err = io.StringIO(), io.StringIO()
+        with patch("sys.stdout", out), patch("sys.stderr", err):
+            cli._doctor_lfs(report)
+            report.finish()
+        return out.getvalue() + err.getvalue()
 
     def cfg(self, key):
         return git(self.repo, "config", "--local", "--get", key).stdout.strip()
@@ -331,6 +341,126 @@ class TestLfsSetup(_Repo):
         with patch("git_remote_seafile.lfs_setup._git", side_effect=fake):
             rc, out, err = self.setup_lfs()
         self.assertIn("Git LFS itself is not installed", out)
+
+
+class WhatWinsOverTheSettings(_Repo):
+    """W762: Git LFS reads what git reads, and only ``.git/config`` was looked at: the large files went to the other place."""
+
+    def setUp(self):
+        super().setUp()
+        git(self.repo, "remote", "add", "origin", "seafile://testlib/NEW")
+        git(self.repo, "config", "extensions.worktreeConfig", "true")
+
+    def test_a_setting_of_another_file_is_not_called_done(self):
+        for key, value in (("lfs.customtransfer.seafile.args", "lfs-transfer seafile://testlib/OLD"), ("lfs.customtransfer.seafile.path", "other"), ("lfs.standalonetransferagent", "other")):
+            with self.subTest(key=key):
+                git(self.repo, "config", "--worktree", key, value)
+                for _again in range(2):
+                    rc, out, err = self.setup_lfs()
+                    self.assertNotEqual(rc, 0)
+                    self.assertNotIn("stores large files in", out + err)
+                    self.assertIn(f"{key} is still '{value}'", out + err)
+                    if not key.endswith("args"):
+                        self.assertIn(f"{key} is still '{value}'", self.doctor())
+                    self.assertIn("--show-origin", out + err)
+                git(self.repo, "config", "--worktree", "--unset", key)
+                self.assertEqual(self.setup_lfs()[0], 0)
+
+    def test_a_password_in_the_other_value_is_not_shown(self):
+        for args in ("lfs-transfer seafile://https://me:s3cret@h.example/lib/x", 'lfs-transfer "seafile://https://me:s3 cret@h.example/lib/x"', "lfs-transfer seafile://me:s3cret%40lib/x",
+                     "lfs-transfer seafile::https://me:s3cret@h.example/lib/x"):
+            with self.subTest(args=args):
+                git(self.repo, "config", "--worktree", "lfs.customtransfer.seafile.args", args)
+                rc, out, err = self.setup_lfs()
+                self.assertNotEqual(rc, 0)
+                self.assertIn("may hold a password", out + err)
+                self.assertNotRegex(out + err + self.doctor(), "s3|cret")
+        git(self.repo, "config", "--worktree", "--unset", "lfs.customtransfer.seafile.args")
+        git(self.repo, "config", "lfs.customtransfer.seafile.path", "other")
+        git(self.repo, "config", "lfs.customtransfer.seafile.args", "run https://me:s3cret@h.example/x")
+        self.assertNotRegex("".join(map(str, self.setup_lfs())), "s3|cret")
+
+    def test_one_library_of_the_accounts_settings_is_the_persons_choice(self):
+        git(self.repo, "config", "--global", "lfs.customtransfer.seafile.args", "lfs-transfer seafile://common/lfs")
+        self.assertIsNone(stale_lfs_destination())
+        self.assertEqual(self.doctor(), "")
+
+    def test_the_check_reads_what_git_lfs_reads(self):
+        self.assertEqual(self.setup_lfs()[0], 0)
+        self.assertIsNone(stale_lfs_destination())
+        git(self.repo, "config", "--worktree", "lfs.customtransfer.seafile.args", "lfs-transfer seafile://testlib/OLD")
+        self.assertEqual(stale_lfs_destination(), ("seafile://testlib/OLD", ["seafile://testlib/NEW"]))
+        git(self.repo, "config", "--worktree", "lfs.customtransfer.seafile.args", 'lfs-transfer "seafile://testlib/N$W"')
+        self.assertEqual(broken_lfs_address(), "seafile://testlib/N$W")
+
+    def test_a_setting_that_stands_twice_says_what_helps(self):
+        for n in "12":
+            git(self.repo, "config", "--add", "lfs.customtransfer.seafile.args", f"lfs-transfer seafile://testlib/OLD{n}")
+        rc, out, err = self.setup_lfs()
+        self.assertNotEqual(rc, 0)
+        self.assertIn("--unset-all lfs.customtransfer.seafile.args", out + err)
+
+
+class TheHookThatUploads(_Repo):
+    """W761: with a pre-push hook of another tool a push left the large files in the clone, and nothing said so."""
+
+    def setUp(self):
+        super().setUp()
+        git(self.repo, "remote", "add", "origin", "seafile://testlib/x")
+
+    def hook(self, where, text, mode=0o755):
+        where.mkdir(parents=True, exist_ok=True)
+        (where / "pre-push").write_text(text, encoding="utf-8")
+        (where / "pre-push").chmod(mode)
+
+    def test_one_that_does_not_call_git_lfs_is_named(self):
+        own = self.repo / ".git" / "hooks"
+        self.hook(own, "#!/bin/sh\nexit 0\n")
+        self.assertEqual(self.doctor(), "")          # Git LFS has nothing to do with this program yet
+        for where in (own, self.repo / "tools hooks"):
+            with self.subTest(where=where.name):
+                if where != own:
+                    self.hook(own, "#!/bin/sh\ngit lfs pre-push \"$@\"\n")          # not the one that git runs
+                    git(self.repo, "config", "core.hooksPath", "tools hooks")
+                    self.hook(where, "#!/bin/sh\nexit 0\n")
+                rc, out, err = self.setup_lfs()
+                self.assertEqual(rc, 0)
+                for said in (out + err, self.doctor()):
+                    self.assertIn("a push leaves them in this clone only", said)
+                    self.assertIn("git lfs push --all", said)
+                    self.assertIn(where.name, said)
+
+    def test_a_comment_calls_nothing(self):
+        self.hook(self.repo / ".git" / "hooks", "#!/bin/sh\n# git lfs pre-push was here\nexit 0\n")
+        _rc, out, err = self.setup_lfs()
+        self.assertIn("does not name Git LFS", out + err)
+
+    def test_none_at_all_is_said_once_files_are_tracked(self):
+        self.setup_lfs()
+        (self.repo / "sub").mkdir()
+        (self.repo / "sub" / ".gitattributes").write_text("*.bin filter=lfs diff=lfs merge=lfs -text\n", encoding="utf-8")
+        self.assertEqual(self.doctor(), "")
+        git(self.repo, "add", ".")
+        for where in (None, "/dev/null"):
+            with self.subTest(hooks=where):
+                if where:
+                    git(self.repo, "config", "core.hooksPath", where)
+                self.assertIn("there is no hook", self.doctor())
+                self.assertIn("a push leaves them in this clone only", "".join(map(str, self.setup_lfs())))
+
+    def test_the_one_of_git_lfs_and_none_at_all_are_well(self):
+        for text in (None, '#!/bin/sh\ngit lfs pre-push "$@"\n', '#!/bin/sh\nexec git-lfs pre-push "$@"\n'):
+            with self.subTest(text=text):
+                if text:
+                    self.hook(self.repo / ".git" / "hooks", text)
+                _rc, out, err = self.setup_lfs()
+                self.assertNotIn("pre-push", out + err + self.doctor())
+
+    @unittest.skipIf(os.name == "nt", "Windows has no such bit")
+    def test_one_that_git_does_not_run_is_named(self):
+        self.hook(self.repo / ".git" / "hooks", '#!/bin/sh\ngit lfs pre-push "$@"\n', 0o644)
+        _rc, out, err = self.setup_lfs()
+        self.assertIn("is not executable", out + err)
 
 
 class NoPasswordInTheSettings(_Repo):

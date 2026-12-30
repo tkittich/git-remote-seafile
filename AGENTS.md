@@ -24,7 +24,7 @@ this file is the part that is easy to get wrong.
    `python tests/two_writer_sweep.py -j 12 <part of a pair>`, on a clone of the tree, before the commit. After a change to what is stored, to a message about damage or to a folder that is
    made: `python tests/damage_sweep.py -j 12 [kind/command ...]` (every stored file and folder deleted or damaged, then every command; about 15 minutes in full).
    After a change to a message, a check at the start or what a stopped command leaves: `--modes killed,unsent,unheard` of the failure sweep (Linux) and `python tests/state_sweep.py -j 12 [kind/command ...]`.
-   Every kind of search, and which of them a release begins with, is in `SEARCHES.md` of the specs.
+   Every kind of search, which cause each one finds best, and what nobody has looked at yet is in `SEARCHES.md` of the specs: read it before a hunt, and bring it up to date the same day, as `ROOT_CLASSES.md`.
    **Before you write** a fix, list every caller of what you change and answer five questions, in the commit message or the find's row:
    **What worked before and can now stop or refuse** (a new error, a check now asked of a repository that never met it; run one such old repository: W517's first fix would have
    refused every upgrade with one unreadable file in an old commit)? **What else writes or deletes this** (every writer takes the rule, class S)?

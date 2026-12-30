@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, NamedTuple, TYPE_CHECKING, TypeVar
 
 from git_remote_seafile.client import UPLOAD_RESTARTS, HashingReader, SeafileAPIError, UploadCorruptedError, UploadSourceChangedError, status_of
+from git_remote_seafile.repolog import OutcomeUnknown
 
 from ..report import shown as shown_name
 from ..url import with_url
@@ -428,7 +429,7 @@ def _upload_all(
     3-4 and a rise after it, which is why the search has patience.  Directories are created up front in this thread; each worker
     thread then uses a client of its own (a ``requests`` session is not meant to
     be shared).  The first *server* failure stops the queue and is raised once the
-    running uploads have finished -- the next run resumes from what landed.  A file
+    running uploads have finished; what landed is listed first, so that the next run uses it (:func:`_keep_what_arrived`).  A file
     that changed (or vanished) after it was hashed is that file's problem, not the
     server's: the rest of the queue still goes up, so one live file, such as a
     database something keeps writing, does not throw away hours of upload, and the
@@ -564,16 +565,34 @@ def _upload_all(
         more = (f"; {len(changed)} file(s) also changed while the run was in progress"
                 if changed else "")
         raise common.SnapshotError(
-            f"{len(failed)} payload upload(s) failed (the next run resumes); first: {failed[0]}{more}"
+            f"{len(failed)} payload upload(s) failed; first: {failed[0]}{more}. {_keep_what_arrived(run)}"
         )
     if changed and not skip_changing:
         raise common.SnapshotError(
             f"{len(changed)} payload file(s) changed while the run was in progress; every "
-            f"other file was uploaded and the next run resumes. First: {changed[0]}. Stop "
+            f"other file was uploaded. First: {changed[0]}. Stop "
             "whatever writes them, leave them out with --exclude, or pass "
-            "--payload-skip-changing to snapshot the rest without them"
+            f"--payload-skip-changing to snapshot the rest without them. {_keep_what_arrived(run)}"
         )
     return sorted(set(changed_paths))
+
+
+def _keep_what_arrived(run: Any) -> str:
+    """List the uploads of a run that fails, in an entry of its own, and say what the next run makes of them.
+
+    An upload that no entry lists is never used again: a first backup that never went through in one run uploaded everything each time, and left a whole copy behind (W764)."""
+    if not run.fresh:
+        return "Run it again"
+    run.indexes = ()          # one that was written before does not name them all
+    try:
+        if run.list_replacements(all_uploads=True):
+            return f"The {len(run.fresh)} large file(s) that this run did store are listed in the repository, and the next run does not upload them again"
+    except OutcomeUnknown as exc:
+        return f"Whether what this run did store is listed in the repository is not known ({exc}); the next run uploads what is not"
+    except (SeafileAPIError, RuntimeError, ValueError, OSError) as exc:          # RuntimeError: what the log refuses
+        return f"What this run did store could not be listed ({type(exc).__name__}: {exc}), so the next run uploads it again, and `gc` deletes the first copies later"
+    return ("Nothing was pushed to this repository yet, so the next run uploads everything again, and `gc` deletes the first copies later. When a first run is too large to get through at once, "
+            "push any small commit to a branch of its own there first: from then on a run that fails keeps what it stored")
 
 
 def manifest_of(git_dir: Path, source: Path, commit: str) -> "dict[str, Any] | None":
@@ -810,9 +829,9 @@ def verify_payload_after_push(
     machine that removes an object between that listing and the ref landing: the
     retention run takes no remote lock, and a lock would not help, because the
     push verifies before it takes the lock.  The window is a few minutes at
-    most, so one more listing here finds what it took.  An object the source
-    still holds as it was is uploaded again; anything else is reported, because
-    a snapshot just pushed cannot be restored without it.  ``pushed`` covers the
+    most, so one more listing here finds what it took.  It is reported, because
+    a snapshot just pushed cannot be restored without it; the next run uploads
+    what the source still holds as it was.  ``pushed`` covers the
     older snapshots the same push carried, which ``manifest`` does not name.
     """
     current = {item["sha256"]: item for item in (manifest or {}).get("files") or []}
@@ -830,7 +849,6 @@ def verify_payload_after_push(
         kind = RecordedLost if missing <= set(_session(client, rid, base).lost) else common.SnapshotError
         raise kind(
             f"the snapshot was pushed, but {len(missing)} payload object(s) it names are missing "
-            f"from the server and the source no longer has them as they were (e.g. {sample})"
-            f"{which}; a restore of the snapshots that name them would fail. Take a new "
-            "snapshot once the files are back"
+            f"from the server (e.g. {sample}){which}; a restore of the snapshots that name them would fail. "
+            "Run the snapshot again: it uploads every one that the source still has as it was"
         )

@@ -217,8 +217,8 @@ def push_kept_branches(git_dir: Path, work_tree: Path, remote: str, branch: str)
             named = payload_upload.manifest_of(git_dir, work_tree, tip)
             # Only what the source still holds as it was can be asked of the source; anything else that is nowhere is recorded lost, so that the branch goes (as for any older snapshot).
             manifest = None if named is None else {"files": [i for i in named["files"] if payload_upload._unchanged(work_tree, i["path"], i["size"], i["mtime_ns"])]}
-            pushed = payload_upload.verify_payload_before_push(git_dir, work_tree, remote, on_remote, tip, manifest)
-            try:
+            try:          # the uploads too: what is kept of a branch that failed is not the next one's (check of W764)
+                pushed = payload_upload.verify_payload_before_push(git_dir, work_tree, remote, on_remote, tip, manifest)
                 proc = gitrun.git(git_dir, work_tree, ["push", *payload_upload.push_options(), remote, f"refs/heads/{name}:refs/heads/{name}"],
                                   cwd=work_tree, check=False, status=f"pushing {name}", live_stderr=True, stall_limit=None)
             finally:

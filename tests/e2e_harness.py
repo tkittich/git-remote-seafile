@@ -687,6 +687,8 @@ class _Handler(BaseHTTPRequestHandler):
                     files[target] = files[key]
                     self.stub.copy_stamp(rid, key, target)
                     self.stub.touch(rid, target)
+                made = self.stub.dirs.setdefault(rid, set())          # and the folders in it that hold nothing (server_contract)
+                made.update([dst_parent + "/" + name + d[len(src):] for d in made if d == src or d.startswith(src + "/")])
             return self._send(200, b'{"success":true}')
 
         if path.startswith(("/upload/", "/update/")):

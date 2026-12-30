@@ -38,6 +38,7 @@ import seafile_snapshot as snap  # noqa: E402
 from e2e_harness import REPO_ID, SeafileStub, make_helper_env  # noqa: E402
 from git_remote_seafile.client import SeafileAPIError  # noqa: E402
 from git_remote_seafile.client import SeafileClient  # noqa: E402
+from git_remote_seafile.repolog import LogError, OutcomeUnknown  # noqa: E402
 
 try:
     from _helpers import remove_tree, requires_non_ascii_names  # noqa: E402
@@ -1959,11 +1960,131 @@ class PayloadDefaultAndSafeguardTests(_PayloadFixture):
         rc, out, err = self.snapshot()
         self.assertNotEqual(rc, 0)
         self.assertIn("payload upload(s) failed", out + err)
-        self.assertIn("the next run resumes", out + err)
+        self.assertIn("Run it again", out + err)          # nothing arrived
         del self.stub.faults["upload"]
         rc, out, err = self.snapshot()
         self.assertEqual(rc, 0, out + err)
         self.assertEqual(self.object_count(), 6)
+
+    def _refusing(self, data):
+        """Every upload of *data* is refused; the other files arrive."""
+        original = SeafileClient.upload_file
+
+        def upload(client, rid, parent, name, content, *a, **kw):
+            if name.startswith(_sha(data)):
+                raise SeafileAPIError("HTTP 500 refused")
+            return original(client, rid, parent, name, content, *a, **kw)
+
+        return unittest.mock.patch.object(SeafileClient, "upload_file", upload)
+
+    def test_a_run_that_fails_keeps_what_arrived(self):
+        """W764: each run that failed uploaded every large file again, so a first backup that never went through in one run never ended."""
+        self.assertEqual(self.snapshot()[0], 0)          # the repository has a log
+        before = self.object_count()
+        new = [os.urandom(2000 + 10 * i) for i in range(4)]
+        for i, data in enumerate(new):
+            (self.src / f"new{i}.bin").write_bytes(data)
+        with self._refusing(new[0]), _one_upload_at_a_time():          # the smallest goes last
+            for _run in range(3):
+                rc, out, err = self.snapshot()
+                self.assertNotEqual(rc, 0)
+                self.assertIn("1 payload upload(s) failed", out + err)
+                self.assertEqual(self.object_count(), before + 3)
+                self.assertIn("does not upload them again" if _run == 0 else "Run it again", out + err)
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.object_count(), before + 4)
+        rc, out, err, into = self.restore("after-failures")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual([(into / f"new{i}.bin").read_bytes() for i in range(4)], new)
+
+    def test_a_run_that_fails_because_one_file_changes_keeps_the_others(self):
+        self.assertEqual(self.snapshot()[0], 0)
+        before = self.object_count()
+        for i in range(3):
+            (self.src / f"new{i}.bin").write_bytes(os.urandom(2000 + 10 * i))
+        real = snap.payload_upload._unchanged
+        with unittest.mock.patch.object(snap.payload_upload, "_unchanged", lambda source, rel, *a: rel != "new0.bin" and real(source, rel, *a)):
+            for _run in range(2):
+                rc, out, err = self.snapshot()
+                self.assertNotEqual(rc, 0)
+                self.assertIn("changed while the run was in progress", out + err)
+                self.assertEqual(self.object_count(), before + 2)
+
+    def test_a_run_that_fails_says_when_the_next_one_starts_over(self):
+        first = max((self.big1, self.big2), key=len)
+        last = self.big1 if first is self.big2 else self.big2
+        with self._refusing(last), _one_upload_at_a_time():
+            rc, out, err = self.snapshot()
+        self.assertNotEqual(rc, 0)
+        self.assertIn("Nothing was pushed to this repository yet, so the next run uploads everything again", out + err)
+        self.assertEqual(self.snapshot()[0], 0)
+        (self.src / "new.bin").write_bytes(os.urandom(5000))
+        (self.src / "smaller.bin").write_bytes(refused := os.urandom(2000))
+        for why, told in ((SeafileAPIError("HTTP 503"), "could not be listed (SeafileAPIError: HTTP 503), so the next run uploads it again"),
+                          (LogError("a cleanup took it"), "could not be listed (LogError: a cleanup took it), so the next run uploads it again"),
+                          (OutcomeUnknown("no answer"), "is not known (no answer); the next run uploads what is not")):
+            with self._refusing(refused), _one_upload_at_a_time(), unittest.mock.patch("git_remote_seafile.repolog.commit", side_effect=why):
+                rc, out, err = self.snapshot()
+            self.assertNotEqual(rc, 0)
+            self.assertIn(told, out + err)
+            self.assertIn("HTTP 500 refused", out + err)          # why the run failed stays the first thing said
+
+    def test_a_set_aside_branch_that_fails_does_not_stop_the_next(self):
+        """Check of W764: the second was handed the list of what the first had stored, so its push was refused, for a reason that was not true."""
+        self.assertEqual(self.snapshot()[0], 0)
+        vault = self.vault / ".git" if (self.vault / ".git").is_dir() else self.vault
+        base = _git(self.vault, "rev-parse", "refs/heads/snapshot").strip()
+        contents = {}
+        for tag in "ab":          # two snapshots that were never sent, each with files of its own
+            for i in range(3):
+                contents[f"{tag}{i}.bin"] = os.urandom(2000 + 10 * i)
+                (self.src / f"{tag}{i}.bin").write_bytes(contents[f"{tag}{i}.bin"])
+            with unittest.mock.patch.object(snap.remote_ops, "push_snapshot", side_effect=snap.common.SnapshotError("stopped before the push")):
+                rc, out, err = self.snapshot()
+            self.assertIn("stopped before the push", out + err)
+            self.assertNotEqual(_git(self.vault, "rev-parse", "refs/heads/snapshot").strip(), base)
+            _git(self.vault, "update-ref", f"refs/heads/snapshot-kept-{tag}", _git(self.vault, "rev-parse", "refs/heads/snapshot").strip())
+            _git(self.vault, "update-ref", "refs/heads/snapshot", base)
+            for i in range(3):          # the second snapshot does not have the files of the first
+                os.replace(self.src / f"{tag}{i}.bin", self.case / f"{tag}{i}.bin")
+        for name in contents:
+            os.replace(self.case / name, self.src / name)          # as they were, times too
+        before = self.object_count()
+
+        def send() -> "tuple[bool, str]":
+            from git_remote_seafile import payload2
+            payload2.reset()
+            said = io.StringIO()
+            with unittest.mock.patch.dict(os.environ, self.env), contextlib.redirect_stderr(said), contextlib.redirect_stdout(said), _one_upload_at_a_time():
+                return snap.remote_ops.push_kept_branches(vault, self.src, self.remote, "snapshot"), said.getvalue()
+
+        with self._refusing(contents["a0.bin"]):
+            ok, said = send()
+        self.assertFalse(ok)
+        self.assertIn("the set-aside branch snapshot-kept-a was not sent", said)
+        self.assertIn("The 2 large file(s) that this run did store are listed", said)
+        self.assertNotIn("snapshot-kept-b was not sent", said)
+        self.assertTrue(self.remote_ref("refs/heads/snapshot-kept-b"))
+        self.assertEqual(self.object_count(), before + 5)
+        ok, said = send()
+        self.assertTrue(ok, said)
+        self.assertEqual(self.object_count(), before + 6)
+
+    def test_a_small_push_first_lets_a_new_repository_keep_them(self):
+        """The way out that the message and SNAPSHOT.md give."""
+        small = self.src.parent / "small"
+        env = {**os.environ, **self.env, "GIT_AUTHOR_NAME": "x", "GIT_AUTHOR_EMAIL": "x@example.invalid", "GIT_COMMITTER_NAME": "x", "GIT_COMMITTER_EMAIL": "x@example.invalid"}
+        for args in (["init", "-q", str(small)], ["-C", str(small), "commit", "-q", "--allow-empty", "-m", "start"], ["-C", str(small), "push", "-q", self.remote, "HEAD:refs/heads/start"]):
+            subprocess.run(["git", *args], check=True, env=env, capture_output=True)
+        last = min((self.big1, self.big2), key=len)
+        with self._refusing(last), _one_upload_at_a_time():
+            for _run in range(2):
+                self.assertNotEqual(self.snapshot()[0], 0)
+                self.assertEqual(self.object_count(), 1)
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.object_count(), 2)
 
 
 class PayloadHistoryReadTests(_PayloadFixture):

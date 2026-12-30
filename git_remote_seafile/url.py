@@ -153,6 +153,8 @@ def library_address(address: str, server: str) -> str:
 def without_password(typed: str) -> str:
     """An address as this tool keeps and prints it, taken where it is typed or read back: the user name and password in it are never used, and what is not kept is in no
     message, no setting and no reflog (W641).  An address stays as it is when what is left would name another place: ``team@files`` is a library name too."""
+    if gits := _gits_prefix(typed):
+        return gits + without_password(typed[len(gits):])
     bare = _without_userinfo(typed)
     if "://" not in typed or bare == typed and "@" not in typed:
         return typed
@@ -226,12 +228,21 @@ def mask_place(address: "SeafileURL") -> "tuple[str, str]":
 _EMAIL_AND_MORE = re.compile(r"[^@\s/]+@[^@\s/:]+\.[^@\s/:]+:[^\s/]")
 
 
+def _gits_prefix(url: str) -> str:
+    """What stands before an address of ours that has git's ``seafile::``, a prefix twice or one cut short; ``""`` for ``seafile://https://``, which is an ordinary spelling."""
+    found = re.match(r"(?i)(?:\s*seafile:(?://|:)?\s*)+(?=https?:/|seafile:)", url)
+    return found.group() if found and found.group().lower() != "seafile://" else ""
+
+
 def _without_userinfo(url: str) -> str:
     """*url* without what stands before the ``@``; it may be another place then (``team@files`` is a library name).
 
     ``seafile://https://host/...`` is a common spelling, so the ``seafile://`` prefix is taken off before
     parsing and put back: urlparse then sees the *inner* scheme's authority, which is where a password is.
+    So is git's own ``seafile::`` before an address (W760).
     """
+    if gits := _gits_prefix(url):
+        return gits + _without_userinfo(url[len(gits):])
     prefix = ""
     body = url
     if url[:10].lower() == "seafile://":

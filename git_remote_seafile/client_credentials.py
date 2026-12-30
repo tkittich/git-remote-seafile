@@ -35,6 +35,7 @@ _APPROVED: "set[tuple[str, str, str]]" = set()
 _APPROVED_LOCK = threading.Lock()
 
 _SAID_UNUSED: "list[bool]" = []
+_SAID_PASSED_OVER: "list[tuple[str, str]]" = []
 
 
 def _without_login(server: str) -> str:
@@ -204,7 +205,7 @@ class _CredentialsMixin(ClientHost):
             cfg = json.loads(config_path.read_text(encoding="utf-8-sig"))          # Windows PowerShell writes a mark first
             cfg_server = cfg.get("server")
             cfg_token = cfg.get("token")
-            cfg_user = cfg.get("username") or cfg.get("user")
+            cfg_user = str(cfg.get("username") or cfg.get("user") or "")
             # The account name belongs to the server the file names (CREDENTIAL.md D2): a file
             # written for server A must not make a lookup for server B ask under A's account.
             if cfg_user and not self.username and (not cfg_server or self._may_replace_server_url(cfg_server)):
@@ -256,6 +257,7 @@ class _CredentialsMixin(ClientHost):
             return False
         self._adopt_token(outcome.found.token, "the token from the git credential helper")
         self._git_credential_username = outcome.found.username
+        self._say_what_was_passed_over(f"the login of {outcome.found.username} in git's credential store")
         return True
 
     def _git_credential_worked(self) -> None:
@@ -330,7 +332,7 @@ class _CredentialsMixin(ClientHost):
                         raise LookupError("accounts.db could not be copied")
                     row = self._account_row(con)
                 except LookupError:
-                    self._accounts_db_note = f"{db_path} could not be read (the Seafile client may be writing it: try again)"          # W395
+                    self._accounts_db_note = self._accounts_db_unread = f"{db_path} could not be read (the Seafile client may be writing it: try again)"          # W395
                     continue
             if row and row[0] and (row[1] or not require_token):
                 # The account's URL is the one the desktop client works with,
@@ -341,9 +343,18 @@ class _CredentialsMixin(ClientHost):
                     self.server_url = row[0].rstrip("/")
                 self._adopt_token(row[1], "the token in the Seafile client's accounts.db")
                 if row[2] and not self.username:
-                    self.username = row[2]
+                    self.username = str(row[2])
+                self._say_what_was_passed_over(f"the login of {row[2] or 'an account it does not name'} in {db_path}")
                 return True
         return False
+
+    def _say_what_was_passed_over(self, used: str) -> None:
+        """An accounts.db that could not be read, and the login *used* instead: it may be another person's, whose library of the same name the push goes to (W763)."""
+        unread = getattr(self, "_accounts_db_unread", "")
+        if unread and (unread, used) not in _SAID_PASSED_OVER:
+            _SAID_PASSED_OVER.append((unread, used))          # once: a snapshot makes a client for each upload at a time
+            sys.stderr.write(f"Warning: {unread}; {used} is used instead.\n")
+            sys.stderr.flush()
 
     def _missing_credentials_message(
         self,
@@ -391,8 +402,9 @@ class _CredentialsMixin(ClientHost):
                 "(or run 'git-remote-seafile login')"
             )
         if require_token:
+            unread = getattr(self, "_accounts_db_unread", "")
             return (
-                "Could not find Seafile credentials. Set SEAFILE_SERVER and SEAFILE_TOKEN "
+                f"Could not find Seafile credentials{f' ({unread})' if unread else ''}. Set SEAFILE_SERVER and SEAFILE_TOKEN "
                 "or configure ~/.git-seafile.json (or run 'git-remote-seafile login')"
             )
         return (

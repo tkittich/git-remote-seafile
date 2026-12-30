@@ -116,6 +116,7 @@ cli.py:_doctor_history | [ok] | stdout | {}
 cli.py:_doctor_lfs | Warning | stdout | Git LFS in this repository
 cli.py:_doctor_lfs | Warning | stdout | Git LFS runs its agent
 cli.py:_doctor_lfs | Warning | stdout | where Git LFS sends large
+cli.py:_doctor_lfs | Warning | stdout | {}
 cli.py:_doctor_old_format | Warning | stdout | cannot tell whether this repository
 cli.py:_doctor_old_format | Warning | stdout | {}
 cli.py:_doctor_settings | [ok] | stdout | every setting is at its
@@ -166,6 +167,7 @@ client_credentials.py:_CredentialsMixin._credentials_from_config_file | Warning 
 client_credentials.py:_CredentialsMixin._git_credential_failed | Warning | stderr | could not erase the stale
 client_credentials.py:_CredentialsMixin._load_credentials | Note | stderr | SEAFILE_TOKEN is set without SEAFILE_SERVER,
 client_credentials.py:_CredentialsMixin._note_plaintext_token | Notice | stderr | the token in {} is
+client_credentials.py:_CredentialsMixin._say_what_was_passed_over | Warning | stderr | {}; {} is used instead.
 client_dirs.py:_DirectoryMixin._drop_mkdir_copies | Warning | stderr | {} appeared beside {} as
 client_dirs.py:_DirectoryMixin._drop_mkdir_copies | Warning | stderr | {} is a numbered copy
 client_dirs.py:_DirectoryMixin._drop_mkdir_copies | Warning | stderr | {} is beside {}; it
@@ -278,7 +280,7 @@ lfs_setup.py:run_lfs_setup | Warning | stdout | git-remote-seafile is not on you
 lfs_setup.py:run_lfs_setup | Warning | stdout | lfs.standalonetransferagent is 'seafile' here, which
 lfs_setup.py:run_lfs_setup | Warning | stdout | nothing is sent to Seafile
 lfs_setup.py:run_lfs_setup | Warning | stdout | the address was written so
-lfs_setup.py:run_lfs_setup | Warning | stdout | {}
+lfs_setup.py:run_lfs_setup | Warning | stdout | {} | x2
 listing.py:make_again | Note | value | {}. That folder is taken
 login.py:_store_in_git | Error | stderr | git's credential store did not
 login.py:_store_in_git | Error | stderr | the token is in git's

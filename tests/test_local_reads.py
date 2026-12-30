@@ -48,6 +48,7 @@ READS = {
     "git_util.py:_made_by": "the process of a push's scratch folder: absent or no number is none, anything else is an error and the folder stays",
     "git_util.py:create_packfile": "scratch files git has just written",
     "helper.py:_notice_due": "the notice is shown once more",
+    "lfs_setup.py:hook_without_lfs": "said: whether a push uploads large files is not known",
     "login.py:_held": "refused: writing would drop the account in it",
     "login.py:_why_the_file": "the write that follows refuses",
     "packs.py:_read_pack_state": "downloaded again",

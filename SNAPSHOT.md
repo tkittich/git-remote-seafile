@@ -731,7 +731,12 @@ costs the vault's disk and download once, so run it monthly, not nightly; a
 failure exits 1 and keeps the directory for inspection, unless it came before the first
 file was written (nothing at the address, no such branch): then nothing is left.
 
-An interrupted run resumes: objects already uploaded are skipped, and the hash
+A run that fails while it uploads large files first lists the ones that did arrive, so
+the next run does not upload them again. Two cases start over, and leave copies that `gc`
+deletes later: a run that was killed, and a run into a repository that nothing was ever pushed
+to. For a first backup that may not get through in one run, push any small commit to a
+branch of its own at that address first (`git push <address> HEAD:refs/heads/start`), and once the
+backup is there make its branch the default one (`git-remote-seafile set-head <address> snapshot`). The hash
 cache is saved about once a minute while a tree is hashed (and when an upload then
 fails), so a killed run re-reads only what it had not reached.
 
