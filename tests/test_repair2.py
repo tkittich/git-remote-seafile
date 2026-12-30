@@ -71,7 +71,7 @@ class Repair2Tests(unittest.TestCase):
         outside.mkdir()
         done = self.repair(cwd=outside)
         self.assertIn("Repaired 1 ref(s)", done.stdout)
-        self.assertIn("Took the missing objects of 1 ref(s) from retired packfiles the log still keeps.", done.stdout + done.stderr)
+        self.assertIn("Took the missing objects of 1 ref(s) from packfiles that were no longer in use.", done.stdout + done.stderr)
         self.assertNotIn(lost, {p.name for p in self.head().state.packs})
         dst = self.work / f"clone-{self.tag}"
         run_git(["clone", URL, str(dst)], self.work, self.env)
@@ -91,7 +91,7 @@ class Repair2Tests(unittest.TestCase):
             del self.files[f"{REPO}/objects/pack2/{pack.name}"]
         self.files[f"{REPO}/objects/pack2/keep.txt"] = b""          # the folder itself is there
         done = self.repair(cwd=folder)
-        self.assertIn("Took the missing objects of 1 ref(s) from retired packfiles the log still keeps.", done.stdout + done.stderr)
+        self.assertIn("Took the missing objects of 1 ref(s) from packfiles that were no longer in use.", done.stdout + done.stderr)
         self.assertEqual(self.head().state.broken, ())
         dst = self.work / f"clone-{self.tag}"
         run_git(["clone", URL, str(dst)], self.work, self.env)

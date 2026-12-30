@@ -152,13 +152,13 @@ def _holds(store: "Store", path: str, sha: str) -> bool:
     return found == sha
 
 
-def whole_copy(store: "Store", folder: str, sha: str, names: "dict[str, dict]", size: "int | None" = None, *, read: bool = True, unread: bool = True) -> "str | None":
+def whole_copy(store: "Store", folder: str, sha: str, names: "dict[str, dict]", size: "int | None" = None, *, read: bool = True, unread: bool = True, sure: bool = False) -> "str | None":
     """Which of the tombstones of *sha* in *names* (name -> listed entry) to rename back.  **The one place that chooses**: the first by name was taken, and where that copy was cut short and another
     was whole, the short one took the object's name (W509).  ``None``: no copy, none is the object, or it could not be told.
 
     One file id is one content: when a single id is left at the wanted *size* (or at any, when the caller does not know the size) it is taken unread, as every reader hashes what it gets.
     Everything else is read, or with ``read=False`` (a run with a time budget) left where it is for ``get`` and ``status --verify``.  With ``unread=False`` nothing is taken unread: it is to replace
-    something."""
+    something.  *sure*: a copy that could not be read is an error, so ``None`` means that every one was read and is damaged."""
     copies = [n for n, e in sorted(names.items()) if (m := TOMBSTONE.match(n)) and m.group(1) == sha and e.get("type") != "dir"]
     likely = [n for n in copies if size is None or names[n].get("size") == size]
     ids = {names[n].get("id") for n in likely}
@@ -173,6 +173,8 @@ def whole_copy(store: "Store", folder: str, sha: str, names: "dict[str, dict]", 
                 return name
         except (SeafileAPIError, OSError) as exc:          # requests' own errors are OSErrors
             failed = exc
+    if failed is not None and sure:
+        raise failed
     if failed is not None:          # not judged, so nothing is renamed, and the caller reports the object as not brought back
         sys.stderr.write(f"Note: of {len(copies)} copies of {sha[:12]}... none that could be read is whole, and one could not be read ({type(failed).__name__}); they stay where they are: run it again\n")
         sys.stderr.flush()
@@ -185,7 +187,7 @@ def rename_whole_back(store: "Store", folder: str, sha: str, names: "dict[str, d
     if name is None:
         report.failed.append(sha)
         return
-    _rename_back(store, folder, name, sha, names[name], report)
+    rename_back(store, folder, name, sha, names[name], report)
 
 
 def _take_the_name(store: "Store", folder: str, name: str, sha: str, entry: "dict", present: "dict | None") -> bool:
@@ -204,7 +206,7 @@ def _take_the_name(store: "Store", folder: str, name: str, sha: str, entry: "dic
         if now is None or any(e.get("name") == sha for e in now.entries):
             return False
     report = Recovery()
-    _rename_back(store, folder, name, sha, entry, report)
+    rename_back(store, folder, name, sha, entry, report)
     return sha in report.renamed_back
 
 
@@ -239,7 +241,7 @@ def rescue(store: "Store", sha: str, size: "int | None" = None, *, damaged: bool
     return restore_from_trash(store, sha, damaged=damaged)
 
 
-def _rename_back(store: "Store", folder: str, name: str, sha: str, entry: "dict", report: Recovery) -> None:
+def rename_back(store: "Store", folder: str, name: str, sha: str, entry: "dict", report: Recovery) -> None:
     try:
         store.client.rename_entry_result(store.repo_id, f"{folder}/{name}", sha)
     except SeafileAPIError:

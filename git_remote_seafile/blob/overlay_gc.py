@@ -23,7 +23,7 @@ safe (it only un-quarantines), so a busy writer makes a run that does nothing, n
 rename); a ``.done`` written after a tombstone without its re-read would make the run neither adoptable nor listed in any inventory.  The run's own tombstones are rescued from the **proved**
 settle state (F2); the inventory (unproved) serves the earlier runs' tombstones and the adoption.  A run that adopted **all** the tombstones of a dead run names it in its ``.done`` body
 (``"adopted"``): that run is closed, so it is not adopted again and does not make every later run inventory every folder (F3).  A duplicate with the
-tombstone's file id goes (``_delete_own``; ``recover._rename_back`` removes the ``<sha> (n)`` a rename landed as: F8).
+tombstone's file id goes (``_delete_own``; ``recover.rename_back`` removes the ``<sha> (n)`` a rename landed as: F8).
 """
 
 from __future__ import annotations
@@ -300,7 +300,12 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
         raise DeadRun(f"the re-read could not be proved after {proof.ROOT_TRIES} roots ({exc}): this run ends here and a later run adopts its tombstones") from None
     # The re-read is structural only: ``verdict(None)`` skips the clock checks (round 22, the first run on a real server: a put that wrote a file a second after the run file made
     # ``now < newest`` read as "the server's clock stepped back" and sent every tombstone back).  Those checks were made at step (3), on the read the decision came from.
-    verdict, why = st2.verdict(None, layers_seen=st.layers_seen)
+    # Every layer the decision was made from must still be there, not only those the cache knew: a new machine's cache knows none, and a library put back meanwhile looked like an empty store.
+    verdict, why = st2.verdict(None, layers_seen=st.layers_seen | {x.id for x in st.valid_layers()})
+    if verdict != "refuse" and wanted_all and not report.blocked:          # and the marker, after that read: one put back says that 0.11 writes here, or that names are owed (W743)
+        owed = store.names_owed_now()
+        if owed or not store.locked:
+            verdict, why = "refuse", "the store was put back to an earlier state, or an upgrade of it began, while this run worked"
     keep = _reread_keep(st2, now)
     everything = verdict == "refuse" or bool(pinned)                    # a re-read that cannot be trusted (or that shows a 0.11 pin) names nothing it can free: every tombstone of this run goes back
     if verdict == "refuse":

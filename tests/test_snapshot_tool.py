@@ -4796,6 +4796,8 @@ class IncrementalStagingTests(_SnapshotFixture):
         ("payload_restore.py", "for dirpath, dirnames, filenames in os.walk(long_root, onerror=onerror):"):
             "AA24: walk_long itself walks the extended-length form",
         ("payload_manifest.py", "return os.stat(name).st_mtime_ns"): "a probe file the tool just made in the vault",
+        ("payload_manifest.py", "return git_util.leads_elsewhere(os.lstat(folder))"): "W735: folder is below Landing.root, which is extended_path()",
+        ("payload_manifest.py", "one, other = os.stat(self.root / first)"): "W735: root is extended_path()",
         ("first_run.py", "with os.scandir(stack.pop()) as entries:"): "AA24: an advisory size, not a capture",
         ("restore_run.py", "found = os.stat(self._git)"): "W622: _git is extended_path() already",
         ("restore_run.py", "stop_at([folder for folder, at in above.items() if os.path.lexists(at)"): "W698: at is extended_path(), the line above",

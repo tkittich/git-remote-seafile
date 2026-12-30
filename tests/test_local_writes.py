@@ -30,6 +30,7 @@ PACKAGE = ROOT / "git_remote_seafile"
 #: function -> why it may open a file for writing by itself.  Anything else a later run reads goes through ``git_util.write_atomic``.
 WRITES = {
     "git_util.py:write_atomic": "the one that does it",
+    "git_util.py:push_staging": "one number in a scratch folder; one that is no number names no process, and the age decides",
     "git_util.py:install_packfile": "a staging folder; os.replace gives the names",
     "blob/cache.py:fetch_lock": "an empty file that is only locked",
     "blob/hashcache.py:_save": "a temporary file, then os.replace",

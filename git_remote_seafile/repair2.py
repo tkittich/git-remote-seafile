@@ -18,6 +18,8 @@ from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient
 from . import git_util
 from .git_util import create_packfile, get_git_dir, remove_tree, run_git, run_git_checked
 from .listing import file_sizes, folder_entries, judged, listed_size
+from .leftovers import leftover_folders, packs_left_in
+from .packs import is_valid_pack_name
 from . import upgrade2
 from .report import local_failure
 from .upgrade2 import UpgradeError, Walk
@@ -404,7 +406,7 @@ def _walk_of_retired(client: SeafileClient, repo_id: str, folder: str, state: re
                 if why := _no_answer(exc):
                     run.unread = f"{why} ({where.strip('/')}/{name}). If it is the same everywhere, restore that file from the library's history, or move it to another folder in the web " \
                                  "interface (do not delete it), and run repair again"
-                say(f"A packfile taken out of use earlier could not be read ({exc}); it is passed over.")
+                say(f"A packfile that is not in use could not be read ({exc}); it is passed over.")
 
     try:
         if old := fits(old):
@@ -423,6 +425,23 @@ def _walk_of_retired(client: SeafileClient, repo_id: str, folder: str, state: re
     return walk if walk.bare is not None else None
 
 
+def _packs_in_leftovers(client: SeafileClient, repo_id: str, base: str, run: "_Run", say: "Callable[[str], None]") -> "dict[tuple[str, str], int]":
+    """What a repair that was stopped before it moved them left, and a pack folder restored beside a new one (W746).  A folder that cannot be read only loses a source, like a retired list, and not
+    the folders after it: this clone may have everything."""
+    found: "dict[tuple[str, str], int]" = {}
+    folders: "list[str | None]" = [None]
+    for left in folders:
+        try:
+            if left is None:
+                folders += [folder for folder, is_folder in leftover_folders(client, repo_id, base).items() if is_folder]
+            else:
+                found.update({at: size for at, size in packs_left_in(client, repo_id, left).items() if is_valid_pack_name(at[1])})
+        except SeafileAPIError as exc:
+            run.unread = run.unread or "a folder that a stopped command left could not be looked into"
+            say(f"what stopped commands left could not all be looked through ({exc})")
+    return found
+
+
 def _from_retired(client: SeafileClient, repo_id: str, base: str, state: repolog.State, good: "list[repolog.Pack]", tmp: Path, usable: Walk,
                   incomplete: "list[str]", invalid: set[str], head: repolog.Head, run: "_Run", say: "Callable[[str], None]",
                   max_pack_bytes: "int | None" = None) -> "tuple[list[str], list[repolog.Pack]]":
@@ -431,7 +450,7 @@ def _from_retired(client: SeafileClient, repo_id: str, base: str, state: repolog
     What ``repair`` took out of use as damaged or missing is looked through too: such a file may be back from the trash, or have been whole all the time (git checks every object it reads);
     so is what a ``gc`` that stopped had begun to forget, and every packfile in the folders of the older layouts, whether a list names it or not: what an upgrade replaced (W709), what a
     take-in left out as damaged and somebody restored, what 0.10 had set aside (W716); and what is in the pack folder and no entry names: an upload whose writer was stopped before its
-    entry may be the last whole copy (W736)."""
+    entry may be the last whole copy (W736), or whose folder was never moved to its place (W746)."""
     folder = f"{base}/{remote2.PACK_FOLDER}"
     listed = _present(client, repo_id, base)
     old: "set[str]" = set()
@@ -457,6 +476,7 @@ def _from_retired(client: SeafileClient, repo_id: str, base: str, state: repolog
     one_by_one = {(folder, n): sizes[n] for n in doubted - old if n in sizes}
     for before in (f"{base}/objects/pack", f"{base}/{upgrade2.ASIDE}"):
         one_by_one.update({(before, n): size for n, size in upgrade2._packs(client, repo_id, before, lambda text: None)[0].items()})
+    one_by_one.update(_packs_in_leftovers(client, repo_id, base, run, say))
     if not old and not one_by_one:
         return [], []
     salvage = _walk_of_retired(client, repo_id, folder, state, {p.name: p.size for p in good}, {n: sizes[n] for n in old if n in sizes}, one_by_one,
@@ -479,7 +499,7 @@ def _from_retired(client: SeafileClient, repo_id: str, base: str, state: repolog
     out.mkdir()
     run_git_checked([*git_util.inside(salvage.bare), "pack-objects", str(out / "pack"), *([f"--max-pack-size={max_pack_bytes}"] if max_pack_bytes else [])], salvage.env, input="".join(f"{o}\n" for o in sorted(needed - have)), capture_output=True, text=True)
     packs = [push2.upload_pack(client, repo_id, folder, p, p.with_suffix(".idx"), p.name[len("pack-"):-len(".pack")], head.top + 1) for p in sorted(out.glob("pack-*.pack"))]
-    say(f"Took the missing objects of {len(fixed)} ref(s) from retired packfiles the log still keeps.")
+    say(f"Took the missing objects of {len(fixed)} ref(s) from packfiles that were no longer in use.")
     return fixed, packs
 
 
@@ -730,6 +750,8 @@ def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, run: _
             parts.append(f"{len(damaged) - len(absent)} damaged packfile(s) were taken out of use and are kept (never deleted)."
                          + (" Where the library's history holds an earlier version of one, restore it and run repair again." if still else ""))
         if still:
+            if behind := [n for n in still if run_git(["cat-file", "-e", good_refs[n]])[2] != 0] if run_git(["remote"])[0].strip() else []:          # it may hold exactly what is missing, and the server the rest (W748)
+                parts.append(f"This clone has not fetched the newest state of {', '.join(behind[:3])}: run `git fetch` in it, then run repair again here. If it says the same after that, this is not the clone that can help.")
             parts.append(f"{NOT_REPAIRED} {', '.join(still)} (this clone does not have their objects either{', and ' + run.unread if run.unread else ''}). Run repair in a clone that has them; deleting or replacing those branches still works.")
         if invalid:
             parts.append(_invalid_note(invalid))

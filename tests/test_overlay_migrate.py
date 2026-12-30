@@ -4,6 +4,7 @@ overlay commands; additive, nothing uploaded again, nothing freed."""
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import hashlib
 import json
 import pathlib
@@ -14,9 +15,9 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
-from git_remote_seafile.blob import overlay, overlay_cli, overlay_migrate, overlay_put, pins, refs  # noqa: E402
+from git_remote_seafile.blob import gcreport, hashcache, overlay, overlay_cli, overlay_migrate, overlay_put, pins, refs  # noqa: E402
 from git_remote_seafile.blob import store as store_mod  # noqa: E402
-from git_remote_seafile.client import SeafileAPIError  # noqa: E402
+from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
 
 
 class _Old(_Cli):
@@ -280,6 +281,162 @@ class TheLock(_Old):
     def test_a_free_that_was_running_sees_the_note_of_a_repair_elsewhere(self):
         """W739: it judged by the marker it had read when it began."""
         self.a_damaged_record_of_owed_names(free_first=True)
+
+    def a_free_that_was_stopped(self) -> str:
+        """0.11 stored bytes after the lock that 0.12 had stored and deleted, and `free` was stopped after it had set them aside."""
+        self.old_put("a.txt", b"alpha")
+        self.ok("upgrade")
+        late = self.old_put("late.txt", b"stored by 0.11 after the lock")
+        self.write("mine.txt", b"stored by 0.11 after the lock")
+        self.ok("put", "mine.txt")
+        self.stub.clock += 10
+        self.ok("delete", "mine.txt", "--yes")
+        self.stub.clock += 40 * 86400
+        real = SeafileClient.rename_entry_result
+
+        def then_stopped(client, *args):
+            real(client, *args)
+            raise KeyboardInterrupt
+        with mock.patch.object(SeafileClient, "rename_entry_result", then_stopped):
+            self.sf("free")
+        (aside,) = [n for n in self.stub.files[self.rid] if late in n]
+        self.assertIn(".gc-", aside)
+        return late
+
+    def test_an_object_that_a_stopped_free_had_set_aside_is_named(self):
+        """W744: `upgrade` did not see it, said nothing and ended with 0, and the next `free` deleted it."""
+        late = self.a_free_that_was_stopped()
+        self.assertIn("would be brought back", "".join(map(str, self.sf("upgrade", "--name-all", "--dry-run")[1:])))
+        self.assertFalse(any(name.endswith("/" + late) for name in self.blob_names()))
+        self.assertIn("were brought back", "".join(map(str, self.sf("upgrade", "--name-all")[1:])))
+        self.assertIn(late[:12], self.ok("ls", "migrated/_unpinned"))
+        self.stub.clock += 7200
+        self.ok("free")
+        self.assertTrue(any(name.endswith("/" + late) for name in self.blob_names()))
+
+    def test_one_that_could_not_be_brought_back_is_kept_until_it_can(self):
+        """The first form of W744 called it damaged and said to delete it, and the next `free` deleted it by itself."""
+        for ends, wrong in ((1, SeafileAPIError("HTTP 500")), (130, KeyboardInterrupt())):
+            with self.subTest(type(wrong).__name__):
+                files = self.stub.files[self.rid]
+                before = dict(files)
+                late = self.a_free_that_was_stopped()
+                with mock.patch.object(SeafileClient, "rename_entry_result", side_effect=wrong):
+                    code, out, err = self.sf("upgrade", "--name-all")
+                self.assertEqual(code, ends, (out, err))
+                if ends == 1:
+                    self.assertIn("could not be read or renamed", err)
+                    self.assertIn("Do not delete these files", err)
+                self.stub.clock += 7200
+                self.sf("free")
+                self.assertTrue(any(late in name for name in self.blob_names()), "free deleted the only copy")
+                self.ok("upgrade", "--name-all")
+                self.assertIn(late[:12], self.ok("ls", "migrated/_unpinned"))
+                self.assertIn("nothing is due", self.ok("free"))
+                files.clear()
+                files.update(before)
+                self.stub.listing_cache.clear()
+                self.store.marker, self.store._marker_checked = {}, False
+
+    def test_a_copy_that_could_not_be_read_ends_with_1_in_a_dry_run_too(self):
+        self.a_free_that_was_stopped()
+        with mock.patch("git_remote_seafile.blob.recover._holds", side_effect=SeafileAPIError("HTTP 500")):
+            for more in (("--dry-run",), ()):
+                code, out, err = self.sf("upgrade", "--name-all", *more)
+                self.assertEqual(code, 1, (out, err))
+                self.assertIn("could not be read or renamed", err)
+
+    def test_a_named_one_that_could_not_be_brought_back_is_not_called_lost(self):
+        """Two warnings about one file: "do not delete it", and "it has no stored object, delete the name"."""
+        x = self.old_put("a.txt", b"alpha")
+        self.ok("upgrade")
+        files = self.stub.files[self.rid]
+        whole = next(n for n in files if n.endswith("/" + x))
+        files[f"{whole}.gc-{'1' * 18}"] = files.pop(whole)
+        self.stub.listing_cache.clear()
+        with mock.patch.object(SeafileClient, "rename_entry_result", side_effect=SeafileAPIError("HTTP 500")):
+            code, out, err = self.sf("upgrade")
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn("could not be read or renamed", err)
+        self.assertNotIn("sfblob delete", err)
+        self.assertNotIn("frees nothing", err)
+        self.ok("upgrade")
+        self.assertIn(whole, files)
+
+    def test_a_damaged_copy_does_not_get_the_name(self):
+        """Under it, the next `put` of the right bytes said that they were there already, and stored nothing."""
+        late = self.a_free_that_was_stopped()
+        files = self.stub.files[self.rid]
+        aside = next(n for n in files if late in n)
+        whole = files[aside]
+        files[aside] = b"X" + whole[1:]
+        self.stub.listing_cache.clear()
+        self.assertIn("are damaged in every copy", "".join(map(str, self.sf("upgrade", "--name-all")[1:])))
+        self.assertFalse(any(name.endswith("/" + late) for name in self.blob_names()))
+        self.write("again.txt", whole)
+        self.ok("put", "again.txt")
+        self.assertEqual(files[next(n for n in files if n.endswith("/" + late))], whole)
+
+    def test_the_scan_keeps_an_objects_own_copies_only(self):
+        a, b = "ab" + "0" * 62, "ab" + "1" * 62
+        names = [f"{a}.gc-{'1' * 18}", f"{a} (1)", b, f"{b}.gc-{'1' * 18}", "ab" + "2" * 62]
+        listing = [{"name": n, "type": "file", "size": 1} for n in names]
+        found = gcreport.scan(self.store, lambda fan: listing if fan else [{"name": "ab", "type": "dir"}])
+        self.assertEqual({h: sorted(kept) for h, kept in found.aside.items()}, {a: sorted(names[:2])})
+
+    def test_a_library_put_back_while_free_works_loses_nothing(self):
+        """W743: a machine without a cache took the store from before the upgrade for an empty one, after it had set the objects aside."""
+        kept = self.old_put("a.txt", b"alpha")
+        files = self.stub.files[self.rid]
+        before = dict(files)
+        self.ok("upgrade")
+        self.stub.clock += 100
+        self.ok("delete", "migrated/_unpinned", "--yes")
+        self.stub.clock += 40 * 86400
+        real = SeafileClient.rename_entry_result
+        for back in ("all of it", "the layers", "the marker"):          # each guard by itself too
+            with self.subTest(back):
+                now, done = dict(files), []
+
+                def put_back(client, *args, now=now, done=done, back=back):
+                    if not done:
+                        done.append(1)
+                        new = {"all of it": lambda n: "/gc/" in n, "the layers": lambda n: "/layers/" not in n, "the marker": lambda n: not n.endswith("/" + store_mod.MARKER)}[back]
+                        files.clear()
+                        files.update({**before, **{n: d for n, d in now.items() if new(n)}})
+                        self.stub.listing_cache.clear()
+                    return real(client, *args)
+                self.store.marker, self.store._marker_checked = {}, False
+                cold = dataclasses.replace(self.machine, cache_dir=self.work / f"cold-{back[-6:]}")
+                with mock.patch.object(SeafileClient, "rename_entry_result", put_back):
+                    said = self.sf("free", machine=cold)
+                self.assertTrue(done, said)
+                self.assertTrue(any(name.endswith("/" + kept) for name in self.blob_names()), (said, self.blob_names()))
+                files.clear()
+                files.update(now)
+                self.stub.listing_cache.clear()
+
+    def test_a_put_does_not_say_already_there_of_what_was_deleted_while_it_hashed(self):
+        """W745: the store was read first, then hours of hashing, then the answer from the old read."""
+        self.write("d/a.txt", b"alpha alpha")
+        self.write("k.txt", b"keep")
+        self.ok("put", "d", "k.txt")
+        self.stub.clock += 100
+        real = hashcache.hasher
+
+        def hasher(*args, **kwargs):
+            inner, done = real(*args, **kwargs), []
+
+            def run(paths):
+                found = inner(paths)
+                if not done:
+                    done.append(1)
+                    self.ok("delete", "d", "--yes")
+                return found
+            return run
+        with mock.patch.object(hashcache, "hasher", hasher):
+            self.assertNotIn("already there", self.ok("put", "d", "--rehash"))
+        self.assertIn("a.txt", self.ok("ls", "d"))
 
     def test_a_renamed_record_is_not_called_a_file_to_delete(self):
         files = self.stub.files[self.rid]
@@ -897,7 +1054,7 @@ class TheWayFrom011(_Old):
         pins.write(self.store, "keep", [refs.full(f"sha256:{x}")])
         self.ok("upgrade")
         unnamed = overlay.Store()
-        with mock.patch("git_remote_seafile.blob.gcreport.scan", return_value=mock.Mock(objects={}, unused=[])), \
+        with mock.patch("git_remote_seafile.blob.gcreport.scan", return_value=gcreport.Report()), \
                 mock.patch("git_remote_seafile.blob.overlay_ops.proved_read", return_value=unnamed):
             _code, out, err = self.sf("upgrade", "--forget-pins")
         self.assertIn("the pin keep is kept: the store's listing did not show all it names", out + err)

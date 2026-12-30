@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import os
 import sys
-import tempfile
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -23,7 +22,7 @@ from .client import SeafileAPIError, UploadCorruptedError, status_of
 from .config import remote_cap_key
 from .diagnose import MIB, PACK_HEADROOM, size_refusal, split_cap_bytes
 from .git_util import (
-    HEX_SHA_RE, GitError, GitStopped, create_packfile, filter_existing_objects, get_git_dir, get_objects_to_push, is_ancestor, remove_tree, rev_parse,
+    HEX_SHA_RE, GitError, GitStopped, create_packfile, filter_existing_objects, get_git_dir, get_objects_to_push, is_ancestor, push_staging, remove_tree, rev_parse,
     run_git,
 )
 from .listing import file_sizes
@@ -355,7 +354,7 @@ def _build_and_upload_once(helper: Any, state: "repolog.State | None", start: in
         git_dir: "Path | None" = get_git_dir()
     except GitError:
         git_dir = None
-    staging = Path(tempfile.mkdtemp(prefix="grs-push-", dir=str(git_dir) if git_dir else None))
+    staging = push_staging(git_dir)
     try:
         create_packfile(objects, staged_dir=staging, max_pack_bytes=max_pack_bytes)
         packs: list[repolog.Pack] = []

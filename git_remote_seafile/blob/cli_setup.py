@@ -317,6 +317,7 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     todo = [x for x in plan.layers if not x.already]
     _keep_a_way_back(p, args, store)          # before 0.11 is stopped from writing, which cannot be taken back
     if args.dry_run:
+        _say_stuck(p, plan.stuck, not store.locked or store.names_owed)
         return _say_plan(p, name, store, plan, _pins_without_bytes(store, st, plan) if args.forget_pins else [])
     written, every = 0, plan.every
     failed: "list[str]" = []
@@ -324,6 +325,11 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     def write(what: "overlay_migrate.Plan") -> None:
         nonlocal written
         failed.extend(sorted({path.rsplit("/", 1)[0] for path in what.missing} - set(failed)))          # nothing is locked or forgotten over a store that lacks a file it names
+        plan.stuck += what.stuck if what is not plan else []
+        for note in what.notes:
+            if note not in plan.notes:
+                p.note(f"Note: {note}")
+        _say_stuck(p, what.stuck, not store.locked or store.names_owed)
         if new := [path for path in what.missing if path not in plan.missing]:          # lost since the first pass: named too, and part of the answer
             plan.missing += new
             _say_missing(p, new)
@@ -336,13 +342,23 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 p.note(_why_not_stored(layer.folder, result))
 
     write(plan)
-    if not failed and not store.locked:
+    if not failed and not plan.stuck and not store.locked:
         # Everything is named: keep 0.11 writers out, then name once more what a 0.11 machine added while this ran (one already past its marker check can still be writing).
         _stop_and_name_again(p, store, sess, args, write, failed)
         p.line("0.11 machines can still read this store and can no longer write to it (stop any that is writing now, and run `sfblob upgrade --name-all` once more if one was)")
+    failed += [f"blobs/{h[:2]}/{h}" for h in plan.stuck]
     if not failed and every:          # a note that came after this run planned without it is another's (a library put back, an upgrade that began before the lock)
         store.all_named()          # only now: until then `free` frees nothing and a plain rerun names again
     hollow_pins = _forget_pins(p, sess) if args.forget_pins and not failed else 0
+    _say_odd_pins(p, plan)
+    p.line(f"store {name}: migrated {_n(written, 'folder')}" + (f", {_n(len(plan.layers) - len(todo), 'folder')} already there" if len(plan.layers) != len(todo) else "")
+           + f"; {_n(plan.files, 'file')} in all, {plan.named} named from a record or the put log, the rest sha256-NAME")
+    p.line(("0.11 kept no times: every migrated file has the time of this migration and is not executable; nothing was changed or freed\n" if todo else "") + "next: sfblob ls migrated")
+    p.result({"store": name, "folders": written, "already": len(plan.layers) - len(todo), "files": plan.files, "holes": len(plan.holes), "failed": failed, "missing": plan.missing})
+    return 1 if failed or hollow_pins else 0
+
+
+def _say_odd_pins(p: Printer, plan: Any) -> None:
     if plan.holes:
         by_pin: "dict[str, int]" = {}
         for pin, _h in plan.holes:
@@ -350,13 +366,13 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         p.note("Note: pins that name objects the store does not hold (0.11 allowed it): " + ", ".join(f"{pin} ({_n(k, 'object')})" for pin, k in sorted(by_pin.items())))
     if plan.empty_pins:
         p.note("Note: empty pins, nothing to name: " + ", ".join(plan.empty_pins))
-    p.line(f"store {name}: migrated {_n(written, 'folder')}" + (f", {_n(len(plan.layers) - len(todo), 'folder')} already there" if len(plan.layers) != len(todo) else "")
-           + f"; {_n(plan.files, 'file')} in all, {plan.named} named from a record or the put log, the rest sha256-NAME")
-    if todo:
-        p.line("0.11 kept no times: every migrated file has the time of this migration and is not executable; nothing was changed or freed")
-    p.line("next: sfblob ls migrated")
-    p.result({"store": name, "folders": written, "already": len(plan.layers) - len(todo), "files": plan.files, "holes": len(plan.holes), "failed": failed, "missing": plan.missing})
-    return 1 if failed or hollow_pins else 0
+
+
+def _say_stuck(p: Printer, stuck: "list[str]", blocked: bool) -> None:
+    if stuck:
+        p.note(f"Warning: {_n(len(stuck), 'object')} that a stopped `sfblob free` had set aside could not be read or renamed, so no name was given, e.g. blobs/{stuck[0][:2]}/{stuck[0][:12]}...gc-...: run "
+               "`sfblob upgrade --name-all` again" + ("; until it ends well `sfblob free` frees nothing" if blocked else "") + ". Do not delete these files: each may be the only copy. If it never ends well, try to download one in the "
+               "library's web interface; only one that cannot be had there either is lost and may be deleted")
 
 
 def _say_missing(p: Printer, missing: "list[str]") -> None:
@@ -383,8 +399,9 @@ def _say_plan(p: Printer, name: str, store: Store, plan: Any, hollow_pins: "list
         p.line(f"{layer.folder}/: {_n(len(layer.files), 'file')}" + (" (already there)" if layer.already else ""))
     p.line(f"store {name}: would migrate {_n(len(todo), 'folder')}, {_n(sum(len(x.files) for x in todo), 'file')}"
            + ("" if store.locked or plan.missing else " and then stop 0.11 machines from writing to it") + "; nothing is written")
-    p.result({"store": name, "dry_run": True, "folders": len(todo), "files": sum(len(x.files) for x in todo), "holes": len(plan.holes), "missing": plan.missing})
-    return 1 if plan.missing or hollow_pins else 0
+    p.result({"store": name, "dry_run": True, "folders": len(todo), "files": sum(len(x.files) for x in todo), "holes": len(plan.holes), "missing": plan.missing,
+              "failed": [f"blobs/{h[:2]}/{h}" for h in plan.stuck]})
+    return 1 if plan.missing or plan.stuck or hollow_pins else 0
 
 
 def _first_plan(sess: Session, st: overlay.Store, args: argparse.Namespace) -> Any:
@@ -392,7 +409,7 @@ def _first_plan(sess: Session, st: overlay.Store, args: argparse.Namespace) -> A
     from . import overlay_migrate
     store, every = sess.store, True if getattr(args, "name_all", False) else None
     last = store.locked and (every or store.names_owed or overlay_migrate.names_owed(st)) and not args.dry_run
-    return overlay_migrate.make_plan(store, st, [Path(x) for x in args.record], every=every, blobs=_blobs_now(sess, st) if last else None)
+    return overlay_migrate.make_plan(store, st, [Path(x) for x in args.record], every=every, blobs=_blobs_now(sess, st) if last else None, dry_run=args.dry_run)
 
 
 def _stop_and_name_again(p: Printer, store: Store, sess: Any, args: argparse.Namespace, write: Any, failed: "list[str]") -> None:
@@ -408,8 +425,9 @@ def _stop_and_name_again(p: Printer, store: Store, sess: Any, args: argparse.Nam
     before, ended = len(failed), False
     try:
         now = overlay_ops.require_known_format(sess.writer.read_store())
-        write(overlay_migrate.make_plan(store, now, [Path(x) for x in args.record], every=True, blobs=_blobs_now(sess, now)))
-        ended = len(failed) == before
+        last = overlay_migrate.make_plan(store, now, [Path(x) for x in args.record], every=True, blobs=_blobs_now(sess, now))
+        write(last)
+        ended = len(failed) == before and not last.stuck
     finally:
         if not ended:
             p.note("Note: the store is now stopped for 0.11 machines, but the last naming pass did not finish: run `sfblob upgrade --name-all` to name what is left")

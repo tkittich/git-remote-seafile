@@ -1148,7 +1148,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         if payload_lost:
             text += f" Warning: {len(payload_lost)} large file(s) that old snapshots name are not in this repository and are recorded as lost here."
         if aside_left:
-            text += f" '{ASIDE}' (what the cleanup of an older version had set aside) is left as it is: nothing reads it now, delete it when you are satisfied."
+            text += f" '{ASIDE}' (what the cleanup of an older version had set aside) is left as it is: only `repair` reads it, when a branch cannot be read to the end; delete it when you are satisfied."
         if broken:
             text += f" Warning: {len(broken)} ref(s) were already missing objects and are recorded as broken: {', '.join(broken[:5])}."
         return text

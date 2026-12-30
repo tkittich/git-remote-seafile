@@ -88,7 +88,7 @@ A large file of a repository can be stored more than once: under several names a
 A listing or a read that fails is an error. "Not there" is said only when the folder above answers and does not list the name. A file that is listed and cannot be read is a third answer, not one of the other two.
 
 - **Asked through:** `listing.entries_of`, `listing.file_of`, `listing.judged`, `listing.hash_of`, `listing.folder_entries`, `listing.folder_is_there`. A read that asks once has its reason in `tests/test_server_reads.py`; a file on this computer, and each use of its clock, in `tests/test_local_reads.py`
-- **Used by:** `backup`, `blob.cli_status`, `blob.overlay_gc`, `blob.overlay_put`, `blob.recover`, `blob.store`, `cli`, `client_dirs`, `diagnose`, `doctor2`, `fence2`, `gc2`, `helper`, `lfs`, `lists2`, `payload2`, `repair2`, `repolog`, `snapshot.payload_gc_run`, `snapshot.payload_guards`, `snapshot.payload_restore`, `upgrade2`
+- **Used by:** `backup`, `blob.cli_status`, `blob.overlay_gc`, `blob.overlay_put`, `blob.recover`, `blob.store`, `cli`, `client_dirs`, `diagnose`, `doctor2`, `fence2`, `gc2`, `helper`, `leftovers`, `lfs`, `lists2`, `payload2`, `repair2`, `repolog`, `snapshot.payload_gc_run`, `snapshot.payload_guards`, `snapshot.payload_restore`, `upgrade2`
 - **Held by:** `tests/test_failure_sweep.py`, `tests/test_git_failures.py`, `tests/test_store_names_and_readers.py`
 
 ### 3.3 The newest log entry is the state
@@ -136,7 +136,7 @@ What an index or a retired list says is believed only when its bytes match the h
 Two uploads of one name leave `name` and `name (1)`. Code that looks for a file of ours knows both spellings and asks here how the number is written.
 
 - **Asked through:** `numbering.original_of`, `numbering.is_numbered_copy`, `numbering.copy_pattern`
-- **Used by:** `blob.overlay_put`, `client`, `client_base`, `doctor2`, `fence2`, `gc2`, `repair2`, `repolog`, `servertest`
+- **Used by:** `blob.overlay_put`, `client`, `client_base`, `fence2`, `gc2`, `leftovers`, `repair2`, `repolog`, `servertest`
 - **Held by:** `tests/test_fence2.py`, `tests/test_blob_pieces.py`
 
 ### 3.9 A later version's file is not a damaged one
@@ -211,14 +211,15 @@ Made from the code. The description is the first sentence of the module's docstr
 | `client_host` | Typing only: what the parts of `SeafileClient` (the mixins in `client_credentials`, `client_dirs` and `client_files`) find on `self` | - |
 | `config` | Git and environment configuration resolution for git-remote-seafile | git_util, url |
 | `diagnose` | Server-side checks behind `git-remote-seafile doctor <url>`, and how a refused upload is read | client_base, listing, refs |
-| `doctor2` | `doctor` for a repository in format 2: read-only checks of the log and of what it names | blob.store, client, client_base, fence2, listing, lists2, numbering, payload2, remote2, repolog, report, upgrade2 |
+| `doctor2` | `doctor` for a repository in format 2: read-only checks of the log and of what it names | blob.store, client, client_base, fence2, leftovers, listing, lists2, payload2, remote2, repolog, report, upgrade2 |
 | `fence2` | What keeps older versions of this tool out of a repository in format 2 | client, client_base, listing, numbering, repolog |
 | `freshcopy` | Copy files inside a library to names nobody has used (one place for what `payload2` and `upgrade2` both did) | client, listing |
-| `gc2` | `gc` for a repository in format 2: forget what is old enough, sweep uploads nobody named, merge small packs | client, client_base, fence2, git_util, listing, lists2, numbering, payload2, push2, remote2, repolog, scratch, upgrade2 |
+| `gc2` | `gc` for a repository in format 2: forget what is old enough, sweep uploads nobody named, merge small packs | client, client_base, fence2, git_util, leftovers, listing, lists2, numbering, payload2, push2, remote2, repolog, scratch, upgrade2 |
 | `git_util` | Git subprocess utilities for git-remote-seafile | children |
 | `gitcred` | the `git credential` fallback | children |
 | `helper` | Git remote helper protocol implementation for Seafile | client, config, fence2, git_util, listing, packs, push2, refs, remote2, repolog, report, safety, still, url |
 | `later` | What says that a file was written by a later version of this program: asked before anything calls such a file damaged, or takes it for one this version understands | __init__ |
+| `leftovers` | What a stopped command left in a repository's folder, and the packfiles in it: the one place that `repair`, `gc` and `doctor` ask | client, listing, numbering, packs, payload2 |
 | `lfs` | Git LFS Custom Transfer Agent protocol implementation for Seafile | client, doctor2, git_util, listing, repolog |
 | `lfs_setup` | `git-remote-seafile lfs-setup`: point Git LFS at Seafile in this repository | git_util, report, url |
 | `library_setup` | the one-time library chores `doctor` can do for you | client |
@@ -231,7 +232,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `push2` | A push to a repository in format 2: the pack goes up under a name used once, and one log entry moves the refs | client, config, diagnose, doctor2, fence2, git_util, listing, payload2, refs, remote2, repolog, servertest, units |
 | `refs` | Recursive discovery of the remote ref namespace on Seafile | client, fence2 |
 | `remote2` | The helper's side of repository format 2: what `list` and `fetch` read from the log | blob.cache, client, git_util, refs, repolog, snapshot.gitrun |
-| `repair2` | `repair` for a repository in format 2: it only adds, and nothing it takes out of use is ever deleted | client, fence2, git_util, listing, lists2, numbering, packs, payload2, push2, remote2, repolog, report, scratch, upgrade2 |
+| `repair2` | `repair` for a repository in format 2: it only adds, and nothing it takes out of use is ever deleted | client, fence2, git_util, leftovers, listing, lists2, numbering, packs, payload2, push2, remote2, repolog, report, scratch, upgrade2 |
 | `repolog` | The log of repository format 2: one write-once file per change | __init__, client, git_util, later, listing, lists2, numbering, packs, refs, report |
 | `report` | One report object per command: what was said, and how the command ended | git_util, still, url |
 | `safety` | Pre-flight safety checks preventing repository corruption and sync loops | client_base, git_util, seafile_paths, sqlite_read, url |
@@ -259,7 +260,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `snapshot.common` | The constants and the error that every module of the snapshot tool shares | client_base, fence2, repolog, upgrade2 |
 | `snapshot.embedded` | Repositories inside the source, whose files are captured as plain files, and names that differ only in case | git_util, common, gitrun, payload_manifest, payload_restore, prewrite, stage |
 | `snapshot.first_run` | Which folders a default exclude may leave out, the question a first run asks about them, and the warning about files that look like credentials | git_util, common, embedded, gitrun, payload_restore, prewrite, remote_ops, run_settings, stage, virtualenv |
-| `snapshot.gitrun` | How the snapshot tool runs git: the environment, the limits, the progress line, and what an answer or a failure means | children, git_util, common, payload_restore, remote_ops |
+| `snapshot.gitrun` | How the snapshot tool runs git: the environment, the limits, the progress line, and what an answer or a failure means | __init__, children, git_util, common, payload_restore, remote_ops |
 | `snapshot.guards` | Where a vault goes when none is named, and the refusal of a source or a vault inside a library that a Seafile client syncs | common |
 | `snapshot.hashing` | Hashes many large files at a time, as many as the disk can feed | climb, remote_ops |
 | `snapshot.lock` | The lock of a vault, and whether the process that holds it still runs on this machine | blob.cache, children, common |
@@ -311,7 +312,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `blob.overlay_cli` | The commands of the overlay store | __init__, appdirs, cli_change, cli_common, cli_put, cli_read, cli_setup, cli_status, format_v1, names, overlay_hk, overlay_put, overlay_session, store, client, git_util, report, url |
 | `blob.overlay_gc` | A freeing run's second half: tombstone, re-read, rescue, and the run's own delete | batch_put, format_v1, freshness, overlay, overlay_migrate, proof, recover, runs, settings, store, client, listing |
 | `blob.overlay_hk` | One freeing run of the overlay store: read, verdict, decide, then `overlay_gc.quarantine` | format_v1, freshness, overlay, overlay_gc, overlay_ops, overlay_put, proof, recover, runs, settings, store, client, units |
-| `blob.overlay_migrate` | `sfblob upgrade`: a 0.11 store becomes readable by the overlay commands | gcreport, overlay, overlay_put, pins, putlog, record, refs, store, client_base |
+| `blob.overlay_migrate` | `sfblob upgrade`: a 0.11 store becomes readable by the overlay commands | gcreport, overlay, overlay_put, pins, putlog, record, recover, refs, store, client_base |
 | `blob.overlay_ops` | `delete` and `undo` as operations on an overlay store | freshness, overlay, overlay_put, proof, settings, store, client |
 | `blob.overlay_put` | The writer of the overlay store's `put`: pending file, objects, layer | batch_put, format_v1, freshness, metacache, names, overlay, proof, settings, store, transfer, client, listing, numbering, snapshot.climb |
 | `blob.overlay_session` | The one session opener of the overlay commands: every verb opens its store through here | metacache, opening, overlay_put, store, client, url |

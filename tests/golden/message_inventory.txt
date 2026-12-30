@@ -38,7 +38,10 @@ blob/cli_setup.py:_keep_a_way_back | Note | p.note | the copy is not checked
 blob/cli_setup.py:_keep_a_way_back | Warning | p.note | no copy is made (--no-backup):
 blob/cli_setup.py:_say_made_or_found | Note | p.note | this machine already has store
 blob/cli_setup.py:_say_missing | Warning | p.note | {} {} no stored object,
+blob/cli_setup.py:_say_odd_pins | Note | p.note | empty pins, nothing to name:
+blob/cli_setup.py:_say_odd_pins | Note | p.note | pins that name objects the
 blob/cli_setup.py:_say_plan | Warning | p.note | --forget-pins would keep {}: an
+blob/cli_setup.py:_say_stuck | Warning | p.note | {} that a stopped `sfblob
 blob/cli_setup.py:_stop_and_name_again | Note | p.note | the store is now stopped
 blob/cli_setup.py:_stop_and_name_again | Note | p.note | whether the store is stopped
 blob/cli_setup.py:_why_not_stored | Note | value | whether {}/ was stored completely
@@ -46,9 +49,8 @@ blob/cli_setup.py:_why_not_stored | Note | value | {}/ was not written: {}
 blob/cli_setup.py:_why_not_stored | Note | value | {}/ was written, and stored
 blob/cli_setup.py:cmd_free | Note | p.note | {}
 blob/cli_setup.py:cmd_init | Note | p.note | {}
-blob/cli_setup.py:cmd_migrate | Note | p.note | empty pins, nothing to name:
-blob/cli_setup.py:cmd_migrate | Note | p.note | pins that name objects the
 blob/cli_setup.py:cmd_migrate | Note | p.note | {}
+blob/cli_setup.py:cmd_migrate.write | Note | p.note | {}
 blob/cli_status.py:_losses | Note | p.note | {} is not a name
 blob/cli_status.py:_losses | Note | p.note | {} looks like a copy
 blob/cli_status.py:_losses | Note | p.note | {} looks like a renamed
@@ -62,6 +64,7 @@ blob/opening.py:quota_warning | Warning | value | these files are up to
 blob/overlay_cli.py:machine_here | Note | stderr | {}
 blob/overlay_cli.py:run | Error | err.write | `sfblob {}` was removed in
 blob/overlay_cli.py:run | Warning | p.note | this machine cannot check whether
+blob/overlay_migrate.py:_bring_back | Note | stderr | reading {} object(s) that a
 blob/overlay_ops.py:undo | Note | writer.notes.append | {} is back; the second
 blob/overlay_put.py:OverlayWriter._warn_if_layers_are_gone | Warning | stderr | this store has records and
 blob/overlay_put.py:OverlayWriter.put | Warning | result.notes.append | stored, but a put made
@@ -181,6 +184,7 @@ gc2.py:_sweep_large_files | Note | stdout | the large-file indexes could not
 gc2.py:_sweep_large_files | Note | stdout | {}/{}/{} is in no list
 gc2.py:_sweep_lost_entries | Note | stdout | {} could not be listed
 gc2.py:_sweep_temporaries | Note | stdout | {} could not be listed
+gc2.py:_sweep_temporaries | Note | stdout | {}/{} could not be looked
 gc2.py:forget | Note | stdout | a retired list could not
 gc2.py:forget | Note | stdout | a retired list made meanwhile
 gc2.py:forget | Note | stdout | the large-file indexes could not

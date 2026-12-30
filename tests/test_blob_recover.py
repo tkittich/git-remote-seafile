@@ -56,7 +56,7 @@ class RecoverTests(StoreCase):
         listing = self.store._listing(FOLDER, fresh=True)
         entry = next(e for e in listing.entries if e["name"] == name)
         rec = recover.Recovery()
-        recover._rename_back(self.store, FOLDER, name, SHA, entry, rec)
+        recover.rename_back(self.store, FOLDER, name, SHA, entry, rec)
         self.assertEqual(rec.failed, [name])
         self.assertEqual(self.files(), {f"{FOLDER}/{name}"}, "the bytes are still there, under the name they had")
         self.assertEqual(self.stub.files[self.rid][f"{FOLDER}/{name}"], DATA)
@@ -70,7 +70,7 @@ class RecoverTests(StoreCase):
         self.stub.files[self.rid][f"{FOLDER}/{SHA}"] = DATA[:-1] + bytes([DATA[-1] ^ 1])          # a damaged object appears under the hash name before the rename
         self.stub.birth[(self.rid, f"{FOLDER}/{SHA}")] = 1001
         rec = recover.Recovery()
-        recover._rename_back(self.store, FOLDER, tomb, SHA, entry, rec)
+        recover.rename_back(self.store, FOLDER, tomb, SHA, entry, rec)
         self.assertEqual(rec.failed, [tomb])
         self.assertTrue(any(v == DATA for k, v in self.stub.files[self.rid].items() if k.startswith(FOLDER)), "the only good copy of the object was deleted")
 
@@ -82,7 +82,7 @@ class RecoverTests(StoreCase):
         self.stub.birth[(self.rid, f"{FOLDER}/{tomb}")] = 1000
         entry = next(e for e in self.store._listing(FOLDER, fresh=True).entries if e["name"] == tomb)
         rec = recover.Recovery()
-        recover._rename_back(self.store, FOLDER, tomb, SHA, entry, rec)           # the object is back under its name already: the rename lands as ``<sha> (1)``
+        recover.rename_back(self.store, FOLDER, tomb, SHA, entry, rec)           # the object is back under its name already: the rename lands as ``<sha> (1)``
         left = sorted(k.rsplit("/", 1)[1] for k in self.stub.files[self.rid] if k.startswith(FOLDER))
         self.assertEqual((left, rec.renamed_back, rec.failed), ([SHA, f"{SHA} (1)"], [SHA], []), "the numbered copy is still there")
 

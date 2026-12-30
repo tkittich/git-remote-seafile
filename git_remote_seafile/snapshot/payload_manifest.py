@@ -310,7 +310,7 @@ def windows_name_problem(rel: str) -> str | None:
 class Landing:
     """Whether a path of a restored tree stays where its words say.  A committed link (``tool -> .git``) makes a path with no ".git" in it an executable hook.
 
-    Every folder on the way is asked whether it is a link, and one that is refuses the path: git stores nothing below a link, so no honest snapshot has such an entry.  Where a link leads
+    Every folder on the way is asked whether it is a link, and one that is refuses the path: git stores nothing below a link, so an honest snapshot has such an entry only where ``Data`` and ``data`` became one name.  Where a link leads
     is not asked: Windows follows a chain of links at a long path that does not exist yet only in part, and what came back looked harmless (W735)."""
 
     def __init__(self, into: Path) -> None:

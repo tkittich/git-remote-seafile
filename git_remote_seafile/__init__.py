@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 
 # The advertised minimum. Python 3.9 reached end of life in October 2025;
@@ -38,5 +39,14 @@ def check_python_version(version_info: tuple[int, int] | None = None) -> None:
 # Enforced at import time so a source checkout fails loudly and immediately
 # instead of raising a cryptic AttributeError in the middle of a git operation.
 check_python_version()
+
+# Windows looks for a program in the current folder before PATH, and git starts the helper in the worktree: a ``git.exe`` that somebody committed ran at the next ``git fetch`` (W741).
+# Here, because every way into the tool imports the package first; what it starts inherits it.
+# An empty entry of PATH (``;;``) means the current folder too.  The user's own hooks get the environment as it was (``STARTED_WITH``): there git decides, not this tool.
+STARTED_WITH: "dict[str, str | None]" = {}
+if os.name == "nt":
+    STARTED_WITH.update((name, os.environ.get(name)) for name in ("NODEFAULTCURRENTDIRECTORYINEXEPATH", "PATH"))          # in capitals, as ``os.environ`` keeps them
+    os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
+    os.environ["PATH"] = os.pathsep.join(entry for entry in os.environ.get("PATH", "").split(os.pathsep) if entry.strip(' "'))
 
 __version__ = "0.12.0rc12"

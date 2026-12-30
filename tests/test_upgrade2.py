@@ -23,7 +23,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import format1  # noqa: E402
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
 
-from git_remote_seafile import children, client_dirs, doctor2, fence2, gc2, git_util, lists2, payload2, repair2, repolog, scratch, upgrade2  # noqa: E402
+from git_remote_seafile import children, client_dirs, doctor2, fence2, gc2, git_util, lists2, payload2, remote2, repair2, repolog, scratch, upgrade2  # noqa: E402
 from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
 from git_remote_seafile.snapshot import payload_history  # noqa: E402
 
@@ -263,6 +263,106 @@ class APackNoEntryNames(UpgradeCase):
         repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, broken=()), started_from=None)
         gc2.gc(self.client, self.rid, REPO, now=later)
         self.assertNotIn(unnamed, self.files, "one that nothing needs goes")
+
+    def packs_moved_to(self, folder: str) -> None:
+        """The pack folder is as a person was told to make it, empty, and what it held is in *folder*."""
+        for name in [n for n in self.files if n.startswith(f"{REPO}/objects/pack2/")]:
+            self.files[name.replace("/objects/pack2/", f"/{folder}/")] = self.files.pop(name)
+        self.files[f"{REPO}/objects/pack2/kept.txt"] = b"the folder is there"
+        self.stub.listing_cache.clear()
+
+    def test_packfiles_in_a_folder_that_was_never_moved_to_its_place_are_kept_and_found(self):
+        """W746, W747: ``gc`` deleted them while a branch was broken, ``repair`` did not look there, and ``doctor`` said they may be deleted."""
+        self.push("b.bin")
+        self.push("c.bin")
+        later = time.time() + 100 * 86400
+        for folder in ("grs-tmp/0-abcd1234/pack2", f"{remote2.PACK_FOLDER} (1)", "objects (1)/pack2", "grs-tmp (1)/0-abcd1234/x/pack2"):
+            with self.subTest(folder):
+                whole = dict(self.files)
+                self.packs_moved_to(folder)
+                said = " ".join(text for _level, text in doctor2._leftovers(self.client, self.rid, REPO))
+                self.assertIn("Do not delete them yet", said)
+                self.assertNotIn("They only take space", said)
+                with patch.object(repair2, "_from_retired", return_value=([], [])):          # as a version that did not look there left it
+                    os.chdir(self.empty_clone(f"a{len(folder)}"))
+                    self.assertFalse(repair2.repair(self.client, self.rid, REPO).succeeded)
+                self.assertEqual(self.head().state.broken, ("refs/heads/main",))
+                report = gc2.Report()
+                gc2._sweep_temporaries(self.client, self.rid, REPO, replace(self.head().state, floor=self.head().top), report, before=lambda: None)
+                self.assertEqual(report.swept, 0)
+                gc2.gc(self.client, self.rid, REPO, now=later)
+                self.assertTrue([n for n in self.files if f"/{folder}/" in n and n.endswith(".pack")])
+                told = repair2.repair(self.client, self.rid, REPO)
+                self.assertTrue(told.succeeded, told)
+                self.assertEqual(self.head().state.broken, ())
+                self.files.clear()
+                self.files.update(whole)
+                self.stub.listing_cache.clear()
+
+    def test_doctor_does_not_call_a_numbered_packfile_a_thing_to_delete(self):
+        self.packs_moved_to("objects/pack2 (1)")
+        for name in [n for n in self.files if n.endswith(".pack")]:
+            self.files[f"{name[:-len('.pack')]} (1).pack"] = self.files.pop(name)
+        said = " ".join(text for _level, text in doctor2._leftovers(self.client, self.rid, REPO))
+        self.assertIn("Do not delete them yet", said)
+
+    def test_a_leftover_folder_that_cannot_be_listed_does_not_stop_a_clone_that_has_everything(self):
+        used = min(self.packs())
+        self.damage(used)
+        os.chdir(self.src)
+        with patch.object(repair2, "packs_left_in", side_effect=SeafileAPIError("HTTP 403 no")), patch.object(repair2, "leftover_folders", return_value={"x": True}):
+            told = repair2.repair(self.client, self.rid, REPO)
+        self.assertTrue(told.succeeded, told)
+
+    def test_a_leftover_too_deep_to_look_into_is_not_called_empty(self):
+        self.packs_moved_to("grs-tmp/0-abcd1234/x/x/x/x/x/x")
+        self.assertNotIn("They only take space", " ".join(text for _level, text in doctor2._leftovers(self.client, self.rid, REPO)))
+        report = gc2.Report()
+        gc2._sweep_temporaries(self.client, self.rid, REPO, replace(self.head().state, floor=self.head().top, broken=("refs/heads/main",)), report, before=lambda: None)
+        self.assertEqual(report.swept, 0)
+
+    def test_a_leftover_that_cannot_be_listed_does_not_hide_the_next(self):
+        self.packs_moved_to("grs-tmp/0-bbbb2222/pack2")
+        self.files[f"{REPO}/grs-tmp/0-aaaa1111/x.txt"] = b"x"
+        real = repair2.packs_left_in
+
+        def one_refused(client, repo_id, folder):
+            if folder.endswith("0-aaaa1111"):
+                raise SeafileAPIError("HTTP 403 no")
+            return real(client, repo_id, folder)
+        os.chdir(self.empty_clone("none"))
+        with patch.object(repair2, "packs_left_in", one_refused):
+            self.assertTrue(repair2.repair(self.client, self.rid, REPO).succeeded)
+
+    def test_a_clone_without_a_remote_is_not_told_to_fetch(self):
+        self.push("b.bin")
+        for name in self.packs():
+            del self.files[name]
+        self.stub.listing_cache.clear()
+        self.files[f"{REPO}/objects/pack2/kept.txt"] = b"the folder is there"
+        os.chdir(self.empty_clone("alone"))
+        told = repair2.repair(self.client, self.rid, REPO)
+        self.assertFalse(told.succeeded)
+        self.assertNotIn("git fetch", str(told))
+
+    def test_a_clone_that_is_behind_is_told_to_fetch(self):
+        """W748: it held exactly what was missing, and was told that it did not."""
+        self.push("b.bin")
+        behind = self.work / f"behind-{self.tag}"
+        run_git(["clone", "-q", URL, str(behind)], self.work, self.env)
+        first = self.packs()
+        self.push("c.bin")
+        for name in first:
+            del self.files[name]
+        self.stub.listing_cache.clear()
+        os.chdir(behind)
+        told = repair2.repair(self.client, self.rid, REPO)
+        self.assertFalse(told.succeeded)
+        self.assertIn("run `git fetch` in it, then run repair again here.", str(told))
+        run_git(["fetch", "-q"], behind, self.env)
+        told = repair2.repair(self.client, self.rid, REPO)
+        self.assertTrue(told.succeeded, told)
+        self.assertEqual(self.head().state.broken, ())
 
     def test_what_repair_takes_from_retired_packs_keeps_to_the_size_limit(self):
         """W738: one packfile of all of it was more than the server took, at every run."""

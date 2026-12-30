@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from .upgrade2 import OLD_OBJECT
-from . import fence2, lists2, numbering, payload2, remote2, repolog
+from . import fence2, lists2, payload2, remote2, repolog
 from .client_base import _LAYOUT_DIR_NAMES
 from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient
+from .leftovers import leftover_folders, packs_left_in
 from .listing import entries_of, file_sizes, listed_size
 from .report import shown
 
@@ -107,10 +108,9 @@ def _list_findings(unreadable: "dict[str, str]", untold: "dict[str, str]", state
 def _leftovers(client: SeafileClient, repo_id: str, base: str) -> "list[Finding]":
     """What a stopped command left in the repository's temporary folder, or beside the pack folder: nothing names it, and until ``gc`` may take it, it takes space (W507)."""
     try:
-        there = {str(e.get("name")) for e in entries_of(client, repo_id, base)}
-        found = [f"{base}/{payload2.TEMP_FOLDER}/{e['name']}" for e in entries_of(client, repo_id, f"{base}/{payload2.TEMP_FOLDER}")] if payload2.TEMP_FOLDER in there else []
-        packs = remote2.PACK_FOLDER.rpartition("/")
-        found += [f"{base}/{packs[0]}/{e['name']}" for e in entries_of(client, repo_id, f"{base}/{packs[0]}") if e.get("type") == "dir" and numbering.original_of(str(e["name"])) == packs[2]]
+        folders = leftover_folders(client, repo_id, base)
+        found = list(folders)
+        packs = [folder for folder, is_folder in folders.items() if is_folder and packs_left_in(client, repo_id, folder)]
         inside = [why for folder in found if (why := fence2.another_inside(client, repo_id, folder)) is not None]
     except SeafileAPIError as exc:
         return [Finding("warn", f"what stopped commands left could not be looked for ({exc})")]
@@ -118,6 +118,9 @@ def _leftovers(client: SeafileClient, repo_id: str, base: str) -> "list[Finding]
         return []
     if inside:          # "you may delete them" was said of a whole repository (W674)
         return [Finding("FAIL", why) for why in inside[:3]]
+    if packs:          # a pack folder that was restored from the trash beside a new one is numbered, and "you may delete them" was said of the only copy (W747)
+        return [Finding("warn", f"{len(packs)} folder(s) that no log entry names hold packfiles: {', '.join(packs[:3])}. Do not delete them yet: they may be the only whole copy of what a branch needs. "
+                        "When no command is running on any machine, run 'git-remote-seafile repair <url>', which looks through them; once it finds every branch whole, you may delete them")]
     return [Finding("warn", f"{len(found)} folder(s) that no log entry names, left by a command that was stopped or is still running: {', '.join(found[:3])}. "
                     "They only take space: when no command is running on any machine, you may delete them in the library's web interface")]
 

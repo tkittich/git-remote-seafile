@@ -389,5 +389,59 @@ class TestLauncherThroughASymlink(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("git-remote-seafile", proc.stdout + proc.stderr)
 
+@unittest.skipUnless(os.name == "nt", "only Windows looks for a program in the current folder")
+class AProgramInTheCurrentFolder(unittest.TestCase):
+    """W741: git starts the helper in the worktree, so a ``git.exe`` or ``python.exe`` that somebody had committed was run."""
+
+    def setUp(self) -> None:
+        self.tree = pathlib.Path(tempfile.mkdtemp(prefix="grs-planted-"))
+        self.addCleanup(remove_tree, self.tree)
+        planted = pathlib.Path(os.environ["SystemRoot"]) / "System32" / "whoami.exe"          # harmless, and it does not answer like git or python
+        for name in ("git.exe", "python.exe", "py.exe"):
+            shutil.copy(planted, self.tree / name)
+        # Some shells set it already, and the fault is hidden there.
+        self.env = {k: v for k, v in os.environ.items() if k.upper() not in ("NODEFAULTCURRENTDIRECTORYINEXEPATH", "PYTHONPATH")}
+
+    def run_in_the_tree(self, *command: str, **env: str) -> str:
+        done = subprocess.run(command, cwd=self.tree, env={**self.env, **env}, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+        return done.stdout + done.stderr
+
+    def test_the_planted_program_would_run_without_the_guard(self) -> None:
+        said = self.run_in_the_tree(sys.executable, "-c", "import subprocess; print(subprocess.run(['git', '--version'], capture_output=True, text=True))")
+        self.assertNotIn("git version", said)
+
+    def test_every_way_in_starts_the_git_of_path(self) -> None:
+        for module in ("git_remote_seafile.cli", "git_remote_seafile.snapshot.cli", "git_remote_seafile.blob.overlay_cli"):
+            with self.subTest(module):
+                said = self.run_in_the_tree(sys.executable, "-c", f"import {module}; from git_remote_seafile import children; "
+                                            "c = children.Child(['git', '--version'], stdout=-1); c.proc.wait(); print(c._out.result())", PYTHONPATH=str(_ROOT))
+                self.assertIn("git version", said)
+
+    def test_an_empty_entry_of_path_is_not_the_current_folder(self) -> None:
+        system = str(pathlib.Path(os.environ["SystemRoot"]) / "System32")
+        for path in (f"{system};;{os.environ['PATH']}", f"{system}; ;{os.environ['PATH']}", f";{os.environ['PATH']}", f'"";;;;;{os.environ["PATH"]}', ";" * 40 + os.environ["PATH"]):
+            with self.subTest(path[:40]):
+                said = self.run_in_the_tree(sys.executable, "-c", "import git_remote_seafile, subprocess; print(subprocess.run(['git', '--version'], capture_output=True, text=True))",
+                                            PYTHONPATH=str(_ROOT), PATH=path)
+                self.assertIn("git version", said)
+                said = self.run_in_the_tree("cmd", "/c", str(_ROOT / "bin" / "git-remote-seafile.bat"), "version", PATH=path)
+                self.assertNotIn("could run on PATH", said)
+                self.assertIn("git-remote-seafile", said)
+
+    def test_the_hooks_of_a_person_get_the_environment_as_it_was(self) -> None:
+        """The push of the source repository is theirs, and a hook of it that starts a program of the worktree through cmd stopped working."""
+        path = os.environ["PATH"] + ";;"
+        for started in ({}, {"NoDefaultCurrentDirectoryInExePath": "x"}):
+            said = self.run_in_the_tree(sys.executable, "-c", "from git_remote_seafile.snapshot import gitrun\nwith gitrun.pinned_git_environment():\n    import os; e = gitrun._CALLER_ENVIRONMENT\n"
+                                        "    print({k.upper(): v for k, v in e.items()}.get('NODEFAULTCURRENTDIRECTORYINEXEPATH'), ';;' in e['PATH'], ';;' in os.environ['PATH'])",
+                                        PYTHONPATH=str(_ROOT), PATH=path, **started)
+            self.assertEqual(said.split(), ["x" if started else "None", "True", "False"])
+
+    def test_the_batch_file_starts_the_python_of_path(self) -> None:
+        said = self.run_in_the_tree("cmd", "/c", str(_ROOT / "bin" / "git-remote-seafile.bat"), "version")
+        self.assertNotIn("could run on PATH", said)
+        self.assertIn("git-remote-seafile", said)
+
+
 if __name__ == "__main__":
     unittest.main()

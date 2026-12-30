@@ -9,17 +9,18 @@ modification time nor the executable bit: every migrated file has the migration'
 
 from __future__ import annotations
 
+import sys
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
-from ..client_base import ListedButUnreadableError
-from . import gcreport, pins, putlog, record, refs
+from ..client_base import ListedButUnreadableError, SeafileAPIError
+from . import gcreport, pins, putlog, record, recover, refs
 from .overlay import files_of
 from .overlay_put import FileSpec, OverlayWriter
-from .store import Store
+from .store import Store, StoreError
 
 UNPINNED = "_unpinned"
 PREFIX = "migrated"
@@ -43,6 +44,7 @@ class Plan:
     holes: "list[tuple[str, str]]" = field(default_factory=list)       # (pin, hash) of a pin that names an object the store does not hold
     empty_pins: "list[str]" = field(default_factory=list)
     missing: "list[str]" = field(default_factory=list)                  # migrated names whose stored object is gone
+    stuck: "list[str]" = field(default_factory=list)                    # objects a stopped `free` had set aside that could not be read or renamed
     named: int = 0                                                      # files named from a record file or the put log
     notes: "list[str]" = field(default_factory=list)
 
@@ -122,7 +124,7 @@ def _judge_layers(store: Store, plan: "Plan", view: "dict[str, tuple[str, int, i
         layer.already = have == {p: h for p, (h, _s) in layer.files.items()}
         gone = _without_bytes(store, layer, objects)
         layer.hollow = bool(gone)
-        plan.missing += gone
+        plan.missing += [p for p in gone if layer.files[p][0] not in plan.stuck]          # its copy is there: "delete that name" is not the advice for it
 
 
 def _named_before(view: "dict[str, tuple[str, int, int, bool]]", folder: str, recorded: "set[str]") -> "dict[str, tuple[str, int, int, bool]]":
@@ -141,7 +143,44 @@ def names_owed(st: Any) -> "set[str]":
     return wanted
 
 
-def make_plan(store: Store, st: Any, records: "list[Path]", *, every: "bool | None" = None, blobs: "Any" = None) -> Plan:
+def _bring_back(store: Store, report: gcreport.Report, plan: Plan, wanted: "list[str]", dry_run: bool) -> None:
+    """Give the objects *wanted* their own names again: a ``free`` that was stopped had set them aside, so nothing here saw them, they were not named, and the next ``free`` deleted them (W744).
+
+    A copy is read before it gets the name: under it, a damaged one would keep the next ``put`` of the right bytes from storing them.  The note that names are owed is written before the first
+    rename, so that no ``free`` deletes one between here and its new name, also after this run was stopped or failed."""
+    if not wanted:
+        return
+    if plan.every and not dry_run:
+        store.owe_names()
+    sys.stderr.write(f"Note: reading {len(wanted)} object(s) that a stopped `sfblob free` had set aside, to see that they are whole\n")
+    sys.stderr.flush()
+    back = damaged = 0
+    for h in wanted:
+        folder, done, names = f"{store.root}/blobs/{h[:2]}", recover.Recovery(), report.aside[h]
+        try:
+            name = recover.whole_copy(store, folder, h, names, unread=False, sure=True)
+            if name is None:
+                damaged += 1
+                continue
+            if not dry_run:
+                recover.rename_back(store, folder, name, h, names[name], done)
+        except (StoreError, SeafileAPIError, OSError):          # requests' own errors are OSErrors
+            plan.stuck.append(h)
+            continue
+        if not dry_run and h not in done.renamed_back:
+            plan.stuck.append(h)
+            continue
+        back += 1
+        report.objects[h] = int(names[name].get("size") or 0)
+        if h not in report.pinned:
+            report.unused.append(h)
+    if back:
+        plan.notes.append(f"{back} object(s) that a stopped `sfblob free` had set aside {'would be' if dry_run else 'were'} brought back, to be named with the others")
+    if damaged:
+        plan.notes.append(f"{damaged} object(s) that a stopped `sfblob free` had set aside are damaged in every copy that is left, so they get no name")
+
+
+def make_plan(store: Store, st: Any, records: "list[Path]", *, every: "bool | None" = None, blobs: "Any" = None, dry_run: bool = False) -> Plan:
     """What would be written, from the store as it is now: pins read strictly (a vanished pin stops the plan), object sizes from the whole ``blobs/`` listing, and the view of the overlay
     to tell what is already named.  *every* (default: while the store is not locked, or an upgrade that locked it did not finish) names under ``_unpinned/`` every object no ``migrated/`` name holds, **also one another layer or a
     pending file already names**: 0.11 may refer to it from outside the store, and naming too much costs nothing.  *blobs*: as for ``gcreport.scan``."""
@@ -153,6 +192,8 @@ def make_plan(store: Store, st: Any, records: "list[Path]", *, every: "bool | No
     recorded: "set[str]" = set()
     names = _names_from(records, store, plan.notes, recorded)
     view = st.view_entries()
+    named = {v[0] for p, v in view.items() if p.startswith(f"{PREFIX}/")}
+    _bring_back(store, report, plan, sorted(h for h in report.aside if every or h in owed or h in report.pinned or h in named), dry_run)
     if UNPINNED in held:
         plan.notes.append(f"a pin is called {UNPINNED!r}, the name the migration uses for objects no pin holds: its objects are migrated under it as any pin's")
     for name, wanted in sorted(held.items()):
@@ -178,8 +219,7 @@ def make_plan(store: Store, st: Any, records: "list[Path]", *, every: "bool | No
             plan.empty_pins.append(name)
             continue
         plan.layers.append(Layer(f"{PREFIX}/{name}", files, meta=meta))
-    under = {v[0] for p, v in view.items() if p.startswith(f"{PREFIX}/")}
-    loose = [h for h in report.unused if h not in under and (every or h in owed)]
+    loose = [h for h in report.unused if h not in named and (every or h in owed)]
     earlier = {p: (v[0], v[1]) for p, v in view.items() if p.startswith(f"{PREFIX}/{UNPINNED}/")}      # what an earlier run named: the layer is complete for the folder, so it must name them again
     if loose or earlier:
         files = dict(earlier)

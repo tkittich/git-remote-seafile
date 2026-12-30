@@ -268,6 +268,7 @@ check worth running for a program you are about to hand a token to.
 | Credential disclosure to an unintended host via a crafted URL | A token is only used when its server is named and matches the remote (above) |
 | Credential disclosure over a plaintext link | A warning on every adoption of a token over `http://` to a non-loopback host |
 | A file in the working directory shadowing an import | The source-checkout launchers in `bin/` run Python with `-E` and filter the current directory out of the import path themselves (`-I` would also drop the user's own site-packages); the installed console scripts are started by the interpreter that installed them |
+| A program in the working directory run in place of `git` or `python` (Windows looks there first) | Every entry point turns that lookup off for itself and for all it starts (`NoDefaultCurrentDirectoryInExePath`), and drops the empty entries of `PATH`, which mean the same folder. A `.` that you put into `PATH` yourself stays |
 | A malicious or corrupted packfile installed locally | Strict packfile-name validation, `verify-pack`, and size verification against the remote listing |
 | A server answering success for an upload that failed | Compaction re-lists the remote and requires every new packfile at its expected size before deleting anything |
 | Two clients writing at once, or a stale client | Every change is a write-once log entry that counts only when it reads back as the writer's own bytes; every delete follows an entry that no longer names the file |

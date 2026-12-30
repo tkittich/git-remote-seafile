@@ -41,6 +41,7 @@ class Report:
     foreign: "list[str]" = field(default_factory=list)
     newer: "list[str]" = field(default_factory=list)                # the store's own, written by a later version
     missing: "list[str]" = field(default_factory=list)              # named by a pin, not in the store
+    aside: "dict[str, dict[str, dict[str, Any]]]" = field(default_factory=dict)          # hex -> its copies, by name: a `free` that was stopped set the object aside, and nothing has its own name
 
 
 def scan(store: "Store", blobs: "Callable[[str], list[dict[str, Any]]] | None" = None) -> Report:
@@ -77,7 +78,9 @@ def scan(store: "Store", blobs: "Callable[[str], list[dict[str, Any]]] | None" =
         if fan.get("type") != "dir" or not _FANOUT.fullmatch(fan_name):
             report.foreign.append(f"blobs/{fan_name}")
             continue
-        for entry in blobs(fan_name) if blobs else store._list_listed(f"{store.root}/blobs/{fan_name}"):
+        listed = list(blobs(fan_name) if blobs else store._list_listed(f"{store.root}/blobs/{fan_name}"))
+        aside: "dict[str, dict[str, dict[str, Any]]]" = {}
+        for entry in listed:
             name, size = str(entry.get("name", "")), entry.get("size")
             size = size if isinstance(size, int) and not isinstance(size, bool) else 0
             if entry.get("type") == "dir":
@@ -90,8 +93,12 @@ def scan(store: "Store", blobs: "Callable[[str], list[dict[str, Any]]] | None" =
                 report.copies.append((name, size))
             elif _NEWER_TOMBSTONE.fullmatch(name) and name.startswith(fan_name):
                 report.newer.append(f"blobs/{fan_name}/{name}")
+                aside[name[:64]] = {}
             else:
                 report.foreign.append(f"blobs/{fan_name}/{name}")
+        for entry in listed if aside else ():          # its own copies only: the whole folder for each took a gigabyte at 100,000 of them
+            if (own := str(entry.get("name", ""))[:64]) in aside and own not in report.objects:
+                report.aside.setdefault(own, {})[str(entry["name"])] = entry
     report.unused = sorted(h for h in report.objects if h not in report.pinned)
     report.missing = sorted(h for h in report.pinned if h not in report.objects)
     return report

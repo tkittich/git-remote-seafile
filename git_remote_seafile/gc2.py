@@ -14,6 +14,7 @@ from typing import Any, Callable, Iterable
 
 from . import fence2, git_util, lists2, numbering, payload2, repolog
 from .client import SeafileClient
+from .leftovers import packs_left_in
 from .listing import entries_of, hash_of, same_file
 from .client_base import NotAFileError, SeafileAPIError
 
@@ -506,7 +507,7 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
         report.wait(kept)
     _sweep_large_files(client, repo_id, base, head.state, retired_names, report, guard, before=check)
     if folders:          # a folder is deleted whole: not by an account that may not see all of the library (W15; round 4, F3)
-        _sweep_temporaries(client, repo_id, base, head.state.floor, report, before=check)
+        _sweep_temporaries(client, repo_id, base, head.state, report, before=check if head.state.broken else pack_check)
 
 
 def _why_unnamed_packs_are_kept(state: repolog.State) -> str:
@@ -543,8 +544,9 @@ def _sweep_lost_entries(client: SeafileClient, repo_id: str, base: str, top: int
 _TEMPORARY = re.compile(r"(\d+)-[0-9a-zA-Z._-]+")
 
 
-def _sweep_temporaries(client: SeafileClient, repo_id: str, base: str, floor: int, report: Report, *, before: "Callable[[], None]") -> None:
-    """Delete the temporaries of a copy that did not finish (``payload2.copy_under_new_names``) whose start is below the floor: no entry can name a file in one, and the name is never used again."""
+def _sweep_temporaries(client: SeafileClient, repo_id: str, base: str, state: repolog.State, report: Report, *, before: "Callable[[], None]") -> None:
+    """Delete the temporaries of a copy that did not finish (``payload2.copy_under_new_names``) whose start is below the floor: no entry can name a file in one, and the name is never used again.
+    One that holds packfiles stays while a branch is broken: a `repair` that was stopped before it moved them may have left the last whole copy there (W746)."""
     folder_path = f"{base}/{payload2.TEMP_FOLDER}"
     try:
         found = client.list_dir_checked(repo_id, folder_path, fresh=True)
@@ -554,8 +556,17 @@ def _sweep_temporaries(client: SeafileClient, repo_id: str, base: str, floor: in
     for entry in found or []:          # no such folder: nothing was ever left
         name = str(entry.get("name", "")) if isinstance(entry, dict) else ""
         match = _TEMPORARY.fullmatch(numbering.original_of(name) or name)          # a numbered copy goes by the rule of the upload it copies
-        if not match or int(match.group(1)) >= floor:
+        if not match or int(match.group(1)) >= state.floor:
             continue
+        if state.broken and entry.get("type") == "dir":
+            try:
+                holds = packs_left_in(client, repo_id, f"{folder_path}/{name}")
+            except (SeafileAPIError, OSError) as exc:
+                report.note(f"{folder_path}/{name} could not be looked into ({exc}); it is kept, and the next gc tries again")
+                continue
+            if holds:
+                report.wait(_why_unnamed_packs_are_kept(state))
+                continue
         if _delete(client, repo_id, f"{folder_path}/{name}" + ("/" if entry.get("type") == "dir" else ""), report, before=before):
             report.swept += 1
 

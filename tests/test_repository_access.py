@@ -13,6 +13,7 @@ FOLDERS = ("PACK_FOLDER", "objects/pack2", "payload2.FOLDER", "lists2.FOLDER", "
 NAMES_A_FOLDER = {
     "doctor2.py": "reports sizes", "helper.py": "asks what an old-format remote holds",
     "remote2.py": "names the pack folder", "push2.py": "uploads packs; ``repolog.commit`` asks for them",
+    "leftovers.py": "lists what no log entry names, for the three that ask",
     "gc2.py": "deletes; gated by ``require_nothing_gone``", "repair2.py": "mends what is missing", "repolog.py": "the check itself",
     "upgrade2.py": "copies into the new layout and checks each copy", "snapshot/payload_cli.py": "counts what is stored, for information",
     "snapshot/payload_gc_run.py": "retention: judges what nothing uses", "snapshot/payload_upload.py": "uploads large files and asks for them",

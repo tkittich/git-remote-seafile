@@ -1038,7 +1038,7 @@ class SweepStaleScratchTests(unittest.TestCase):
                 d.mkdir()
             (old / "pack").write_bytes(b"x")
             stale = 1_000_000.0
-            for d in (old, other, foreign):
+            for d in (old / "pack", old, other, foreign):
                 os.utime(d, (stale, stale))
             with patch.object(git_util, "get_git_dir", return_value=git_dir):
                 removed = git_util.sweep_stale_scratch(max_age_seconds=3600)
@@ -1047,6 +1047,46 @@ class SweepStaleScratchTests(unittest.TestCase):
             self.assertTrue(new.exists())
             self.assertTrue(other.exists())
             self.assertTrue(foreign.exists())
+
+    def test_the_folder_of_a_push_that_is_still_sending_stays(self):
+        """W742: a push that sends for more than a day lost its packfiles to the next `git fetch` in the same repository."""
+        from unittest.mock import patch
+
+        from git_remote_seafile import git_util
+
+        with tempfile.TemporaryDirectory() as td:
+            git_dir = Path(td)
+            running = [git_util.push_staging(git_dir)]
+            self.assertEqual(len(running[0].name), len("grs-push-") + 8, "git opens paths below it that are at their limit on Windows")
+            ended = git_dir / "grs-push-ab12cd_9"
+            written = git_dir / "grs-fetch-ab12cd_9"          # carries no process, and was written to a moment ago
+            for folder in (*running, ended, written):
+                folder.mkdir(exist_ok=True)
+                (folder / "pack").write_bytes(b"x")
+                if folder == ended:
+                    (folder / "process").write_text("7")
+                for file in folder.iterdir() if folder != written else ():
+                    os.utime(file, (1_000_000.0, 1_000_000.0))
+                os.utime(folder, (1_000_000.0, 1_000_000.0))
+            with patch.object(git_util, "get_git_dir", return_value=git_dir), patch.object(git_util.children, "pid_is_alive", side_effect=lambda pid: pid == os.getpid()):
+                self.assertEqual(git_util.sweep_stale_scratch(), 1)
+            self.assertEqual({p.name for p in git_dir.iterdir()}, {p.name for p in (*running, written)})
+
+    def test_a_push_whose_process_cannot_be_read_stays(self):
+        from unittest.mock import patch
+
+        from git_remote_seafile import git_util
+
+        with tempfile.TemporaryDirectory() as td:
+            folder = git_util.push_staging(Path(td))
+            for path in (folder / "process", folder):
+                os.utime(path, (1_000_000.0, 1_000_000.0))
+            with patch.object(git_util, "get_git_dir", return_value=Path(td)), patch.object(Path, "read_text", side_effect=PermissionError("held")):
+                self.assertEqual(git_util.sweep_stale_scratch(), 0)
+            self.assertTrue(folder.exists())
+            with patch.object(Path, "write_text", side_effect=OSError("no space")), self.assertRaises(OSError):
+                git_util.push_staging(Path(td))
+            self.assertEqual(list(Path(td).iterdir()), [folder])
 
     def test_outside_a_repository_it_is_a_silent_no_op(self):
         from unittest.mock import patch

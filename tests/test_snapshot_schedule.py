@@ -140,7 +140,8 @@ class WhereTheHelperIs(unittest.TestCase):
 
     def test_the_environment_is_put_back_after_the_run(self):
         mine = self.folder("mine")
-        with unittest.mock.patch.dict(os.environ, {"PATH": str(self.none)}), unittest.mock.patch.object(sys, "argv", [str(mine / "sfsnap")]):
+        with unittest.mock.patch.dict(os.environ, {"PATH": str(self.none)}), unittest.mock.patch.object(sys, "argv", [str(mine / "sfsnap")]), \
+                unittest.mock.patch.dict(snap.gitrun.STARTED_WITH, {"PATH": str(self.none)}):
             with snap.gitrun.pinned_git_environment():
                 self.assertIn(str(mine), os.environ["PATH"].split(os.pathsep))
                 self.assertIn(str(mine), snap.gitrun._CALLER_ENVIRONMENT["PATH"].split(os.pathsep))

@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 from typing import Callable
 
-from .. import children, git_util
+from .. import STARTED_WITH, children, git_util
 from . import common
 
 
@@ -469,12 +469,15 @@ def pinned_git_environment() -> "Iterator[None]":
     helper is on, and no replace refs or graft file, either of which would narrow what history is read."""
     saved = dict(os.environ)
     _CALLER_ENVIRONMENT.clear()
-    _CALLER_ENVIRONMENT.update(saved, PATH=path_with_helper(saved.get("PATH", "")))
+    before = {**saved, **{name: value or "" for name, value in STARTED_WITH.items()}}
+    _CALLER_ENVIRONMENT.update(before, PATH=path_with_helper(before.get("PATH", "")))
+    for name in (name for name, value in STARTED_WITH.items() if value is None):
+        _CALLER_ENVIRONMENT.pop(name, None)
     pinned = " ".join(git_util.sq_quote(f"{key}={value}") for key, value in _PINNED_GIT_CONFIG)
     # Last wins, so these follow whatever the caller passed with ``git -c``.
     os.environ["GIT_CONFIG_PARAMETERS"] = " ".join(filter(None, [saved.get("GIT_CONFIG_PARAMETERS"), pinned]))
     os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
-    os.environ["PATH"] = _CALLER_ENVIRONMENT["PATH"]
+    os.environ["PATH"] = path_with_helper(saved.get("PATH", ""))
     for var in ("GIT_GRAFT_FILE", "GIT_SHALLOW_FILE", "GIT_REPLACE_REF_BASE", "GIT_ICASE_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ATTR_SOURCE", "GIT_CONFIG"):
         os.environ.pop(var, None)
     try:

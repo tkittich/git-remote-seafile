@@ -431,6 +431,27 @@ def scratch_name(prefix: str) -> str:
     return f"{prefix}{os.getpid()}-"
 
 
+def push_staging(git_dir: "Path | None") -> Path:
+    """A new folder for the packfiles of a push.  Its process is in a file and not in the name: git opens long names below it, and six characters more failed in a deep folder on Windows."""
+    folder = Path(tempfile.mkdtemp(prefix="grs-push-", dir=git_dir))
+    try:
+        (folder / "process").write_text(str(os.getpid()), encoding="ascii")
+    except OSError:
+        remove_tree(folder)
+        raise
+    return folder
+
+
+def _made_by(folder: Path) -> "int | None":
+    """The process that a scratch folder in ``.git`` names, by its own name or in its file; ``None``: it names none.  A file that is there and cannot be read (a virus scanner has it) is an error, not "none"."""
+    if named := _SCRATCH_NAME.fullmatch(folder.name):
+        return int(named.group(1))
+    try:
+        return int((folder / "process").read_text(encoding="ascii"))
+    except (FileNotFoundError, ValueError):          # another kind of folder, or one of an older version
+        return None
+
+
 def _newest_in(folder: Path, newest: float) -> float:
     """The newest modification time in and below *folder*, whose own is *newest*."""
     for here, folders, files in os.walk(folder):
@@ -441,7 +462,7 @@ def _newest_in(folder: Path, newest: float) -> float:
 
 
 def stale_scratch(parent: Path, older_than: float = 86400) -> "list[Path]":
-    """The scratch files and folders of this tool in *parent* whose process has ended and in which nothing was written for *older_than* seconds (a process on another machine or in a container cannot be asked, and it goes on writing below the folder)."""
+    """The scratch files and folders of this tool in *parent* whose process has ended and in which nothing was written for *older_than* seconds (a process on another machine or in a container cannot be asked; most go on writing below the folder)."""
     found = []
     with contextlib.suppress(OSError), os.scandir(parent) as entries:
         for entry in entries:
@@ -475,10 +496,11 @@ def scratch_folder(prefix: str, parent: "Path | str | None" = None, *, empty: bo
 def sweep_stale_scratch(max_age_seconds: float = 24 * 3600, now: float | None = None) -> int:
     """Remove scratch directories a crashed run left under ``.git``.
 
-    Each is created and removed inside one operation, so anything older than a
-    day belongs to a process that did not get to clean up (a kill, a power
-    cut) -- and a staged pack can be gigabytes.  Best effort: never raises, and
-    returns how many directories were removed.
+    Each is created and removed inside one operation, so one whose process has ended
+    and in which nothing was written for a day was left by a kill or a power cut, and a
+    staged pack can be gigabytes.  The age alone does not tell: a first push over a slow
+    line stages everything at its start and sends for days (W742).  Best effort: never
+    raises, and returns how many directories were removed.
     """
     removed = 0
     try:
@@ -488,7 +510,10 @@ def sweep_stale_scratch(max_age_seconds: float = 24 * 3600, now: float | None = 
             if not entry.name.startswith(_SCRATCH_PREFIXES) or not entry.is_dir():
                 continue
             try:
-                if entry.stat().st_mtime < cutoff:
+                made_by = _made_by(entry)          # only a push stages for longer than it writes; the others are kept by what they write
+                if made_by is not None and children.pid_is_alive(made_by):
+                    continue
+                if _newest_in(entry, entry.stat().st_mtime) < cutoff:
                     if remove_tree(entry):
                         removed += 1
             except OSError:
@@ -1161,7 +1186,7 @@ def install_packfile(
     # that the index it writes is named *.idx -- so a staged file cannot be
     # renamed out of the way there.  A sibling of objects/ is still on the same
     # filesystem, which is what keeps the final os.replace atomic.
-    staging_dir = Path(tempfile.mkdtemp(prefix="grs-staging-", dir=str(git_dir)))
+    staging_dir = Path(tempfile.mkdtemp(prefix="grs-staging-", dir=str(git_dir)))          # no process in the name: git opens a path below it, and longer it passed 260 characters on Windows
     try:
         staged_pack = staging_dir / f"{base_name}.pack"
         staged_idx = staging_dir / f"{base_name}.idx"

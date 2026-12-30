@@ -45,6 +45,7 @@ READS = {
     "git_util.py:advertised_record_path": "an error",
     "git_util.py:read_advertised_refs": "an error: it guards a prune",
     "git_util.py:write_advertised_refs": "written again",
+    "git_util.py:_made_by": "the process of a push's scratch folder: absent or no number is none, anything else is an error and the folder stays",
     "git_util.py:create_packfile": "scratch files git has just written",
     "helper.py:_notice_due": "the notice is shown once more",
     "login.py:_held": "refused: writing would drop the account in it",

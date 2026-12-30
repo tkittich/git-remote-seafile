@@ -379,8 +379,10 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             p.note(warning)
     # each source is hashed once, from the cache where it cannot have changed (BACKLOG 11n): the "already there" check and the put share the answers
     hash_all = hashcache.hasher(m.cache_dir / hashcache.CACHE_NAME if m.cache_dir else None, bool(getattr(args, "rehash", False)), sha256_file)
-    known: "dict[str, tuple[str, int]]" = {}
     with progress.Heartbeat(p.progress) as beat:
+        # Hashed before the store is read: a delete on another machine while a large folder was hashed was not seen, and "already there" was said of files that were in no view (W745)
+        beat.set(f"reading {_n(len(plan.specs), 'file')}, {_size(plan.bytes)}")
+        known = hash_all([sp.source for sp in plan.specs if sp.source is not None])
         try:
             st0 = writer.read_store()
         except (StoreError, SeafileAPIError) as exc:
@@ -389,8 +391,6 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 p.note(f"Note: what the store holds could not be read first ({exc}), so files this put hides from the view are not named")
         if st0 is not None:
             view0 = st0.view_entries()
-            beat.set(f"reading {_n(len(plan.specs), 'file')}, {_size(plan.bytes)}")
-            known = hash_all([sp.source for sp in plan.specs if sp.source is not None])
             incomplete = st0.unreadable_names() or bool(st0.missing_layers() or st0.lost_layers())
             if incomplete:          # the shortcut would call a file stored on the word of an older version of it
                 p.note("Warning: the store view is incomplete, so this put stores what it was given instead of answering from the view. Run sfblob status")
