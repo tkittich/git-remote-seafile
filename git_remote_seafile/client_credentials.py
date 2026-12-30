@@ -15,7 +15,7 @@ import sys
 from typing import Any, TYPE_CHECKING
 from urllib.parse import urlparse
 from . import gitcred
-from .url import holds_login, is_loopback_host, normalize_netloc
+from .url import holds_login, is_loopback_host, normalize_netloc, server_without_login, shown_server
 from .sqlite_read import open_live_sqlite_ro
 from .client_base import ListedButUnreadableError, MAX_TEXT_FILE_BYTES, NotAFileError, RefusedWrite, SeafileAPIError, SeafileAuthError, SeafileConnectionError, SeafilePermanentError, TransferAborted, UploadCorruptedError, UploadSourceChangedError, WriteRefused, _FAN_OUT, _HEX2, _LAYOUT_DIR_NAMES, _LINK_IN_ERROR, _STORE_LAYOUT, _denied_hint, _inside_scope, _is_layout_dir, _is_seafile_copy_of, _link_authority_is_sane, _refuse_write, _scrub_transfer_error, _transfer_authority  # noqa: F401
 
@@ -36,11 +36,6 @@ _APPROVED_LOCK = threading.Lock()
 
 _SAID_UNUSED: "list[bool]" = []
 _SAID_PASSED_OVER: "list[tuple[str, str]]" = []
-
-
-def _without_login(server: str) -> str:
-    """*server* without a user name and password: they are never used, and the address is printed."""
-    return re.sub(r"(?i)^(https?://)[^/?#]*@", r"\1", server)
 
 
 class _CredentialsMixin(ClientHost):
@@ -66,9 +61,8 @@ class _CredentialsMixin(ClientHost):
         host = (urlparse(self.server_url).hostname or "").lower()
         if is_loopback_host(host):
             return
-        shown = self.server_url.rpartition("@")[2] if holds_login(self.server_url) else self.server_url
         sys.stderr.write(
-            f"Warning: {source} is being sent to {shown} over plain HTTP, "
+            f"Warning: {source} is being sent to {shown_server(self.server_url)} over plain HTTP, "
             "where anything on the network path can read it. Use https:// instead.\n"
         )
         sys.stderr.flush()
@@ -79,14 +73,14 @@ class _CredentialsMixin(ClientHost):
         The library behind the requests names a header it cannot send in its error, value and all: a token
         file that ended in a line break printed the token.  And an address without its ``https://`` read as
         a network fault, which sent the person looking for one."""
-        self.server_url = _without_login(str(self.server_url).strip().rstrip("/"))          # a user name and password there are never used, and it is printed
+        self.server_url = server_without_login(str(self.server_url).strip().rstrip("/"))          # a user name and password there are never used, and it is printed
         try:
             server = urlparse(self.server_url)
             known = server.scheme in ("http", "https") and bool(server.hostname) and not holds_login(self.server_url)          # one that is left: a "/" in a password ended the host (W692)
         except ValueError:
             known = False
         if not known:
-            raise SeafileAuthError(f"'{self.server_url.rpartition('@')[2]}' is not the address of a Seafile server: one looks like https://seafile.example.com")
+            raise SeafileAuthError(f"'{shown_server(self.server_url)}' is not the address of a Seafile server: one looks like https://seafile.example.com")
         if self.token:
             self.token = str(self.token).strip()
             if not re.fullmatch("[!-~]+", self.token):
@@ -151,7 +145,7 @@ class _CredentialsMixin(ClientHost):
         Scoping it costs an explicit SEAFILE_SERVER, and the failure message
         names the omission rather than reporting "no credentials".
         """
-        env_server = _without_login((os.environ.get("SEAFILE_SERVER") or "").strip())
+        env_server = server_without_login((os.environ.get("SEAFILE_SERVER") or "").strip())
         env_token = os.environ.get("SEAFILE_TOKEN")
         if env_server and (env_token or not require_token):
             if self._may_replace_server_url(env_server):
@@ -212,7 +206,7 @@ class _CredentialsMixin(ClientHost):
                 self.username = cfg_user
             if cfg_server and (cfg_token or not require_token):
                 if self._may_replace_server_url(cfg_server):
-                    self.server_url = cfg_server.rstrip("/")
+                    self.server_url = server_without_login(cfg_server).rstrip("/")
                     self._adopt_token(cfg_token, f"the token in {config_path}")
                     if cfg_token:
                         self._note_plaintext_token(config_path)
@@ -220,7 +214,7 @@ class _CredentialsMixin(ClientHost):
             elif cfg_server and not cfg_token and cfg.get("credential_store") == "git":
                 # `login --store credential` wrote this: the host is known, the token is in git's store.
                 if self._may_replace_server_url(cfg_server):
-                    self.server_url = cfg_server.rstrip("/")
+                    self.server_url = server_without_login(cfg_server).rstrip("/")
                     self._config_wants_git = True
         except Exception as ex:
             # Not fatal -- accounts.db may still authenticate -- but silence
@@ -340,7 +334,7 @@ class _CredentialsMixin(ClientHost):
                 # command line can only name host and port.  Same authority, so
                 # the token's scope is unchanged -- only the path is learned.
                 if self._may_replace_server_url(row[0]):
-                    self.server_url = row[0].rstrip("/")
+                    self.server_url = server_without_login(str(row[0])).rstrip("/")
                 self._adopt_token(row[1], "the token in the Seafile client's accounts.db")
                 if row[2] and not self.username:
                     self.username = str(row[2])
@@ -369,7 +363,7 @@ class _CredentialsMixin(ClientHost):
         and the user goes hunting for one that is already set.
         """
         if self.server_url:
-            env_server = os.environ.get("SEAFILE_SERVER")
+            env_server = shown_server((os.environ.get("SEAFILE_SERVER") or "").strip())
             env_token = os.environ.get("SEAFILE_TOKEN")
             skipped: list[str] = []
             if env_token and not env_server:
@@ -397,7 +391,7 @@ class _CredentialsMixin(ClientHost):
                 skipped.append(self._git_credential_note)
             detail = " (" + "; ".join(skipped) + ")" if skipped else ""
             return (
-                f"Could not find Seafile credentials for '{self.server_url}'{detail}. "
+                f"Could not find Seafile credentials for '{shown_server(self.server_url)}'{detail}. "
                 "Set SEAFILE_TOKEN or configure ~/.git-seafile.json "
                 "(or run 'git-remote-seafile login')"
             )

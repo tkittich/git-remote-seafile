@@ -23,7 +23,7 @@ import requests
 
 from .git_util import drop_leftovers
 from .report import CommandReport, Usage
-from .url import holds_login, is_loopback_host, normalize_netloc
+from .url import holds_login, is_loopback_host, normalize_netloc, shown_server
 
 OTP_HEADER = "X-SEAFILE-OTP"
 CONFIG_NAME = ".git-seafile.json"
@@ -57,7 +57,7 @@ def normalise_server(raw: str) -> str:
     if "://" not in server:
         server = "https://" + server
     if not server.lower().startswith(("https://", "http://")):
-        raise LoginError(f"'{raw.rpartition('@')[2]}' is not an http(s) server address")
+        raise LoginError(f"'{shown_server(raw)}' is not an http(s) server address")
     if holds_login(server):
         # A password typed into the address was printed back and saved in the config file
         # beside the line saying the password is not (review dfd2269, fable-B3).  The message
@@ -71,7 +71,7 @@ def normalise_server(raw: str) -> str:
     except ValueError:
         named = False
     if not named:
-        raise LoginError(f"'{raw}' is not a server address: one looks like https://seafile.example.com")
+        raise LoginError(f"'{shown_server(raw)}' is not a server address: one looks like https://seafile.example.com")
     if server.lower().startswith("http://") and not _is_loopback(server):
         # The password would cross the network readable by anything on the path.
         raise LoginError(
@@ -194,7 +194,7 @@ def save_credentials(
     existing, note = _held(config_path), None
     old = existing.get("server")
     if isinstance(old, str) and old and not _same_server(old, server):
-        note = f"the file held an account for {old.rpartition('@')[2] if holds_login(old) else old}; it now holds {server} (one account per file)"
+        note = f"the file held an account for {shown_server(old)}; it now holds {server} (one account per file)"
     if credential_store:
         existing.pop("token", None)
         existing.update({"server": server, "username": username, "credential_store": credential_store})

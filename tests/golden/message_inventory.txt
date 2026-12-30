@@ -143,8 +143,6 @@ cli.py:_next_step | Note | value | the repository's state could not
 cli.py:_refuse | Error | stderr | {}
 cli.py:_repair_format_2 | Error(bare) | stderr | repair writes the log from
 cli.py:_repair_format_2 | Error(bare) | stderr | {}
-cli.py:_restart_in_utf8_mode_if_needed | Warning | stderr | UTF-8 mode could not be
-cli.py:_restart_in_utf8_mode_if_needed | Warning | stderr | could not restart in UTF-8
 cli.py:_run_helper | Error | stderr | git-remote-seafile fatal error: {}
 cli.py:_run_helper | Error | stderr | git-remote-seafile: '{}' is no address
 cli.py:_unknown_command | Error | stderr | git-remote-seafile: unknown command '{}'
@@ -486,3 +484,5 @@ upgrade_all.py:_what_stopped | Error | value | {}{} was converted before, and
 upgrade_all.py:_what_stopped | Error | value | {}{} was converted, and then
 upgrade_all.py:_what_stopped | Error | value | {}{} was not converted: {}
 upgrade_all.py:run | Warning | say | {}: free space first
+utf8_mode.py:_without_it | Error | stderr | {}, and in this locale
+utf8_mode.py:_without_it | Warning | stderr | {}; a branch or tag

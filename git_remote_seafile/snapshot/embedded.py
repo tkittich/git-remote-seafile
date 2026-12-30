@@ -474,11 +474,11 @@ def embedded_tracked_paths_walk(source: Path, budget: float = 8.0) -> list[str]:
     root = str(source)
     found: list[str] = []
     deadline = time.monotonic() + budget
-    for dirpath, dirnames, _files in payload_restore.walk_long(root):
+    for dirpath, dirnames, files in payload_restore.walk_long(root):
         if time.monotonic() > deadline:
             found.append(CANNOT_TELL)
             break
-        if dirpath != root and payload_restore.extended_path(Path(dirpath) / ".git").exists():
+        if dirpath != root and any(name.lower() == ".git" for name in (*dirnames, *files)) and payload_restore.extended_path(Path(dirpath) / ".git").exists():
             rel = payload_restore.below(dirpath, root).replace(os.sep, "/")
             found.extend(_from_the_root(rel, _tracked_of_nested(Path(dirpath), rel)))
         dirnames[:] = [name for name in dirnames if name != ".git"]

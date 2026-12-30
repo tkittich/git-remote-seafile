@@ -17,7 +17,7 @@ from typing import Any, TextIO
 
 import requests
 
-from .. import __version__
+from .. import __version__, utf8_mode
 from ..client import SeafileAPIError, SeafileAuthError, SeafileConnectionError
 from ..report import stderr_may_close
 from ..url import store_address
@@ -290,6 +290,8 @@ def machine_here() -> Machine:
 
 @stderr_may_close()
 def main(argv: "list[str] | None" = None) -> int:
+    if argv is None:
+        utf8_mode.restart_if_needed(refuse=True)
     return run(list(sys.argv[1:] if argv is None else argv), machine_here())
 
 

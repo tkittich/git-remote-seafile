@@ -194,7 +194,7 @@ class TestLogin(_Fixture):
                 normalise_server(raw)
             self.assertNotIn("S3cret", str(caught.exception))
         for raw in ("htps://me:S3cret@host.example", "ftp://me:S3cret/x@host.example"):
-            with self.subTest(raw), self.assertRaisesRegex(LoginError, "'host.example' is not an http") as caught:
+            with self.subTest(raw), self.assertRaisesRegex(LoginError, "'[a-z]+://host.example' is not an http") as caught:
                 normalise_server(raw)
             self.assertNotIn("S3cret", str(caught.exception))
         self.assertEqual(normalise_server("https://host.example/@sea"), "https://host.example/@sea")
@@ -212,7 +212,7 @@ class TestLogin(_Fixture):
             self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["server"], "https://a.example")
             for held in ("https://me:S3cret/x@old.example", "https://me:S3cret@old.example"):
                 path.write_text(json.dumps({"server": held, "token": "t"}), encoding="utf-8")
-                self.assertIn("held an account for old.example;", save_credentials(path, "https://a.example", "new", "me") or "")
+                self.assertIn("held an account for https://old.example;", save_credentials(path, "https://a.example", "new", "me") or "")
 
     def test_a_server_that_is_not_seafile_is_named(self):
         with self.assertRaises(LoginError) as ctx:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 
+import errno
 import os
 import re
 import stat
@@ -75,24 +76,26 @@ def stall_limit_after_prewrite(seconds: float) -> float:
     return limit
 
 
-def _listed_changes(git_dir: Path, work_tree: Path) -> "dict[str, None]":
+def _listed_changes(git_dir: Path, work_tree: Path, unreadable: "list[str] | None" = None) -> "dict[str, None]":
     """Untracked (ignored ones included) and modified paths, as ``ls-files`` spells them.
 
     A nested repository comes back with its trailing slash.  Deleted files are
     listed as modified; whoever uses the result drops them against a list of what
-    exists.
+    exists.  A folder that git could not open is added to *unreadable*.
     """
     found: dict[str, None] = {}
-    from . import embedded
+    from . import embedded, stage
     for flags in (embedded.untracked(git_dir), ["-m"]):
-        listing = gitrun.git(git_dir, work_tree, ["ls-files", "-z", *flags], cwd=work_tree).stdout
-        for entry in listing.split("\0"):
+        listed = gitrun.git(git_dir, work_tree, ["ls-files", "-z", *flags], cwd=work_tree)
+        if unreadable is not None:
+            unreadable.extend(stage.unreadable_directories(listed.stderr))
+        for entry in listed.stdout.split("\0"):
             if entry:
                 found[entry] = None
     return found
 
 
-def paths_to_stage(git_dir: Path, work_tree: Path, kept: list[str]) -> list[str]:
+def paths_to_stage(git_dir: Path, work_tree: Path, kept: list[str], unreadable: "list[str] | None" = None) -> list[str]:
     """The members of *kept* that ``git add`` has anything to do for, in *kept*'s order.
 
     Handing ``git add`` a path list makes it match every path of the list against
@@ -108,7 +111,7 @@ def paths_to_stage(git_dir: Path, work_tree: Path, kept: list[str]) -> list[str]
     would have, instead of being read again by every later run.
     """
     gitrun.git(git_dir, work_tree, ["update-index", "-q", "--refresh"], cwd=work_tree, check=False)
-    changed = {entry.rstrip("/") for entry in _listed_changes(git_dir, work_tree)}
+    changed = {entry.rstrip("/") for entry in _listed_changes(git_dir, work_tree, unreadable)}
     return [path for path in kept if path in changed]
 
 
@@ -575,7 +578,7 @@ def lstat_says(path: Path) -> str:
     except (FileNotFoundError, NotADirectoryError):
         return "gone"
     except OSError as exc:
-        return "gone" if getattr(exc, "winerror", None) == 123 else "unreadable"   # 123: no such name here
+        return "gone" if getattr(exc, "winerror", None) == 123 or exc.errno == errno.ELOOP else "unreadable"   # 123: no such name here; ELOOP: behind a link that leads to itself (W771)
     return "there"
 
 

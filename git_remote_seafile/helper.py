@@ -768,7 +768,7 @@ class RemoteHelper:
             return
         self._said_ignored = self._said_ignored | {opt}
         text = _IGNORED_REQUESTS[opt]
-        if opt == "filter":
+        if opt == "filter" and ":" not in self.remote_name:          # an address for a name: no such setting, and a password may be in it (W774)
             text += (
                 ". A clone made with --filter asks again on every fetch; "
                 f"'git config --unset remote.{self.remote_name}.partialclonefilter' stops that"

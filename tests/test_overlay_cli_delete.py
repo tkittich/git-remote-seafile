@@ -323,6 +323,30 @@ class TwoNamesThatDifferByCase(_Cli):
             self.assertEqual(sorted(writer.read_store().view()), ["docs/A.txt"])
 
 
+    @unittest.skipUnless(sys.platform == "win32", "only Windows reads these names as another file")
+    def test_a_dot_a_blank_or_a_short_name_is_the_stored_one_that_is_typed(self):
+        """W766: ``docs/a.txt.`` (put on Linux) was read as the ``docs/a.txt`` on the disk, and that one was deleted."""
+        self.assertEqual(self.sf("init", ADDRESS)[0], 0)
+        writer = op.OverlayWriter(self.store, "linux")
+        source = self.write("one", b"1", base=self.elsewhere)
+        pairs = {"docs/a.txt.": "docs/a.txt", "docs/b.txt ": "docs/b.txt", "docs./c.txt": "docs/c.txt", "docs/longfi~1.txt": "docs/longfilename.txt"}
+        writer.put([op.FileSpec(name, source, 1) for name in (*pairs, *pairs.values())])
+        for name in pairs.values():
+            self.write(name, b"1")
+        for typed, other in pairs.items():
+            with self.subTest(typed):
+                self.assertEqual(self.sf("delete", "--yes", typed)[0], 0)
+                self.assertNotIn(typed, writer.read_store().view())
+                self.assertIn(other, writer.read_store().view())
+                self.assertIn("1 file, 1 byte", self.ok("ls", "--history", typed))
+                self.assertEqual(self.sf("undo", typed)[0], 0)
+                self.assertIn(typed, writer.read_store().view())
+        self.assertEqual(self.sf("delete", "--yes", "docs/a.txt")[0], 0)
+        self.assertEqual(self.sf("delete", "--yes", "docs/a.txt.")[0], 0)
+        self.assertEqual(self.sf("undo", "docs/a.txt")[0], 0)
+        self.assertEqual(self.sf("delete", "--yes", "docs/a.txt. ")[0], 0)          # stored nowhere as it is typed: the file on the disk says which
+        self.assertNotIn("docs/a.txt", writer.read_store().view())
+
     def test_the_one_that_is_typed_is_meant_by_undo_and_by_the_history_too(self):
         """W724: seen from its own folder the name was read in the spelling of the disk only: `undo` brought the other file back, and the history was the other's."""
         self.assertEqual(self.sf("init", ADDRESS)[0], 0)

@@ -64,7 +64,14 @@ class ARepositoryInsideAnother(unittest.TestCase):
         agent.handle_upload({"event": "upload", "oid": hashlib.sha256(b"x" * 300_000).hexdigest(), "size": 300_000, "path": str(data / "big.bin")})
         self.assertIn("is inside the repository at", said[-1]["error"]["message"])
         self.assertEqual(w.files, before)          # the large files go up before the push that is refused: they stopped the outer one as well
+        w.files[f"{sweep.REPO}/store/.seafile-store"] = b"{}"
+        for inside in ("pending", "layers/0", "staging/" + "ab" * 32, "blobs/ab"):          # W767: a store reads, counts or empties these by itself
+            with self.subTest(inside):
+                done = run_git(["push", f"{sweep.URL}/store/{inside}", "main"], src, w.env, check=False)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn("is inside the sfblob store at", done.stderr)
         run_git(["push", f"{sweep.URL}/other", "main"], src, w.env)          # beside its files, as before
+        run_git(["push", f"{sweep.URL}/pending/x", "main"], src, w.env)          # the name alone is no reason
         run_git(["push", sweep.URL, "main:second"], src, w.env)
 
 

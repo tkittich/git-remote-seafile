@@ -513,6 +513,8 @@ class Session:
         if not listed:
             return False
         head = repolog.read_head(self.client, self.repo_id, self.repo_path)
+        if (head is None or head.seq < 0) and self.head is not None and self.head.seq >= 0:          # one empty listing of ``log``: not "nothing was pushed yet" (W775)
+            raise PayloadNotListed("the repository had a log when this run began and it cannot be seen now")
         if head is None or head.seq < 0 or all(item in head.state.indexes for item in listed):
             return False
 

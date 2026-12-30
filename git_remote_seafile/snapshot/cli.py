@@ -12,6 +12,7 @@ import subprocess
 import sys
 from datetime import datetime
 
+from .. import utf8_mode
 from ..report import local_failure, stderr_may_close
 from ..url import with_url
 
@@ -42,6 +43,8 @@ from . import runreport
 
 @stderr_may_close()
 def main(argv: list[str] | None = None) -> int:
+    if argv is None:          # a command of its own; ``git-remote-seafile snapshot`` has done it
+        utf8_mode.restart_if_needed(refuse=True)
     # A path that is not UTF-8 reaches us as lone surrogates (see git()); the
     # default strict stdout would turn naming it into a UnicodeEncodeError.
     for stream in (sys.stdout, sys.stderr):

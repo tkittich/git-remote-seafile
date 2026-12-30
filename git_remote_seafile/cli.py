@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import codecs
 import io
 import os
 import signal
@@ -12,7 +11,7 @@ from typing import Any
 from urllib.parse import quote
 from .git_util import GitError
 from .helper import RemoteHelper
-from . import fence2, repolog
+from . import fence2, repolog, utf8_mode
 from .client import LibraryNotFoundError, SeafileAPIError, SeafileAuthError, SeafileClient, SeafilePermanentError, sent_on_without_login
 from .safety import (
     SafetyError,
@@ -1275,52 +1274,8 @@ def main() -> int:
         raise
 
 
-#: Set across the restart below; holds the PYTHONUTF8 the caller had.
-_UTF8_RESTART = "GRS_UTF8_RESTART"
-
-
-def _restart_in_utf8_mode_if_needed(args: list[str]) -> None:
-    """Start again in Python's UTF-8 mode when this process cannot name a non-ASCII ref.
-
-    With a file system encoding that is not UTF-8 (ASCII in the C locale with UTF-8
-    mode and locale coercion off, or a Latin-1 locale) a branch such as ``caf\u00e9`` cannot be handed to git: every
-    push of it was rejected with "'ascii' codec can't encode" (EDGE_CASES E6).
-    Restarted rather than patched at each call, so that every path that carries a
-    name is covered.  Before anything is read from stdin.  The caller's own
-    PYTHONUTF8 is put back for the processes this one starts.
-    """
-    utf8 = codecs.lookup(sys.getfilesystemencoding()).name == "utf-8"
-    before = os.environ.pop(_UTF8_RESTART, None)
-    if before is not None:
-        if before:
-            os.environ["PYTHONUTF8"] = before
-        else:
-            os.environ.pop("PYTHONUTF8", None)
-        if not utf8:      # "-X utf8=0" on the interpreter's own command line wins over the variable
-            sys.stderr.write(
-                "Warning: UTF-8 mode could not be switched on; a branch or tag with non-ASCII "
-                "characters cannot be pushed in this locale.\n"
-            )
-        return
-    # Latin-1 and the like as well as ASCII: git gets the wrong bytes for the name.
-    if os.name != "posix" or utf8:
-        return
-    if not any(arg.lower().startswith("seafile://") for arg in args):
-        return
-    env = dict(os.environ)
-    env[_UTF8_RESTART] = env.get("PYTHONUTF8", "")
-    env["PYTHONUTF8"] = "1"
-    try:
-        os.execve(sys.executable, [sys.executable, *sys.orig_argv[1:]], env)
-    except OSError as ex:
-        sys.stderr.write(
-            f"Warning: could not restart in UTF-8 mode ({ex}); a branch or tag with non-ASCII "
-            "characters cannot be pushed in this locale. Set PYTHONUTF8=1.\n"
-        )
-
-
 def _main() -> int:
-    _restart_in_utf8_mode_if_needed(sys.argv[1:])
+    utf8_mode.restart_if_needed(refuse=sys.argv[1:2] == ["snapshot"])
     _unwind_on_termination()
     if hasattr(sys.stdout, "reconfigure"):
         try:

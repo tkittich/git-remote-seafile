@@ -30,17 +30,39 @@ def _cut_password(host: str, url: str) -> bool:
 
 def holds_login(server: str) -> bool:
     """Whether a server's address has a user name or password in it.  A "/", "?" or "#" in the password ends the host for a parser, which then reads the start of it as a port (W692).
-    An "@" further on is a folder's name."""
+    An "@" further on is a folder's name.  One written ``%40`` counts, and any scheme, or none, may stand before it (W773)."""
+    rest = server[_schemes(server):]
+    first = re.split("[/?#]", rest)[0]          # as typed: a "/" in the password written %2F ends no host
+    if "@" in unquote(first):
+        return True
     try:
-        parsed = urlparse(server)
-        parsed.port  # noqa: B018 - read for its error
+        urlparse(f"//{first}").port  # noqa: B018 - read for its error
     except ValueError:
-        return "@" in server
-    return "@" in parsed.netloc
+        return "@" in unquote(rest)
+    return False
+
+
+def _schemes(server: str) -> int:
+    """Where what stands before the host ends: a scheme with one slash or more, or several of them."""
+    found = re.match(r"(?i)\s*(?:(?:(?:seafile|https?|ftp):/+)+|[a-z][a-z0-9+.-]*:/+|)", server)
+    return found.end() if found else 0
+
+
+def server_without_login(server: str) -> str:
+    """A server's address without a user name and password: they are never used, and the address is printed.  **Whoever takes an address from a source does this first** (W772).  One whose
+    password holds a "/" is left as it is, for the host cannot be told for certain; it is refused later, and :func:`shown_server` prints it."""
+    at = _schemes(server)
+    return server[:at] + re.sub(r"(?i)^[^/?#]*(?:@|%40)", "", server[at:])
+
+
+def shown_server(server: str) -> str:
+    """A server's address as a message may print it."""
+    server = server_without_login(server)
+    return server[:_schemes(server)] + re.split("(?i)@|%40", server)[-1] if holds_login(server) else server
 
 
 def _perhaps_a_password(url: str) -> ValueError:
-    return ValueError(f"Invalid Seafile URL format: what stands before the first '/' is no host name and port (leave a user name and password out of the address): {_without_userinfo(url)}")
+    return ValueError(f"Invalid Seafile URL format: what stands before the first '/' is no host name and port (leave a user name and password out of the address): {shown_server(_without_userinfo(url))}")
 
 
 def _port_or_none(parsed: ParseResult, url: str) -> int | None:
@@ -255,7 +277,7 @@ def _without_userinfo(url: str) -> str:
     if at and ":" in unquote(login) and "@" not in host:          # the "@" is written %40, and what stands before it is a login all the same
         return f"{prefix}{scheme}{host}{slash}{path}"
     if "@" not in body:
-        return url
+        return shown_server(url) if "http" in scheme.lower() and holds_login(body) else url          # ``https://me:pass/word%40host``
     if scheme.endswith(":///"):          # ``https:///me:password@host``
         return _cut_to_the_last_at(url)
     try:

@@ -202,7 +202,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `appdirs` | Where this machine keeps what it needs, in one place for every tool (the blob commands, the helper, the snapshot tool) | git_util |
 | `backup` | A copy of a folder as it was, made inside the library before a change the tool cannot take back (`upgrade`, `sfblob upgrade`) | client, listing, repolog |
 | `children` | Child processes: the one place that starts one, waits for it and stops it, with whatever it started itself | still |
-| `cli` | Entry point for git-remote-seafile | __init__, backup, client, config, diagnose, doctor2, fence2, gc2, git_util, helper, lfs, lfs_setup, library_setup, listing, login, remote2, repair2, repolog, report, safety, servertest, settings_report, snapshot.cli, upgrade2, upgrade_all, url |
+| `cli` | Entry point for git-remote-seafile | __init__, backup, client, config, diagnose, doctor2, fence2, gc2, git_util, helper, lfs, lfs_setup, library_setup, listing, login, remote2, repair2, repolog, report, safety, servertest, settings_report, snapshot.cli, upgrade2, upgrade_all, url, utf8_mode |
 | `client` | Seafile Web API v2.1 client for git-remote-seafile | client_base, client_credentials, client_dirs, client_files, git_util, numbering, seafile_paths, snapshot.climb, still, url |
 | `client_base` | the errors and the small pure helpers of the Seafile API client (split out of client.py, unchanged) | numbering |
 | `client_credentials` | Where the token and the server come from: environment, config file, git credential store, the desktop client's accounts | client, client_base, client_host, gitcred, sqlite_read, url |
@@ -246,6 +246,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `upgrade2` | `upgrade`: move a repository made by an earlier version to format 2, in place, and take in what an old client wrote afterwards | backup, client, diagnose, doctor2, fence2, freshcopy, git_util, library_setup, listing, lists2, packs, payload2, refs, repolog, report, scratch, servertest, snapshot.payload_guards, still |
 | `upgrade_all` | `upgrade seafile://<library> --all`: every repository of a library, found, shown and converted one at a time | backup, client, doctor2, repolog, upgrade2, url |
 | `url` | Seafile URL parsing and normalization for git-remote-seafile | - |
+| `utf8_mode` | Every command that hands names to git or to the disk runs in Python's UTF-8 mode (POSIX): :func:`restart_if_needed`, the first thing each entry point does | - |
 
 ### The snapshot tool (`git_remote_seafile/snapshot/`)
 
@@ -253,7 +254,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | :--- | :--- | :--- |
 | `snapshot.__init__` | Snapshot a working tree -- including gitignored files -- into a Seafile remote | branches, cli, cli_args, cli_checks, climb, common, embedded, first_run, gitrun, guards, hashing, lock, mtimes, payload_cli, payload_gc_run, payload_guards, payload_history, payload_manifest, payload_repair, payload_restore, payload_upload, placement, prewrite, profile, remote_ops, restore_names, restore_only, restore_run, run_settings, runreport, stage, status, subcommands, vault_store, virtualenv |
 | `snapshot.branches` | The branches of the vault: the current tip, moving and setting aside a branch, and which commit the next snapshot extends after a fetch | git_util, refs, common, gitrun, payload_cli, payload_upload, run_settings, runreport |
-| `snapshot.cli` | The entry point of `git seafile-snapshot`: runs the command that was typed, and one snapshot from the checks to the push | __init__, payload2, report, branches, cli_args, cli_checks, common, embedded, first_run, gitrun, guards, lock, mtimes, payload_cli, payload_gc_run, payload_guards, payload_upload, placement, prewrite, profile, remote_ops, restore_run, run_settings, runreport, stage, status, vault_store, url |
+| `snapshot.cli` | The entry point of `git seafile-snapshot`: runs the command that was typed, and one snapshot from the checks to the push | __init__, payload2, report, branches, cli_args, cli_checks, common, embedded, first_run, gitrun, guards, lock, mtimes, payload_cli, payload_gc_run, payload_guards, payload_upload, placement, prewrite, profile, remote_ops, restore_run, run_settings, runreport, stage, status, vault_store, url, utf8_mode |
 | `snapshot.cli_args` | The command line of the snapshot tool: every option, defined once, and the parser of each command | cli_checks, common, mtimes, payload_cli, subcommands, url |
 | `snapshot.cli_checks` | What is wrong with a command line that parses, and the settings a run uses once the remembered ones are filled in | git_util, cli_args, common, first_run, guards, mtimes, payload_cli, payload_gc_run, payload_restore, prewrite, remote_ops, restore_only, restore_run, run_settings, stage, subcommands, vault_store, url |
 | `snapshot.climb` | The search for how much to run at once: more workers while that pays, fewer when it does not or when the server pushes back | client_base, still |
@@ -274,7 +275,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `snapshot.payload_restore` | Fetches the large files of a snapshot, checks each against its hash and puts it in place; also continues a restore that stopped | blob.store, client, client_base, git_util, listing, payload2, common, gitrun, mtimes, payload_guards, payload_manifest, payload_upload, remote_ops, restore_names, restore_only, runreport, still, url |
 | `snapshot.payload_upload` | Finds, hashes and uploads the large files of a snapshot, and checks before and after the push that the server has them | client, git_util, lists2, payload2, repolog, report, scratch, climb, common, gitrun, payload_guards, payload_manifest, payload_repair, payload_restore, profile, remote_ops, url |
 | `snapshot.placement` | Which files go to the large-file store and which to git: what the automatic rule did, and the measurements it rests on | payload2, payload_restore, payload_upload, remote_ops, run_settings, vault_store |
-| `snapshot.prewrite` | Writes git's loose objects several at a time before `git add`, and works out what there is to stage | climb, common, embedded, gitrun, payload_restore, remote_ops |
+| `snapshot.prewrite` | Writes git's loose objects several at a time before `git add`, and works out what there is to stage | climb, common, embedded, gitrun, payload_restore, remote_ops, stage |
 | `snapshot.profile` | How the vault stores its objects (compressed or raw), the space a run needs, and packing the vault | git_util, common, gitrun, lock, payload_manifest, payload_restore, remote_ops, run_settings, stage, url |
 | `snapshot.remote_ops` | The remote of a vault: whether it is the right one, pushing a snapshot to it, and what was last pushed | branches, common, gitrun, payload_guards, payload_upload, runreport, url |
 | `snapshot.restore_names` | Names and links the target volume cannot hold as the snapshot has them | common, gitrun, payload_manifest, payload_restore |
@@ -309,7 +310,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `blob.names` | Names: how a stored name is made from a path, and where a stored name may be restored | appdirs, git_util, snapshot.payload_restore, url |
 | `blob.opening` | Opening a store, and whether the account's quota has room | cache, store, client, snapshot.payload_guards, units, url |
 | `blob.overlay` | The overlay store's core, as pure functions over a listing | format_v1, settings |
-| `blob.overlay_cli` | The commands of the overlay store | __init__, appdirs, cli_change, cli_common, cli_put, cli_read, cli_setup, cli_status, format_v1, names, overlay_hk, overlay_put, overlay_session, store, client, git_util, report, url |
+| `blob.overlay_cli` | The commands of the overlay store | __init__, appdirs, cli_change, cli_common, cli_put, cli_read, cli_setup, cli_status, format_v1, names, overlay_hk, overlay_put, overlay_session, store, client, git_util, report, url, utf8_mode |
 | `blob.overlay_gc` | A freeing run's second half: tombstone, re-read, rescue, and the run's own delete | batch_put, format_v1, freshness, overlay, overlay_migrate, proof, recover, runs, settings, store, client, listing |
 | `blob.overlay_hk` | One freeing run of the overlay store: read, verdict, decide, then `overlay_gc.quarantine` | format_v1, freshness, overlay, overlay_gc, overlay_ops, overlay_put, proof, recover, runs, settings, store, client, units |
 | `blob.overlay_migrate` | `sfblob upgrade`: a 0.11 store becomes readable by the overlay commands | gcreport, overlay, overlay_put, pins, putlog, record, recover, refs, store, client_base |

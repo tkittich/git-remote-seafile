@@ -184,7 +184,8 @@ def apply_excludes(git_dir: Path, work_tree: Path, excludes: list[str]) -> list[
 #: unreadable *file* is an error and stops the run; an unreadable *directory*
 #: is only this warning, and everything under it silently missing from the
 #: snapshot is exactly the failure a backup must not have.
-_UNREADABLE_DIR = re.compile(r"could not open directory '(.*?)': [^\n']*$", re.M | re.S)
+#: git cuts the line at 4,096 bytes, so one for a longer path has no end (W770).
+_UNREADABLE_DIR = re.compile(r"could not open directory '(.*?)(?:': [^\n']*$|\n(?=warning: )|\Z)", re.M | re.S)
 
 
 def unreadable_directories(*stderr_texts: "str | None") -> list[str]:
@@ -192,7 +193,7 @@ def unreadable_directories(*stderr_texts: "str | None") -> list[str]:
     found: list[str] = []
     for text in stderr_texts:
         for match in _UNREADABLE_DIR.finditer(text or ""):
-            path = match.group(1).rstrip("/")
+            path = match.group(1).rstrip("/\n")
             if path not in found:
                 found.append(path)
     return found
@@ -224,13 +225,13 @@ def stageable_paths(
     listing = listed.stdout
     if warnings_out is not None:
         warnings_out.extend(unreadable_directories(listed.stderr))
-    deleted = {
-        path.rstrip("/")
-        for path in gitrun.git(
-            git_dir, work_tree, ["ls-files", "-z", "--deleted"], cwd=work_tree
-        ).stdout.split("\0")
-        if path
-    }
+    deleted = set()
+    for path in filter(None, gitrun.git(git_dir, work_tree, ["ls-files", "-z", "--deleted"], cwd=work_tree).stdout.split("\0")):
+        said = prewrite.lstat_says(work_tree / path)          # git calls it deleted for any error, and its own look may be the only one that failed (W769)
+        if said != "there":
+            deleted.add(path.rstrip("/"))
+        if said == "unreadable" and warnings_out is not None:
+            warnings_out.append(path)
     entries = [entry for entry in listing.split("\0") if entry]
     deleted.update(prewrite.behind_a_link(work_tree, entries))
     if nested_out is not None:
@@ -248,6 +249,33 @@ def stageable_paths(
         for path in (entry.rstrip("/") for entry in entries)
         if path not in deleted
     ]
+
+
+def _not_stored(work_tree: Path, kept: "set[str]", indexed: "list[str]", folded: bool) -> "list[str]":
+    """The paths this run decided to store that are not in the index though the disk does not say they are gone.
+
+    The net under every step between the first listing and the index: a folder whose rights went away for a moment was in the first and not in the second, and its files were left out with
+    exit 0 (W769)."""
+    def key(path: str) -> str:
+        path = unicodedata.normalize("NFC", path) if sys.platform == "darwin" else path          # one file there, whichever way it is spelled
+        return prewrite.ignorecase_key(path) if folded else path
+
+    there = {key(path) for path in indexed}
+    return [path for path in sorted(kept) if key(path) not in there and prewrite.lstat_says(work_tree / path) != "gone"]
+
+
+def _store_what_was_missed(git_dir: Path, work_tree: Path, kept: "set[str]", indexed: "list[str]", folded: bool) -> "list[str]":
+    """Give what :func:`_not_stored` finds a second try, for a lock file or a journal comes and goes.  Returns the paths that cannot be read; one that can and is not stored ends the run."""
+    missed = _not_stored(work_tree, kept, indexed, folded)
+    files = [path for path in missed if os.path.isfile(work_tree / path) and not os.path.islink(work_tree / path)]
+    if files:
+        gitrun.git(git_dir, work_tree, ["update-index", "--add", "--remove", "-z", "--stdin"], cwd=work_tree, stdin="\0".join(files) + "\0", check=False)
+        missed = _not_stored(work_tree, set(missed), gitrun.git(git_dir, work_tree, ["ls-files", "-z"], cwd=work_tree).stdout.split("\0"), folded)
+    changed = [path for path in missed if prewrite.lstat_says(work_tree / path) == "there" and os.access(work_tree / path, os.R_OK, **({"follow_symlinks": False} if os.access in os.supports_follow_symlinks else {}))]
+    if changed:
+        raise common.SnapshotError(f"{len(changed)} path(s) changed while the run was in progress (a file that became a folder or a link, or one that came and went), so they are not in the snapshot: "
+                                   f"{', '.join(changed[:10])}. Run it again")
+    return missed
 
 
 def build_snapshot(
@@ -344,6 +372,7 @@ def build_snapshot(
     folded = (filtered or manifest is not None) and gitrun.config_said(git_dir, work_tree, ["--bool", "core.ignorecase"], cwd=work_tree).strip() == "true"          # nothing else asks
     if filtered:
         nested: list[str] = []
+        unaddressable: "set[str]" = set()
         candidates = stageable_paths(
             git_dir, work_tree, nested_out=nested,
             warnings_out=unreadable,
@@ -358,7 +387,9 @@ def build_snapshot(
                 nested = [p for p in nested if p not in gone]
             embedded.say_junctions([p for p in dict.fromkeys([*seen.junctions, *dropped]) if not is_left_out(p, excludes)])
         if os.name == "nt":
+            before = set(unreadable)
             candidates, nested = embedded.leave_out_unaddressable(candidates, nested, unreadable)
+            unaddressable = before - set(unreadable)
         from . import payload_restore
         # git refuses these names, and a ``.gitmodules`` that is a link: left in, ``git add`` stopped every run (W402)
         refused = [path for path in candidates if payload_manifest.looks_like_git(path)
@@ -385,7 +416,9 @@ def build_snapshot(
         # Only the new and modified paths go to `add` (see paths_to_stage): the
         # rest of `kept` is already in the index, and listing it all made a run
         # on 222,000 files spend 22 minutes matching paths.
-        to_stage = prewrite.paths_to_stage(git_dir, work_tree, kept) if kept else []
+        listed_again: list[str] = []
+        to_stage = prewrite.paths_to_stage(git_dir, work_tree, kept, listed_again) if kept else []
+        unreadable.extend(folder for folder in listed_again if folder not in unaddressable)          # one of those is named already
         special = {path for path in to_stage if embedded._is_special_file(str(work_tree / path))}
         if special:          # it was a file when it was stored: git named it in its list still, and could not add it, in this run and every later one (W649)
             print(f"\nWarning: {len(special)} path(s) are a named pipe, a socket or a device now and are not in the snapshot: {', '.join(sorted(special)[:10])}")
@@ -412,6 +445,7 @@ def build_snapshot(
                 if folded else None,
             )
             if drop_first:
+                kept_set -= set(drop_first)
                 drop_from_index(git_dir, work_tree, drop_first)
                 print(f"\nNote: {len(drop_first)} file(s) were there when the run listed the tree and not when it stored them, and are not in this snapshot (first: {drop_first[0]}). "
                       "If they were renamed or saved again meanwhile, the next snapshot has them.")
@@ -459,6 +493,7 @@ def build_snapshot(
         stale += [p for p in embedded.case_twins(work_tree, kept) if p not in set(stale)]  # only ever one file twice
         if stale:
             drop_from_index(git_dir, work_tree, stale)
+        unreadable.extend(_store_what_was_missed(git_dir, work_tree, kept_set, indexed.split("\0"), folded))
         # The pre-filter above is the mechanism; this is the net under it, so a
         # path that reached the index anyway is reported rather than shipped.
         missed = apply_excludes(git_dir, work_tree, excludes)

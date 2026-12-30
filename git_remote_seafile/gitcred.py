@@ -116,7 +116,7 @@ def build_request(server_url: str, username: str) -> dict[str, str]:
     parts = urlsplit(server_url.strip())
     scheme = parts.scheme.lower()
     if scheme not in _DEFAULT_PORTS:
-        raise CredentialRequestError(f"the server address {server_url!r} is not an http or https URL")
+        raise CredentialRequestError("the server address is not an http or https URL")
     if parts.username is not None or parts.password is not None or "@" in parts.netloc:
         raise CredentialRequestError("the server address carries a user name or password; remove it")
     if _BAD.search(server_url):
@@ -125,9 +125,9 @@ def build_request(server_url: str, username: str) -> dict[str, str]:
         host = host_of(parts)
         port = parts.port
     except ValueError as ex:
-        raise CredentialRequestError(f"the server address {server_url!r} is not valid: {ex}") from ex
+        raise CredentialRequestError("the server address has no valid host name or port") from ex
     if not host:
-        raise CredentialRequestError(f"the server address {server_url!r} has no host")
+        raise CredentialRequestError("the server address has no host")
     try:
         host = host.encode("idna").decode("ascii") if host.isascii() else _as_the_request_goes(host)
     except (UnicodeError, ValueError) as ex:

@@ -170,6 +170,18 @@ class MessageStyleTests(unittest.TestCase):
         self.assertEqual(format_bytes(1536), "1.5 KiB")
         self.assertEqual(format_bytes(5 * 1024 ** 3), "5.0 GiB")
 
+    def test_the_words_the_random_machines_look_for_are_still_said(self):
+        """A message was reworded and the sweep, which follows its advice, took it for a refusal without advice (release review 18)."""
+        def texts(tree):
+            return [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+
+        said = [text for path in (_ROOT / "git_remote_seafile").rglob("*.py") for text in texts(ast.parse(path.read_text(encoding="utf-8")))]
+        source = ast.parse((_ROOT / "tests" / "random_machines.py").read_text(encoding="utf-8"))
+        follow = next(n for n in ast.walk(source) if isinstance(n, ast.FunctionDef) and n.name == "do_as_told")
+        wanted = [n.left.value for n in ast.walk(follow) if isinstance(n, ast.Compare) and isinstance(n.ops[0], ast.In) and isinstance(n.left, ast.Constant)]
+        self.assertGreaterEqual(len(wanted), 4)
+        self.assertEqual([words for words in wanted if not any(words in text for text in said)], [])
+
     def test_a_new_message_comes_with_a_test_that_mentions_it(self):
         tests = _tests_text()
         listed = _read_baseline()

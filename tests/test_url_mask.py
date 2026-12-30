@@ -15,6 +15,78 @@ from git_remote_seafile.client import LibraryNotFoundError  # noqa: E402
 from git_remote_seafile.report import CommandReport  # noqa: E402
 
 
+class NoPasswordInAServersAddress(unittest.TestCase):
+    """W772, W773: found one spelling and one source at a time in six reviews; here every spelling meets every place that reads or prints one."""
+
+    HOST = "sf.example"
+    LOGINS = ("me:s3cret@", "me:s3cret%40", "me%40x.org:s3cret@", "me@x.org:s3cret@", ":s3cret@", "s3cret@", "me:[s3cret@", "me:a\\s3cret@", "me:a?s3cret@", "me:a#s3cret@", "me:a/s3cret@", "me:a/s3cret%40", "me:a b s3cret@",
+              "me:12%2Fs3cret@", "me:%2Fs3cret@", "me:%23s3cret@", "me:1%3Fs3cret@", "me%2Fs3cret@", "s3cret%40", "x%23:s3cret@", "me:12%2Fs3cret%40")
+    SCHEMES = ("https://", "http://", "HTTP://", "http:/", "http:///", "", "seafile://", "seafile://http://", "ftp://", " http://", "https:")
+
+    def spellings(self):
+        return [scheme + login + self.HOST for scheme in self.SCHEMES for login in self.LOGINS]
+
+    def test_the_two_functions(self):
+        for typed in self.spellings():
+            with self.subTest(typed=typed):
+                self.assertTrue(url.holds_login(typed))
+                self.assertNotIn("s3cret", url.shown_server(typed))
+                self.assertTrue(url.shown_server(typed).endswith(self.HOST))
+                kept = url.server_without_login(typed)
+                self.assertTrue("s3cret" not in kept or url.holds_login(kept))
+        for plain in ("https://sf.example", "http://sf.example:8000/seafile", "https://sf.example/team@files", "sf.example/a%40b", "https://[::1]:80", "https://h:/a:b@c", ""):
+            with self.subTest(plain=plain):
+                self.assertFalse(url.holds_login(plain))
+                self.assertEqual((url.server_without_login(plain), url.shown_server(plain)), (plain, plain))
+        self.assertEqual(url.server_without_login("https://me:s3cret@sf.example/team@files"), "https://sf.example/team@files")          # never the folder's name for a host
+
+    def test_from_every_source_with_a_token_and_without(self):
+        import contextlib
+        import io
+        import json
+        import os
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from git_remote_seafile import client_credentials, login
+        from git_remote_seafile.client import SeafileClient
+        with tempfile.TemporaryDirectory() as home:
+            config = Path(home) / ".git-seafile.json"
+            for typed in self.spellings():
+                for source in ("variable", "file", "file and git", "accounts.db"):
+                    for token in ("t0ken", None):
+                        with self.subTest(typed=typed, source=source, token=token):
+                            env = {"HOME": home, "USERPROFILE": home}
+                            config.unlink(missing_ok=True)
+                            if source == "variable":
+                                env.update(SEAFILE_SERVER=typed, **({"SEAFILE_TOKEN": token} if token else {}))
+                            elif source != "accounts.db":
+                                config.write_text(json.dumps({"server": typed, **({"token": token} if token else {}), **({"credential_store": "git"} if source == "file and git" else {})}), encoding="utf-8")
+                                config.chmod(0o600)
+                            row = (typed, token, "me") if source == "accounts.db" else None
+                            said = io.StringIO()
+                            with mock.patch.dict(os.environ, env), contextlib.redirect_stderr(said), \
+                                    mock.patch.object(client_credentials._client(), "get_candidate_db_paths", lambda name, there=row: [config] if there else []), \
+                                    mock.patch.object(client_credentials, "open_live_sqlite_ro", lambda path: contextlib.nullcontext(object())), \
+                                    mock.patch.object(SeafileClient, "_account_row", lambda self, con, there=row: there), \
+                                    mock.patch.object(client_credentials.gitcred, "_run", return_value=(1, "")):
+                                for name in ("SEAFILE_SERVER", "SEAFILE_TOKEN"):
+                                    if name not in env:
+                                        os.environ.pop(name, None)
+                                try:
+                                    said.write(SeafileClient().server_url)
+                                except Exception as ex:  # noqa: BLE001 - its text is what is looked at
+                                    said.write(str(ex))
+                            self.assertNotIn("s3cret", said.getvalue())
+                with self.subTest(typed=typed, source="login"):
+                    with self.assertRaises(login.LoginError) as refused:
+                        login.normalise_server(typed)
+                    self.assertNotIn("s3cret", str(refused.exception))
+                    config.write_text(json.dumps({"server": typed, "token": "old"}), encoding="utf-8")
+                    self.assertNotIn("s3cret", login.save_credentials(config, "https://other.example", "new", "me") or "")
+
+
 class NoPasswordInAMessage(unittest.TestCase):
     def test_the_parse_errors_do_not_echo_it(self):
         for typed in ("seafile://alice:s3cret@host/lib/../x", "seafile://alice:s3cret@host:99999999/lib/x", "seafile://alice:s3cret@host/lib/a\\b", "seafile://alice:s3cret@host/lib/a?b"):
@@ -78,7 +150,7 @@ class NoPasswordInAMessage(unittest.TestCase):
         """W760: behind ``seafile::`` the address was not read as one, and its password was printed."""
         for prefix in ("seafile::", "SEAFILE::", "seafile::seafile://", "seafile::seafile::", "seafile://seafile::", "seafile:", " seafile:: "):
             for scheme in ("https://", "http://", "HTTPS://", "https:/"):
-                for login in ("me:s3cret@", "me%40x.org:s3cret@", "me:s3cret/x@", ":s3cret@"):
+                for login in ("me:s3cret@", "me:a/s3cret%40", "me%40x.org:s3cret@", "me:s3cret/x@", ":s3cret@"):
                     typed = f"{prefix}{scheme}{login}host.example/lib/x"
                     with self.subTest(typed=typed):
                         for said in (url.mask_url(typed), url.without_password(typed), url.typed_address(typed)):

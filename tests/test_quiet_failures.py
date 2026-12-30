@@ -14,9 +14,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from git_remote_seafile import cli, git_util, seafile_paths
-from git_remote_seafile.blob import names, overlay_session
+from git_remote_seafile import cli, git_util, seafile_paths, utf8_mode
+from git_remote_seafile.blob import names, overlay_cli, overlay_session
 from git_remote_seafile.helper import RemoteHelper, _proto_error
+from git_remote_seafile.snapshot import cli as snapshot_cli
 
 _ROOT = Path(__file__).resolve().parent.parent
 _SPEAKS = ("write", "print", "warn", "error", "note", "say", "fail", "die", "info", "log", "partial", "verdict")
@@ -174,6 +175,17 @@ class FailuresThatUsedToBeSilentTests(unittest.TestCase):
         _, err = self._protocol("option deepen-relative false\noption followtags true\noption cloning true\n")
         self.assertEqual(err, "")
 
+    def test_the_advice_about_a_filter_needs_a_remote_of_that_name(self):
+        """W774: git gives the typed address for the name of a remote that is none; it was printed, password and all, in a command that cannot work."""
+        err = io.StringIO()
+        with patch("sys.stderr", err):
+            helper = _helper()
+            helper.remote_name = "seafile://http://me:s3cret@h.example/lib/x"
+            helper._say_ignored("filter")
+        self.assertIn("do not support this", err.getvalue())
+        self.assertNotIn("s3cret", err.getvalue())
+        self.assertNotIn("git config", err.getvalue())
+
     def test_an_exception_without_text_still_gives_a_reason(self):
         out = io.StringIO()
         with patch("sys.stdout", out):
@@ -183,25 +195,41 @@ class FailuresThatUsedToBeSilentTests(unittest.TestCase):
 
     def test_a_restart_into_utf8_mode_that_fails_is_said(self):
         err = io.StringIO()
-        with patch.object(cli.os, "name", "posix"), patch.object(cli.sys, "getfilesystemencoding", return_value="ascii"), \
-                patch.object(cli.os, "execve", side_effect=OSError("no exec")), patch("sys.stderr", err), \
-                patch.dict(cli.os.environ, {}, clear=False):
-            cli.os.environ.pop("GRS_UTF8_RESTART", None)
-            cli._restart_in_utf8_mode_if_needed(["origin", "seafile://lib/repo"])
+        with patch.object(utf8_mode.os, "name", "posix"), patch.object(utf8_mode.sys, "getfilesystemencoding", return_value="ascii"), \
+                patch.object(utf8_mode.os, "execve", side_effect=OSError("no exec")), patch("sys.stderr", err), \
+                patch.dict(utf8_mode.os.environ, {}, clear=False):
+            utf8_mode.os.environ.pop("GRS_UTF8_RESTART", None)
+            utf8_mode.restart_if_needed(refuse=False)
         self.assertIn("could not restart in UTF-8 mode", err.getvalue())
 
     def test_a_restart_that_did_not_bring_utf8_mode_is_said(self):
         err = io.StringIO()
-        with patch.object(cli.sys, "getfilesystemencoding", return_value="ascii"), patch("sys.stderr", err), \
-                patch.dict(cli.os.environ, {"GRS_UTF8_RESTART": ""}, clear=False):
-            cli._restart_in_utf8_mode_if_needed(["origin", "seafile://lib/repo"])
-        self.assertIn("UTF-8 mode could not be switched on", err.getvalue())
+        with patch.object(utf8_mode.sys, "getfilesystemencoding", return_value="ascii"), patch("sys.stderr", err), \
+                patch.dict(utf8_mode.os.environ, {"GRS_UTF8_RESTART": ""}, clear=False):
+            utf8_mode.restart_if_needed(refuse=False)
+        self.assertIn("UTF-8 mode could not be switched on; a branch or tag with non-ASCII characters cannot be pushed in this locale", err.getvalue())
 
     def test_no_restart_where_names_can_be_encoded(self):
-        with patch.object(cli.sys, "getfilesystemencoding", return_value="utf-8"), \
-                patch.object(cli.os, "execve") as again:
-            cli._restart_in_utf8_mode_if_needed(["origin", "seafile://lib/repo"])
+        with patch.object(utf8_mode.sys, "getfilesystemencoding", return_value="utf-8"), \
+                patch.object(utf8_mode.os, "execve") as again:
+            utf8_mode.restart_if_needed(refuse=False)
         again.assert_not_called()
+
+    def test_a_command_that_stores_files_is_refused_without_it(self):
+        """W768: a snapshot in a Latin-1 locale left files out with exit 0."""
+        err = io.StringIO()
+        with patch.object(utf8_mode.sys, "getfilesystemencoding", return_value="iso8859-1"), patch("sys.stderr", err), \
+                patch.dict(utf8_mode.os.environ, {"GRS_UTF8_RESTART": ""}, clear=False), self.assertRaises(SystemExit) as stop:
+            utf8_mode.restart_if_needed(refuse=True)
+        self.assertEqual(stop.exception.code, 1)
+        self.assertIn("would be left out or stored under another name, so nothing was done", err.getvalue())
+
+    def test_every_command_asks_for_it_first(self):
+        for main, argv, refuse in ((cli.main, ["git-remote-seafile", "snapshot"], True), (cli.main, ["git-remote-seafile", "doctor"], False), (snapshot_cli.main, ["sfsnap"], True), (overlay_cli.main, ["sfblob"], True)):
+            with self.subTest(argv=argv), patch.object(utf8_mode.sys, "argv", argv), patch.object(utf8_mode, "restart_if_needed", side_effect=SystemExit(7)) as asked:
+                with self.assertRaises(SystemExit):
+                    main()
+                asked.assert_called_once_with(refuse=refuse)
 
     def test_a_failing_object_query_is_reported(self):
         err = io.StringIO()

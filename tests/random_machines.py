@@ -168,7 +168,7 @@ class Trial(sweep.World):
             self.cli("doctor", URL, "--accept-rollback", who=folder)
         elif "git-remote-seafile repair" in said:
             self.cli("repair", URL, who=folder)
-        elif "Take a new snapshot once the files are back" in said and (self.may_lose or self.cleaned_since_back() and "belong only to an earlier snapshot" in said):
+        elif "it uploads every one that the source still has as it was" in said and (self.may_lose or self.cleaned_since_back() and "belong only to an earlier snapshot" in said):
             return True          # the library was put back to before a file was stored that no source has any more, or a cleanup took it since, as no snapshot on the server had it: said once, rightly
         elif kept := re.findall(r"((?:payload2|grs-tmp)/[^:;]+?) is in no list and was kept(?: with its folder)?, because the log records it as lost [^;]*; if nobody needs it, delete it in the "
                                 r"web interface", said):

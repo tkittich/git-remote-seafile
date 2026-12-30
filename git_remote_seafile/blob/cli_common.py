@@ -256,18 +256,24 @@ def _pure(flavor: Flavor) -> "type[PurePath]":
 
 
 # ---- delete and undo ----------------------------------------------------------------------------------------------------------------------------------
+def _rewritten(spelled: str, on_disk: str, windows: bool) -> bool:
+    """Whether a disk gives one path for both names.  Windows ignores more than case: dots and blanks at the end, and a short name (``LONGFI~1.TXT``) is another file's (W766)."""
+    one, two = spelled.split("/"), on_disk.split("/")
+    return len(one) == len(two) and all(names.fold(a) == names.fold(b) or windows and (names.fold(a.rstrip(". ")) == names.fold(b) or re.search(r"~\d", a) is not None) for a, b in zip(one, two, strict=True))
+
+
 def as_typed(m: Machine, typed: str, on_disk: str) -> "str | None":
-    """The name of the path *typed* in the case it was typed in, where the disk spells it *on_disk* and only the case differs: that may be another stored file (W713)."""
+    """The name of the path *typed* as it was typed, where the disk spells it *on_disk* and it is the same path: that may be another stored file (W713)."""
     try:
         spelled = names.name_of(os.path.normpath(os.path.join(m.realpath(m.cwd()), typed)), flavor=m.flavor, home=m.realpath(m.home), wsl_mounts=m.wsl_mounts)
     except NamesError:          # typed through a link whose own name is none (``/c`` for ``/mnt/c``): the path it leads to has one, and that is what `put` stored (W730)
         return None
-    return spelled if spelled != on_disk and names.fold(spelled) == names.fold(on_disk) else None
+    return spelled if spelled != on_disk and _rewritten(spelled, on_disk, m.flavor == "windows") else None
 
 
 def _candidates(m: Machine, entry: "dict[str, Any]", typed: str, known: "Callable[[str], object]") -> "list[str]":
     """The stored names a typed word may mean, the path reading first (``delete`` and ``undo`` look for records, not for files, so they cannot tell by what is on disk).
-    *known*: whether there is a record of a name; the path is read in the case it was typed in when there is one of that, else as the disk spells it."""
+    *known*: whether there is a record of a name; the path is read as it was typed when there is one of that, else as the disk spells it."""
     trimmed = typed.rstrip("/\\")
     out: "list[str]" = []
     try:

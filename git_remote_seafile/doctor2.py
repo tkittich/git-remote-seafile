@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from .upgrade2 import OLD_OBJECT
 from . import fence2, lists2, payload2, remote2, repolog
-from .client_base import _LAYOUT_DIR_NAMES
+from .client_base import _LAYOUT_DIR_NAMES, STORE_FOLDERS, STORE_MARKER
 from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient
 from .leftovers import files_left_in, large_files_of, leftover_folders, not_ours, packs_of
 from .listing import entries_of, file_sizes, listed_size
@@ -83,12 +83,14 @@ def store_here(client: SeafileClient, repo_id: str, repo_path: str) -> "str | No
 
 def taken_here(client: SeafileClient, repo_id: str, repo_path: str) -> "str | None":
     """Why nothing is begun in *repo_path*, where no repository is: it is a store, or in a folder another repository keeps its own files in.  Asked before the first byte of a push, a snapshot
-    and a large file.  One pushed into ``refs`` stopped every push to the outer one, and the ``upgrade`` that this advised named the inner one's files to be removed (W669)."""
+    and a large file.  One pushed into ``refs`` stopped every push to the outer one, and the ``upgrade`` that this advised named the inner one's files to be removed (W669); one in a store's own folder stopped all freeing there, and ``free`` empties ``staging`` (W767)."""
     parts = repo_path.strip("/").split("/")
     for at, name in enumerate(parts):
         above = "/" + "/".join(parts[:at])
         if (name in _LAYOUT_DIR_NAMES or name.startswith("refs.pre2-")) and {"refs", "objects"} <= {str(e.get("name")) for e in entries_of(client, repo_id, above)}:
             return f"{repo_path} is inside the repository at {above}, in the folder '{name}' that it keeps its own files in: use another folder"
+        if name in STORE_FOLDERS and STORE_MARKER in {e.get("name") for e in entries_of(client, repo_id, above)}:
+            return f"{repo_path} is inside the sfblob store at {above}, in the folder '{name}' that it keeps its own files in: use another folder"
     return store_here(client, repo_id, repo_path)
 
 

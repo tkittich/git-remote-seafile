@@ -2029,6 +2029,17 @@ class PayloadDefaultAndSafeguardTests(_PayloadFixture):
             self.assertNotEqual(rc, 0)
             self.assertIn(told, out + err)
             self.assertIn("HTTP 500 refused", out + err)          # why the run failed stays the first thing said
+        real = snap.payload_upload._keep_what_arrived
+
+        def with_the_log_out_of_sight(run):          # W775: one empty listing of the log's folder
+            with unittest.mock.patch("git_remote_seafile.repolog.read_head", return_value=None):
+                return real(run)
+
+        with self._refusing(refused), _one_upload_at_a_time(), unittest.mock.patch.object(snap.payload_upload, "_keep_what_arrived", with_the_log_out_of_sight):
+            rc, out, err = self.snapshot()
+        self.assertNotEqual(rc, 0)
+        self.assertNotIn("Nothing was pushed to this repository yet", out + err)
+        self.assertIn("had a log when this run began and it cannot be seen now", out + err)
 
     def test_a_set_aside_branch_that_fails_does_not_stop_the_next(self):
         """Check of W764: the second was handed the list of what the first had stored, so its push was refused, for a reason that was not true."""

@@ -58,6 +58,9 @@ _HEX2 = re.compile(r"[0-9a-f]{2}")
 #: working in a store root, so a repository that happens to hold a ``blobs`` or ``pins`` folder is unaffected.
 _STORE_LAYOUT = re.compile(r"blobs|pins|blobs/[0-9a-f]{2}|pins/[^/]+|gc|gc/runs|layers|layers/(?:[1-9][0-9]*|0)|deletes|deletes/(?:[1-9][0-9]*|0)|pending|settings|staging|staging/[0-9a-f]+")
 
+#: The folders at the top of a blob store that it reads or empties by itself.
+STORE_FOLDERS = frozenset({"blobs", "pins", "gc", "layers", "deletes", "pending", "settings", "staging"})
+
 #: Where a fan-out folder may sit, relative to the repository's own path: ``lfs/xx`` and
 #: ``lfs/xx/yy`` (the LFS store), ``payload/objects/xx`` and ``objects/xx``.  A branch
 #: namespace such as ``refs/heads/ab/cd`` is not one of them (review dfd2269, gemini C2).

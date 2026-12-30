@@ -146,12 +146,16 @@ def _already_there(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan",
     return bool(plan.specs or plan.folders)
 
 
-def _objects_listed(writer: OverlayWriter, view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan") -> bool:
-    """Whether every object those files name is on the server at its size.  The view only says what was stored once; a person deletes the local copy after "already there", so the bytes are looked for.
+def _objects_listed(writer: OverlayWriter, st: Any, view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan") -> bool:
+    """Whether every object those files name is on the server at its size.  The view only says what was stored once; a person deletes the local copy after "already there", so the bytes are looked for,
+    and so is a record that the read *st* missed: one old listing of ``deletes/`` was enough to say it of files that another machine had deleted (W765, D82).
     A listing that cannot be proved answers no: the ordinary put then says what is wrong."""
     wanted = {view[sp.path][0]: view[sp.path][1] for sp in plan.specs}
     try:
-        found = writer.presence_folder_by_folder(sorted(wanted), writer.fresh_root(), writer.fresh_root,
+        root = writer.fresh_root()
+        if writer.stale_reads(st, root):
+            return False
+        found = writer.presence_folder_by_folder(sorted(wanted), root, writer.fresh_root,
                                                  gave_up="the store kept changing while it was looked at")
     except (freshness.NotFresh, StoreError, SeafileAPIError):
         return False
@@ -394,7 +398,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             incomplete = st0.unreadable_names() or bool(st0.missing_layers() or st0.lost_layers())
             if incomplete:          # the shortcut would call a file stored on the word of an older version of it
                 p.note("Warning: the store view is incomplete, so this put stores what it was given instead of answering from the view. Run sfblob status")
-            if not incomplete and store.marker and _already_there(view0, plan, known, st0.reading()[1]) and not _put_in_flight(store, st0) and _objects_listed(writer, view0, plan):
+            if not incomplete and store.marker and _already_there(view0, plan, known, st0.reading()[1]) and not _put_in_flight(store, st0) and _objects_listed(writer, st0, view0, plan):
                 p.line(f"store {name}: already there: nothing new to store ({_n(len(plan.specs), 'file')}, {_size(plan.bytes)})")
                 p.result({"store": name, "files": len(plan.specs), "bytes": plan.bytes, "already_there": True, "layer": None, "skipped": plan.skipped})
                 return 0

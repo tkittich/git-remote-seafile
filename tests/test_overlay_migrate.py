@@ -15,6 +15,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
+from git_remote_seafile.blob.overlay_put import OverlayWriter
 from git_remote_seafile.blob import gcreport, hashcache, overlay, overlay_cli, overlay_migrate, overlay_put, pins, refs  # noqa: E402
 from git_remote_seafile.blob import store as store_mod  # noqa: E402
 from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
@@ -463,6 +464,32 @@ class TheLock(_Old):
         with mock.patch.object(hashcache, "hasher", hasher):
             self.assertNotIn("already there", self.ok("put", "d", "--rehash"))
         self.assertIn("a.txt", self.ok("ls", "d"))
+
+    def test_one_old_listing_does_not_make_a_put_say_already_there(self):
+        """W765: a listing of ``deletes/0`` from before the delete of another machine, with its own id; ``free`` deleted the bytes later."""
+        self.write("d/a.txt", b"alpha alpha")
+        self.write("k.txt", b"keep")
+        self.ok("put", "d", "k.txt")
+        self.ok("delete", "k.txt", "--yes")
+        self.stub.clock += 100
+        real = OverlayWriter._listing
+        folder = "deletes/0"
+        old = real(OverlayWriter(self.store, "linux"), folder)
+        self.assertIsNotNone(old)
+        self.ok("delete", "d", "--yes")
+        self.stub.clock += 100
+        given = []
+
+        def listing(writer, rel, *args, **kwargs):
+            if rel == folder and not given:
+                given.append(rel)
+                return old
+            return real(writer, rel, *args, **kwargs)
+        with mock.patch.object(OverlayWriter, "_listing", listing):
+            self.assertNotIn("already there", self.ok("put", "d"))
+        self.assertEqual(given, [folder])
+        self.assertIn("a.txt", self.ok("ls", "d"))
+        self.assertIn("already there", self.ok("put", "d"))
 
     def test_a_renamed_record_is_not_called_a_file_to_delete(self):
         files = self.stub.files[self.rid]
