@@ -171,6 +171,22 @@ def hash_of(client: "SeafileClient", repo_id: str, path: str, *, listed: "int | 
     raise ListedButUnreadableError(f"{path} is listed and could not be read whole{f' ({why})' if why else ''}: run the command again") from why
 
 
+def holds_the_object(client: "SeafileClient", repo_id: str, path: str, sha: str, *, listed: "int | None" = None) -> "bool | None":
+    """Whether the file at *path* holds the bytes *sha* names; ``None`` only when its folder does not list it.
+
+    "It does not" is said only when a second download gives the same other bytes, as in :func:`judged`: one garbled answer of the right size called the last whole copy damaged, and a cleanup
+    deleted it (W752).  Two that differ say nothing of the file: :class:`ListedButUnreadableError`."""
+    found = hash_of(client, repo_id, path, listed=listed)
+    if found is None or found == sha:
+        return None if found is None else True
+    again = hash_of(client, repo_id, path)
+    if again is None or again == sha:
+        return None if again is None else True
+    if again != found:
+        raise ListedButUnreadableError(f"two downloads of {path} differ and neither is whole: run the command again")
+    return False
+
+
 def judged(client: "SeafileClient", repo_id: str, path: str, judge: "Callable[[bytes], T]", bad: "type[Exception] | tuple[type[Exception], ...]", *, max_bytes: "int | None") -> "T | None":
     """What *judge* makes of the file at *path*; ``None`` only when its folder does not list it.  For a file whose bytes lead to advice (delete it, run repair) or are passed over when bad.
 

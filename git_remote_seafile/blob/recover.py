@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from ..client import SeafileAPIError
-from ..listing import hash_of
+from ..listing import holds_the_object
 from .names import with_store
 from .store import StoreError
 
@@ -146,10 +146,10 @@ def _revert_one(store: "Store", folder: str, sha: str, hit: dict, *, damaged: bo
 
 def _holds(store: "Store", path: str, sha: str) -> bool:
     """Whether the file at *path* is the object *sha*: downloaded and hashed, written nowhere.  A file that did not arrive is an error, never "it is not"."""
-    found = hash_of(store.client, store.repo_id, path)
+    found = holds_the_object(store.client, store.repo_id, path, sha)
     if found is None:
         raise SeafileAPIError(f"{path} was listed a moment ago and is gone")
-    return found == sha
+    return found
 
 
 def whole_copy(store: "Store", folder: str, sha: str, names: "dict[str, dict]", size: "int | None" = None, *, read: bool = True, unread: bool = True, sure: bool = False) -> "str | None":

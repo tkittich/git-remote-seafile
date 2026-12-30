@@ -154,6 +154,30 @@ class ALargeFile(ServerCase):
         with self.assertRaises(WrongSizeError):
             self.client.download_file_to(self.rid, "/d/f", os.devnull, max_bytes=10)
 
+    def garbled(self, *bodies: bytes):
+        """The first downloads answer with these bytes, at the size the folder lists."""
+        real, left = SeafileClient.download_file_to, list(bodies)
+
+        def answer(client, repo_id, path, dest, *a, hasher=None, **k):
+            if left:
+                hasher.update(left.pop(0) * 3000)
+                return True
+            return real(client, repo_id, path, dest, *a, hasher=hasher, **k)
+        return patch.object(SeafileClient, "download_file_to", answer)
+
+    def test_it_is_called_damaged_only_when_two_downloads_agree(self):
+        """W752: one garbled answer of the right size was enough, and a cleanup deleted the last whole copy."""
+        for bodies, held in ((b"", True), (b"?", True), (b"??", False)):
+            with self.subTest(bodies), self.garbled(*(bytes([b]) for b in bodies)):
+                self.assertIs(listing.holds_the_object(self.client, self.rid, "/d/f", self.sha), held)
+        with self.garbled(b"?", b"!"), self.assertRaisesRegex(ListedButUnreadableError, "two downloads"):
+            listing.holds_the_object(self.client, self.rid, "/d/f", self.sha)
+        self.assertIsNone(listing.holds_the_object(self.client, self.rid, "/d/other", self.sha))
+
+    def test_nobody_judges_by_one_download(self):
+        package = pathlib.Path(listing.__file__).parent
+        self.assertEqual([str(p.relative_to(package)) for p in package.rglob("*.py") if "hash_of(" in p.read_text(encoding="utf-8")], ["listing.py"])
+
     def test_only_its_folder_says_that_it_is_gone(self):
         self.assertIsNone(listing.hash_of(self.client, self.rid, "/d/other"))
         self.assertIsNone(listing.hash_of(self.client, self.rid, "/nowhere/f"))

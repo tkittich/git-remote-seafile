@@ -20,7 +20,7 @@ import unittest.mock
 
 import e2e_harness
 from _helpers import remove_tree
-from git_remote_seafile import children, gc2, repolog
+from git_remote_seafile import children, gc2, repair2, repolog
 from git_remote_seafile.client import SeafileClient
 from git_remote_seafile.snapshot import common, gitrun, mtimes, payload_restore, remote_ops, restore_run
 from test_snapshot_payload import REPO_ID, _git, _PayloadFixture, _sha
@@ -47,6 +47,55 @@ class OnlyACopyOutOfUseIsWhole(_PayloadFixture):
 
     def verify(self, *extra: object) -> "tuple[int, str, str]":
         return self.run_tool("payload", "verify", "all", "--remote", self.remote, *extra)
+
+    def test_gc_does_not_delete_a_copy_that_a_lost_index_may_have_named(self):
+        """W749: `repair` takes in no name that a retired list holds, so with the live copy gone nothing spoke of the file any more, and the last copy went without a word."""
+        old, live = self.used_again()
+        client, base = SeafileClient(server_url=self.stub.base_url, token="e2e-token"), self.base[:-len("/payload")]
+        rid = client.get_repo_id("testlib")
+        del self.files()[live]
+        for index in repolog.read_head(client, rid, base).state.indexes:
+            self.files()[f"{base}/lists2/{index.name}"] = b"damaged"
+        self.stub.listing_cache.clear()
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.vault)
+        repair2.repair(client, rid, base)
+        for days in (40, 80):
+            report = self.forget(days)
+            self.assertIn(old, self.files())
+            self.assertIn("because an index was lost after they were taken out of use", str(report.waiting))
+            self.assertNotIn("delete", str(report.waiting))
+            self.assertFalse(report.notes)
+            if days == 40:          # the list that says so is lost in its turn
+                for item in repolog.read_head(client, rid, base).state.retired:
+                    if item.kind == "damaged":
+                        self.files()[f"{base}/lists2/{item.name}"] = b"damaged"
+                self.stub.listing_cache.clear()
+                repair2.repair(client, rid, base)
+            # A library that was put back, and `doctor --accept-rollback`: every list starts its month again under another entry.
+            seq = repolog.read_head(client, rid, base).top + 1
+            repolog.commit(client, rid, base, lambda state, seq=seq: dataclasses.replace(state, retired=tuple(r if r.kind == "damaged" else dataclasses.replace(r, since=seq, kind="removed") for r in state.retired)), started_from=None)
+
+    def test_a_lost_list_of_a_cleanup_keeps_no_file_of_another(self):
+        """W749: only a lost index may have named a file; a retired list that was set aside made `gc` keep all that was out of use, for ever."""
+        self.assertEqual(self.snapshot()[0], 0)
+        client, base = SeafileClient(server_url=self.stub.base_url, token="e2e-token"), self.base[:-len("/payload")]
+        rid = client.get_repo_id("testlib")
+        old, before = self.object_key(self.big1), set()
+        for data in (self.big1, self.big2):
+            before = {r.name for r in repolog.read_head(client, rid, base).state.retired}
+            next(p for p in self.src.rglob("*") if p.is_file() and p.read_bytes() == data).unlink()
+            self.assertEqual(self.snapshot()[0], 0)
+            self.assertEqual(self.gc("--payload-delete", "--payload-keep", "1", "--payload-accept-loss")[0], 0)
+        for item in repolog.read_head(client, rid, base).state.retired:
+            if item.name not in before:
+                self.files()[f"{base}/lists2/{item.name}"] = b"damaged"
+        self.stub.listing_cache.clear()
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.vault)
+        repair2.repair(client, rid, base)
+        self.forget(40)
+        self.assertNotIn(old, self.files())
 
     def test_gc_does_not_delete_the_last_whole_copy_of_a_listed_file(self):
         for damage in ("another byte", "cut", "gone", "not readable"):

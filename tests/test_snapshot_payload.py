@@ -469,8 +469,8 @@ class PayloadBasicsTests(_PayloadFixture):
         self.assertEqual(self.snapshot()[0], 0)
         self.assertIn(self.object_key(self.big2), self.server_files())
 
-    def test_an_object_every_copy_of_which_is_wrong_is_read_once_not_four_times(self):
-        """Round 11b, Opus B6: all copies hashed wrong and the loop asked all of them again, three more times and with no wait."""
+    def test_an_object_every_copy_of_which_is_wrong_is_read_twice_not_four_times(self):
+        """Round 11b, Opus B6: all copies hashed wrong and the loop asked all of them again, three more times and with no wait.  Twice since W752: one wrong download proves nothing."""
         self.assertEqual(self.snapshot()[0], 0)
         self.stub.files[REPO_ID][self.object_key(self.big1)] = bytes(len(self.big1))
         calls = []
@@ -484,7 +484,7 @@ class PayloadBasicsTests(_PayloadFixture):
             rc, out, err, into = self.restore("bad-once")
         self.assertNotEqual(rc, 0)
         bad = [name for name in calls if _sha(self.big1) in name]
-        self.assertEqual(len(bad), 1, calls)
+        self.assertEqual(len(bad), 2, calls)
 
     def test_corrupt_payload_fails_the_restore_and_leaves_nothing_behind(self):
         self.assertEqual(self.snapshot()[0], 0)

@@ -19,6 +19,7 @@ import test_login  # noqa: E402
 import test_upgrade2  # noqa: E402
 
 from git_remote_seafile import children, cli, client_credentials, gitcred, lfs_setup, servertest  # noqa: E402
+from git_remote_seafile import client as client_mod  # noqa: E402
 from git_remote_seafile.client import SeafileAPIError, SeafileAuthError, SeafileClient  # noqa: E402
 from git_remote_seafile.report import CommandReport  # noqa: E402
 
@@ -180,6 +181,29 @@ class AnAnswerThatIsNotSeafiles(test_upgrade2.UpgradeCase):
                 write()          # type: ignore[operator]
             self.assertIn("web page and not by Seafile", str(caught.exception))
         self.assertIn("/x/f", self.files)
+
+    def test_a_page_in_answer_to_an_upload_does_not_print_the_link(self) -> None:
+        """W751: the path of an upload link is its token."""
+        links: "list[str]" = []
+        real = Handler.do_POST
+
+        def page(h: "e2e_harness._Handler") -> None:
+            if not h.path.startswith("/upload/"):
+                return real(h)
+            h._drain()
+            links.append(h.path.partition("?")[0])
+            h._send(200, PAGE, "text/html")
+
+        def send(chunked: bool, replace: bool) -> None:
+            with patch.object(client_mod, "CHUNKED_UPLOAD_MIN_BYTES", 4 if chunked else 10**9), patch.object(client_mod, "UPLOAD_CHUNK_BYTES", 4):
+                self.client.upload_file(self.rid, "/x", "f", io.BytesIO(b"hello world"), replace=replace)
+        for chunked, over in ((False, True), (False, False), (True, True)):
+            links.clear()
+            with self.subTest(chunked=chunked, over=over), patch.object(Handler, "do_POST", page), self.assertRaises(SeafileAPIError) as caught:
+                send(chunked, over)
+            self.assertTrue(links)
+            self.assertIn("web page and not by Seafile", str(caught.exception))
+            self.assertNotIn(links[0], str(caught.exception))
 
     def test_a_write_sent_on_elsewhere_is_not_done(self) -> None:
         for status, host in ((307, ""), (308, ""), (307, "localhost")):          # another host is another server, whatever the path

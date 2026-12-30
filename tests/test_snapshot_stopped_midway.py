@@ -1,8 +1,10 @@
 """A snapshot or a restore that is stopped, or meets a file or a server that is not there for a moment (release review 1: W573 to W577, W586)."""
 from __future__ import annotations
 
+import contextlib
 import errno
 import hashlib
+import io
 import os
 import pathlib
 import sys
@@ -144,6 +146,76 @@ class CopiesOfOneObject(unittest.TestCase):
             with self.subTest((first, second)):
                 self.assertEqual(self.fetch({"/o/a": first, "/o/b": second}), (None, self.DATA))
 
+    def test_one_is_damaged_only_when_two_downloads_agree(self):
+        """W752: ``payload verify`` said to delete a good file, and a push recorded it as lost, after one garbled answer of the right size."""
+        for bodies, ends in (((b"y" * 100,), "good"), ((b"y" * 100, b"y" * 100), "damaged"), ((b"y" * 100, b"z" * 100, b"y" * 100, b"z" * 100), "not known")):
+            left, item = list(bodies), {"sha256": hashlib.sha256(self.DATA).hexdigest(), "size": 100}
+
+            class Client:
+                def download_file_to(_client, _rid, _path, dest, max_bytes=None, resume_from=0, _left=left):
+                    pathlib.Path(dest).write_bytes(_left.pop(0) if _left else self.DATA)
+                    return True
+
+                def list_dir_checked(_client, _rid, _folder, **_k):
+                    return [{"name": "a", "type": "file", "size": 100}]
+            with self.subTest(ends), tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(snap.payload_restore, "_DOWNLOAD_WAITS", (0, 0, 0, 0)):
+                wrong: "list[str]" = []
+                why = snap.payload_restore._download_verified(Client(), "r", ["/o/a"], pathlib.Path(tmp) / "out", item, pathlib.Path(tmp), wrong)
+                self.assertEqual("good" if why is None else "not known" if isinstance(why, snap.payload_restore.NotFetched) else "damaged", ends)
+                self.assertEqual(wrong, ["/o/a"] if ends == "damaged" else [])
+
+    def test_one_that_gave_other_bytes_and_is_then_not_there_is_not_called_gone(self):
+        """W752: "not on the server" lets a push record the file as lost, and the server had just sent something under that name."""
+        left = [b"y" * 100]
+
+        class Client:
+            def download_file_to(_client, _rid, _path, dest, max_bytes=None, resume_from=0):
+                if left:
+                    pathlib.Path(dest).write_bytes(left.pop())
+                    return True
+                return False
+
+            def list_dir_checked(_client, _rid, _folder, **_k):
+                return []
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(snap.payload_restore, "_DOWNLOAD_WAITS", (0, 0, 0, 0)):
+            why = snap.payload_restore._download_verified(Client(), "r", ["/o/a"], pathlib.Path(tmp) / "out", {"sha256": hashlib.sha256(self.DATA).hexdigest(), "size": 100}, pathlib.Path(tmp))
+        self.assertIsInstance(why, snap.payload_restore.NotFetched)
+
+    def test_one_passed_over_is_asked_again_only_for_a_verify(self):
+        for asked, bodies, named in ((True, [b"y" * 100, self.DATA, b"y" * 100], ["/o/a"]), (True, [b"y" * 100, self.DATA, self.DATA], []), (True, [b"y" * 100, self.DATA, None], []),
+                                     (True, [b"y" * 100, self.DATA, SeafileAPIError("503")], []),
+                                     (False, [b"y" * 100, self.DATA], None)):
+            left: "list[bytes | Exception | None]" = list(bodies)
+            sent: "list[str]" = []
+
+            class Client:
+                def download_file_to(_client, _rid, path, dest, max_bytes=None, resume_from=0, _left=left, _sent=sent):
+                    _sent.append(path)
+                    body = _left.pop(0)
+                    if not isinstance(body, bytes):
+                        raise body or OSError("dropped")
+                    pathlib.Path(dest).write_bytes(body)
+                    return True
+            said = io.StringIO()
+            with self.subTest(asked=asked, bodies=bodies), tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(said):
+                wrong: "list[str] | None" = [] if asked else None
+                out = pathlib.Path(tmp) / "out"
+                self.assertIsNone(snap.payload_restore._download_verified(Client(), "r", ["/o/a", "/o/b"], out, {"sha256": hashlib.sha256(self.DATA).hexdigest(), "size": 100}, pathlib.Path(tmp), wrong))
+                self.assertEqual((out.read_bytes(), wrong, left, [p.name for p in pathlib.Path(tmp).iterdir()]), (self.DATA, named, [], ["out"]))
+                self.assertEqual(sent, ["/o/a", "/o/b", "/o/a"][:len(bodies)])
+                self.assertEqual("could not be read again" in said.getvalue(), not isinstance(bodies[-1], bytes))
+
+    def test_the_only_copy_is_not_asked_again_once_it_proved_good(self):
+        left, wrong = [b"y" * 100, self.DATA, b"y" * 100], []
+
+        class Client:
+            def download_file_to(_client, _rid, _path, dest, max_bytes=None, resume_from=0):
+                pathlib.Path(dest).write_bytes(left.pop(0))
+                return True
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(snap.payload_restore._download_verified(Client(), "r", ["/o/a"], pathlib.Path(tmp) / "out", {"sha256": hashlib.sha256(self.DATA).hexdigest(), "size": 100}, pathlib.Path(tmp), wrong))
+        self.assertEqual((wrong, len(left)), ([], 1))
+
     def test_a_continued_download_that_comes_out_wrong_is_read_again_from_the_start(self):
         """The link drops three times and the last request ends a partial that is wrong: "damaged" was the answer, on which a file can be recorded as lost."""
         why, _got = self.fetch({"/o/a": (30, b"z" * 100)}, listed=("a",))
@@ -170,9 +242,9 @@ class CopiesOfOneObject(unittest.TestCase):
         why, _got = self.fetch({"/o/a": (20, b"z" * 200)})
         self.assertIsInstance(why, snap.payload_restore.NotFetched)
 
-    def test_a_damaged_one_is_read_once_while_another_is_tried_again(self):
+    def test_a_damaged_one_is_read_twice_at_most_while_another_is_tried_again(self):
         self.assertEqual(self.fetch({"/o/a": 30, "/o/b": b"z" * 100}, listed=("a", "b")), (None, self.DATA))
-        self.assertEqual(self.sent["/o/b"], 100)
+        self.assertEqual(self.sent["/o/b"], 200)
         self.assertEqual(self.fetch({"/o/a": 60, "/o/b": b"z" * 100}, listed=("a", "b"), room=150), (None, self.DATA))
 
     def test_one_listed_with_another_size_is_damaged_however_its_download_ends(self):

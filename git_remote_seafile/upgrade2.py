@@ -21,7 +21,7 @@ from typing import Any, Callable, Iterable
 from . import backup, fence2, freshcopy, git_util, lists2, payload2, repolog, still
 from .client import MAX_TEXT_FILE_BYTES, HiddenFromMember, ListedButUnreadableError, SeafileAPIError, SeafileClient, read_listed_text
 from .diagnose import find_conflict_copies
-from .listing import entries_of, file_of, file_sizes, folder_is_there, hash_of, judged, listed_size, same_file
+from .listing import entries_of, file_of, file_sizes, folder_is_there, holds_the_object, judged, listed_size, same_file
 from .scratch import fetch_and_verify_pack_pair, init_scratch, scratch_needed, scratch_shortfall
 from .git_util import HEX_SHA_RE, clean_git_env, lines as git_lines, remove_tree, run_git_checked
 from .packs import is_valid_pack_name
@@ -589,12 +589,12 @@ def _whole(client: SeafileClient, repo_id: str, base: str, walk: "_Walk", entry:
     key = (name, str(entry.get("id")))
     if key not in walk.whole:
         try:
-            digest = hash_of(client, repo_id, payload2.object_path(base, name))
+            whole = holds_the_object(client, repo_id, payload2.object_path(base, name), name[:64])
         except SeafileAPIError as exc:
             raise UpgradeError(f"payload2/{name[:2]}/{name}, a copy that a stopped upgrade made, could not be read ({exc}); nothing has been lost, run the upgrade again") from exc
-        if digest is None:          # listed a moment ago: gone meanwhile is not damaged
+        if whole is None:          # listed a moment ago: gone meanwhile is not damaged
             raise UpgradeError(f"payload2/{name[:2]}/{name}, a copy that a stopped upgrade made, was deleted or moved while it was read; run the upgrade again")
-        walk.whole[key] = digest == name[:64]
+        walk.whole[key] = whole
     return walk.whole[key]
 
 
@@ -1396,7 +1396,7 @@ def _out_of_use(client: SeafileClient, repo_id: str, base: str, wanted: "set[str
             folder = f"{base}/{payload2.FOLDER}/{prefix}"
             for name, size in sorted(file_sizes(entries_of(client, repo_id, folder)).items()):
                 held = {leaf[:64] for leaf in found.get(prefix, ())}
-                if payload2.parse_name(name) is not None and name[:64] in wanted - held and hash_of(client, repo_id, f"{folder}/{name}") == name[:64]:
+                if payload2.parse_name(name) is not None and name[:64] in wanted - held and holds_the_object(client, repo_id, f"{folder}/{name}", name[:64]):
                     found.setdefault(prefix, {})[name] = size
     except SeafileAPIError as exc:
         raise UpgradeError(f"the large files that are out of use could not be looked through ({exc}), so nothing was taken in and nothing was recorded as lost; run the command again") from exc

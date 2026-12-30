@@ -209,9 +209,10 @@ def _download_verified(
     name has a partial file of its own, so that a damaged copy never spoils what a good one has sent.
 
     What is returned for a failure is an answer only when it is not ``NotFetched``: then every copy was read whole
-    from byte 0 and has other bytes, or the folder lists it with another size, or neither the server nor the folder has it.  A large file can be recorded as lost on that answer.
+    from byte 0 twice and has the same other bytes (one garbled answer says nothing of the file: W752), or the folder lists it with another size, or neither the server nor the folder has it.  A large file can be recorded as lost on that answer.
     *wrong* receives the names of the damaged copies, also of those passed over before a good one; *took* the name of the copy that was good.
     """
+    asked = wrong is not None          # by ``payload verify``: a restore and a push do not pay for more than one good copy
     stem = f"{item['sha256']}.{os.getpid()}"
     parts = [scratch / (f"{stem}.{n}.part" if n else f"{stem}.part") for n in range(max(1, len(source_paths)))]
     wrong = [] if wrong is None else wrong
@@ -240,14 +241,28 @@ def _download_verified(
             if not got:
                 return None
             size = part.stat().st_size
-            if size == item["size"] and payload_upload._sha256_file(part) == item["sha256"]:
+            digest = payload_upload._sha256_file(part) if size == item["size"] else ""
+            if digest == item["sha256"]:
                 return ""
             part.unlink(missing_ok=True)
             if not held and size != item["size"]:
                 raise common.SnapshotError(f"size {size}, manifest says {item['size']}")
             if not held:
+                came.append(digest)
                 return "SHA-256 does not match the manifest"
             # continued from a partial, so nothing is known of the copy yet: read it again from the start
+
+    def ask_the_doubted_again(good: str) -> None:
+        """A copy that gave other bytes, and was passed over because another is good, is named only when it gives the same ones again (W752).  After the good one is in place: a full disk removes the parts."""
+        from git_remote_seafile.client import SeafileAPIError
+        for part, path in zip(parts, source_paths, strict=False):
+            if path in doubted and path not in damaged and path != good:
+                try:
+                    if read(part, path) and came[-1] == doubted[path]:
+                        wrong.append(path)
+                except (SeafileAPIError, RuntimeError, OSError, ValueError) as exc:          # not read is not damaged, and the object is whole
+                    print(f"Note: {path} gave other bytes once and could not be read again ({exc}); another copy is whole. Run payload verify again to ask once more", file=sys.stderr, flush=True)
+                remove([part])
 
     for each in parts:
         each.unlink(missing_ok=True)      # a first attempt starts from nothing; only a retry resumes (RESUME.md D2)
@@ -255,12 +270,14 @@ def _download_verified(
     last = ""
     verified = passing = False
     unread: "dict[str, NotFetched | None]" = {}          # the copies whose bytes did not arrive in the last round, and what was said
-    damaged: "list[str]" = []          # read whole: not asked again, for nothing new can come of it
+    damaged: "list[str]" = []          # read whole twice: not asked again, for nothing new can come of it
+    came: "list[str]" = []          # the hash of the last body that came whole and was not the object
+    doubted: "dict[str, str]" = {}          # a copy of which one download gave other bytes, and their hash
     try:
         for wait_seconds in _DOWNLOAD_WAITS:
             if passing:
                 still.pause(wait_seconds, "waiting before a download that failed is tried again")
-            passing, unread = False, {}
+            passing, again, unread = False, False, {}
             for part, source_path in zip(parts, source_paths, strict=False):          # every copy the index names, then the next: a bad one is not the end
                 if source_path in damaged:
                     continue
@@ -279,11 +296,14 @@ def _download_verified(
                         took.append(source_path)
                     break
                 if why is None:
-                    unread[source_path] = None
+                    unread[source_path] = NotFetched("the server gave other bytes and then said that the object is not there: run it again") if source_path in doubted else None
+                elif doubted.get(source_path) != came[-1]:          # asked once more in the next round, after every other copy
+                    doubted[source_path], again = came[-1], True
+                    unread[source_path] = NotFetched("what came was not the object, and no second download has said the same: run it again")
                 else:
                     last = why
                     damaged.append(source_path)
-            if verified or not passing:
+            if verified or not passing and not again:
                 break          # a refusal, and a copy that was read whole, answer the same every time (round 11b, Opus B6: four rounds of a 4 GiB object)
     finally:
         remove([each for each in parts if not (verified and each == part)])
@@ -298,6 +318,8 @@ def _download_verified(
             try:
                 if not blob_store.place_new(part, dest, atomic_only=True):
                     raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(dest))
+                if asked:
+                    ask_the_doubted_again(source_path)
                 return None
             except PermissionError as exc:
                 last = f"could not place the downloaded file: {type(exc).__name__}: {exc}"

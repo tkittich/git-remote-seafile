@@ -42,7 +42,7 @@ Before writing a helper, look for the job here. Each of these exists because doi
 | :--- | :--- | :--- |
 | List a folder of the library | `listing.entries_of` | `client.list_dir` answers the same; never read a failure as an empty folder |
 | Read one file that may not be there | `listing.file_of`, `listing.judged` | a 404 alone does not say "not there" |
-| Hash a file of any size without keeping it | `listing.hash_of` | a "not found" or a body of another size is not "damaged" |
+| Ask whether a file of any size is the object its name says | `listing.holds_the_object` | "damaged" only when two downloads agree; never by `hash_of` alone |
 | Compare two files of the library without reading them | `listing.same_file` | sizes alone are not enough |
 | Read or change what a repository holds | `repolog.read_head`, `repolog.writer_head`, `repolog.commit` | never write below `log/` otherwise |
 | Read or write an index or a retired list | `lists2.read_list`, `lists2.write_lists` | |
@@ -87,7 +87,7 @@ A large file of a repository can be stored more than once: under several names a
 
 A listing or a read that fails is an error. "Not there" is said only when the folder above answers and does not list the name. A file that is listed and cannot be read is a third answer, not one of the other two.
 
-- **Asked through:** `listing.entries_of`, `listing.file_of`, `listing.judged`, `listing.hash_of`, `listing.folder_entries`, `listing.folder_is_there`. A read that asks once has its reason in `tests/test_server_reads.py`; a file on this computer, and each use of its clock, in `tests/test_local_reads.py`
+- **Asked through:** `listing.entries_of`, `listing.file_of`, `listing.judged`, `listing.holds_the_object`, `listing.folder_entries`, `listing.folder_is_there`. A read that asks once has its reason in `tests/test_server_reads.py`; a file on this computer, and each use of its clock, in `tests/test_local_reads.py`
 - **Used by:** `backup`, `blob.cli_status`, `blob.overlay_gc`, `blob.overlay_put`, `blob.recover`, `blob.store`, `cli`, `client_dirs`, `diagnose`, `doctor2`, `fence2`, `gc2`, `helper`, `leftovers`, `lfs`, `lists2`, `payload2`, `repair2`, `repolog`, `snapshot.payload_gc_run`, `snapshot.payload_guards`, `snapshot.payload_restore`, `upgrade2`
 - **Held by:** `tests/test_failure_sweep.py`, `tests/test_git_failures.py`, `tests/test_store_names_and_readers.py`
 
@@ -120,7 +120,7 @@ A 0.10 or 0.11 program can still write into the old folders. Until `upgrade` has
 Packs, large files and lists get names that hold the log number their writer started from. `gc` raises a floor and sweeps unnamed uploads below it, so an entry never names a file that started below the floor, however whole the file is.
 
 - **Asked through:** `repolog.packs_below_floor`, `payload2.parse_name`, `payload2.object_name`
-- **Used by:** `gc2`, `push2`, `repair2`, `snapshot.payload_cli`, `snapshot.payload_gc_run`, `snapshot.payload_upload`, `upgrade2`
+- **Used by:** `gc2`, `leftovers`, `push2`, `repair2`, `snapshot.payload_cli`, `snapshot.payload_gc_run`, `snapshot.payload_upload`, `upgrade2`
 - **Held by:** `tests/test_gc2.py`, `tests/test_payload2.py`
 
 ### 3.7 A list file counts only with its hash
@@ -219,7 +219,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `gitcred` | the `git credential` fallback | children |
 | `helper` | Git remote helper protocol implementation for Seafile | client, config, fence2, git_util, listing, packs, push2, refs, remote2, repolog, report, safety, still, url |
 | `later` | What says that a file was written by a later version of this program: asked before anything calls such a file damaged, or takes it for one this version understands | __init__ |
-| `leftovers` | What a stopped command left in a repository's folder, and the packfiles in it: the one place that `repair`, `gc` and `doctor` ask | client, listing, numbering, packs, payload2 |
+| `leftovers` | What a stopped command left in a repository's folder, and the packfiles and large files in it: the one place that `repair`, `gc` and `doctor` ask | client, listing, numbering, packs, payload2 |
 | `lfs` | Git LFS Custom Transfer Agent protocol implementation for Seafile | client, doctor2, git_util, listing, repolog |
 | `lfs_setup` | `git-remote-seafile lfs-setup`: point Git LFS at Seafile in this repository | git_util, report, url |
 | `library_setup` | the one-time library chores `doctor` can do for you | client |

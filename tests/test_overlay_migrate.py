@@ -314,6 +314,32 @@ class TheLock(_Old):
         self.ok("free")
         self.assertTrue(any(name.endswith("/" + late) for name in self.blob_names()))
 
+    def test_one_wrong_download_does_not_make_it_damaged(self):
+        """W752: it was called damaged, nothing was owed any more, and the next `free` deleted the only copy."""
+        real = SeafileClient.download_file_to
+        for bodies, ends in ((b"?", 0), (b"?!", 1)):          # the second download is right; two that differ say nothing
+            with self.subTest(bodies):
+                files = self.stub.files[self.rid]
+                before = dict(files)
+                late, left = self.a_free_that_was_stopped(), list(bodies)
+
+                def garbled(client, repo_id, path, dest, *a, late=late, left=left, **k):
+                    if late in path and left:
+                        k["hasher"].update(bytes([left.pop(0)]) * k["max_bytes"])
+                        return True
+                    return real(client, repo_id, path, dest, *a, **k)
+                with mock.patch.object(SeafileClient, "download_file_to", garbled):
+                    code, out, err = self.sf("upgrade", "--name-all")
+                self.assertEqual(code, ends, (out, err))
+                self.assertNotIn("damaged", err)
+                self.stub.clock += 7200
+                self.sf("free")
+                self.assertTrue(any(late in name for name in self.blob_names()), "free deleted the only copy")
+                files.clear()
+                files.update(before)
+                self.stub.listing_cache.clear()
+                self.store.marker, self.store._marker_checked = {}, False
+
     def test_one_that_could_not_be_brought_back_is_kept_until_it_can(self):
         """The first form of W744 called it damaged and said to delete it, and the next `free` deleted it by itself."""
         for ends, wrong in ((1, SeafileAPIError("HTTP 500")), (130, KeyboardInterrupt())):

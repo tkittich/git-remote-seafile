@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO
 
 from ..git_util import delete_scratch
-from ..listing import CountingHash, entries_of, folder_is_there_in_parent, hash_of, judged, Listing
+from ..listing import CountingHash, entries_of, folder_is_there_in_parent, holds_the_object, judged, Listing
 from ..client_base import STORE_MARKER
 from ..client import UPLOAD_RESTARTS, HashingReader, SeafileAPIError, TransferAborted, UploadCorruptedError, UploadSourceChangedError, _server_reads, status_of
 from . import cache as cache_mod
@@ -789,12 +789,12 @@ class Store:
         """Download the object and hash it as it arrives, writing nothing (``status --verify --deep``: it must judge the server's bytes, and a large one needs no scratch space).
         :class:`ReadBackMismatch` is the only answer that says it is damaged, :class:`NotInStore` the only one that says it is not there."""
         try:
-            found = hash_of(self.client, self.repo_id, self.blob_path(ref), listed=listed)
+            found = holds_the_object(self.client, self.repo_id, self.blob_path(ref), ref.hex, listed=listed)
         except SeafileAPIError as exc:
             raise _failure(f"could not read {ref}: {exc}", exc) from None
         if found is None:
             raise NotInStore(f"{ref} is not in the store")
-        if found != ref.hex:
+        if not found:
             raise ReadBackMismatch(f"the stored bytes are not {ref}")
 
     # -- get --------------------------------------------------------------------------------------------------------

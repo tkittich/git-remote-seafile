@@ -470,7 +470,10 @@ def _refuse_a_page(method: str, answer: requests.Response) -> None:
     body = getattr(answer, "content", b"")
     if 200 <= answer.status_code < 300 and isinstance(body, bytes) and body[:200].lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"<"):
         from urllib.parse import urlsplit
-        raise SeafileAPIError(f"{method.upper()} {urlsplit(str(answer.url or '')).path} was answered with a web page and not by Seafile (HTTP {answer.status_code}), so it cannot be told as done: "
+        asked = urlsplit(str(answer.url or ""))
+        # The path of an upload link is its token (``_error_origin``): only a path of the API is named (W751)
+        where = asked.path if re.search(r"/api(?:2|/v2\.1)/", asked.path) and "/seafhttp/" not in asked.path else SeafileClient._error_origin(str(answer.url)) if asked.netloc else "a request"
+        raise SeafileAPIError(f"{method.upper()} {where} was answered with a web page and not by Seafile (HTTP {answer.status_code}), so it cannot be told as done: "
                               "a proxy or a sign-in page stands in front of the server", http_status=answer.status_code)
 
 

@@ -337,6 +337,19 @@ def _sha(data: "bytes | None") -> str:
     return "" if data is None else hashlib.sha256(data).hexdigest()
 
 
+def unpacked(w: World, state: repolog.State) -> pathlib.Path:
+    """A bare repository of what the packs of *state* hold now."""
+    bare = w.base / "bare"
+    if bare.exists():
+        failure_sweep._remove(bare)
+    run_git(["init", "-q", "--bare", str(bare)], w.base, w.env)
+    for pack in state.packs:
+        data = w.files.get(f"{REPO}/objects/pack2/{pack.name}")
+        if data:
+            subprocess.run(["git", "-C", str(bare), "unpack-objects", "-q"], input=data, env=w.env, capture_output=True, check=False)
+    return bare
+
+
 def judge(w: World, damage: bool = False) -> "list[str]":
     """What is wrong with the repository now.  *damage*: something was broken on purpose, so a list may be recorded as damaged and a ref as broken."""
     try:
@@ -352,14 +365,7 @@ def judge(w: World, damage: bool = False) -> "list[str]":
         bad += [f"{r.name} records damage and nothing was damaged" for r in state.retired if r.kind == "damaged"]
         bad += [f"{name} is recorded as broken and nothing was damaged" for name in state.broken]
     # Every ref the log calls sound is whole in the packs the log names, however the helper reads them.
-    bare = w.base / "bare"
-    if bare.exists():
-        failure_sweep._remove(bare)
-    run_git(["init", "-q", "--bare", str(bare)], w.base, w.env)
-    for pack in state.packs:
-        data = w.files.get(f"{REPO}/objects/pack2/{pack.name}")
-        if data:
-            subprocess.run(["git", "-C", str(bare), "unpack-objects", "-q"], input=data, env=w.env, capture_output=True, check=False)
+    bare = unpacked(w, state)
     for name, value in state.refs.items():
         whole = run_git(["-C", str(bare), "rev-list", "--objects", value], w.base, w.env, check=False).returncode == 0
         if not whole and name not in state.broken:

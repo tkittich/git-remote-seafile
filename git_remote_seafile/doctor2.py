@@ -6,7 +6,7 @@ from .upgrade2 import OLD_OBJECT
 from . import fence2, lists2, payload2, remote2, repolog
 from .client_base import _LAYOUT_DIR_NAMES
 from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient
-from .leftovers import leftover_folders, packs_left_in
+from .leftovers import files_left_in, large_files_of, leftover_folders, not_ours, packs_of
 from .listing import entries_of, file_sizes, listed_size
 from .report import shown
 
@@ -110,7 +110,7 @@ def _leftovers(client: SeafileClient, repo_id: str, base: str) -> "list[Finding]
     try:
         folders = leftover_folders(client, repo_id, base)
         found = list(folders)
-        packs = [folder for folder, is_folder in folders.items() if is_folder and packs_left_in(client, repo_id, folder)]
+        held = {folder: files_left_in(client, repo_id, folder) if is_folder else {} for folder, is_folder in folders.items()}
         inside = [why for folder in found if (why := fence2.another_inside(client, repo_id, folder)) is not None]
     except SeafileAPIError as exc:
         return [Finding("warn", f"what stopped commands left could not be looked for ({exc})")]
@@ -118,11 +118,23 @@ def _leftovers(client: SeafileClient, repo_id: str, base: str) -> "list[Finding]
         return []
     if inside:          # "you may delete them" was said of a whole repository (W674)
         return [Finding("FAIL", why) for why in inside[:3]]
+    packs = [folder for folder, files in held.items() if packs_of(files)]
+    large = [folder for folder, files in held.items() if large_files_of(files)]
+    other = [folder for folder, files in held.items() if not_ours(files)]
+    said = []
     if packs:          # a pack folder that was restored from the trash beside a new one is numbered, and "you may delete them" was said of the only copy (W747)
-        return [Finding("warn", f"{len(packs)} folder(s) that no log entry names hold packfiles: {', '.join(packs[:3])}. Do not delete them yet: they may be the only whole copy of what a branch needs. "
-                        "When no command is running on any machine, run 'git-remote-seafile repair <url>', which looks through them; once it finds every branch whole, you may delete them")]
-    return [Finding("warn", f"{len(found)} folder(s) that no log entry names, left by a command that was stopped or is still running: {', '.join(found[:3])}. "
-                    "They only take space: when no command is running on any machine, you may delete them in the library's web interface")]
+        said.append(Finding("warn", f"{len(packs)} folder(s) that no log entry names hold packfiles: {', '.join(packs[:3])}. Do not delete them yet: they may be the only whole copy of what a branch needs. "
+                            "When no command is running on any machine, run 'git-remote-seafile repair <url>', which looks through them; once it finds every branch whole, you may delete those packfiles"))
+    if large:          # W749
+        said.append(Finding("warn", f"{len(large)} folder(s) that no log entry names hold large files: {', '.join(large[:3])}. Do not delete them: one may be the last whole copy. "
+                            f"'git-remote-seafile gc <url>' removes what a stopped command left in {payload2.TEMP_FOLDER} once it is old enough and nothing needs it; "
+                            "after an index was lost it keeps what no index names"))
+    if other:          # "objects (1)" may be a person's own folder (W750)
+        said.append(Finding("warn", f"{len(other)} folder(s) that no log entry names hold files this tool did not make: {', '.join(other[:3])}. They may be somebody's own: look at them before you delete anything"))
+    if rest := [folder for folder in found if folder not in packs + large + other]:
+        said.append(Finding("warn", f"{len(rest)} folder(s) that no log entry names, left by a command that was stopped or is still running: {', '.join(rest[:3])}. "
+                            "They only take space: when no command is running on any machine, you may delete them in the library's web interface"))
+    return said
 
 
 def _set_aside(client: SeafileClient, repo_id: str, base: str) -> "list[Finding]":

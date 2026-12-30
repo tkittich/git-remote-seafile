@@ -168,8 +168,11 @@ class Trial(sweep.World):
             self.cli("doctor", URL, "--accept-rollback", who=folder)
         elif "git-remote-seafile repair" in said:
             self.cli("repair", URL, who=folder)
-        elif self.may_lose and "Take a new snapshot once the files are back" in said:          # the library was put back to before a file was stored that no source has any more: said once, rightly
-            return True
+        elif "Take a new snapshot once the files are back" in said and (self.may_lose or self.cleaned_since_back() and "belong only to an earlier snapshot" in said):
+            return True          # the library was put back to before a file was stored that no source has any more, or a cleanup took it since, as no snapshot on the server had it: said once, rightly
+        elif kept := re.findall(r"((?:payload2|grs-tmp)/[^:;]+?) is in no list and was kept(?: with its folder)?, because the log records it as lost [^;]*; if nobody needs it, delete it in the "
+                                r"web interface", said):
+            self.put_back_or_delete(kept)
         elif name == "payload gc" and "A snapshot of a folder that holds those files as they were uploads them again" in said:
             self.take_again()
         elif self.profile == "git" and re.search(r"fetch first|non-fast-forward|stale info|moved since|was deleted since", said):
@@ -181,6 +184,39 @@ class Trial(sweep.World):
         else:
             return False
         return True
+
+    def put_back_or_delete(self, kept: "list[str]") -> None:
+        """What ``gc`` says of a copy of a lost file: one that a snapshot in the history names is put back into a folder and taken again, and must then be known; nobody needs the others."""
+        needed = self.needed()
+        for name in kept:
+            path, sha = f"{sweep.REPO}/{name}", name.rpartition("/")[2][:64]
+            if sha in needed and hashlib.sha256(self.files[path]).hexdigest() == sha:
+                for who in "ab":
+                    (self.work / who / "tree" / f"back-{sha[:8]}.bin").write_bytes(self.files[path])
+                    if self.follow(self.run_it(who, "snapshot", lambda who=who: self.snapshot(who, changed=False), "", "  as told "), True).returncode == 0:
+                        break
+                state = self.head().state
+                if sha in state.lost or sha not in payload2.read_listing(self.client, self.rid, sweep.REPO, state.indexes).hashes():
+                    self.bad.append(f"{sha[:12]} was put back and taken again as gc says, and is still not known")
+            elif sha in needed:
+                self.bad.append(f"LOST: {sha[:12]} is in the history, and the copy that gc keeps is not whole")
+            self.files.pop(path, None)
+        self.stub.listing_cache.clear()
+
+    def cleaned_since_back(self) -> bool:
+        """Whether a cleanup of large files ran after the library was put back: only then may one be gone that an older, unpushed snapshot names."""
+        back = max((i for i, line in enumerate(self.log) if "the library is put back" in line), default=None)
+        return back is not None and any(": payload gc" in line for line in self.log[back:])
+
+    def needed(self) -> "set[str]":
+        """The large files that any snapshot in the history of a ref on the server names (``judge`` looks at the newest ones only)."""
+        state, found = self.head().state, set()
+        bare, tips = sweep.unpacked(self, state), [value for ref, value in state.refs.items() if ref not in state.broken]
+        for commit in (run_git(["-C", str(bare), "rev-list", *tips], self.base, self.env).stdout.split() if tips else ()):
+            shown = run_git(["-C", str(bare), "show", f"{commit}:{payload2.MANIFEST_PATH}"], self.base, self.env, check=False)
+            if shown.returncode == 0:
+                found |= payload2.manifest_hashes(shown.stdout, commit)
+        return found
 
     def folder(self, who: str) -> str:
         return f"{who}/vault.git" if self.profile == "vault" and who != "m" else who

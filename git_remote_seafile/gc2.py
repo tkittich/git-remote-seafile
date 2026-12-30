@@ -14,8 +14,8 @@ from typing import Any, Callable, Iterable
 
 from . import fence2, git_util, lists2, numbering, payload2, repolog
 from .client import SeafileClient
-from .leftovers import packs_left_in
-from .listing import entries_of, hash_of, same_file
+from .leftovers import files_left_in, large_files_of, packs_of
+from .listing import entries_of, holds_the_object, same_file
 from .client_base import NotAFileError, SeafileAPIError
 
 DAY = 86400.0
@@ -171,6 +171,17 @@ def _recheck(client: SeafileClient, repo_id: str, base: str, observed: repolog.H
     return check
 
 
+def _index_lost_at(client: SeafileClient, repo_id: str, base: str, state: repolog.State) -> int:
+    """The start of the newest `repair` that set an index aside, or a *damaged* list, which may have said so; or -1.  By the number in the list's own name: an accepted restore gives a list another ``since``."""
+    return max((_start_of_list(item.name) for item in state.retired
+                if item.kind == "damaged" and any(name.startswith((f"{lists2.FOLDER}/index-", f"{lists2.FOLDER}/damaged-")) for name in lists2.read_list(client, repo_id, base, item.name, item.sha256))), default=-1)
+
+
+def _start_of_list(name: str) -> int:
+    match = re.fullmatch(r"[a-z]+-(\d+)-[0-9a-f]+", name)
+    return int(match.group(1)) if match else 0          # a name of another shape counts as the oldest: kept
+
+
 class _LastCopies:
     """Whether a large file on a retired list may be the last whole copy of one the repository still lists: the listed copy can have been damaged, or deleted by hand, since a cleanup
     took this one out of use (W600)."""
@@ -185,24 +196,32 @@ class _LastCopies:
             self._folders[folder] = {str(e.get("name")): e for e in entries_of(self.client, self.repo_id, folder)}
         return self._folders[folder].get(leaf)
 
+    def unknown(self, name: str) -> bool:
+        """Whether neither an index nor the record of lost files speaks of the file: after an index was lost that proves nothing."""
+        sha = name.rsplit("/", 1)[-1][:64]
+        return sha not in self.names and sha not in self.lost
+
+    def there(self, name: str) -> bool:
+        return self._entry(f"{self.base}/{name}") is not None
+
     def why_kept(self, name: str, *, if_whole: bool = False) -> "str | None":
         """Why *name* stays, and what to do; or ``None`` when it may go: nothing lists the file any more and the log does not miss it, or the listed copy is the same file or is read and
         found whole.  ``payload verify`` reads the newest snapshots only, so the way out is said here.  *if_whole*: *name* was never proved (a killed upload), so it may go too when it is damaged itself."""
         sha = name.rsplit("/", 1)[-1][:64]
         try:
             own = self._entry(f"{self.base}/{name}")
-            if own is None or sha not in self.names and sha not in self.lost:
+            if own is None or self.unknown(name):
                 return None
             if sha not in self.names:          # recorded as lost, and here it is (W715)
                 return ("the log records it as lost and this copy may be whole: download it, put it back where the snapshot had it, and take a new snapshot; if nobody needs it, delete it in the web interface"
-                        if hash_of(self.client, self.repo_id, f"{self.base}/{name}") == sha else None)
+                        if holds_the_object(self.client, self.repo_id, f"{self.base}/{name}", sha) else None)
             listed = {path: self._entry(path) for path in (payload2.object_path(self.base, n) for n in self.names[sha])}
             if any(same_file(own, entry) for entry in listed.values()):
                 return None
             for path, entry in listed.items():
-                if entry is not None and hash_of(self.client, self.repo_id, path) == sha:
+                if entry is not None and holds_the_object(self.client, self.repo_id, path, sha):
                     return None
-            if if_whole and hash_of(self.client, self.repo_id, f"{self.base}/{name}") != sha:
+            if if_whole and not holds_the_object(self.client, self.repo_id, f"{self.base}/{name}", sha):
                 return None
         except (SeafileAPIError, OSError, RuntimeError, ValueError) as exc:          # not looked at is not "may go"
             return f"whether another copy is whole could not be looked at ({exc}): run gc again"
@@ -285,6 +304,8 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
     named = {p.name for p in state.packs} | {i.name for i in state.indexes} | ({state.seen.name} if state.seen else set())
     live_objects: "set[str] | None" = None
     copies: "_LastCopies | None" = None
+    index_lost_at = -1          # what was taken out of use before an index was lost may have been named by it
+    unnamed: "list[str]" = []
     held: "set[str]" = set()          # large files not deleted in this run, on purpose: their list stays
     settled: "dict[str, set[str]]" = {}          # list -> names that need no delete (left alone on purpose)
     batches: "dict[str, list[str]]" = {}          # folder -> the file names to delete from it, sent a folder at a time
@@ -307,8 +328,10 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
                     try:
                         listing = payload2.read_listing(client, repo_id, base, state.indexes).names
                         live_objects, copies = {n for ns in listing.values() for n in ns}, _LastCopies(client, repo_id, base, listing, state.lost)
+                        index_lost_at = _index_lost_at(client, repo_id, base, state)
                     except Exception as exc:       # an index that cannot be read proves nothing about what is still named
                         report.note(f"the large-file indexes could not be read ({exc}); no large file was deleted in this run")
+                        copies = None
                 if name.startswith("payload2/") and leaf in live_objects:
                     report.note(f"{name} is left alone: it is named by an index")
                     settled[item.name].add(name)
@@ -316,6 +339,9 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
                 why = copies.why_kept(name) if copies is not None else ""
                 if why:
                     report.note(f"{name} is out of use and was kept, because {why}")
+                elif why is None and copies is not None and _start_of_list(item.name) <= index_lost_at and copies.unknown(name) and copies.there(name):          # `repair` does not take in what a retired list names, so it may be the last copy of a file that the lost index named
+                    unnamed.append(name)
+                    why = ""
                 if why is not None:
                     held.add(name)
                     continue
@@ -333,6 +359,9 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
             else:
                 folder, _, last = f"{base}/{name}".rpartition("/")
                 batches.setdefault(folder, []).append(last)
+    if unnamed:
+        report.wait(f"{len(unnamed)} large file(s) out of use are kept, because an index was lost after they were taken out of use and may have named them: {', '.join(unnamed[:3])}. "
+                    "If a snapshot misses one, download it, put it back where the snapshot had it, and take a new snapshot")
     report.deleted += _delete_batches(client, repo_id, batches, report, before=check)
     # A fresh listing of each folder touched decides what is gone.
     listings: "dict[str, set[str] | None]" = {}          # None: the folder could not be listed, so every name in it counts as still there
@@ -507,7 +536,7 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
         report.wait(kept)
     _sweep_large_files(client, repo_id, base, head.state, retired_names, report, guard, before=check)
     if folders:          # a folder is deleted whole: not by an account that may not see all of the library (W15; round 4, F3)
-        _sweep_temporaries(client, repo_id, base, head.state, report, before=check if head.state.broken else pack_check)
+        _sweep_temporaries(client, repo_id, base, head.state, report, guard, before=check if head.state.broken else pack_check)
 
 
 def _why_unnamed_packs_are_kept(state: repolog.State) -> str:
@@ -544,28 +573,39 @@ def _sweep_lost_entries(client: SeafileClient, repo_id: str, base: str, top: int
 _TEMPORARY = re.compile(r"(\d+)-[0-9a-zA-Z._-]+")
 
 
-def _sweep_temporaries(client: SeafileClient, repo_id: str, base: str, state: repolog.State, report: Report, *, before: "Callable[[], None]") -> None:
+def _sweep_temporaries(client: SeafileClient, repo_id: str, base: str, state: repolog.State, report: Report, guard: int = 0, *, before: "Callable[[], None]") -> None:
     """Delete the temporaries of a copy that did not finish (``payload2.copy_under_new_names``) whose start is below the floor: no entry can name a file in one, and the name is never used again.
-    One that holds packfiles stays while a branch is broken: a `repair` that was stopped before it moved them may have left the last whole copy there (W746)."""
+    One that holds packfiles stays while a branch is broken: a `repair` that was stopped before it moved them may have left the last whole copy there (W746).  One that holds large files is
+    asked the question of an unnamed upload in ``payload2`` for each of them (W749)."""
     folder_path = f"{base}/{payload2.TEMP_FOLDER}"
     try:
         found = client.list_dir_checked(repo_id, folder_path, fresh=True)
     except (SeafileAPIError, OSError) as exc:
         report.note(f"{folder_path} could not be listed to sweep unfinished copies ({exc}); the next gc tries again")
         return
+    copies: "_LastCopies | None" = None
     for entry in found or []:          # no such folder: nothing was ever left
         name = str(entry.get("name", "")) if isinstance(entry, dict) else ""
         match = _TEMPORARY.fullmatch(numbering.original_of(name) or name)          # a numbered copy goes by the rule of the upload it copies
         if not match or int(match.group(1)) >= state.floor:
             continue
-        if state.broken and entry.get("type") == "dir":
+        if entry.get("type") == "dir":
             try:
-                holds = packs_left_in(client, repo_id, f"{folder_path}/{name}")
-            except (SeafileAPIError, OSError) as exc:
+                holds = files_left_in(client, repo_id, f"{folder_path}/{name}")
+                large = sorted(large_files_of(holds))
+                if large and copies is None:
+                    copies = _LastCopies(client, repo_id, base, payload2.read_listing(client, repo_id, base, state.indexes).names, state.lost)
+            except (SeafileAPIError, OSError, RuntimeError, ValueError) as exc:
                 report.note(f"{folder_path}/{name} could not be looked into ({exc}); it is kept, and the next gc tries again")
                 continue
-            if holds:
+            if copies is not None and int(match.group(1)) < guard and any(copies.unknown(at[1]) for at in large):          # an index that is gone may have named it, and no list says so now: as in ``payload2``, and said by the caller
+                continue
+            if state.broken and packs_of(holds):
                 report.wait(_why_unnamed_packs_are_kept(state))
+                continue
+            at, why = next(((at, why) for at in ("/".join(at)[len(base) + 1:] for at in large) if copies is not None and (why := copies.why_kept(at, if_whole=True))), ("", ""))
+            if why:
+                report.note(f"{at} is in no list and was kept with its folder, because {why}")
                 continue
         if _delete(client, repo_id, f"{folder_path}/{name}" + ("/" if entry.get("type") == "dir" else ""), report, before=before):
             report.swept += 1

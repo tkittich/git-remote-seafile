@@ -299,6 +299,108 @@ class APackNoEntryNames(UpgradeCase):
                 self.files.update(whole)
                 self.stub.listing_cache.clear()
 
+    def _swept(self, **changes) -> "gc2.Report":
+        report = gc2.Report()
+        self.stub.listing_cache.clear()
+        gc2._sweep_temporaries(self.client, self.rid, REPO, replace(self.head().state, floor=self.head().top + 1, **changes), report, before=lambda: None)
+        return report
+
+    def test_a_large_file_in_a_leftover_is_kept_while_it_may_be_the_last_whole_copy(self):
+        """W749: a killed copy leaves it in ``grs-tmp``; the listed one is deleted or damaged; ``gc`` deleted the folder and ``doctor`` said that it only takes space."""
+        data = b"the only photo"
+        sha = hashlib.sha256(data).hexdigest()
+        name = f"{sha}-0-deadbeef"
+        listed, folder = f"{REPO}/payload2/{sha[:2]}/{name}", f"{REPO}/grs-tmp/0-abcd1234"
+        self.files[listed] = data
+        index = payload2.write_index(self.client, self.rid, REPO, self.head().top + 1, [name])
+        repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, indexes=state.indexes + (index,)), started_from=None)
+        for leaf in (f"{sha}-0-0badcafe", sha, f"{sha}-0-0badcafe (1)", f"{sha}.gc-{'0' * 16}"):          # after the rename, before it, numbered by the server, an old name
+            for state in ("deleted", "damaged", "recorded as lost", "not to be listed", "whole"):
+                with self.subTest(leaf=leaf[64:], state=state):
+                    self.files[listed], self.files[f"{folder}/{leaf}"] = data, data
+                    changes = {}
+                    if state == "deleted":
+                        del self.files[listed]
+                    elif state == "damaged":
+                        self.files[listed] = b"the only phot\0"
+                    elif state == "recorded as lost":
+                        changes = {"indexes": (), "lost": (sha,)}
+                    self.stub.listing_cache.clear()
+                    said = " ".join(text for _level, text, *_ in doctor2._leftovers(self.client, self.rid, REPO))
+                    self.assertIn("one may be the last whole copy", said)
+                    self.assertNotIn("you may delete", said)
+                    if state == "not to be listed":
+                        with patch.object(payload2, "read_listing", side_effect=SeafileAPIError("HTTP 503")):
+                            report = self._swept()
+                    else:
+                        report = self._swept(**changes)
+                    self.assertEqual((report.swept, f"{folder}/{leaf}" in self.files), (1, False) if state == "whole" else (0, True))
+                    self.assertEqual(bool(report.notes), state != "whole", report.notes)
+        self.files[f"{folder}/{sha}-0-0badcafe"] = b"cut off"          # damaged itself: nothing to keep
+        self.stub.listing_cache.clear()
+        del self.files[listed]
+        self.assertEqual(self._swept().swept, 1)
+
+    def test_a_large_file_in_a_leftover_stays_after_an_index_was_lost(self):
+        """W749: `repair` had rebuilt a damaged index without it, so nothing named the file any more, not even as lost; in ``payload2`` such a copy is never swept."""
+        data = b"needed by a snapshot"
+        sha = hashlib.sha256(data).hexdigest()
+        name = f"{sha}-0-deadbeef"
+        self.files[f"{REPO}/payload2/{sha[:2]}/{name}"] = data
+        index = payload2.write_index(self.client, self.rid, REPO, self.head().top + 1, [name])
+        repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, indexes=state.indexes + (index,)), started_from=None)
+        start = self.head().top + 1
+        left = f"{REPO}/grs-tmp/{start}-abcd1234/{sha}-{start}-0badcafe"
+        self.files[left] = self.files.pop(f"{REPO}/payload2/{sha[:2]}/{name}")
+        self.files[f"{REPO}/payload2/{sha[:2]}/keep"] = b""
+        self.files[f"{REPO}/lists2/{index.name}"] = b"damaged"
+        self.stub.listing_cache.clear()
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.src)
+        repair2.repair(self.client, self.rid, REPO)
+        self.assertNotIn(sha, self.head().state.lost)
+        for n in range(3):
+            self.push(f"after{n}.bin")
+        for days in (100, 200):
+            self.stub.listing_cache.clear()
+            gc2.gc(self.client, self.rid, REPO, now=time.time() + days * 86400)
+        self.assertGreater(self.head().state.floor, start)
+        self.assertIn(left, self.files)
+
+    def test_a_leftover_whose_files_are_all_listed_goes_though_an_index_was_lost(self):
+        """W749: a rebuild that was killed left a second copy of every large file, and no `gc` ever took it."""
+        data = b"needed by a snapshot"
+        sha = hashlib.sha256(data).hexdigest()
+        name = f"{sha}-0-deadbeef"
+        self.files[f"{REPO}/payload2/{sha[:2]}/{name}"] = data
+        index = payload2.write_index(self.client, self.rid, REPO, self.head().top + 1, [name])
+        repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, indexes=state.indexes + (index,)), started_from=None)
+        left = f"{REPO}/grs-tmp/{self.head().top + 1}-abcd1234/{sha}"
+        self.files[left] = data
+        self.files[f"{REPO}/lists2/{index.name}"] = b"damaged"
+        self.stub.listing_cache.clear()
+        os.chdir(self.src)
+        repair2.repair(self.client, self.rid, REPO)
+        for n in range(3):
+            self.push(f"after{n}.bin")
+        for days in (100, 200):
+            self.stub.listing_cache.clear()
+            gc2.gc(self.client, self.rid, REPO, now=time.time() + days * 86400)
+        self.assertNotIn(left, self.files)
+        self.assertTrue([n for n, body in self.files.items() if "/payload2/" in n and sha in n and body == data])
+
+    def test_a_folder_of_a_persons_own_is_not_called_a_thing_to_delete(self):
+        """W750: a name like ``objects (1)`` was enough."""
+        self.files[f"{REPO}/objects (1)/scans/vase.stl"] = b"mine"
+        self.files[f"{REPO}/grs-tmp (1)/notes.idx"] = b"mine too"
+        self.files[f"{REPO}/grs-tmp/0-abcd1234/pack-{'0' * 40}.idx"] = b"of no use alone"
+        self.stub.listing_cache.clear()
+        said = [text for _level, text, *_ in doctor2._leftovers(self.client, self.rid, REPO)]
+        self.assertEqual(len(said), 2, said)
+        self.assertRegex(said[0], r"^2 folder.*objects \(1\).*They may be somebody's own")
+        self.assertIn("grs-tmp/0-abcd1234. They only take space", said[1])
+        self.assertNotIn("objects (1)", said[1])
+
     def test_doctor_does_not_call_a_numbered_packfile_a_thing_to_delete(self):
         self.packs_moved_to("objects/pack2 (1)")
         for name in [n for n in self.files if n.endswith(".pack")]:
@@ -1500,14 +1602,14 @@ class ATakeInOfALargeFileThatWasOutOfUse(UpgradeCase):
         self.assertEqual(len(self.head().state.lost), 1)
 
     def test_a_folder_that_cannot_be_asked_for_records_nothing_as_lost(self):
-        real = upgrade2.hash_of
+        real = upgrade2.holds_the_object
 
-        def unread(client, repo_id, path, **kwargs):
+        def unread(client, repo_id, path, sha, **kwargs):
             if "/payload2/" in path:
                 raise SeafileAPIError("injected")
-            return real(client, repo_id, path, **kwargs)
+            return real(client, repo_id, path, sha, **kwargs)
         before = self.head().seq
-        with patch.object(upgrade2, "hash_of", unread), self.assertRaisesRegex(upgrade2.UpgradeError, "nothing was recorded as lost"):
+        with patch.object(upgrade2, "holds_the_object", unread), self.assertRaisesRegex(upgrade2.UpgradeError, "nothing was recorded as lost"):
             upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None)
         self.assertEqual(self.head().seq, before)
 
