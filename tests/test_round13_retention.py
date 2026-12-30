@@ -444,7 +444,10 @@ class StoreMigration(_Old):
         files[key + suffix] = files.pop(key)
         self.stub.touch(self.rid, key + suffix, key)
         self.ok("upgrade", "--forget-pins")
-        self.assertIn("keep", pins.read_all(self.store))
+        if key in files:          # brought back (W744): it has a name now, and the pin may go
+            self.assertIn(x[:12], self.ok("ls", "migrated/keep", "--json"))
+        else:
+            self.assertIn("keep", pins.read_all(self.store))
         self.stub.clock += 90 * 86400
         self.sf("free")
         self.assertEqual(files.get(key, files.get(key + suffix)), b"local")

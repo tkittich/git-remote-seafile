@@ -23,7 +23,7 @@ M = [   # (what the rule is, file, text that occurs once, its removal)
     ("a listed permanent record must be read", B + "overlay_put.py", '                if rel.startswith("pending/"):\n', "                if True:\n"),
     ("a store 0.11 may write is never freed from", B + "overlay_hk.py", "        if not self.store.locked:", "        if False:"),
     ("migrate names what another record holds", B + "overlay_migrate.py", "    every = not store.locked or store.names_owed if every is None else every", "    every = False"),
-    ("an unfinished migration does not lock", B + "cli_setup.py", "    if not failed and not store.locked:", "    if not store.locked:"),
+    ("an unfinished migration does not lock", B + "cli_setup.py", "    if not failed and not plan.stuck and not store.locked:", "    if not store.locked:"),
     ("unpin leaves the folder", B + "pins.py", "        for entry in files:\n", "        store.client.delete_entry(store.repo_id, folder)\n        for entry in []:\n"),
     ("a later record is judged before its spelling", B + "format_v1.py", "        _refuse_later(obj)                                                    #", "        #"),
     ("a wait is a number", B + "format_v1.py", 'if o["name"] == "wait" and not _bounded(o["value"], MAX_WAIT):', "if False:"),

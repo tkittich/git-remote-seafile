@@ -9,6 +9,7 @@ import json
 import pathlib
 import sys
 import unittest
+from types import SimpleNamespace
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -259,7 +260,7 @@ class TemporariesLiveInTheirOwnFolder(_Log):
                 files = self.stub.files[self.rid]
                 before = {k for k in files if "grs-tmp" not in k}
                 report = gc2.Report()
-                gc2._sweep_temporaries(self.client, self.rid, base, 5, report, before=lambda: None)
+                gc2._sweep_temporaries(self.client, self.rid, base, SimpleNamespace(floor=5, broken=()), report, before=lambda: None)
                 self.assertEqual({k for k in files if "grs-tmp" not in k}, before, "nothing outside the folder is touched")
                 left = sorted(str(e["name"]) for e in self.client.list_dir(self.rid, temporaries, fresh=True))
                 self.assertEqual(left, ["5-at-the-floor", "9-later", "notanumber", "tmp-1-x"])
@@ -267,7 +268,7 @@ class TemporariesLiveInTheirOwnFolder(_Log):
 
     def test_no_temporary_folder_is_nothing_to_do(self):
         report = gc2.Report()
-        gc2._sweep_temporaries(self.client, self.rid, REPO, 5, report, before=lambda: None)
+        gc2._sweep_temporaries(self.client, self.rid, REPO, SimpleNamespace(floor=5, broken=()), report, before=lambda: None)
         self.assertEqual((report.swept, report.notes), (0, None))
 
 
