@@ -7,6 +7,7 @@ session wraps it once; the error stays a ``requests.RequestException`` too.
 
 from __future__ import annotations
 
+import os
 import socket
 import threading
 import unittest
@@ -170,6 +171,48 @@ class TestABodyCutMidStreamIsAnApiError(unittest.TestCase):
             with self.assertRaises(SeafileConnectionError) as cm:
                 self.client._xfer("get", "http://127.0.0.1:1/seafhttp/dl?t=link-token")
         self.assertNotIn("link-token", str(cm.exception))
+
+    def test_the_password_of_a_proxy_is_not_printed(self):
+        """W753: a password with a character that is not percent-encoded made ``requests`` print the whole address."""
+        from unittest.mock import patch
+        for sign in "/#?\\@ %":
+            for sent in (lambda: self.client.session.get("http://127.0.0.1:1/api2/ping/", timeout=2), lambda: self.client._xfer("get", "http://127.0.0.1:1/seafhttp/dl?t=link-token")):
+                address = f"http://bob:s3cr{sign}etPW@127.0.0.1:1"
+                with self.subTest(sign), patch.dict(os.environ, {"HTTP_PROXY": address, "http_proxy": address, "NO_PROXY": "", "no_proxy": ""}), self.assertRaises(SeafileConnectionError if sign in "@ %" else SeafileAPIError) as cm:
+                    sent()
+                self.assertNotIn("etPW", str(cm.exception))
+                self.assertNotIn("s3cr", str(cm.exception))
+                if sign in "/#?\\":
+                    self.assertIn("percent-encoded", str(cm.exception))
+
+    def test_an_address_that_could_not_be_understood_is_not_printed(self):
+        """W753: without its host it has no ``@``, and without its scheme no ``://``.  The server's own address and other text stay."""
+        from git_remote_seafile.client import _scrub_transfer_error
+        for said in ("Failed to parse: //bob:s3cr/etPW@127.0.0.1:9", "Failed to parse: http://bob:s3cr/etPW", "Unable to determine SOCKS version from bob:s3cretPW@h", "Invalid http://bob:s3cr/etPW@h", "Failed to parse: https://server.example.evil:etPW/"):
+            with self.subTest(said):
+                text = _scrub_transfer_error(ValueError(said), "https://server.example/api2/ping/")
+                self.assertNotIn("etPW", text)
+                self.assertIn("HTTPS_PROXY", text)
+        for said in ("Failed to parse: https://server.example", "see https://help.example/page, or mail admin@example.com"):
+            self.assertEqual(_scrub_transfer_error(ValueError(said), "https://server.example/api2/ping/"), said)
+
+    def test_no_form_of_a_transfer_link_is_printed(self):
+        """W753: only the path and the query exactly as sent were taken out of a server's page, and such a page can show the path decoded, cut after the token, or the token alone."""
+        from git_remote_seafile.client import _refuse_write, _scrub_transfer_error, WriteRefused
+        from git_remote_seafile.client_base import link_secrets
+        token = "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0"
+        for link in (f"http://h/seafhttp/files/{token}/my%20file%20%281%29.txt", f"http://h/seafhttp/upload-api/{token}", f"http://h/dl?t={token}&op=x"):
+            for text in (f"error for /seafhttp/files/{token}/my file (1).txt", f"no {token}", f"/seafhttp/files/{token}/", link):
+                with self.subTest(link=link, text=text):
+                    self.assertNotIn(token, self.client._said(text, *link_secrets(link)))
+                    self.assertNotIn(token, _scrub_transfer_error(OSError(text), link))
+            self.assertNotIn("aaaabbbbcccc", self.client._said("no /f/aaaabbbbcccc/a b", *link_secrets("http://h/f/aaaabbbbcccc/a%20b")))          # a short one, decoded
+            refusing = type("Session", (), {"writes_refused": True})()
+            with self.assertRaises(WriteRefused) as cm:
+                _refuse_write(refusing, "post", link)
+            self.assertNotIn(token, str(cm.exception))
+        with self.assertRaisesRegex(WriteRefused, "/api2/repos/"):
+            _refuse_write(refusing, "post", "http://h/api2/repos/")
 
 
 class TestACompressedTransferBodyIsRefusedByName(unittest.TestCase):

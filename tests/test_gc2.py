@@ -477,6 +477,16 @@ class SweepTests(Gc2Case):
         self.assertIn(f"{REPO}/objects/pack2/{orphan}", self.files)
         self.assertTrue([w for w in report.waiting or [] if "this machine's clock does not" in w], report.waiting)
 
+    def test_a_damaged_older_entry_is_named(self):
+        """W755: `gc` said "gc failed:" and nothing more, each time, and nothing named the file."""
+        for _ in range(3):
+            repolog.commit(self.client, self.rid, REPO, lambda state: state, started_from=None)
+        path = repolog.entry_path(REPO, 1)
+        self.files[path] = b"x" * len(self.files[path])
+        self.stub.listing_cache.clear()
+        with self.assertRaisesRegex(repolog.LogDamaged, "log entry 1 .*history of the file.*" + path):
+            repolog.entry_at(self.client, self.rid, REPO, 1)
+
     def test_what_a_live_retired_list_names_is_not_swept_and_its_twin_that_nothing_names_is(self):
         """Round 12, P5-14 (E1, E2): the sweep compared bare names with whole paths, so the fix of P2-1 in ``gc2.sweep`` had no test.  A pack, a large-file upload and a list file a retired list names
         stay (below the floor, inside the hold); the same kinds of file nothing names go."""

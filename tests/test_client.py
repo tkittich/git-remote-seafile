@@ -16,6 +16,7 @@ from urllib.parse import quote
 
 import requests
 
+from git_remote_seafile.client_base import link_secrets
 from git_remote_seafile import gitcred
 from tests.cooldown import faked_sleep, no_wait_left_over
 from git_remote_seafile.client import (
@@ -422,7 +423,7 @@ class TestClientAPI(unittest.TestCase):
         link = "https://files.example.net:8082/upload-api/aaaabbbbcccc?token=ddddeeeeffff"
         text = f"bad request for {link} with Authorization: Token test-tok-123456"
         self.client.token = "test-tok-123456"
-        said = self.client._said(text, *self.client._link_secrets(link))
+        said = self.client._said(text, *link_secrets(link))
         self.assertNotIn("aaaabbbbcccc", said)
         self.assertNotIn("ddddeeeeffff", said)
         self.assertNotIn("test-tok-123456", said)

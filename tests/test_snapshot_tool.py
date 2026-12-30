@@ -3909,6 +3909,69 @@ class AutoRepackTests(_SnapshotFixture):
         self.assertEqual(after["count"], 0)
         self.assertGreater(after.get("size-pack", 0), 0)
 
+    def test_no_run_starts_while_the_git_of_a_killed_one_still_deletes(self):
+        """W756: the prune of a killed run goes on by itself, and deleted what the next run had just written."""
+        self.assertEqual(self.snapshot()[0], 0)
+        git_dir = self.vault / ".git"
+        record = git_dir / snap.gitrun.DELETER
+        seen: "list[tuple[str, bool]]" = []
+        real = snap.gitrun.children.Child.result
+
+        def result(child, *args, **kwargs):
+            if child.proc.args[0] == "git" and any(word in child.proc.args for word in ("repack", "prune")):
+                seen.append(("ended", record.exists()))
+            return real(child, *args, **kwargs)
+
+        written: "list[str]" = []
+        write = pathlib.Path.write_text
+
+        def write_text(path, data, *args, **kwargs):
+            if path.name == snap.gitrun.DELETER:
+                written.append(data)
+            return write(path, data, *args, **kwargs)
+
+        with unittest.mock.patch.object(snap.gitrun.children.Child, "result", result), unittest.mock.patch.object(pathlib.Path, "write_text", write_text):
+            rc, out, err = self.run_tool("maintain", "--vault", self.vault, "--full-repack")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(seen, [("ended", False)] * 2)
+        self.assertTrue(written)          # git's own process, while it works
+
+        still = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+        try:
+            token = snap.lock.process_start_token(still.pid)
+            here = snap.lock.machine_token() or "-"
+            for stale in (f"{still.pid} another {here}", f"{still.pid} {snap.lock.ENDED} {here}", f"{still.pid}", ""):          # a pid used again; cut short as it was written
+                record.write_text(stale, encoding="ascii")
+                with self.subTest(stale):
+                    self.assertEqual(self.snapshot()[0], 0)
+            record.write_text(f"{still.pid} {token} {here}", encoding="ascii")
+            (git_dir / "seafile-snapshot.lock").unlink(missing_ok=True)
+            for command in (self.snapshot, lambda: self.run_tool("maintain", "--vault", self.vault, "--full-repack")):
+                rc, out, err = command()
+                self.assertNotEqual(rc, 0, out)
+                self.assertIn(f"git still tidies this vault for a run that was stopped (pid {still.pid})", out + err)
+                self.assertIn(f"delete {record}", out + err)
+            with unittest.mock.patch.object(snap.lock, "process_start_token", return_value=None):          # another account's process
+                self.assertNotEqual(self.snapshot()[0], 0)
+        finally:
+            still.communicate(b"\n")
+        self.assertEqual(self.snapshot()[0], 0)
+
+    def test_an_index_that_names_a_lost_object_says_what_helps(self):
+        self.assertEqual(self.snapshot()[0], 0)
+        (self.code / "one-more.txt").write_text("one more", encoding="utf-8")
+        self.assertEqual(self.snapshot()[0], 0)
+        sha = _git(self.vault, "rev-parse", "HEAD:one-more.txt").stdout.strip()
+        lost = self.vault / ".git" / "objects" / sha[:2] / sha[2:]
+        lost.chmod(0o600)
+        lost.unlink()
+        (self.code / "another.txt").write_text("another", encoding="utf-8")
+        rc, out, err = self.snapshot()
+        self.assertNotEqual(rc, 0)
+        self.assertIn("--rebuild-index", out + err)
+        rc, out, err = self.snapshot("--rebuild-index")
+        self.assertEqual(rc, 0, out + err)
+
     def test_skips_below_the_gate(self):
         rc, _, _ = self.snapshot()
         self.assertEqual(rc, 0)

@@ -76,6 +76,24 @@ class OnlyACopyOutOfUseIsWhole(_PayloadFixture):
             seq = repolog.read_head(client, rid, base).top + 1
             repolog.commit(client, rid, base, lambda state, seq=seq: dataclasses.replace(state, retired=tuple(r if r.kind == "damaged" else dataclasses.replace(r, since=seq, kind="removed") for r in state.retired)), started_from=None)
 
+    def test_a_copy_restored_from_the_trash_while_gc_runs_is_judged_by_the_next_one(self):
+        """W754: missing when it was asked about, there when the delete looked: the last whole copy was deleted, and its list forgotten."""
+        old, live = self.used_again()
+        data = self.files().pop(old)
+        del self.files()[live]
+        batches = gc2._delete_batches
+
+        def restored(*args, **kwargs):
+            self.files()[old] = data
+            self.stub.listing_cache.clear()
+            return batches(*args, **kwargs)
+        with unittest.mock.patch.object(gc2, "_delete_batches", restored):
+            self.forget(40)
+        self.assertIn(old, self.files())
+        report = self.forget(41)
+        self.assertIn(old, self.files())
+        self.assertIn("To bring the file back", str(report.notes))
+
     def test_a_lost_list_of_a_cleanup_keeps_no_file_of_another(self):
         """W749: only a lost index may have named a file; a retired list that was set aside made `gc` keep all that was out of use, for ever."""
         self.assertEqual(self.snapshot()[0], 0)

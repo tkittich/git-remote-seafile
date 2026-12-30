@@ -16,6 +16,10 @@ from ..children import _win_kernel32, pid_is_alive  # noqa: F401  (its callers a
 from . import common
 
 
+#: What :func:`process_start_token` says of a process that has ended and whose exit code nobody has asked for.
+ENDED = "ended"
+
+
 def process_start_token(pid: int) -> str | None:
     """An opaque value that changes if ``pid`` is later given to another process.
 
@@ -50,6 +54,8 @@ def process_start_token(pid: int) -> str | None:
         stat_line = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
         # the command name is in parentheses and may hold spaces: split after it
         fields = stat_line.rpartition(")")[2].split()
+        if fields[0] == "Z":          # it has ended, and nobody asks for its exit code: a container without an init keeps it like this for good
+            return ENDED
         return fields[19]  # field 22 of proc(5): start time in clock ticks since boot
     except (OSError, ValueError, IndexError, AttributeError):
         return None
@@ -268,12 +274,32 @@ class VaultLock:
         )
         return True
 
+    def _refuse_beside_a_deleter(self) -> None:
+        """A killed run's ``git prune`` or ``repack`` goes on by itself and deletes what it saw no snapshot reach, which is what a new run has just written (W756)."""
+        from . import gitrun
+
+        record = self.path.parent / gitrun.DELETER
+        try:
+            pid, token, machine = record.read_text(encoding="ascii", errors="replace").split()
+            alive = token != ENDED and pid_is_alive(int(pid)) and process_start_token(int(pid)) in (token, None)          # None: another account's, which cannot be asked
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            raise common.SnapshotError(f"cannot tell whether git still tidies this vault: {record} could not be read ({exc})") from exc
+        except ValueError:          # cut short as it was written
+            return
+        if alive and (machine == "-" or lock_from_here(machine, machine_token() or "-")):
+            raise common.SnapshotError(f"git still tidies this vault for a run that was stopped (pid {pid}), and would delete what a new run writes. Run the command again when it has ended.\n"
+                                       f"If process {pid} is not git, for its number was used again, delete {record} and retry.")
+
     def __enter__(self) -> "VaultLock":
         for attempt in (1, 2):
             try:
                 # A creator can be suspended past the grace period before
                 # recording its identity. Do not let a reclaimer pass it.
                 with self._reclaim_guard():
+                    if not self.path.exists():
+                        self._refuse_beside_a_deleter()
                     self._fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
                     self._record_holder()
                     self._left.discard(self.path)          # the one that stayed is gone, by another hand

@@ -46,6 +46,8 @@ from .client_base import (  # noqa: F401  (re-exported: the rest of the package 
     _link_authority_is_sane,
     _LINK_IN_ERROR,
     _scrub_transfer_error,
+    address_for_message,
+    link_secrets,
     MAX_TEXT_FILE_BYTES,
     SeafileAuthError,
     SeafileAPIError,
@@ -469,11 +471,7 @@ def _refuse_a_page(method: str, answer: requests.Response) -> None:
     """Seafile answers a write with JSON or nothing.  A web page with a status that says "done" is a proxy's or a sign-in page, and the write never reached Seafile (W589)."""
     body = getattr(answer, "content", b"")
     if 200 <= answer.status_code < 300 and isinstance(body, bytes) and body[:200].lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"<"):
-        from urllib.parse import urlsplit
-        asked = urlsplit(str(answer.url or ""))
-        # The path of an upload link is its token (``_error_origin``): only a path of the API is named (W751)
-        where = asked.path if re.search(r"/api(?:2|/v2\.1)/", asked.path) and "/seafhttp/" not in asked.path else SeafileClient._error_origin(str(answer.url)) if asked.netloc else "a request"
-        raise SeafileAPIError(f"{method.upper()} {where} was answered with a web page and not by Seafile (HTTP {answer.status_code}), so it cannot be told as done: "
+        raise SeafileAPIError(f"{method.upper()} {address_for_message(str(answer.url or ''))} was answered with a web page and not by Seafile (HTTP {answer.status_code}), so it cannot be told as done: "
                               "a proxy or a sign-in page stands in front of the server", http_status=answer.status_code)
 
 
@@ -1246,12 +1244,6 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
         except Exception:
             return b""
 
-    @staticmethod
-    def _link_secrets(url: str) -> tuple[str, ...]:
-        """The parts of a transfer link that are bearer tokens: its path and its query."""
-        parts = urlparse(url)
-        return tuple(x for x in (parts.path, parts.query) if x)
-
     def _file_is_under_a_missing_folder(self, repo_id: str, clean_path: str, resp: requests.Response) -> bool:
         """True when a failed file read only means that the file's folder does not exist.
 
@@ -1336,7 +1328,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
             if file_resp.status_code == 404:
                 return None
             if file_resp.status_code != 200:
-                said = self._said(self._body_sample(file_resp), *self._link_secrets(dl_url))
+                said = self._said(self._body_sample(file_resp), *link_secrets(dl_url))
                 raise SeafileAPIError(
                     f"Failed to download {clean_path}: HTTP {file_resp.status_code} "
                     f"(GET {self._error_origin(dl_url)})" + (f" {said}" if said else ""),
@@ -1555,7 +1547,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
             refused = RefusedWrite if sent.status_code < 500 else SeafileAPIError          # 441: not there at *head*
             raise refused(
                 f"Failed to update {clean_path}: HTTP {sent.status_code} (POST {self._error_origin(link)}) "
-                f"{self._said(sent.text, *self._link_secrets(link))}",
+                f"{self._said(sent.text, *link_secrets(link))}",
                 http_status=sent.status_code,
             )
 
@@ -1794,7 +1786,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                 last_error = (
                     f"HTTP {up_resp.status_code} "
                     f"(POST {self._error_origin(upload_url)}) "
-                    f"{self._said(up_resp.text, *self._link_secrets(upload_url))}"
+                    f"{self._said(up_resp.text, *link_secrets(upload_url))}"
                 )
                 if up_resp.status_code == 403 and fresh_link_retry and attempt + 1 < max_attempts:
                     # A refused upload is tried once more on a new link: a reused link may have expired (a 403 for a
@@ -1830,7 +1822,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                     f"Failed to upload {filename} to {clean_parent}: "
                     f"HTTP {up_resp.status_code} "
                     f"(POST {self._error_origin(upload_url)}) "
-                    f"{self._said(up_resp.text, *self._link_secrets(upload_url))}{full_hint(up_resp.status_code)}",
+                    f"{self._said(up_resp.text, *link_secrets(upload_url))}{full_hint(up_resp.status_code)}",
                     http_status=up_resp.status_code,
                 )
             if wrong_last:
@@ -2003,7 +1995,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                                     f"(POST {self._error_origin(upload_url)})"
                                 )
                         break
-                    last_error = f"HTTP {resp.status_code} {self._said(resp.text, *self._link_secrets(upload_url))}"
+                    last_error = f"HTTP {resp.status_code} {self._said(resp.text, *link_secrets(upload_url))}"
                     if resp.status_code == 429 and throttled < 3:
                         # A 429 refuses before acting: the chunk is sent again after the wait, as ``_upload`` does, and the turn does not count against the attempts (round 12, P5-9)
                         throttled += 1
@@ -2222,7 +2214,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                 file_resp.close()
                 return self.download_file_to(repo_id, file_path, dest, progress_callback, max_bytes, 0, hasher=hasher)
             elif file_resp.status_code != 200:
-                said = self._said(self._body_sample(file_resp), *self._link_secrets(dl_url))
+                said = self._said(self._body_sample(file_resp), *link_secrets(dl_url))
                 raise SeafileAPIError(
                     f"Failed to download {clean_path}: HTTP {file_resp.status_code} "
                     f"(GET {self._error_origin(dl_url)})" + (f" {said}" if said else ""),

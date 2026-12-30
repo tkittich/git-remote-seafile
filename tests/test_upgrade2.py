@@ -14,6 +14,7 @@ import sys
 import time
 import tempfile
 import unittest
+import unittest.mock
 import zlib
 from dataclasses import replace
 from unittest.mock import patch
@@ -366,6 +367,51 @@ class APackNoEntryNames(UpgradeCase):
             gc2.gc(self.client, self.rid, REPO, now=time.time() + days * 86400)
         self.assertGreater(self.head().state.floor, start)
         self.assertIn(left, self.files)
+
+    def test_what_one_listing_does_not_show_is_not_deleted(self):
+        """W754: "I do not see this copy" was read as "it may go", and the delete then saw it: restored from the trash meanwhile, or one listing was wrong."""
+        data = b"the only photo"
+        sha = hashlib.sha256(data).hexdigest()
+        name, folder = f"{sha}-0-deadbeef", f"{REPO}/grs-tmp/0-abcd1234"
+        index = payload2.write_index(self.client, self.rid, REPO, self.head().top + 1, [name])
+        repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, indexes=state.indexes + (index,)), started_from=None)
+        left, unnamed = f"{folder}/{sha}-0-0badcafe", f"{REPO}/payload2/{sha[:2]}/{sha}-0-0badcafe"
+        entry, look = gc2._LastCopies._entry, gc2.files_left_in
+        for path, where in ((left, "own"), (left, "every look"), (left, "restored"), (left, "hash"), (unnamed, "own"), (unnamed, "hash")):
+            with self.subTest(path=path[len(REPO):], where=where):
+                self.files[path] = data
+                shown = {}
+                if where == "restored":          # after the look, which saw another file
+                    shown, self.files[f"{folder}/cut-off"] = {(folder, "cut-off"): 1}, b"x"
+                report = gc2.Report()
+                self.stub.listing_cache.clear()
+                with unittest.mock.patch.object(gc2._LastCopies, "_entry", lambda c, p, where=where, path=path: None if where == "own" and p == path else entry(c, p)), \
+                        unittest.mock.patch.object(gc2, "holds_the_object", (lambda *a, **k: None) if where == "hash" else gc2.holds_the_object), \
+                        unittest.mock.patch.object(gc2, "files_left_in", (lambda *a, shown=shown: shown) if where in ("every look", "restored") else look):
+                    state = replace(self.head().state, floor=self.head().top + 1)
+                    if path == left:
+                        gc2._sweep_temporaries(self.client, self.rid, REPO, state, report, before=lambda: None)
+                    else:
+                        gc2._sweep_large_files(self.client, self.rid, REPO, state, set(), report, before=lambda: None)
+                self.assertEqual(self.files.pop(path, None), data)
+                self.assertNotIn(f"{folder}/cut-off", self.files)
+                self.assertEqual((report.swept, bool(report.notes)), (0, where not in ("every look", "restored")))
+
+    def test_a_leftover_folder_goes_only_when_the_server_calls_it_empty(self):
+        """W754: an empty listing, twice, passed for an empty folder."""
+        folder = f"{REPO}/grs-tmp/0-abcd1234"
+        for hidden in (False, True):
+            with self.subTest(hidden=hidden):
+                for path in (f"{folder}/a.txt", f"{folder}/in/deep/b.txt"):
+                    self.files[path] = b"x"
+                self.stub.dirs[self.rid] = {folder, f"{folder}/in", f"{folder}/in/deep"} | (set() if hidden else {f"{folder}/in/bare"})
+                self.stub.listing_cache.clear()
+                real = SeafileClient.list_dir_checked          # list_dir asks it too
+                with patch.object(SeafileClient, "list_dir_checked", lambda c, r, p, real=real, hidden=hidden, **k: [e for e in real(c, r, p, **k) or [] if not hidden or e["name"] != "b.txt"]):
+                    report = self._swept()
+                self.assertEqual(report.swept, 0 if hidden else 1, report.notes)
+                self.assertEqual([p for p in self.files if p.startswith(folder)], [f"{folder}/in/deep/b.txt"] if hidden else [])
+                self.assertEqual({d for d in self.stub.dirs[self.rid] if d.startswith(folder)}, {folder, f"{folder}/in", f"{folder}/in/deep"} if hidden else set())
 
     def test_a_leftover_whose_files_are_all_listed_goes_though_an_index_was_lost(self):
         """W749: a rebuild that was killed left a second copy of every large file, and no `gc` ever took it."""

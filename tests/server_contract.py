@@ -105,6 +105,18 @@ class ServerContract:
         self.assertNotEqual(first["id"], changed["id"])
 
     # -- deletes ---------------------------------------------------------------------
+    def test_contract_an_empty_folder_has_the_id_of_nothing(self):
+        """``gc`` deletes a leftover folder only on this id, for a listing that shows nothing may be a wrong answer (W754)."""
+        def shown() -> object:
+            return {e["name"]: e.get("id") for e in self.client.list_dir(self.rid, self.folder, fresh=True)}.get("empty-id")  # type: ignore[attr-defined]
+
+        self.client.mkdir_p(self.rid, f"{self.folder}/empty-id")  # type: ignore[attr-defined]
+        self.assertEqual(shown(), "0" * 40)  # type: ignore[attr-defined]
+        self._put("empty-id", "a.txt", b"a")
+        self.assertNotEqual(shown(), "0" * 40)  # type: ignore[attr-defined]
+        self.client.delete_entry(self.rid, f"{self.folder}/empty-id/a.txt")  # type: ignore[attr-defined]
+        self.assertEqual(shown(), "0" * 40)  # type: ignore[attr-defined]
+
     def test_contract_a_delete_removes_a_file_and_a_folder_with_its_contents(self):
         self._put("delete/inner", "f", b"x")
         self._put("delete", "g", b"y")

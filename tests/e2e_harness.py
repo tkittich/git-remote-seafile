@@ -1333,6 +1333,8 @@ class SeafileStub:
 
         ``listing_ids`` selects the blob store's stricter model, where every write changes the id.
         """
+        if not any(key.startswith(prefix) for key in [*self.files.get(repo_id, {}), *self.dirs.get(repo_id, ())]):
+            return "0" * 40
         digest = hashlib.sha1()
         for key in sorted(self.files.get(repo_id, {})):
             if key.startswith(prefix):

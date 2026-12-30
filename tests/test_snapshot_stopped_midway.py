@@ -191,6 +191,8 @@ class CopiesOfOneObject(unittest.TestCase):
             class Client:
                 def download_file_to(_client, _rid, path, dest, max_bytes=None, resume_from=0, _left=left, _sent=sent):
                     _sent.append(path)
+                    if not _left:
+                        raise AssertionError(f"{path} was asked once more")
                     body = _left.pop(0)
                     if not isinstance(body, bytes):
                         raise body or OSError("dropped")

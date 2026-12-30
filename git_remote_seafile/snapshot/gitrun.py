@@ -248,6 +248,36 @@ def _owner_set_git_timeout() -> bool:
     return _OWNER_GIT_TIMEOUT
 
 
+#: The git commands that delete objects no snapshot reaches: they judged that before the next run wrote its own (W756).
+_DELETES_OBJECTS = frozenset({"repack", "prune", "gc", "maintenance"})
+#: In the vault's git folder: the process of the one that runs now.  A killed run's git goes on by itself, and :class:`lock.VaultLock` is not taken while it does.
+DELETER = "seafile-snapshot.git"
+
+
+@contextlib.contextmanager
+def _known_as_deleter(record: "Path | None", pid: int, machine: str) -> "Iterator[None]":
+    if record is None:
+        yield
+        return
+    from . import lock
+
+    token = lock.process_start_token(pid)
+    if token not in (None, lock.ENDED):          # None: it has ended already, or this system does not say
+        for attempt in range(5):
+            try:
+                record.write_text(f"{pid} {token} {machine}", encoding="ascii")
+                break
+            except OSError as exc:          # a Windows scanner holds a new file for a moment
+                if attempt == 4:          # git is ended by the caller
+                    raise common.SnapshotError(f"could not record git's process in {record}: {exc}") from exc
+                time.sleep(0.05)
+    try:
+        yield
+    finally:
+        with contextlib.suppress(OSError):          # one that stays names a process that has ended, and holds nobody up
+            record.unlink()
+
+
 def _run(
     cmd: list[str],
     *,
@@ -257,6 +287,7 @@ def _run(
     expect_bytes: int = 0,
     live_stderr: bool = False,
     each_look: "Callable[[], bool] | None" = None,
+    deleter: "Path | None" = None,
     **kwargs: Any,
 ) -> subprocess.CompletedProcess[Any]:
     """``subprocess.run`` for git, failing as a ``SnapshotError`` when it hangs.
@@ -302,7 +333,7 @@ def _run(
     if sub is not None and sub not in _READS_NO_REF:
         _TIP_READS.clear()
     how: "dict[str, Any]" = {"status": status, "measure_dir": measure_dir, "stall_limit": stall_limit,
-                            "expect_bytes": expect_bytes, "live_stderr": live_stderr, "each_look": each_look}
+                            "expect_bytes": expect_bytes, "live_stderr": live_stderr, "each_look": each_look, "deleter": deleter}
     if kwargs.get("text"):
         return _as_text(cmd, **how, **kwargs)
     return _spawn(cmd, **how, **kwargs)
@@ -317,6 +348,7 @@ def _spawn(
     expect_bytes: int,
     live_stderr: bool,
     each_look: "Callable[[], bool] | None" = None,
+    deleter: "Path | None" = None,
     **kwargs: Any,
 ) -> subprocess.CompletedProcess[Any]:
     """The child itself, under the watch :func:`_run` describes."""
@@ -329,7 +361,12 @@ def _spawn(
         kwargs["stderr"] = subprocess.PIPE
         kwargs.setdefault("stdout", subprocess.PIPE)
     step = LIVE_STEP if live_stderr else STATUS_INTERVAL
-    with children.Child(cmd, each_error_line=_echo if live_stderr else None, **kwargs) as child:
+    machine = ""
+    if deleter is not None:          # before git starts: a kill between the two leaves no record
+        from . import lock
+
+        machine = lock.machine_token() or "-"
+    with children.Child(cmd, each_error_line=_echo if live_stderr else None, **kwargs) as child, _known_as_deleter(deleter, child.proc.pid, machine):
         baseline = _dir_size(measure_dir) if measure_dir is not None else 0
         start = last_progress = time.monotonic()
         last_seen = 0
@@ -696,6 +733,7 @@ def git(
         cmd,
         cwd=str(cwd),
         env=env,
+        deleter=git_dir / DELETER if args[:1] and args[0] in _DELETES_OBJECTS else None,
         text=True,
         encoding="utf-8",
         # Not "replace": a file name that is not UTF-8 (legal on POSIX) came
@@ -722,6 +760,8 @@ def git(
         hint = lock_hint(detail)
         if re.search(r"index file (smaller than expected|corrupt)|bad (index file sha1 signature|signature 0x)|unknown index entry format", detail):
             hint = "\nThe vault's index is damaged; the snapshots are not. Run the command again with --rebuild-index: it makes a new one and reads every git-stored file again."
+        if args[:1] == ["write-tree"] and "invalid object" in detail:          # every later run failed the same way, and no word said what helps (W756)
+            hint = "\nThe vault has lost an object that its index names. Run the command again with --rebuild-index: it makes a new index and reads every git-stored file again."
         if "unstable object source data" in detail:
             hint = (
                 "\nA file was rewritten while git was reading it (git does not say which). "

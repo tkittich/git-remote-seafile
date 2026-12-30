@@ -176,6 +176,26 @@ def _link_authority_is_sane(url: str) -> bool:
 
 
 _LINK_IN_ERROR = re.compile(r"url: \S+")
+#: An address that could not be understood, which is nearly always a proxy's, with its password: all of it goes, for a password that is not percent-encoded can hold ``/``, ``#``, ``?``, ``@`` or
+#: a blank, and an address without its host has no ``@`` (W753).  Elsewhere, a name and a password before a host.
+_LOGIN_IN_ADDRESS = re.compile(r"(?s)(?<=Failed to parse: ).*|(?<=SOCKS version from ).*|(?<=://)\S*@")
+
+
+def link_secrets(url: str) -> "tuple[str, ...]":
+    """The parts of a transfer link that give access: its path and query, as sent and decoded, and each long part of them alone, for a server's error page can repeat the token in
+    any of these forms (W753).  The longest first, so that none is cut by another."""
+    parsed = urlparse(url)
+    whole = {f"{parsed.path}?{parsed.query}" if parsed.query else "", parsed.path if len(parsed.path) > 1 else "", parsed.query}
+    whole |= {unquote(part) for part in whole}
+    return tuple(sorted({*whole, *(piece for part in whole for piece in re.split(r"[/?&=]", part) if len(piece) >= 16)} - {""}, key=lambda part: (-len(part), part)))
+
+
+def address_for_message(url: str) -> str:
+    """What a message may say of the address of a request: a path of the API, else the origin only, for the path of a transfer link is its token (W751)."""
+    asked = urlparse(url)
+    if re.search(r"/api(?:2|/v2\.1)/", asked.path) and "/seafhttp/" not in asked.path:
+        return asked.path
+    return f"{asked.scheme}://{asked.netloc}" if asked.netloc else "a request"
 
 
 def status_of(exc: "BaseException | None") -> "int | None":
@@ -225,14 +245,12 @@ def _scrub_transfer_error(ex: BaseException, url: str) -> str:
     # The link named after "url:" first: replacing the path first left "url: <transfer" for the
     # pattern to match and a stray "link>" behind it (gemini-4-hydrogen-G0.2).
     text = _LINK_IN_ERROR.sub("url: <transfer link>", str(ex))
-    parsed = urlparse(url)
-    for secret in (
-        f"{parsed.path}?{parsed.query}" if parsed.query else "",
-        parsed.path,
-        parsed.query,
-    ):
-        if secret and len(secret) > 1:
-            text = text.replace(secret, "<transfer link>")
+    for secret in link_secrets(url):
+        text = text.replace(secret, "<transfer link>")
+    origin = "/".join(url.split("/")[:3])
+    text, logins = _LOGIN_IN_ADDRESS.subn(lambda m: m[0] if origin and re.match(re.escape(origin) + r"(?![^/\s])", m[0]) else "<removed>@" if m[0].endswith("@") else "<removed>", text)
+    if "<removed>" in text and logins:          # the server's own address never holds one
+        text += " (this is the address of a proxy: look at HTTPS_PROXY, HTTP_PROXY and ALL_PROXY, where a special character in the password must be percent-encoded)"
     return text
 
 
@@ -302,8 +320,7 @@ class WriteRefused(SeafileAPIError):
 def _refuse_write(client_session: Any, method: str, url: str) -> None:
     """Every request that could change something on the server passes here.  ``zip-task`` is a POST that only reads (it packs files for a download)."""
     if getattr(client_session, "writes_refused", False) and method.upper() not in ("GET", "HEAD", "OPTIONS") and "/zip-task/" not in url:
-        from urllib.parse import urlsplit
-        raise WriteRefused(f"a dry run tried to {method.upper()} {urlsplit(url).path}: nothing was sent; please report this")
+        raise WriteRefused(f"a dry run tried to {method.upper()} {address_for_message(url)}: nothing was sent; please report this")
 
 
 class SeafilePermanentError(SeafileAPIError):

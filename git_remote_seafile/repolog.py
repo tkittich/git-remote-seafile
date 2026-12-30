@@ -858,7 +858,11 @@ def start_of(head: "Head | None") -> "tuple[int, str] | None":
 
 def entry_at(client: SeafileClient, repo_id: str, repo_path: str, seq: int) -> int:
     """The writer's clock in entry *seq* (0 when it has none).  A missing or unreadable entry is an error: nothing is judged old from an entry that cannot be read."""
-    return _Reader(client, repo_id, repo_path).entry(seq)[2].at
+    try:
+        return _Reader(client, repo_id, repo_path).entry(seq)[2].at
+    except _Void:          # it has no text, so every `gc` ended with "gc failed:" and nothing more (W755)
+        raise LogDamaged(f"log entry {seq} of {repo_path} is damaged, and a cleanup needs it to know how old its lists are: in the library's web interface, open the history of the file "
+                         f"{entry_path(repo_path, seq)} and restore the version before, then run the command again") from None
 
 
 def packs_below_floor(packs: "Iterable[Pack]", floor: int) -> "list[str]":

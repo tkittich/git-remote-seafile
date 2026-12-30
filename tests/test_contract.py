@@ -29,6 +29,7 @@ class StubContractTests(ServerContract, unittest.TestCase):
 
     def setUp(self):
         self.stub.reset()
+        self.stub.explicit_dirs = True          # a folder stays when its last file goes, as on the server
         self.folder = "/contract"
         self.client.mkdir_p(self.rid, self.folder)
 
