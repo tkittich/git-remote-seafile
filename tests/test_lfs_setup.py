@@ -379,11 +379,22 @@ class WhatWinsOverTheSettings(_Repo):
         git(self.repo, "config", "lfs.customtransfer.seafile.path", "other")
         git(self.repo, "config", "lfs.customtransfer.seafile.args", "run https://me:s3cret@h.example/x")
         self.assertNotRegex("".join(map(str, self.setup_lfs())), "s3|cret")
+        git(self.repo, "config", "lfs.customtransfer.seafile.args", "--at https://me:s3cret@h.example/x lfs-transfer seafile://testlib/NEW")
+        self.assertNotRegex("".join(map(str, self.setup_lfs())), "s3|cret")
 
     def test_one_library_of_the_accounts_settings_is_the_persons_choice(self):
         git(self.repo, "config", "--global", "lfs.customtransfer.seafile.args", "lfs-transfer seafile://common/lfs")
         self.assertIsNone(stale_lfs_destination())
         self.assertEqual(self.doctor(), "")
+        extra = self.repo.parent / "extra"          # in a file that the account's settings include, too
+        Path(os.environ["GIT_CONFIG_GLOBAL"]).replace(extra)
+        git(self.repo, "config", "--global", "include.path", extra.as_posix())
+        self.assertEqual(git(self.repo, "config", "--get", "lfs.customtransfer.seafile.args").stdout.strip(), "lfs-transfer seafile://common/lfs")
+        self.assertEqual(self.doctor(), "")
+        hook = self.repo / ".git" / "hooks" / "pre-push"          # the hook is looked at all the same
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        self.assertIn("does not name Git LFS", self.doctor())
 
     def test_the_check_reads_what_git_lfs_reads(self):
         self.assertEqual(self.setup_lfs()[0], 0)
@@ -441,6 +452,10 @@ class TheHookThatUploads(_Repo):
         (self.repo / "sub" / ".gitattributes").write_text("*.bin filter=lfs diff=lfs merge=lfs -text\n", encoding="utf-8")
         self.assertEqual(self.doctor(), "")
         git(self.repo, "add", ".")
+        rules = (self.repo / "sub" / ".gitattributes").read_text(encoding="utf-8")
+        (self.repo / "sub" / ".gitattributes").write_text("# " + rules, encoding="utf-8")
+        self.assertEqual(self.doctor(), "")
+        (self.repo / "sub" / ".gitattributes").write_text(rules, encoding="utf-8")
         for where in (None, "/dev/null"):
             with self.subTest(hooks=where):
                 if where:
@@ -449,7 +464,7 @@ class TheHookThatUploads(_Repo):
                 self.assertIn("a push leaves them in this clone only", "".join(map(str, self.setup_lfs())))
 
     def test_the_one_of_git_lfs_and_none_at_all_are_well(self):
-        for text in (None, '#!/bin/sh\ngit lfs pre-push "$@"\n', '#!/bin/sh\nexec git-lfs pre-push "$@"\n'):
+        for text in (None, '#!/bin/sh\n[ $# -gt 0 ] && git lfs pre-push "$@"\n', '#!/bin/sh\ngit lfs pre-push "$@"\n', '#!/bin/sh\nexec git-lfs pre-push "$@"\n'):
             with self.subTest(text=text):
                 if text:
                     self.hook(self.repo / ".git" / "hooks", text)

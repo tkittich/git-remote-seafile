@@ -1590,7 +1590,7 @@ M = [
     ('git_remote_seafile/url.py', 'return ".".join(label.lower() for label in name.split("."))', 'return name.lower()', 'tests.test_gitcred.RequestTests.test_git_is_asked_for_the_host_the_request_goes_to'),
     ('git_remote_seafile/url.py', '    if gits := _gits_prefix(url):', '    if gits := "":', 'tests.test_url_mask.NoPasswordInAMessage.test_gits_own_prefix_hides_nothing_of_a_login'),
     ('git_remote_seafile/lfs_setup.py', '    if used != value:', '    if False:', 'tests.test_lfs_setup.WhatWinsOverTheSettings.test_a_setting_of_another_file_is_not_called_done'),
-    ('git_remote_seafile/lfs_setup.py', '    used = _git("config", "--get", f"{AGENT}.args")[0]', '    used = _git("config", "--local", "--get", f"{AGENT}.args")[0]', 'tests.test_lfs_setup.WhatWinsOverTheSettings.test_the_check_reads_what_git_lfs_reads'),
+    ('git_remote_seafile/lfs_setup.py', '    return _git("config", "--get", f"{AGENT}.args")[0]', '    return _git("config", "--local", "--get", f"{AGENT}.args")[0]', 'tests.test_lfs_setup.WhatWinsOverTheSettings.test_the_check_reads_what_git_lfs_reads'),
     ('git_remote_seafile/lfs_setup.py', '"--git-path", "hooks/pre-push"', '"--git-path", "../.git/hooks/pre-push"', 'tests.test_lfs_setup.TheHookThatUploads.test_one_that_does_not_call_git_lfs_is_named'),
     ('git_remote_seafile/lfs_setup.py', '    if hook := hook_without_lfs():', '    if hook := None:', 'tests.test_lfs_setup.TheHookThatUploads.test_one_that_does_not_call_git_lfs_is_named'),
     ('git_remote_seafile/cli.py', '    for text in filter(None, more):', '    for text in ():', 'tests.test_lfs_setup.TheHookThatUploads.test_one_that_does_not_call_git_lfs_is_named'),
@@ -1601,10 +1601,11 @@ M = [
     ('git_remote_seafile/url.py', '    if gits := _gits_prefix(typed):', '    if gits := "":', 'tests.test_url_mask.NoPasswordInAMessage.test_gits_own_prefix_hides_nothing_of_a_login'),
     ('git_remote_seafile/lfs_setup.py', 'if "@" in value or "%40" in value else', 'if False else', 'tests.test_lfs_setup.WhatWinsOverTheSettings.test_a_password_in_the_other_value_is_not_shown'),
     ('git_remote_seafile/lfs_setup.py', '        if ours and used != ours:', '        if False:', 'tests.test_lfs_setup.WhatWinsOverTheSettings.test_a_setting_of_another_file_is_not_called_done'),
-    ('git_remote_seafile/lfs_setup.py', '(?m)^[^#\\n]*git[- ]lfs', 'git[- ]lfs', 'tests.test_lfs_setup.TheHookThatUploads.test_a_comment_calls_nothing'),
+    ('git_remote_seafile/lfs_setup.py', '(?m)^(?![ \\t]*#).*git[- ]lfs', 'git[- ]lfs', 'tests.test_lfs_setup.TheHookThatUploads.test_a_comment_calls_nothing'),
     ('git_remote_seafile/lfs_setup.py', '":(top,glob)**/.gitattributes")[1] != 0:', '":(top,glob)**/.gitattributes")[1] != 5:', 'tests.test_lfs_setup.TheHookThatUploads.test_none_at_all_is_said_once_files_are_tracked'),
     ('git_remote_seafile/snapshot/remote_ops.py', '            finally:\n                payload_upload.end_of_push(remote)\n            if proc.returncode', '            finally:\n                pass\n            if proc.returncode', 'tests.test_snapshot_payload.PayloadDefaultAndSafeguardTests.test_a_set_aside_branch_that_fails_does_not_stop_the_next'),
     ('git_remote_seafile/snapshot/payload_upload.py', '    except OutcomeUnknown as exc:\n        return f"Whether', '    except ZeroDivisionError as exc:\n        return f"Whether', 'tests.test_snapshot_payload.PayloadDefaultAndSafeguardTests.test_a_run_that_fails_says_when_the_next_one_starts_over'),
+    ('git_remote_seafile/lfs_setup.py', '.startswith(("global", "system")):', '.startswith(("never",)):', 'tests.test_lfs_setup.WhatWinsOverTheSettings.test_one_library_of_the_accounts_settings_is_the_persons_choice'),
 ]
 
 def main() -> None:

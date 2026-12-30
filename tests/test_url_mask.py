@@ -77,7 +77,7 @@ class NoPasswordInAMessage(unittest.TestCase):
     def test_gits_own_prefix_hides_nothing_of_a_login(self):
         """W760: behind ``seafile::`` the address was not read as one, and its password was printed."""
         for prefix in ("seafile::", "SEAFILE::", "seafile::seafile://", "seafile::seafile::", "seafile://seafile::", "seafile:", " seafile:: "):
-            for scheme in ("https://", "http://", "HTTPS://"):
+            for scheme in ("https://", "http://", "HTTPS://", "https:/"):
                 for login in ("me:s3cret@", "me%40x.org:s3cret@", "me:s3cret/x@", ":s3cret@"):
                     typed = f"{prefix}{scheme}{login}host.example/lib/x"
                     with self.subTest(typed=typed):

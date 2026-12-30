@@ -156,7 +156,7 @@ def without_password(typed: str) -> str:
     if gits := _gits_prefix(typed):
         return gits + without_password(typed[len(gits):])
     bare = _without_userinfo(typed)
-    if "://" not in typed or bare == typed and "@" not in typed:
+    if not re.search("://|(?i:https?:/)", typed) or bare == typed and "@" not in typed:
         return typed
     meant, left = _place(typed), _place(bare)
     if meant is None:          # no address at all as it was typed: a "/" or "#" in the password

@@ -86,10 +86,9 @@ def settings_that_lose() -> "list[str]":
     return found
 
 
-def _args_here() -> str:
-    """The agent's ``args`` that Git LFS uses in this repository; empty when only the account's settings name one, which is one library for every repository by the person's own choice."""
-    used = _git("config", "--get", f"{AGENT}.args")[0]
-    return "" if used == _git("config", "--global", "--get", f"{AGENT}.args")[0] and _git("config", "--local", "--get", f"{AGENT}.args")[1] != 0 else used
+def _args_used() -> str:
+    """The agent's ``args`` as Git LFS reads them, from whichever file wins (W762)."""
+    return _git("config", "--get", f"{AGENT}.args")[0]
 
 
 def agent_args(url: str) -> str:
@@ -163,13 +162,13 @@ def hook_without_lfs() -> "str | None":
     try:
         said = hook.read_bytes()
     except (FileNotFoundError, NotADirectoryError):
-        if _git("grep", "-q", "filter=lfs", "--", ":(top,glob)**/.gitattributes")[1] != 0:
+        if _git("grep", "-qE", "^[[:space:]]*[^#[:space:]].*filter=lfs", "--", ":(top,glob)**/.gitattributes")[1] != 0:
             return None
         return (f"there is no hook {shown}, and that hook is what uploads large files: a push leaves them in this clone only and does not say so. "
                 "'git lfs install --local' puts it there, unless core.hooksPath says otherwise; then 'git lfs push --all <remote>' uploads what is missing")
     except OSError as ex:
         return f"the hook {shown} could not be read ({ex.strerror}), so whether a push uploads large files is not known"
-    calls = re.search(rb"(?m)^[^#\n]*git[- ]lfs", said) is not None
+    calls = re.search(rb"(?m)^(?![ \t]*#).*git[- ]lfs", said) is not None
     if calls and (os.name == "nt" or os.access(hook, os.X_OK)):
         return None
     why = "is not executable, so git does not run it" if calls else "does not name Git LFS"
@@ -217,8 +216,8 @@ def stale_lfs_destination() -> tuple[str, list[str]] | None:
     _dir, code = _git("rev-parse", "--git-dir")
     if code != 0:
         return None
-    args = _args_here()          # as Git LFS reads it (W762)
-    if _command_of(args) is None:
+    args = _args_used()
+    if _command_of(args) is None or _git("config", "--show-scope", "--get", f"{AGENT}.args")[0].startswith(("global", "system")):          # one library for all of the account's repositories: the person's own choice
         return None
     configured = url_from_args(args)
     remotes = sorted({url for _n, url in repository_remotes() if url.lower().startswith("seafile://")})
@@ -229,12 +228,12 @@ def stale_lfs_destination() -> tuple[str, list[str]] | None:
 
 def lfs_agent_is_set() -> bool:
     """Whether Git LFS is told of this program in the repository we are in."""
-    return _git("rev-parse", "--git-dir")[1] == 0 and _command_of(_args_here()) is not None
+    return _git("rev-parse", "--git-dir")[1] == 0 and _command_of(_args_used()) is not None
 
 
 def broken_lfs_address() -> "str | None":
     """The address this repository's LFS agent is given in a form the shell changes (see :func:`what_the_shell_changes`)."""
-    args = _args_here()
+    args = _args_used()
     return what_the_shell_changes(args) if _command_of(args) else None
 
 
@@ -295,7 +294,7 @@ def run_lfs_setup(rest: list[str]) -> int:
                 return report.finish()
             before = command[0] if command else ""
             if before:
-                report.note(f"keeping what {AGENT}.args starts with: {before.strip()}")
+                report.note(f"keeping what {AGENT}.args starts with: {_shown(before.strip())}")
         own_direction = _setting("--local", "--get", f"{AGENT}.direction")          # a direction set by hand is kept, as the path is (round 8, W167 row 9)
         if own_direction and own_direction != "both":
             report.note(f"keeping {AGENT}.direction = {own_direction}")
