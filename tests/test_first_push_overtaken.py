@@ -90,6 +90,14 @@ class ARepositoryThatIsAlreadyInsideAnother(unittest.TestCase):
         self.w.stub.listing_cache.clear()
         return added
 
+    def test_a_cleanup_does_not_delete_it_with_the_old_branches(self):
+        """W674: the folder of an upgrade's old branches goes whole."""
+        added = self.put("refs.pre2-0-abcd/x")
+        report = gc2.Report()
+        self.assertFalse(gc2._delete(self.client, self.rid, f"{sweep.REPO}/refs.pre2-0-abcd/", report, before=lambda: None))
+        self.assertIn("Remove none of its files", " ".join(report.notes))
+        self.assertLessEqual(added.items(), self.w.files.items())
+
     def test_a_cleanup_does_not_delete_it_with_the_folder(self):
         """W674: judged by the name of the folder alone; the clone of it was then empty, with exit 0."""
         for place, store in (("grs-tmp/0-work", False), ("grs-tmp/0-deep/er/x", False), ("grs-tmp/0-store", True)):

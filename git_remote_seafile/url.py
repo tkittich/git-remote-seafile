@@ -70,8 +70,10 @@ def _lower_name(name: str) -> str:
 
 def host_of(parsed: "ParseResult | SplitResult") -> str:
     """The host of a parsed address, by :func:`_lower_name`; ``""`` without one.  ``hostname`` lower-cases the whole name."""
-    host = parsed.hostname or ""
-    return host if host.isascii() else _lower_name(parsed.netloc.rpartition("@")[2].partition(":")[0])          # no IPv6 address: those are ASCII
+    host = (parsed.hostname or "").lower()
+    if host.isascii() or ":" in host:          # an IPv6 address, whose zone may hold any letter: never cut at a colon
+        return host
+    return _lower_name(parsed.netloc.rpartition("@")[2].partition(":")[0])
 
 
 def is_loopback_host(host: str) -> bool:

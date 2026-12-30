@@ -3970,6 +3970,7 @@ class AutoRepackTests(_SnapshotFixture):
     def test_an_index_that_names_a_lost_object_says_what_helps(self):
         self.assertEqual(self.snapshot()[0], 0)
         (self.code / "one-more.txt").write_text("one more", encoding="utf-8")
+        os.utime(self.code / "one-more.txt", (time.time() - 86400,) * 2)          # a file of this moment is read again by git, which stores its object anew
         self.assertEqual(self.snapshot()[0], 0)
         sha = _git(self.vault, "rev-parse", "HEAD:one-more.txt").stdout.strip()
         lost = self.vault / ".git" / "objects" / sha[:2] / sha[2:]

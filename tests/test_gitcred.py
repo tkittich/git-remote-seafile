@@ -100,6 +100,8 @@ class RequestTests(unittest.TestCase):
                         continue
                     self.assertEqual(urlsplit(str(requests.Request("GET", f"{named}/").prepare().url)).netloc, sent, address)
         self.assertNotEqual(gitcred.build_request("https://faß.example", "u")["host"], "fass.example")
+        for zone in ("é", "Eth0"):          # the zone of an IPv6 address
+            self.assertEqual(parse_seafile_url(f"seafile://https://[fe80::1%25{zone}]/lib/p").server_url, f"https://[fe80::1%25{zone.lower()}]")
         with self.assertRaises(gitcred.CredentialRequestError):          # requests sends nothing there
             gitcred.build_request("https://fa\u200dss.example", "u")
 
