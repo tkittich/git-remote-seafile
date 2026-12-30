@@ -1466,6 +1466,7 @@ class AGitThatWasStopped(unittest.TestCase):
 
     def test_is_asked_in_the_language_its_words_are_read_in(self):
         with patch.dict(os.environ, {"LANGUAGE": "de", "LC_ALL": "de_DE.UTF-8"}):
+            os.environ.pop("LC_CTYPE", None)          # GitHub's macOS machines have it set, and one that is set is kept
             for env in (git_util.clean_git_env(), git_util.c_messages_env()):
                 self.assertEqual(tuple(map(env.get, ("LC_MESSAGES", "LANGUAGE", "LC_CTYPE", "LC_ALL"))), ("C", "C", "de_DE.UTF-8", None))
             with patch.object(git_util, "_communicate", return_value=(b"", b"", 0)) as asked:
