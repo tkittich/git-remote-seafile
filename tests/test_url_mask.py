@@ -55,6 +55,10 @@ class NoPasswordInAServersAddress(unittest.TestCase):
         from git_remote_seafile.client import SeafileClient
         with tempfile.TemporaryDirectory() as home:
             for typed in self.spellings():
+                try:
+                    os.fsencode(typed)
+                except UnicodeEncodeError:
+                    continue          # a C locale: no variable can hold it
                 with self.subTest(typed=typed), mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home, "SEAFILE_SERVER": typed, "SEAFILE_TOKEN": "t0ken"}):
                     try:
                         server = SeafileClient().server_url
@@ -185,6 +189,8 @@ class NoPasswordInAServersAddress(unittest.TestCase):
             for typed in self.spellings():
                 for source in ("variable", "file", "file and git", "accounts.db"):
                     for token in ("t0ken", None):
+                        if source == "variable" and os.name != "nt" and not typed.isascii() and sys.getfilesystemencoding() == "ascii":
+                            continue          # a C locale: no variable can hold it
                         with self.subTest(typed=typed, source=source, token=token):
                             env = {"HOME": home, "USERPROFILE": home}
                             config.unlink(missing_ok=True)

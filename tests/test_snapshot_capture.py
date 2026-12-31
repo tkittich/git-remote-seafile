@@ -512,12 +512,17 @@ class PreviewFirstTests(_Fixture):
         real = os.lstat
 
         def closed(path, *args, **kwargs):
-            if os.fspath(path).endswith("dos.txt"):
+            if os.fspath(path).endswith("dos.txt") and sys._getframe(1).f_code.co_filename.endswith("vault_store.py"):          # only for this check: the search for large files stops the run
+                looked.append(path)
                 raise PermissionError(13, "Permission denied", os.fspath(path))
             return real(path, *args, **kwargs)
 
+        looked: "list[object]" = []
         with unittest.mock.patch.object(os, "lstat", closed):
             self.snapshot()          # refused or not, it must not call the check done
+        self.assertTrue(looked)
+        noted = subprocess.run(["git", "-C", str(self.vault), "config", "--get", vault_store.INDEX_CHECKED_KEY], capture_output=True, text=True, env=self.env)
+        self.assertEqual(noted.stdout, "", "the check was called done")
         rc, out, err = self.snapshot()
         self.assertEqual(rc, 0, out + err)
         self.assertEqual(self.stored("dos.txt"), b"one\r\ntwo\r\n")
