@@ -4868,7 +4868,7 @@ class IncrementalStagingTests(_SnapshotFixture):
         ("vault_store.py", "with os.scandir(folder) as it:"): "the case probe near the source root (depth 64 entries)",
         ("payload_restore.py", "yield from os.walk(root, onerror=onerror)"):
             "AA24: walk_long off Windows, where the path form does not matter",
-        ("payload_restore.py", "for dirpath, dirnames, filenames in os.walk(long_root, onerror=onerror):"):
+        ("payload_restore.py", "for dirpath, dirnames, filenames in os.walk(long_root, onerror=told):"):
             "AA24: walk_long itself walks the extended-length form",
         ("payload_manifest.py", "return os.stat(name).st_mtime_ns"): "a probe file the tool just made in the vault",
         ("payload_manifest.py", "return git_util.leads_elsewhere(os.lstat(folder))"): "W735: folder is below Landing.root, which is extended_path()",
