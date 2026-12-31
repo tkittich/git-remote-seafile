@@ -25,7 +25,7 @@ from .names import NamesError
 from .overlay_put import FileSpec, sha256_file
 from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
                               require_write, session_of)
-from .store import Store, StoreError, StoreTransportError
+from .store import SourceChanged, Store, StoreError, StoreTransportError
 from .names import is_link_or_junction
 from .cli_common import (EXIT_TRANSPORT, Machine, Printer, _me, _modifier_of, _name_of, _quota_full, _quote, _sha256, _size, _store_made_by_011, NOT_OPENED)
 
@@ -336,7 +336,9 @@ def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: 
                 for f in sorted(filenames):
                     full = os.path.join(dirpath, f)
                     sub = f"{here}/{f}" if here else f
-                    if f == names.MARKER:
+                    if names.fold(f) == names.MARKER:          # Windows and macOS read `.SFBLOB` as one too (W819)
+                        if f != names.MARKER:
+                            plan.lines.append(f"{sub}: left out, on Windows and macOS it is the marker of a root")
                         continue                                        # a root's marker belongs to this machine's folder: restoring it elsewhere would make that folder a root
                     if PARTIAL.fullmatch(f):
                         plan.lines.append(f"{sub}: left out, the temporary file of a `get` that was stopped or is running; if none is running, delete it")
@@ -456,6 +458,10 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             if full:                                                        # a library over its quota cuts the upload: the server aborts the connection (measured), which is not a network fault
                 raise Refusal("quota", f"the upload was cut and the library's quota looks full ({full})", "free space (sfblob delete PATH, then after its wait: sfblob free) or ask for more quota, then run the same command again; what was stored is kept", diagnosed=True) from None
             raise
+        except SourceChanged as exc:
+            if m.cache_dir and exc.source is not None:
+                hashcache.forget(m.cache_dir / hashcache.CACHE_NAME, exc.source)          # or every later put would believe the same old hash (W818)
+            raise Refusal("put", str(exc)) from None
         except (StoreError, SeafileAPIError) as exc:
             raise Refusal("put", str(exc)) from None
     if not result.stored:

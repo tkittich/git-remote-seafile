@@ -335,7 +335,9 @@ class TestLfsSetup(_Repo):
         self.setup_lfs()
         self.assertNotIn("Seafile too", self.doctor())
         git(self.repo, "remote", "set-url", "--push", "origin", "https://github.com/x/y.git")
-        self.assertIn("the large files of origin go to Seafile too", self.doctor())
+        said = self.doctor()          # W820: "unset it, and lfs-setup again" went round in a circle, for lfs-setup set it again
+        self.assertIn("a remote with a seafile:// URL has another address too, origin: its large files go to Seafile only", said)
+        self.assertNotIn("--unset lfs.standalonetransferagent", said)
 
     def test_an_address_a_commit_brings_is_named_by_doctor(self):
         """W811: a ``.lfsconfig`` that came after lfs-setup sent the large files to another host, and only lfs-setup would have said so."""
@@ -349,8 +351,13 @@ class TestLfsSetup(_Repo):
         self.assertNotIn("other.example", self.doctor())
         git(self.repo, "config", "--unset", "lfs.https://other.example/lfs.standalonetransferagent")
         self.assertIn("other.example", self.doctor())
-        git(self.repo, "config", "lfs.standalonetransferagent", "seafile")
-        self.assertNotIn("other.example", self.doctor())
+        for address in ("https://other.example/lfs", "git@other.example:me/repo.git", "C:/other.example"):          # W821: git answers for the first only
+            with self.subTest(address):
+                git(self.repo, "config", "--file", ".lfsconfig", "lfs.url", address)
+                git(self.repo, "config", "lfs.standalonetransferagent", "seafile")
+                self.assertNotIn("uses it for every remote", self.doctor())
+                git(self.repo, "config", "--unset", "lfs.standalonetransferagent")
+                self.assertIn("uses it for every remote", self.doctor())
 
     def test_an_address_the_agent_would_refuse_is_not_kept(self):
         """W809: ``seafile:///http://me:pass/word@host/lib`` was written into the agent's arguments, password and all, with exit 0."""

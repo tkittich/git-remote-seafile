@@ -408,6 +408,16 @@ def file_by_a_short_name(path: str) -> "str | None":
     return reached_by_a_short_name(os.path.dirname(path), path)
 
 
+def listed_name(path: str) -> str:
+    """The name the folder's own listing has for the last part of *path*, a link's own and not that of what it points at (W816); as it was given where Windows does not say."""
+    if sys.platform != "win32":
+        return os.path.basename(path)
+    import ctypes
+    out = ctypes.create_unicode_buffer(32768)
+    size = ctypes.windll.kernel32.GetLongPathNameW(ctypes.c_wchar_p(long_path(path)), out, len(out))
+    return os.path.basename(out.value if 0 < size < len(out) else path)
+
+
 def reached_by_a_short_name(root: str, target: str) -> "str | None":
     """The first entry on the way from *root* to *target* that is there under another name: Windows opens ``longfilename.txt`` for the ``LONGFI~1.TXT`` a name from Linux may spell (W792)."""
     if os.name != "nt":
@@ -415,8 +425,8 @@ def reached_by_a_short_name(root: str, target: str) -> "str | None":
     here = Path(root)
     for part in Path(target).relative_to(here).parts:
         here = here / part
-        if re.search(r"~\d", part) and os.path.lexists(here) and not is_link_or_junction(here):
-            listed = os.path.basename(os.path.realpath(here))
+        if re.search(r"~\d", part) and os.path.lexists(here):
+            listed = listed_name(str(here))
             if fold(listed) != fold(part):
                 return str(here.with_name(listed))
     return None

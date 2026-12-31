@@ -7,6 +7,7 @@ import json
 import os
 import re
 import socket
+import tempfile
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -295,14 +296,17 @@ def another_answers(m: Machine, typed: str, on_disk: str) -> bool:
 
 def by_a_short_name(m: Machine, typed: str, name: str) -> bool:
     """Whether a part of *typed* is a short name (``LONGFI~1.TXT``) of the same part of the stored *name*.  A command that hides or replaces does not take one: a second ``delete`` of a stored
-    ``longfi~1.txt`` took the long-named file (W792).  The parts are compared from the end, so a link or a short name on the way to home or to a root changes nothing, and names outside home
-    (``+abs/...``) are only made on this machine, from the long ones."""
-    if m.flavor != "windows" or name.startswith("+abs/"):
+    ``longfi~1.txt`` took the long-named file (W792).  The parts are compared from the end, so a short name on the way to home or to a root changes nothing.  Names outside home
+    (``+abs/...``) have every part compared, for another machine stores there too (W817); only the way to %TEMP% may be short, for Windows itself often spells it so."""
+    if m.flavor != "windows":
         return False
+    temp = os.path.normcase(os.path.join(tempfile.gettempdir(), ""))
     at = os.path.normpath(os.path.join(m.cwd(), typed))
     for kept in reversed(name.split("/")[1 if name.startswith("+") else 0:]):
-        if names.is_link_or_junction(Path(at)):          # a name of its own, and what stands before it is another path
+        if name.startswith("+abs/") and temp.startswith(os.path.normcase(os.path.join(at, ""))):
             return False
+        if names.is_link_or_junction(Path(at)):          # a name of its own unless that is short too (W816), and what stands before it is another path
+            return names.fold(names.listed_name(at)) != names.fold(os.path.basename(at))
         at, part = os.path.split(at)
         if re.search(r"~\d", part) is not None and names.fold(part) != names.fold(kept):
             return True

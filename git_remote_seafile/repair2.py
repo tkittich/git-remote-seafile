@@ -703,7 +703,7 @@ def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, run: _
             if walked[2] != 0:
                 still.append(name)
                 continue
-            needed |= {line.split()[0] for line in git_util.lines(walked[0].decode()) if line.strip()}
+            needed |= {line.split()[0].decode("ascii") for line in walked[0].split(b"\n") if line.strip()}          # the names of files behind the ids need not be UTF-8 (W824)
             if name.startswith("refs/heads/") and push2._object_type(tip) != "commit":
                 invalid.add(name)
             else:

@@ -455,8 +455,8 @@ snapshot/run_settings.py:say_excludes_forgotten | Warning | stderr | the --exclu
 snapshot/runreport.py:run_reported | Error | stderr | interrupted by a signal
 snapshot/runreport.py:run_reported | Error | stderr | {}: {} | x2
 snapshot/runreport.py:run_reported | Error | subscript.removeprefix | 
-snapshot/stage.py:_leave_out_large | Warning | stderr | {} large file(s) came while
 snapshot/stage.py:_say_gone | Note | stdout | {} file(s) were there when
+snapshot/stage.py:_say_large | Warning | stderr | {} large file(s) came or
 snapshot/stage.py:build_snapshot | Note | stdout | {} nested repositor{} left out
 snapshot/stage.py:build_snapshot | Warning | stdout | {} path(s) are a named
 snapshot/stage.py:note_unmatched | Note | stdout | what was said about unmatched

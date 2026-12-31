@@ -209,6 +209,12 @@ def _select_for(names: "list[str]") -> "tuple[bool, list[str]]":
     return changed, warnings + address_for_every_remote()
 
 
+def _agent_for(address: str) -> str:
+    """The transfer agent Git LFS uses for an LFS *address*: git answers for a URL only, and for ``git@host:path`` or a folder it is the one for every remote (W821)."""
+    agent, code = _git("config", "--get-urlmatch", "lfs.standalonetransferagent", address)
+    return _git("config", "--get", "lfs.standalonetransferagent")[0] if code == 128 else agent
+
+
 def address_for_every_remote() -> "list[str]":
     """What to say of an LFS address that wins over a remote's own, also one that a commit brought in ``.lfsconfig`` after lfs-setup ran (W811)."""
     warnings = []
@@ -217,7 +223,7 @@ def address_for_every_remote() -> "list[str]":
     top, _ = _git("rev-parse", "--show-toplevel")
     for key in ("lfs.url", "lfs.pushurl"):
         value = _git("config", "--get", key)[0] or (_git("config", "--file", f"{top}/.lfsconfig", "--get", key)[0] if top else "")
-        if value and not _git("config", "--get-urlmatch", "lfs.standalonetransferagent", value)[0]:          # an agent selected for every remote, or for that address, wins over it
+        if value and not _agent_for(value):          # an agent selected for every remote, or for that address, wins over it
             warnings.append(f"{key} is {mask_url(value)} (git's settings or .lfsconfig), and Git LFS uses it for every remote, so large files go there and not to Seafile; "
                             "to send those of every remote to Seafile instead, run 'git config lfs.standalonetransferagent seafile'")
     return warnings
@@ -228,6 +234,9 @@ def also_for_another() -> "str | None":
     if _git("config", "--get", "lfs.standalonetransferagent")[0] != "seafile" or _for_all_repositories():
         return None
     others = sorted({name for name, _url in repository_remotes() if not all(url.lower().startswith(_A_SEAFILE_REMOTE) for url in _as_git_reads(name))})          # also one with a second address, to push to
+    if set(others) <= {name for name, url in repository_remotes() if url.lower().startswith("seafile://")}:          # lfs-setup would select it again (W820)
+        return (f"a remote with a seafile:// URL has another address too, {', '.join(others)}: its large files go to Seafile only, and a clone from the other address cannot get them. "
+                "To keep them apart, give each address a remote of its own and run lfs-setup again")
     return (f"lfs.standalonetransferagent is 'seafile', which is for every remote, so the large files of {', '.join(others)} go to Seafile too, and a clone from there cannot get them. "
             f"If that is not meant, {_unset('lfs.standalonetransferagent')}, and lfs-setup again if there is a seafile:// remote") if others else None
 

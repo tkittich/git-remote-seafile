@@ -9,6 +9,7 @@ import os
 import pathlib
 import posixpath
 import sys
+import tempfile
 import unittest
 from collections.abc import Callable
 from unittest import mock
@@ -433,6 +434,46 @@ class TwoNamesThatDifferByCase(_Cli):
         self.ok("get", "jd~1x/a.txt", "--overwrite")
         self.ok("delete", "--yes", "jd~1x/a.txt")
 
+    def test_a_link_has_a_short_name_too(self):
+        """W816: the exception made for ``jd~1x`` let the short name of a link through: a ``delete`` of a stored ``LONGJU~1/x.txt`` hid ``docs/x.txt``, and a ``get`` replaced it."""
+        import _winapi
+        self.assertEqual(self.sf("init", ADDRESS)[0], 0)
+        self.write("docs/x.txt", b"1")
+        self.ok("put", "docs")
+        _winapi.CreateJunction(str(self.home / "docs"), str(self.home / "long junction name"))
+        if not (self.home / "LONGJU~1").exists():
+            self.skipTest("this volume makes no short names")
+        writer = op.OverlayWriter(self.store, "linux")
+        writer.put([op.FileSpec("LONGJU~1/x.txt", self.write("n", b"2", base=self.elsewhere), 1)])
+        self.write("docs/x.txt", b"never stored")
+        self.assertNotEqual(self.sf("delete", "--yes", "LONGJU~1/x.txt")[0], 0)
+        self.assertNotEqual(self.sf("get", "LONGJU~1/x.txt", "--overwrite")[0], 0)
+        self.assertNotEqual(self.sf("get", "LONGJU~1", "--overwrite")[0], 0)
+        self.assertEqual((self.home / "docs/x.txt").read_bytes(), b"never stored")
+        self.assertIn("docs/x.txt", writer.read_store().view())
+
+    def test_a_short_name_outside_home(self):
+        """W817: another machine stored ``+abs/.../longfi~1.txt``: the same ``delete`` a second time hid this machine's ``longfilename.txt``, and a ``get`` replaced it."""
+        self.assertEqual(self.sf("init", ADDRESS)[0], 0)
+        own = self.write("long folder name/longfilename.txt", b"1", base=self.elsewhere)
+        folder = self.elsewhere / "long folder name"
+        if not (folder / "longfi~1.txt").exists():
+            self.skipTest("this volume makes no short names")
+        self.ok("put", str(folder))
+        writer = op.OverlayWriter(self.store, "linux")
+        name = next(n for n in writer.read_store().view() if n.endswith("/longfilename.txt"))
+        above = name[:-len("long folder name/longfilename.txt")]
+        for part, typed in ((above + "long folder name/longfi~1.txt", folder / "longfi~1.txt"), (above + "longfo~1/longfilename.txt", self.elsewhere / "longfo~1" / "longfilename.txt")):
+            with self.subTest(part):
+                writer.put([op.FileSpec(part, self.write("n", b"2", base=self.elsewhere), 1)])
+                own.write_bytes(b"never stored")
+                self.sf("delete", "--yes", str(typed))
+                self.assertIn(name, writer.read_store().view())
+                self.assertNotEqual(self.sf("delete", "--yes", str(typed))[0], 0)
+                self.assertNotEqual(self.sf("get", str(typed), "--overwrite")[0], 0)
+                self.assertIn(name, writer.read_store().view())
+                self.assertEqual(own.read_bytes(), b"never stored")
+
     def test_a_folder_above_may_be_typed_by_its_short_name(self):
         """The check of W792: %TEMP% often holds one (``C:\\Users\\RUNNER~1``), and outside home and roots every such path was refused."""
         self.assertEqual(self.sf("init", ADDRESS)[0], 0)
@@ -441,7 +482,8 @@ class TwoNamesThatDifferByCase(_Cli):
         if not short.exists():
             self.skipTest("this volume makes no short names")
         self.ok("put", str(self.elsewhere / "a long folder"))
-        self.ok("delete", "--yes", str(short / "work" / "f.txt"))
+        with mock.patch.object(tempfile, "gettempdir", lambda: str(short / "work")):
+            self.ok("delete", "--yes", str(short / "work" / "f.txt"))
         self.ok("root", "wk", str(self.elsewhere / "a long folder"))
         self.ok("put", str(self.elsewhere / "a long folder"))
         self.ok("delete", "--yes", str(short / "work" / "f.txt"))

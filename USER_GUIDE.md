@@ -795,7 +795,7 @@ git commit -m "chore: configure Git LFS for Seafile"
 >
 > Two things the snippet above does not say. First, `lfs.customtransfer.seafile.args` names the destination library a **second** time, so changing the push remote does not update it; a stale library name there surfaces only when a large file is actually transferred. Second, `lfs.customtransfer.seafile.concurrent` defaults to `true`, so Git LFS runs several agent processes at once — safe here, because each process gets its own scratch directory and transfers a disjoint set of objects, and the LFS path takes no repository lock.
 
-**`git lfs prune --verify-remote` verifies nothing here.** Git LFS says "verified with remote" of every file without asking this program, so prune only what `git-remote-seafile doctor` finds whole or what another copy holds.
+**`git lfs prune --verify-remote` verifies nothing here.** Git LFS says "verified with remote" of every file without asking this program, and `doctor` does not look at large files either. Before a prune run `git lfs push --all <remote>`: it asks the server for every one of them by name and size and uploads what is missing.
 
 Run `git lfs install` once on each machine first. Without it `git lfs track` reports success and the files go into git whole.
 

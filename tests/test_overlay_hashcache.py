@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import pathlib
 import sys
@@ -45,6 +46,30 @@ class TheHashCache(_Cli):
         time.sleep(2.5)                                            # the entry must be older than the racy window of its own hashing
         self.assertIn("already there", self.ok("put", "tree"))
         self.assertEqual(self.reads, [])
+
+    def test_a_hash_that_was_wrong_is_not_believed_again(self):
+        """W818: a program that writes through a memory map leaves size and time as they were (Windows): every later ``put`` of the folder ended with "changed ... run again"."""
+        from git_remote_seafile.blob import hashcache
+        for big in (0, 1):                                      # small files go in one request, a large one alone
+            with self.subTest(big=big):
+                files = [self.home / "tree" / name for name in ("f1.txt", "f2.txt")]
+                old = time.time() - 3 * 3600
+                for n, path in enumerate(files):
+                    path.write_bytes(b"%d" % n * (1 + big * 2_000_000))
+                    os.utime(path, (old, old))
+                self.ok("put", "tree")
+                time.sleep(2.5)
+                cache = self.work / "meta" / hashcache.CACHE_NAME
+                data = json.loads(cache.read_text(encoding="utf-8"))
+                key = next(k for k in data["entries"] if k.endswith("/f1.txt"))
+                data["entries"][key]["sha256"] = "ab" * 32          # what such a write amounts to: the entry stands, the bytes are others
+                cache.write_text(json.dumps(data), encoding="utf-8")
+                files[1].write_bytes(b"new %d" % big)
+                code, out, err = self.sf("put", "tree")
+                self.assertNotEqual(code, 0)
+                self.assertIn("run again", out + err)
+                self.ok("put", "tree")
+                self.assertTrue(any(k.endswith(hashlib.sha256(files[1].read_bytes()).hexdigest()) for k in self.stub.files[self.rid]))
 
     def test_a_changed_file_is_read_and_stored(self):
         self.ok("put", "tree")

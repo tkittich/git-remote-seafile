@@ -260,6 +260,13 @@ class TheRootThatMoved(_Cli):
         self.ok("put", "w/a.txt", "w/.sfblob")
         self.ok("put", "w/a.txt", "w/.sfblob", "--exclude", ".sfblob")
         self.assertEqual(list(self.writer.read_store().view()), ["+work/a.txt"])
+        if os.name != "nt":
+            return
+        os.replace(self.home / "w/.sfblob", self.home / "w/t")
+        os.replace(self.home / "w/t", self.home / "w/.SFBLOB")          # W819: the walk compared it letter by letter, Windows does not
+        self.write("w/b.txt", b"new")
+        self.assertIn(".SFBLOB: left out", self.ok("put", "w"))
+        self.assertEqual(sorted(self.writer.read_store().view()), ["+work/a.txt", "+work/b.txt"])
 
     def test_get_believes_the_marker_and_not_the_list(self):
         """W793: ``get +work --overwrite`` replaced a file of the folder that is ``+photos`` since, and of another folder put in the place of a renamed one."""

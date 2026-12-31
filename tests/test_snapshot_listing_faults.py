@@ -474,8 +474,8 @@ class AListingThatIsWrongForAMoment(_PayloadFixture):
         self.assertIn("rep/keep.txt", self.stored())
         self.assertIn("not in this snapshot under that name (first: rep/new.txt)", out)
 
-    def test_a_large_file_that_came_after_the_look_for_them_does_not_go_into_git(self):
-        """W814: a download that got its name while another large file was on its way was stored in git's history for good."""
+    def test_a_large_file_that_came_after_the_look_for_them_is_stored_and_named(self):
+        """W814: a download that got its name while another large file was on its way was stored in git's history without a word; W823: left out, it was in no snapshot."""
         subprocess.run(["git", "init", "-q", str(self.src / "rep")], check=True, env=self.env)
         (self.src / "rep" / "keep.txt").write_bytes(b"keep")
         self.assertEqual(self.snapshot()[0], 0)
@@ -492,10 +492,10 @@ class AListingThatIsWrongForAMoment(_PayloadFixture):
                 with self.subTest(path=path, rule=rule), patch.object(payload_cli, "run_payload_step", step):
                     rc, out, err = self.snapshot(*rule)
                     self.assertEqual(rc, 0, out + err)
-                    self.assertIn(f"large file(s) came while the run was in progress, after it had looked for them, and are not in this snapshot: {path}", err)
-                    self.assertNotIn(path, self.stored())
+                    self.assertIn(f"are stored in the vault's git history, not as large files: {path}", err)
+                    self.assertIn(path, self.stored())
                 (self.src / path).unlink()
-        for path in ("small.dat", "rep/small.dat"):          # one that git has already would look deleted
+        for path in ("small.dat", "rep/small.dat"):
             (self.src / path).write_bytes(b"small")
             self.assertEqual(self.snapshot()[0], 0)
 
@@ -505,10 +505,24 @@ class AListingThatIsWrongForAMoment(_PayloadFixture):
                 return done
             with self.subTest(path=path), patch.object(payload_cli, "run_payload_step", grow):
                 rc, out, err = self.snapshot()
-                self.assertEqual(rc, 1, out + err)
-                self.assertIn(f"became large files while the run was in progress (first: {path}); no snapshot was made: run again", err)
+                self.assertEqual(rc, 0, out + err)
+                self.assertIn(f"not as large files: {path}", err)
+                self.assertIn(path, self.stored())
             self.assertEqual(self.snapshot()[0], 0)
-            self.assertNotIn(path, self.stored())
+        real_find = payload_upload.find_payload_files
+        self.assertEqual(self.snapshot()[0], 0)
+        (self.src / "dump.dat").write_bytes(b"D" * 5000)
+        self.assertEqual(self.snapshot()[0], 0)          # held as a large file
+
+        def away(*args, **kwargs):          # saved anew by its program at that moment
+            (self.src / "dump.dat").rename(self.vault.parent / "dump")
+            found = real_find(*args, **kwargs)
+            (self.vault.parent / "dump").rename(self.src / "dump.dat")
+            return found
+        with patch.object(payload_upload, "find_payload_files", away):
+            rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("dump.dat", self.stored())
 
     def test_excludes_that_are_forgotten_are_named(self):
         """W813: ``--exclude log.txt`` uploaded what ``--exclude private`` had kept off the server, with no word."""

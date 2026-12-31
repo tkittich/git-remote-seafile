@@ -154,6 +154,7 @@ For each pin there is a folder `migrated/<pin>/`, and the objects no pin holds g
 `put` remembers the hash of every file it read. When nothing you name has changed it reads none of them again (when something has, each file is read once, to check what is named). A file counts as
 unchanged while its size, modification time, executable bit, inode, device and change time are the same (the rules payload mode uses: a very recent file, a
 FAT or exFAT volume and a network share are read again). `sfblob put --rehash` reads everything.
+Use it for files a program changes through a memory map (some databases, numpy's `memmap`): on Windows such a change may leave size and time as they were, and `put` then takes the file for unchanged.
 
 A `put` that takes more than a few seconds says on standard error what it is doing. Ctrl-C ends it with exit `130`: run the same command again, what was stored is kept.
 

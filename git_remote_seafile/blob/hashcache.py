@@ -54,6 +54,14 @@ def _save(path: Path, entries: "dict[str, dict[str, Any]]", current: "frozenset[
             pass
 
 
+def forget(cache_file: Path, source: Path) -> None:
+    """The file *source* is read again next time: its bytes were not the cached ones."""
+    cache = _load(cache_file)
+    absolute = Path(os.path.abspath(source))
+    if cache.pop(absolute.anchor + absolute.relative_to(absolute.anchor).as_posix(), None) is not None:
+        _save(cache_file, cache, frozenset(cache))
+
+
 def _candidate(path: Path) -> "tuple[Any, ...] | None":
     """The same fields payload's walk records for one file, or ``None`` (not a regular file, or gone)."""
     try:

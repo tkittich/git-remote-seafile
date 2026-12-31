@@ -140,7 +140,7 @@ def inline_embedded_repositories(
     extra_dirs: "list[str] | None" = None,
     unreadable: "list[str] | None" = None,
     before: "dict[str, list[str]] | None" = None,
-    large: "Callable[[list[str]], set[str]] | None" = None,
+    large: "Callable[[list[str]], None] | None" = None,
     folded: bool = False,
 ) -> list[tuple[str, int]]:
     """Replace each gitlink in the index by the files under it; ``[(path, files)]``.
@@ -157,7 +157,7 @@ def inline_embedded_repositories(
     ``add`` goes through the same directory scan that refuses to look inside.
 
     *before*: what :func:`nested_files` found before git listed the rest.  One of those that is gone may have been renamed to a folder this walk had passed, so it walks again, and what is
-    in no place in the end is said: git names a nested repository only as a whole, so nothing else saw it go (W815).  *large*: see :func:`stage._leave_out_large`.
+    in no place in the end is said: git names a nested repository only as a whole, so nothing else saw it go (W815).  *large*: see :func:`stage._say_large`.
     """
     links = embedded_repositories(git_dir, work_tree)
     for extra in extra_dirs or ():
@@ -185,8 +185,7 @@ def inline_embedded_repositories(
             listed = files
         junctions += passed
         if large:
-            became = large(files)
-            files, wanted = [path for path in files if path not in became], wanted - became
+            large(files)
         wanted.update(files)
         if os.name == "nt":
             files = leave_out_unaddressable(files, [], unreadable if unreadable is not None else [])[0]
@@ -406,7 +405,7 @@ def handle_embedded_repositories(
     unreadable: "list[str] | None" = None,
     repositories: "list[str] | tuple[str, ...]" = (),
     before: "dict[str, list[str]] | None" = None,
-    large: "Callable[[list[str]], set[str]] | None" = None,
+    large: "Callable[[list[str]], None] | None" = None,
     folded: bool = False,
 ) -> None:
     """Leave the index holding the files of every embedded repository.

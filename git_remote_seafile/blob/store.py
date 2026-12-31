@@ -77,6 +77,14 @@ class StoreError(Exception):
     http_status: "int | None" = None
 
 
+class SourceChanged(StoreError):
+    """The bytes of a file are not those its hash was made of: it changed during the put, or before it in a way that leaves size and time (W818)."""
+
+    def __init__(self, name: str, source: "Path | None") -> None:
+        super().__init__(f"{name} changed while it was being put, or before it without a new time (a program that writes through a memory map does that); nothing was stored, run again")
+        self.source = source
+
+
 class NotInStore(StoreError):
     """No object of that name is in the store (as opposed to one that could not be read)."""
 

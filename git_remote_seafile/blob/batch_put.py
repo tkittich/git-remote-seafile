@@ -18,7 +18,7 @@ from typing import Any, TYPE_CHECKING
 
 from ..client import SeafileAPIError, _server_writes
 from . import transfer
-from .store import StoreError
+from .store import SourceChanged, StoreError
 
 if TYPE_CHECKING:
     from .overlay_put import OverlayWriter
@@ -69,7 +69,7 @@ def upload(writer: OverlayWriter, wanted: "list[tuple[Any, str, int]]", pending_
                 except OSError as exc:
                     raise StoreError(f"cannot read {spec.source}: {exc}") from None
                 if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
-                    raise StoreError(f"{spec.path} changed while it was being put; nothing was stored, run again")
+                    raise SourceChanged(spec.path, spec.source)
                 parts.append((digest, data))
             try:
                 status = client.upload_parts(repo, staging, parts)

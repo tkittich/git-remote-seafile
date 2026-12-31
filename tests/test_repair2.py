@@ -197,6 +197,17 @@ class Repair2Tests(unittest.TestCase):
         self.assertIn("inside a clone that has the objects", section)
         self.assertNotIn("then push the branch again", section)
 
+    def test_a_history_with_a_name_that_is_not_utf8_is_repaired(self):
+        """W824: ``repair`` read the names behind the ids of ``rev-list --objects`` as UTF-8, and ended in a traceback in every clone."""
+        blob = run_git(["hash-object", "-w", "README.md"], self.src, self.env).stdout.strip() if (self.src / "README.md").exists() else run_git(["rev-parse", "HEAD:" + run_git(["ls-files"], self.src, self.env).stdout.splitlines()[0]], self.src, self.env).stdout.strip()
+        tree = subprocess.run(["git", "mktree", "-z"], cwd=self.src, env=self.env, input=b"100644 blob " + blob.encode() + b"\tn\xe9.txt\0", capture_output=True, check=True).stdout.decode().strip()
+        folder = subprocess.run(["git", "mktree", "-z"], cwd=self.src, env=self.env, input=b"040000 tree " + tree.encode() + b"\td\xe9\0", capture_output=True, check=True).stdout.decode().strip()
+        commit = run_git(["commit-tree", folder, "-p", "HEAD", "-m", "latin"], self.src, self.env).stdout.strip()
+        run_git(["push", "origin", f"{commit}:refs/heads/latin"], self.src, self.env)
+        self.lose_the_newest_pack()
+        self.assertEqual(self.repair().returncode, 0)
+        run_git(["fetch", URL, "refs/heads/latin"], init_repo(self.work / f"again-{self.tag}", self.env), self.env)
+
     def forget_the_originals(self) -> None:
         """What a ``gc`` a month after the upgrade does: until then they are a source of objects (W709)."""
         for name in self._originals():

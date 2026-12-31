@@ -50,7 +50,7 @@ from . import transfer
 from .names import with_store
 from .metacache import MetaCache
 from .settings import LEASE, TTL_CAP
-from .store import Store, StoreError
+from .store import SourceChanged, Store, StoreError
 
 DEFAULT_TTL = LEASE                                             # a pending file's ``ttl`` (``settings.LEASE``: not a setting any more, D111)
 LARGE_UPLOADS = 4          # large objects in flight at most: more is unmeasured here; ``SFBLOB_WORKERS`` overrides
@@ -847,7 +847,7 @@ class OverlayWriter:
                 self.uploaded = True
             stored = self.store.put(spec.source, presence=presence)
             if stored.ref.hex != digest:
-                raise StoreError(f"{spec.path} changed while it was being put; nothing was stored, run again")
+                raise SourceChanged(spec.path, spec.source)
             presence[digest] = size
 
     def _upload_large(self, hashed: "list[tuple[FileSpec, str, int]]", presence: "dict[str, int]") -> "dict[str, FileSpec]":
@@ -891,7 +891,7 @@ class OverlayWriter:
                     return "throttled", str(exc)                 # the queue sends it again, with fewer in flight
                 raise
             if stored.ref.hex != digest:
-                raise StoreError(f"{spec.path} changed while it was being put; nothing was stored, run again")
+                raise SourceChanged(spec.path, spec.source)
             done.add(digest)
             self.status(f"sending large files: {len(done):,} of {len(todo):,}")
             return None
