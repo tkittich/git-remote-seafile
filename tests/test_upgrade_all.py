@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import pathlib
 import subprocess
 import sys
@@ -16,7 +17,7 @@ import format1  # noqa: E402
 from e2e_harness import commit_file, init_repo, run_git, run_helper  # noqa: E402
 from test_upgrade2 import REPO, URL, UpgradeCase  # noqa: E402
 
-from git_remote_seafile import backup, doctor2, repolog, upgrade2, upgrade_all  # noqa: E402
+from git_remote_seafile import backup, doctor2, fence2, repolog, upgrade2, upgrade_all  # noqa: E402
 from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
 from git_remote_seafile.url import parse_seafile_url, shell_quote  # noqa: E402
 
@@ -359,6 +360,50 @@ class OneShortListing(TwoRepositories):
                 held = {k[len(copied):]: v for k, v in self.files.items() if k.startswith(copied + "/")}
                 self.assertIsNotNone(held.pop("/" + backup.DONE_FILE))
                 self.assertEqual(held, whole)
+
+    def test_a_copy_without_the_branches_set_aside_is_not_made(self):
+        """W807: a stopped upgrade had set the branches aside and an older version pushed one again; one empty answer for the folder set aside, and the copy "of the whole" had only that one."""
+        aside = f"{REPO}/refs.pre2-abcd1234"
+        for key in [k for k in self.files if k.startswith(f"{REPO}/refs/")]:
+            self.files[key.replace("/refs/", "/refs.pre2-abcd1234/", 1)] = self.files.pop(key)
+        self.files[f"{REPO}/refs/heads/main"] = next(v for k, v in self.files.items() if k.startswith(aside))
+        real, before = SeafileClient.list_dir_checked, dict(self.files)
+        for at in range(1, 5):
+            asked = []
+
+            def empty(client, repo_id, path, *args, asked=asked, at=at, **kwargs):
+                asked += [path] if path.rstrip("/") == aside else []
+                return [] if path.rstrip("/") == aside and len(asked) == at else real(client, repo_id, path, *args, **kwargs)
+            self.files.clear()
+            self.files.update(before)
+            with self.subTest(at=at), patch.object(SeafileClient, "list_dir_checked", empty):
+                try:
+                    upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None, sleep=lambda s: None)
+                except upgrade2.UpgradeError:          # a later question notices: nothing is claimed
+                    pass
+                self.assertGreaterEqual(len(asked), at)
+                self.assertEqual([k for k in self.files if k.endswith(backup.DONE_FILE)], [])
+
+    def test_a_deleted_folder_is_not_made_again_for_one_old_answer(self):
+        """W808: `gc` and `doctor` put the placeholder into an ``objects`` folder that was deleted, and the library's trash then lists the deleted one no longer."""
+        upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None, sleep=lambda s: None)
+        state = repolog.writer_head(self.client, self.rid, REPO).state
+        for key in [k for k in self.files if k.startswith(f"{REPO}/objects/")]:
+            del self.files[key]
+        real, before = SeafileClient.list_dir_checked, dict(self.files)
+        for at in range(1, 5):
+            asked = []
+
+            def old(client, repo_id, path, *args, asked=asked, at=at, **kwargs):
+                found = real(client, repo_id, path, *args, **kwargs)
+                asked += [path] if path.rstrip("/") == REPO else []
+                return [*found, {"name": "objects", "type": "dir"}] if path.rstrip("/") == REPO and len(asked) == at else found
+            self.files.clear()
+            self.files.update(before)
+            with self.subTest(at=at), patch.object(SeafileClient, "list_dir_checked", old):
+                with contextlib.suppress(SeafileAPIError):          # a folder that is listed and not found ends the run
+                    fence2.put_back(self.client, self.rid, REPO, state)
+                self.assertEqual([k for k in self.files if k.startswith(f"{REPO}/objects/")], [])
 
     def test_no_repository_is_left_out_of_all(self):
         for folder, name in (("", "team"), ("/team", "other"), (OTHER, "objects"), (OTHER, "refs"), (f"{OTHER}/objects", "pack")):

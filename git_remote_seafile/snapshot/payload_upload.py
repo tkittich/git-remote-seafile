@@ -279,6 +279,24 @@ def _refuse_placeholders(placeholders: "list[str]") -> None:
         )
 
 
+def large_by_rule(source: Path, min_size: int, auto: bool, ratio: float) -> "Callable[[str], bool]":
+    """The rule of :func:`find_payload_files` for one path as it is on the disk now, for whoever hands git a file after that look (W814)."""
+    from . import payload_restore
+
+    def is_large(rel: str) -> bool:
+        try:
+            st = os.lstat(payload_restore.extended_path(source / rel))
+        except OSError:          # gone, or not to be read: whoever stores it finds that out
+            return False
+        if not stat.S_ISREG(st.st_mode) or st.st_size < (_AUTO_LOWER if auto else min_size):
+            return False
+        if not auto or st.st_size >= _AUTO_UPPER:
+            return True
+        measured = _sample_ratio(source / rel, st.st_size)
+        return measured is not None and measured >= ratio
+    return is_large
+
+
 def find_payload_files(
     source: Path, excludes: list[str], min_size: int, auto: bool = False,
     ratio: float = _AUTO_INCOMPRESSIBLE, survey: dict[str, Any] | None = None,

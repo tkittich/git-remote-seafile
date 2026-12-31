@@ -1023,6 +1023,9 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
     packs, idx = _packs(client, repo_id, f"{base}/objects/pack")
     pre2 = sorted(n for n in root if n.startswith("refs.pre2-"))
     seen_before = _survey_refs(client, repo_id, base, (["refs"] if "refs" in root else []) + pre2)
+    for name in pre2 * 2:          # one that says it is empty is left out of the copy, and that was called whole: it says so three times (W807)
+        if not seen_before[name]:
+            seen_before.update(_survey_refs(client, repo_id, base, [name]))
     if not allow_low_disk:
         short = scratch_shortfall(scratch_needed(sum(packs.values()) + sum(idx.values())))
         if short:

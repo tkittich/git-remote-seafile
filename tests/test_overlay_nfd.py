@@ -223,6 +223,44 @@ class TheRootThatMoved(_Cli):
         self.assertNotEqual(code, 0, out + err)
         self.assertEqual((self.home / "docs/d.txt").read_bytes(), b"never stored")
 
+    def test_a_folder_that_holds_home(self):
+        """W805: ``put C:\\Users`` stores home's files as ``+abs/...``, and ``get C:\\Users --overwrite`` put them over the newer ones that home's own put had stored."""
+        self.ok("init", ADDRESS)
+        up = self.home.parent
+        self.write("docs/a.txt", b"one")
+        self.write("docs/b.txt", b"one")
+        ours = ("--exclude", "cache", "--exclude", "cfg")          # what this very test runs on
+        out = "".join(self.sf("put", str(up), *ours)[1:])
+        self.assertIn("is your home folder", out)
+        view = self.writer.read_store().view()
+        self.assertEqual([name for name in view if not name.startswith("+abs/")], [])
+        self.write("docs/a.txt", b"two")
+        self.ok("put", "docs/a.txt")
+        self.write("docs/a.txt", b"never stored")
+        self.write("docs/b.txt", b"changed")
+        code, out, err = self.sf("get", str(up), "--overwrite")
+        self.assertNotEqual(code, 0, out + err)
+        self.assertIn("is docs/a.txt now, so it is not replaced", out + err)
+        self.assertEqual((self.home / "docs/a.txt").read_bytes(), b"never stored")
+        self.assertEqual((self.home / "docs/b.txt").read_bytes(), b"one", "stored under one name only: --overwrite does what it says")
+        self.write("docs/a.txt", b"three")
+        os.utime(self.home / "docs/a.txt", (4_000_000_000, 4_000_000_000))
+        self.ok("put", str(up), *ours)
+        self.write("docs/a.txt", b"never stored")
+        self.ok("get", str(up), "--overwrite")
+        self.assertEqual((self.home / "docs/a.txt").read_bytes(), b"three", "the newer of the two")
+
+    def test_a_marker_is_not_stored_when_it_is_typed(self):
+        """W806: restored elsewhere it made that folder the root."""
+        self.ok("init", ADDRESS)
+        self.write("w/a.txt", b"work")
+        self.ok("root", "work", "w")
+        self.assertNotEqual(self.sf("put", "w/.sfblob")[0], 0)
+        self.assertEqual(dict(self.writer.read_store().view()), {})
+        self.ok("put", "w/a.txt", "w/.sfblob")
+        self.ok("put", "w/a.txt", "w/.sfblob", "--exclude", ".sfblob")
+        self.assertEqual(list(self.writer.read_store().view()), ["+work/a.txt"])
+
     def test_get_believes_the_marker_and_not_the_list(self):
         """W793: ``get +work --overwrite`` replaced a file of the folder that is ``+photos`` since, and of another folder put in the place of a renamed one."""
         self.ok("init", ADDRESS)

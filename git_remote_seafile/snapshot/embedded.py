@@ -139,6 +139,9 @@ def inline_embedded_repositories(
     skip_paths: "frozenset[str] | None" = None,
     extra_dirs: "list[str] | None" = None,
     unreadable: "list[str] | None" = None,
+    before: "dict[str, list[str]] | None" = None,
+    large: "Callable[[list[str]], set[str]] | None" = None,
+    folded: bool = False,
 ) -> list[tuple[str, int]]:
     """Replace each gitlink in the index by the files under it; ``[(path, files)]``.
 
@@ -152,27 +155,39 @@ def inline_embedded_repositories(
 
     The index is written with ``update-index`` rather than ``add`` because
     ``add`` goes through the same directory scan that refuses to look inside.
+
+    *before*: what :func:`nested_files` found before git listed the rest.  One of those that is gone may have been renamed to a folder this walk had passed, so it walks again, and what is
+    in no place in the end is said: git names a nested repository only as a whole, so nothing else saw it go (W815).  *large*: see :func:`stage._leave_out_large`.
     """
-    from . import payload_manifest
     links = embedded_repositories(git_dir, work_tree)
     for extra in extra_dirs or ():
         if extra not in links and not any(_one_directory(work_tree, extra, link) for link in links):
             links.append(extra)  # a repository with no commit has no gitlink
     if not links:
         return []
-    skipped = payload_skip_matcher(work_tree, skip_paths)
     stage.drop_from_index(git_dir, work_tree, links)
+    wanted: "set[str]" = set()
     report: list[tuple[str, int]] = []
     junctions: list[str] = []
     for link in links:
         root = work_tree / link
-        files = _files_of_repository(root, link, unreadable, excludes, junctions) if _folder_is_there(root, link, unreadable) else []
-        files = [
-            path for path in files
-            if not stage.is_left_out(path, excludes)
-            and not skipped(path)
-            and not payload_manifest.not_text(path)          # said for the whole tree by say_names_that_are_not_text; handed to git it ended the run in a traceback (W374)
-        ]
+        listed = list((before or {}).get(link, []))
+        files: "list[str]" = []
+        for _again in range(4):
+            passed: "list[str]" = []
+            files = _to_store(work_tree, root, link, excludes, skip_paths, unreadable, passed) if _folder_is_there(root, link, unreadable) else []
+            if unreadable and link in unreadable:          # the run ends for it
+                break
+            wanted.update(listed)
+            here = set(files)
+            if not any(path not in here and prewrite.lstat_says(work_tree / path) == "gone" for path in listed):
+                break
+            listed = files
+        junctions += passed
+        if large:
+            became = large(files)
+            files, wanted = [path for path in files if path not in became], wanted - became
+        wanted.update(files)
         if os.name == "nt":
             files = leave_out_unaddressable(files, [], unreadable if unreadable is not None else [])[0]
         for start in range(0, len(files), stage._INDEX_BATCH):
@@ -180,7 +195,7 @@ def inline_embedded_repositories(
             gitrun.git(
                 git_dir,
                 work_tree,
-                ["update-index", "--add", "-z", "--stdin"],
+                ["update-index", "--add", "--remove", "-z", "--stdin"],          # one that is gone by now is said below
                 cwd=work_tree,
                 stdin="\0".join(batch) + "\0",
                 # It hashes and writes the objects, so growth is measurable: the watchdog, not the plain
@@ -189,11 +204,43 @@ def inline_embedded_repositories(
                 measure_dir=git_dir / "objects",
             )
         report.append((link, len(files)))
+    if os.name == "nt":
+        wanted = set(leave_out_unaddressable(sorted(wanted), [], [])[0])
+    missed = stage._store_what_was_missed(git_dir, work_tree, wanted, stage.index_paths(git_dir, work_tree), folded)
+    if unreadable is not None:
+        unreadable.extend(missed)
     if junctions:
-        print(f"\nWarning: {len(junctions)} folder(s) inside a nested repository are Windows junctions and were not captured (their contents are somewhere else):\n  "
-              + "\n  ".join(junctions[:10]) + (f"\n  ... and {len(junctions) - 10} more" if len(junctions) > 10 else "")
-              + "\nMove what they point at inside the tree, or --exclude the junction.")
+        _say_inner_junctions(junctions)
     return report
+
+
+def _say_inner_junctions(junctions: "list[str]") -> None:
+    print(f"\nWarning: {len(junctions)} folder(s) inside a nested repository are Windows junctions and were not captured (their contents are somewhere else):\n  "
+          + "\n  ".join(junctions[:10]) + (f"\n  ... and {len(junctions) - 10} more" if len(junctions) > 10 else "")
+          + "\nMove what they point at inside the tree, or --exclude the junction.")
+
+
+def _to_store(work_tree: Path, root: Path, link: str, excludes: "list[str]", skip_paths: "frozenset[str] | None", unreadable: "list[str] | None", junctions: "list[str] | None") -> "list[str]":
+    """The files of the nested repository *link* that go into the snapshot."""
+    from . import payload_manifest
+    skipped = payload_skip_matcher(work_tree, skip_paths)
+    return [
+        path for path in _files_of_repository(root, link, unreadable, excludes, junctions)
+        if not stage.is_left_out(path, excludes)
+        and not skipped(path)
+        and not payload_manifest.not_text(path)          # said for the whole tree by say_names_that_are_not_text; handed to git it ended the run in a traceback (W374)
+    ]
+
+
+def nested_files(work_tree: Path, repositories: "list[str]", stored: "set[str]", excludes: "list[str]", skip_paths: "frozenset[str] | None") -> "dict[str, list[str]]":
+    """``{nested repository: its files}`` of the outermost ones of *repositories* (:func:`look_over`).  Not of one that has files among the *stored* paths: git lists those itself, like the
+    rest of the tree.  What cannot be read is left to the walk that stores."""
+    found: "dict[str, list[str]]" = {}
+    known = {path[:at] for path in stored for at, char in enumerate(path) if char == "/"} if any(repositories) else set()
+    for link in sorted(filter(None, repositories)):
+        if link not in known and not any(link.startswith(outer + "/") for outer in found):
+            found[link] = _to_store(work_tree, work_tree / link, link, excludes, skip_paths, None, None)
+    return found
 
 
 def _folder_is_there(root: Path, link: str, unreadable: "list[str] | None") -> bool:
@@ -358,6 +405,9 @@ def handle_embedded_repositories(
     report: "list[tuple[str, int]] | None" = None,
     unreadable: "list[str] | None" = None,
     repositories: "list[str] | tuple[str, ...]" = (),
+    before: "dict[str, list[str]] | None" = None,
+    large: "Callable[[list[str]], set[str]] | None" = None,
+    folded: bool = False,
 ) -> None:
     """Leave the index holding the files of every embedded repository.
 
@@ -370,7 +420,7 @@ def handle_embedded_repositories(
     ``repositories`` is every folder with a ``.git`` that the source holds (:func:`look_over`): one of which nothing is in the index is reported too, with no file (W648).
     """
     inline_embedded_repositories(
-        git_dir, work_tree, excludes, skip_paths, extra_dirs, unreadable
+        git_dir, work_tree, excludes, skip_paths, extra_dirs, unreadable, before, large, folded
     )
     paths = stage.index_paths(git_dir, work_tree)
     if embedded_roots(paths, work_tree):

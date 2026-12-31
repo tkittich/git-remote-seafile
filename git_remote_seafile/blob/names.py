@@ -401,6 +401,13 @@ def long_path(path: str) -> str:
     return str(extended_path(Path(path)))
 
 
+def file_by_a_short_name(path: str) -> "str | None":
+    """The file Windows opens for *path* when the last part of that is its short name.  A folder may be typed so (``%TEMP%`` often is)."""
+    if os.name != "nt" or not re.search(r"~\d", os.path.basename(path)) or not os.path.isfile(path):
+        return None
+    return reached_by_a_short_name(os.path.dirname(path), path)
+
+
 def reached_by_a_short_name(root: str, target: str) -> "str | None":
     """The first entry on the way from *root* to *target* that is there under another name: Windows opens ``longfilename.txt`` for the ``LONGFI~1.TXT`` a name from Linux may spell (W792)."""
     if os.name != "nt":

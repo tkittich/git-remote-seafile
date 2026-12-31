@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import TypedDict
 
@@ -322,6 +323,19 @@ def remember_new_excludes(vault: Path, exclude: "list[str]", vault_config: "dict
     for value in new:
         _set_config(vault, "snapshot.exclude", "--add", "snapshot.exclude", value)
         stored.append(value)
+
+
+def say_excludes_forgotten(exclude: "list[str]", vault_config: "dict[str, list[str]]", *, derived: "list[str] | None") -> None:
+    """The excludes a person types take the place of the remembered ones.  Said before anything is stored: ``--exclude log.txt`` typed one day uploaded, for good and without a word, what
+    ``--exclude private`` had kept off the server until then (W813)."""
+    def key(value: str) -> str:
+        return value.strip().replace("\\", "/").rstrip("/").lower()
+
+    now = {key(value) for value in _typed_excludes(exclude, derived)}
+    gone = [value for value in vault_config.get("snapshot.exclude", []) if value and key(value) not in now]
+    if now and gone:
+        print(f"Warning: the --exclude typed now takes the place of the ones this vault remembered, so this snapshot holds what only these left out: {', '.join(gone)}. "
+              "To leave that out too, type every exclude each time you change them", file=sys.stderr, flush=True)
 
 
 def refuse_excludes_added_since(vault: Path, known: "tuple[frozenset[str], bool]", exclude: "list[str]", *, derived: "list[str] | None", default_excludes: bool) -> None:

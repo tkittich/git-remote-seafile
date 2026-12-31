@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import functools
 import os
+import unicodedata
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePath
@@ -105,11 +106,15 @@ def _lands_on_the_typed_file(m: Machine, tgt: _Target, output: str) -> bool:
     return _one_entry(_typed_place(m, tgt), os.path.join(out, tgt.name.split("/")[-1]) if into and not tgt.contents else out)
 
 
+def require_the_long_name(m: Machine, tgt: _Target) -> None:
+    if tgt.route == "path" and by_a_short_name(m, tgt.typed, tgt.name):
+        raise Refusal("short-name", f"{tgt.typed} is a short name of {tgt.name}; nothing was changed", "type the long name")
+
+
 def require_not_another_file(m: Machine, tgt: _Target) -> None:
     """For a command that replaces or hides: a word that names a file in the current folder and, only because that one is not stored, was taken for a stored name
     means one file to the person and another to the store.  ``get x --overwrite`` replaced the ``x`` under home, ``delete x`` hid it (W580)."""
-    if tgt.route == "path" and by_a_short_name(m, tgt.typed, tgt.name):
-        raise Refusal("short-name", f"{tgt.typed} is a short name of {tgt.name}; nothing was changed", "type the long name")
+    require_the_long_name(m, tgt)
     two, own = _two_files(m, tgt)
     if not two:
         return
@@ -342,21 +347,24 @@ def cmd_cat(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     return cmd_get(m, p, args)
 
 
-def _of_another_root(folder: str, stored: str, seen: "dict[str, str]") -> str:
-    """The root *folder* is in by the nearest marker, when *stored* is not of that root: its files are not replaced by older ones of another name (W793).  Home may be a root too."""
-    first = stored.split("/")[0]
-    at = Path(folder)
-    while at != at.parent:
-        if str(at) not in seen:
+def _named_otherwise(m: Machine, path: str, stored: str, seen: "dict[str, str]") -> str:
+    """What the file *path* is called now, when that is not *stored*: it is not replaced by an older one of another name.  Its folder, or one above, may have become a root since (W793), or it
+    is in home and was put from above it (W805): that counts when home's own name of it is stored with a newer file.  :func:`names.name_of` is asked, as ``put`` asks it: a second reading of the markers missed one of them each time."""
+    folder, leaf = os.path.split(path)
+
+    def name(of: str) -> str:
+        if of not in seen:
             try:
-                says = names.marked_as(str(at))
-                seen[str(at)] = f"+{says}" if says else ""
-            except NamesError:          # a marker nobody can read: some root's
-                seen[str(at)] = "another root (its marker file cannot be read)"
-        if seen[str(at)]:
-            return "" if seen[str(at)] == first else seen[str(at)]
-        at = at.parent
-    return ""
+                seen[of] = names.name_of(of, flavor=m.flavor, home=m.realpath(m.home), wsl_mounts=m.wsl_mounts)
+            except NamesError as exc:          # a marker nobody can read: some root's
+                seen[of] = f"+? ({exc})"
+        return f"{seen[of]}/{leaf}" if seen[of] else leaf
+
+    def same(called: str) -> bool:
+        return names.fold(called) == names.fold(stored) if m.flavor == "windows" else unicodedata.normalize("NFC", called) == stored
+
+    called = name(folder)
+    return "" if same(called) or same(name(m.realpath(folder))) else called
 
 
 def _short(listed: str) -> str:
@@ -407,8 +415,10 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     gone = sorted({path for _typed, tgt in plans for path in paths_under(dict.fromkeys(gone), tgt.name, home=not tgt.top)})
     if args.overwrite:
         for _typed, tgt in plans:
+            require_the_long_name(m, tgt)          # also with -o: the file it would replace there may be the long-named one (W804)
             if not args.output or _lands_on_the_typed_file(m, tgt, args.output):
                 require_not_another_file(m, tgt)
+    in_home = {names.fold(name): view[name][2] for name in view if not name.startswith("+")} if args.overwrite else {}
     place: "placement.Placement | None" = None
     apart_count: "dict[str, int]" = {}
     me = placement.account(store)                                                            # who wrote what is worked out for every get: -o DIR chooses the place, never the execute bit
@@ -503,12 +513,12 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                     failed += 1
                     results.append({"path": stored, "to": str(tpath), "status": "skipped, differs"})
                     continue
-                if not args.output and (root := _of_another_root(_plain(str(tpath.parent)), stored, marked)):
+                if not args.output and account is None and (called := _named_otherwise(m, _plain(str(tpath)), stored, marked)) and (called.startswith("+") or in_home.get(names.fold(called), mtime_ns) > mtime_ns):
                     if tpath.is_file() and not tpath.is_symlink() and _sha256(tpath) == h:
                         skipped += 1
                         results.append({"path": stored, "to": str(tpath), "status": "already there"})
                         continue
-                    problems.append(f"{stored}: {shown} belongs to {root} now, so it is not replaced: -o DIR puts the copy elsewhere")
+                    problems.append(f"{stored}: {shown} is {called} now, so it is not replaced: -o DIR puts the copy elsewhere")
                     failed += 1
                     results.append({"path": stored, "to": str(tpath), "status": "failed"})
                     continue

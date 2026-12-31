@@ -188,8 +188,9 @@ def put_back(client: SeafileClient, repo_id: str, repo_path: str, state: "repolo
     if MARKER_NAME not in heads:
         client.upload_file(repo_id, f"{base}/refs/heads", MARKER_NAME, b"", replace=False)
         written.append("the marker under refs/heads")
-    deleted = state is not None and bool(state.packs or state.broken) and "objects" not in {str(e.get("name")) for e in entries_of(client, repo_id, base)}
     packs = _names(client, repo_id, f"{base}/objects/pack")
+    deleted = not {f"{PLACEHOLDER_STEM}.idx", f"{PLACEHOLDER_STEM}.pack"} <= packs and state is not None and bool(state.packs or state.broken) and \
+        not all("objects" in {str(e.get("name")) for e in entries_of(client, repo_id, base)} for _look in range(2))          # one old listing showed it still, and it was made anew (W808)
     for suffix, data in () if deleted else ((".idx", empty_index()), (".pack", empty_pack())):
         if f"{PLACEHOLDER_STEM}{suffix}" not in packs:
             client.upload_file(repo_id, f"{base}/objects/pack", f"{PLACEHOLDER_STEM}{suffix}", data, replace=False)

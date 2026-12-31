@@ -228,6 +228,7 @@ def run_command(args: argparse.Namespace) -> int:
         # the remembered settings below: none of them writes a key another one
         # compares against, so the map cannot go stale between the three.
         vault_config = run_settings._read_local_config_map(vault)
+        run_settings.say_excludes_forgotten(exclude, vault_config, derived=getattr(args, "derived_excludes", None))
         if payload_tuning and payload_tuning.get("upload"):
             # Just measured, not yet remembered (that waits for a complete run).
             vault_config["snapshot.uplink"] = [str(payload_tuning["upload"])]
@@ -366,6 +367,7 @@ def run_command(args: argparse.Namespace) -> int:
                 git_dir, source, base, exclude, message,
                 make_commit=not args.dry_run,
                 skip_paths=payload_skip or None, manifest=manifest,
+                is_large=payload_upload.large_by_rule(source, payload_min, payload_rule == "auto", payload_ratio) if payload_min else None,
                 embedded_report=embedded_report,
                 staging_bytes=staging_expect, skip_changing=args.payload_skip_changing,
                 record_mtimes=mtimes.resolve_record_mtimes(

@@ -274,6 +274,7 @@ def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: 
     exec_bits = m.flavor == "posix"
     roots_seen: "dict[str, str]" = {}
     done: "dict[str, list[str]]" = {}
+    home = m.realpath(m.home)
     for t in typed:
         path = m.typed(t)
         if os.path.islink(path) or is_link_or_junction(Path(path)):
@@ -326,6 +327,8 @@ def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: 
                             plan.nested.append(f"{sub} is its own root +{nested}: put it separately")
                             plan.nested_at.append(sub)
                             continue
+                    if own_root is None and top and names.one_path(full, home):          # two people who put one tree keep one name for each file so (check of W805)
+                        plan.lines.append(f"{sub} is your home folder, whose files have shorter names in every other command: sfblob put {_quote(full)}   stores them under those")
                     keep.append(d)
                     if _is_place(top) and here == top:
                         plan.complete.append(sub)                       # a place's own folder is never complete: each subfolder is complete for itself (draft 12 section 5, rule 2)
@@ -360,6 +363,11 @@ def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: 
                 raise Refusal("not-a-file", f"{t} is not a regular file or a folder", "name a file or a folder")
             if _excluded(patterns, os.path.basename(real), top, plan.matched):          # named and excluded: the exclude wins, and is said
                 plan.excluded.append(top)
+                continue
+            if names.fold(os.path.basename(real)) == names.MARKER:          # restored elsewhere it makes that folder the root: the walk leaves it out too (W806)
+                if len(typed) == 1:
+                    raise Refusal("marker", f"{t} says which root this folder is on this computer, and is not stored", "put the other files; nothing was uploaded")
+                plan.lines.append(f"{t}: left out, it says which root this folder is on this computer")
                 continue
             plan.bytes += st.st_size
             plan.specs.append(FileSpec(top, Path(real), st.st_mtime_ns, bool(exec_bits and st.st_mode & stat.S_IXUSR)))

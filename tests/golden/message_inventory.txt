@@ -81,6 +81,7 @@ blob/recover.py:restore_from_trash | Note | stderr | the library's trash was rea
 blob/recover.py:whole_copy | Note | stderr | of {} copies of {}...
 cli.py:_accept_rollback | Error(bare) | stderr | Could not accept the log:
 cli.py:_accept_rollback | Error(bare) | stderr | {}
+cli.py:_agent_cannot_start | Error(bare) | stderr | {}
 cli.py:_cmd_desktop_url | Error(bare) | stderr | Cannot determine the Seafile server:
 cli.py:_cmd_desktop_url | Error(bare) | stderr | Could not match '{}' to
 cli.py:_cmd_desktop_url | Error(bare) | stderr | Error resolving path: {}
@@ -92,7 +93,6 @@ cli.py:_cmd_doctor | Error | stderr | --accept-rollback is run on its
 cli.py:_cmd_doctor | Error | stderr | --create-library, --set-history and --accept-rollback need
 cli.py:_cmd_doctor | Error | stderr | --set-history needs a whole number
 cli.py:_cmd_lfs_transfer | Error(bare) | stderr | LFS transfer error: {}
-cli.py:_cmd_lfs_transfer | Error(bare) | stderr | lfs-transfer was given more than
 cli.py:_cmd_lfs_transfer | Warning | stderr | lfs-transfer found no git folder,
 cli.py:_cmd_set_head | Error(bare) | stderr | Failed to set HEAD: {}
 cli.py:_cmd_set_head | Error(bare) | stderr | {}
@@ -367,12 +367,12 @@ snapshot/cli_checks.py:take_remembered_remote | Note | stdout | --remote was not
 snapshot/climb.py:env_workers | Warning | stderr | {}={} is not a whole
 snapshot/climb.py:run_climbing | Note | say | the server pushed back ({});
 snapshot/embedded.py:_changes_seen | Note | stdout | {} cannot be read ({}),
+snapshot/embedded.py:_say_inner_junctions | Warning | stdout | {} folder(s) inside a nested
 snapshot/embedded.py:_tracked_of_nested | Warning | stderr | git cannot list what {}
 snapshot/embedded.py:_tracked_of_nested | Warning | stderr | git cannot read the repository
 snapshot/embedded.py:deeper_exclude_note | Note | lines.append | --exclude {} also left out
 snapshot/embedded.py:embedded_note | Note | value | these paths are embedded git
 snapshot/embedded.py:follow_the_disk | Warning | stderr | {} file(s) may have been
-snapshot/embedded.py:inline_embedded_repositories | Warning | stdout | {} folder(s) inside a nested
 snapshot/embedded.py:leave_out_unaddressable | Warning | stdout | {} path(s) have a name
 snapshot/embedded.py:say_junctions | Warning | stdout | {} path(s) are behind a
 snapshot/embedded.py:say_names_that_are_not_text | Warning | stdout | {} path(s) have names that
@@ -451,9 +451,11 @@ snapshot/restore_run.py:_restore | Warning | stdout | {} file(s) in this snapsho
 snapshot/restore_run.py:_restore | Warning | stdout | {} symbolic link(s) in this
 snapshot/restore_run.py:_say_rewritten | Warning | stdout | Windows cannot hold the target
 snapshot/run_settings.py:no_remote_warning | Warning | value | no remote to push to
+snapshot/run_settings.py:say_excludes_forgotten | Warning | stderr | the --exclude typed now takes
 snapshot/runreport.py:run_reported | Error | stderr | interrupted by a signal
 snapshot/runreport.py:run_reported | Error | stderr | {}: {} | x2
 snapshot/runreport.py:run_reported | Error | subscript.removeprefix | 
+snapshot/stage.py:_leave_out_large | Warning | stderr | {} large file(s) came while
 snapshot/stage.py:_say_gone | Note | stdout | {} file(s) were there when
 snapshot/stage.py:build_snapshot | Note | stdout | {} nested repositor{} left out
 snapshot/stage.py:build_snapshot | Warning | stdout | {} path(s) are a named

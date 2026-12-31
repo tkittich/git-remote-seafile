@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import signal
 import sys
@@ -310,10 +311,10 @@ def _doctor_history(helper: Any, set_history: int | None, report: CommandReport)
 
 def _doctor_lfs(report: CommandReport) -> None:
     """Warn when this repository's Git LFS settings point at a library its remote no longer names."""
-    from .lfs_setup import asked_by_ssh, away_from_the_agent, broken_lfs_address, hook_without_lfs, lfs_agent_is_set, ours_on_another, settings_that_lose, stale_lfs_destination
+    from .lfs_setup import address_for_every_remote, also_for_another, asked_by_ssh, away_from_the_agent, broken_lfs_address, hook_without_lfs, lfs_agent_is_set, ours_on_another, settings_that_lose, stale_lfs_destination
     try:
         broken, stale = broken_lfs_address(), stale_lfs_destination()
-        more = [*settings_that_lose(), hook_without_lfs(), None if stale else away_from_the_agent()] if lfs_agent_is_set() else []
+        more = [*settings_that_lose(), hook_without_lfs(), None if stale else away_from_the_agent(), *address_for_every_remote(), also_for_another()] if lfs_agent_is_set() else []
         by_ssh, left = asked_by_ssh() if lfs_agent_is_set() else [], ours_on_another()
     except RuntimeError as exc:
         report.warn(f"where Git LFS sends large files was not checked: {exc}")
@@ -860,6 +861,15 @@ def _repair_format_2(helper: RemoteHelper, dry_run: bool, report: CommandReport)
 
 
 
+def _agent_cannot_start(why: str) -> int:
+    """Said on stderr, which Git LFS shows only with ``GIT_TRACE=1``, and as the answer to its first message: without one the person saw ``EOF`` and nothing else (W812)."""
+    code = _error(why)
+    if sys.stdin is not None and not sys.stdin.isatty() and '"init"' in sys.stdin.readline():
+        sys.stdout.write(json.dumps({"error": {"code": 32, "message": why}}) + "\n")
+        sys.stdout.flush()
+    return code
+
+
 def _cmd_lfs_transfer(rest: list[str]) -> int:
     positional = _positional_args(rest)
     if not positional:
@@ -868,11 +878,12 @@ def _cmd_lfs_transfer(rest: list[str]) -> int:
         # git-lfs splits the configured args on whitespace: a URL with a space, written
         # unquoted by lfs-setup before 0.9.23, arrives in pieces, and taking the first
         # piece stored large files in the wrong place (triage T24).
-        return _error(
+        return _agent_cannot_start(
             "lfs-transfer was given more than one URL (" + " ".join(map(mask_url, positional)) + "); a space in "
             "the URL was probably split by git-lfs. Run 'git-remote-seafile lfs-setup' again, "
             "which writes it so that it stays whole"
         )
+    agent = None
     try:
         helper = RemoteHelper("lfs", positional[0])
         from .lfs import LFSTransferAgent
@@ -899,6 +910,8 @@ def _cmd_lfs_transfer(rest: list[str]) -> int:
         agent.run()
         return 0
     except Exception as ex:
+        if agent is None:
+            return _agent_cannot_start(f"LFS transfer error: {ex}")
         return _error(f"LFS transfer error: {ex}")
 
 

@@ -210,13 +210,10 @@ def _bracketed(host: str) -> str:
 
 
 def _pasted(url: str) -> str:
-    """*url* without what a paste or a slip adds and no place needs: blanks before it, and a slash too many behind ``seafile://`` where a login follows (``seafile:///me:password@host``
-    is read as with two, and the password was printed, W794)."""
+    """*url* without what a paste or a slip adds and no place needs: blanks before it, and a slash too many behind ``seafile://``.  The parser reads that as two, so everything does: whoever
+    looked for a login behind three found none, and the password was printed and kept (W794, and with a "/" in the password W809)."""
     url = re.sub(r"(?i)^\s+(?=(?:seafile|https?):)", "", url)
-    more = re.match(r"(?i)(seafile://)/+", url)
-    if more and ":" in unquote(_at_the_host(re.sub("(?i)^https?:/*", "", url[more.end():]))[0] or ""):
-        return more[1] + url[more.end():]
-    return url
+    return re.sub(r"(?i)^(seafile://)/+", r"\1", url)
 
 
 def _scheme_as_kept(url: str) -> str:

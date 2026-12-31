@@ -398,6 +398,134 @@ class AListingThatIsWrongForAMoment(_PayloadFixture):
         self.assertEqual((rc, turns), (0, []), out + err)
         self.assertEqual(out.count("files kept going away"), 1, out)
 
+    def renamed_in_a_nested_repository(self, old, new):
+        """W815: git names a nested repository only as a whole, so a new file that moved to a folder the walk had passed was in neither place, with exit 0 and no word."""
+        for big in ("big1.bin", "sub/big2.bin"):          # nothing to upload: this is about git's files
+            (self.src / big).unlink()
+        for name in ("aa", "mm", "zz", "rep/aa", "rep/mm", "rep/zz"):
+            (self.src / name).mkdir(parents=True)
+            (self.src / name / "keep.txt").write_bytes(name.encode())
+        subprocess.run(["git", "init", "-q", str(self.src / "rep")], check=True, env=self.env)
+        name, now = (path if path.endswith(".txt") else path + "/f.txt" for path in (old, new))
+        real, scandir, first = embedded._files_of_repository, os.scandir, self.remote
+        for at in (3, 7, 8):          # before the at-th folder that a walk of the nested repository lists: in the first walk, and in the second one behind the new name
+            self.vault, self.remote = self.case / f"v-{at}", f"{first}-{at}"          # the first snapshot of the repository: git lists the files of a stored one itself
+            for path in (old, new):
+                if (self.src / path).is_dir():
+                    shutil.rmtree(self.src / path)
+                (self.src / path).unlink(missing_ok=True)
+            (self.src / name).parent.mkdir(exist_ok=True)
+            (self.src / name).write_bytes(b"precious")
+            listed = [0]
+
+            def scan(path=".", listed=listed, at=at):
+                listed[0] += 1
+                if listed[0] == at:
+                    (self.src / old).replace(self.src / new)
+                return scandir(path)
+
+            def files(*args, scan=scan, **kwargs):
+                with patch.object(os, "scandir", scan):
+                    return real(*args, **kwargs)
+            with self.subTest(at=at), patch.object(embedded, "_files_of_repository", files):
+                rc, out, err = self.snapshot("--exclude", "nothing")
+                self.assertGreaterEqual(listed[0], 8, "walked twice")
+                if rc == 1 and not old.endswith(".txt"):          # the folder went while it was being listed (the order of a listing is the disk's): said, and nothing stored
+                    self.assertIn("could not be read", err)
+                    continue
+                self.assertEqual(rc, 0, out + err)
+                if old.startswith("aa"):          # git may have stored it before it moved
+                    self.assertTrue({name, now} & set(self.stored()))
+                elif new.startswith("rep") or at == 3:
+                    self.assertIn(now, self.stored())
+                else:          # out of the repository, when git had listed the rest
+                    self.assertIn(f"not in this snapshot under that name (first: {name})", out)
+
+    def test_a_file_renamed_while_a_nested_repository_is_walked(self):
+        self.renamed_in_a_nested_repository("rep/zz/f.txt", "rep/aa/f.txt")
+
+    def test_a_file_renamed_to_a_later_folder_of_it(self):
+        self.renamed_in_a_nested_repository("rep/aa/f.txt", "rep/zz/f.txt")
+
+    def test_a_folder_renamed_while_it_is_walked(self):
+        self.renamed_in_a_nested_repository("rep/zz/d", "rep/aa/d")
+
+    def test_a_file_moved_out_of_it(self):
+        self.renamed_in_a_nested_repository("rep/zz/f.txt", "aa/f.txt")
+
+    def test_a_file_moved_into_it(self):
+        self.renamed_in_a_nested_repository("aa/f.txt", "rep/zz/f.txt")
+
+    def test_a_nested_file_that_goes_before_it_is_stored_ends_nothing(self):
+        """W815: ``update-index`` without ``--remove`` ended the run for it."""
+        (self.src / "rep").mkdir()
+        subprocess.run(["git", "init", "-q", str(self.src / "rep")], check=True, env=self.env)
+        (self.src / "rep" / "keep.txt").write_bytes(b"keep")
+        (self.src / "rep" / "new.txt").write_bytes(b"new")
+        real = gitrun.git
+
+        def git(git_dir, work_tree, args, **kwargs):
+            if args[:2] == ["update-index", "--add"]:
+                (self.src / "rep" / "new.txt").unlink(missing_ok=True)
+            return real(git_dir, work_tree, args, **kwargs)
+        with patch.object(gitrun, "git", git):
+            rc, out, err = self.snapshot("--exclude", "nothing")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("rep/keep.txt", self.stored())
+        self.assertIn("not in this snapshot under that name (first: rep/new.txt)", out)
+
+    def test_a_large_file_that_came_after_the_look_for_them_does_not_go_into_git(self):
+        """W814: a download that got its name while another large file was on its way was stored in git's history for good."""
+        subprocess.run(["git", "init", "-q", str(self.src / "rep")], check=True, env=self.env)
+        (self.src / "rep" / "keep.txt").write_bytes(b"keep")
+        self.assertEqual(self.snapshot()[0], 0)
+        real = payload_cli.run_payload_step
+        for rule in ((), ("--payload-min-size", "auto")):
+            for path in ("film.dat", "rep/film.dat"):
+                size = 70 << 20 if rule else 5000
+
+                def step(*args, path=path, size=size, **kwargs):
+                    done = real(*args, **kwargs)
+                    with open(self.src / path, "wb") as film:
+                        film.truncate(size)
+                    return done
+                with self.subTest(path=path, rule=rule), patch.object(payload_cli, "run_payload_step", step):
+                    rc, out, err = self.snapshot(*rule)
+                    self.assertEqual(rc, 0, out + err)
+                    self.assertIn(f"large file(s) came while the run was in progress, after it had looked for them, and are not in this snapshot: {path}", err)
+                    self.assertNotIn(path, self.stored())
+                (self.src / path).unlink()
+        for path in ("small.dat", "rep/small.dat"):          # one that git has already would look deleted
+            (self.src / path).write_bytes(b"small")
+            self.assertEqual(self.snapshot()[0], 0)
+
+            def grow(*args, path=path, **kwargs):
+                done = real(*args, **kwargs)
+                (self.src / path).write_bytes(b"x" * 5000)
+                return done
+            with self.subTest(path=path), patch.object(payload_cli, "run_payload_step", grow):
+                rc, out, err = self.snapshot()
+                self.assertEqual(rc, 1, out + err)
+                self.assertIn(f"became large files while the run was in progress (first: {path}); no snapshot was made: run again", err)
+            self.assertEqual(self.snapshot()[0], 0)
+            self.assertNotIn(path, self.stored())
+
+    def test_excludes_that_are_forgotten_are_named(self):
+        """W813: ``--exclude log.txt`` uploaded what ``--exclude private`` had kept off the server, with no word."""
+        (self.src / "private").mkdir()
+        (self.src / "private" / "k").write_bytes(b"key")
+        self.assertNotIn("takes the place", self.snapshot("--exclude", "private")[2])
+        self.assertNotIn("takes the place", self.snapshot()[2])
+        self.assertNotIn("takes the place", self.snapshot("--exclude", "private", "--exclude", "log.txt")[2])
+        for same in ("private/", "PRIVATE"):
+            self.assertNotIn("takes the place", self.snapshot("--exclude", same, "--exclude", "log.txt")[2])
+        self.assertEqual(self.snapshot("--exclude", "private")[0], 0)
+        self.assertNotIn("private/k", self.stored())
+        rc, _out, err = self.snapshot("--exclude", "log.txt")
+        self.assertEqual(rc, 0)
+        self.assertIn("so this snapshot holds what only these left out: private.", err)
+        self.assertNotIn("takes the place", self.snapshot("--exclude", "log.txt")[2])
+
     def test_a_new_file_that_went_away_is_named(self):
         """Check of W801: git's list of deleted files knows only stored ones, so a new file that was renamed while the run looked was in no snapshot and in no message."""
         self.assertEqual(self.snapshot()[0], 0)
@@ -415,7 +543,7 @@ class AListingThatIsWrongForAMoment(_PayloadFixture):
             with self.subTest(after=after), patch.object(gitrun, "git", git):
                 rc, out, err = self.snapshot("--exclude", "nothing")
                 self.assertEqual((rc, done), (0, [1]), out + err)
-                self.assertIn("were there when the run listed the tree and not when it stored them, and are not in this snapshot (first: new.txt)", out)
+                self.assertIn("were there when the run listed the tree and not when it stored them, and are not in this snapshot under that name (first: new.txt)", out)
             (self.src / "a.new").unlink()
 
     @unittest.skipIf(os.name == "nt", "no colon in a name")

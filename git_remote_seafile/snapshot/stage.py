@@ -8,7 +8,7 @@ import re
 import sys
 import unicodedata
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, Callable, NamedTuple
 
 from .. import git_util
 from . import common
@@ -295,8 +295,21 @@ def stageable_paths(
 
 
 def _say_gone(paths: "list[str]") -> None:
-    print(f"\nNote: {len(paths)} file(s) were there when the run listed the tree and not when it stored them, and are not in this snapshot (first: {paths[0]}). "
-          "If they were renamed or saved again meanwhile, the next snapshot has them.")
+    print(f"\nNote: {len(paths)} file(s) were there when the run listed the tree and not when it stored them, and are not in this snapshot under that name (first: {paths[0]}). "
+          "If they were renamed or saved again meanwhile, this snapshot or the next one has them.")
+
+
+def _leave_out_large(paths: "list[str]", is_large: "Callable[[str], bool]", stored_before: "set[str]", skip_changing: bool) -> "set[str]":
+    """Those of *paths* that are large files now and were not when the run looked for them, which can be hours earlier: a download that finished meanwhile went into git's history for good, and
+    the next run stored it a second time as a large file (W814, PAYLOAD.md R10).  A new one is left to the next snapshot; one that git already has would look deleted, so the run stops."""
+    large = {path for path in paths if is_large(path)}
+    grown = sorted(large & stored_before)
+    if grown and not skip_changing:
+        raise common.SnapshotError(f"{len(grown)} file(s) became large files while the run was in progress (first: {grown[0]}); no snapshot was made: run again")
+    if large:
+        print(f"\nWarning: {len(large)} large file(s) came while the run was in progress, after it had looked for them, and are not in this snapshot: {', '.join(sorted(large)[:5])}"
+              + (f" and {len(large) - 5} more" if len(large) > 5 else "") + ". The next snapshot has them.", file=sys.stderr, flush=True)
+    return large
 
 
 def _not_stored(work_tree: Path, kept: "set[str]", indexed: "list[str]", folded: bool) -> "tuple[list[str], list[str]]":
@@ -345,6 +358,7 @@ def build_snapshot(
     record_mtimes: bool = False,
     staging_bytes: int = 0,
     skip_changing: bool = False,
+    is_large: "Callable[[str], bool] | None" = None,
 ) -> tuple[str, str | None, list[str]]:
     """Stage the tree into the vault index and write a commit object.
 
@@ -372,6 +386,8 @@ def build_snapshot(
 
     An embedded repository is captured as its files (:func:`inline_embedded_repositories`);
     each one is appended to ``embedded_report``.
+
+    *is_large*: the rule for large files, asked again of every file git is about to be given (:func:`_leave_out_large`).
     """
     from . import embedded, payload_guards, mtimes, payload_manifest
     prewrite.release_links_that_became_files(git_dir, work_tree)
@@ -387,7 +403,9 @@ def build_snapshot(
     embedded.hide_junctions(git_dir, seen.junctions)
     drop_from_index(git_dir, work_tree, embedded.follow_the_disk(git_dir, work_tree))
     folders_not_text = embedded.say_names_that_are_not_text(seen.not_text)
-    filtered = bool(excludes or skip_paths or reserved or probe_debris or behind_junction)
+    stored_before = set(index_paths(git_dir, work_tree)) if is_large or any(seen.repositories) else set()
+    nested_before = embedded.nested_files(work_tree, seen.repositories, stored_before, excludes, skip_paths)          # before git lists the rest: a file that moves between the two is in one of the lists
+    filtered = bool(is_large or excludes or skip_paths or reserved or probe_debris or behind_junction)
     excluded: list[str] = []
     unreadable, gone_before = prewrite.unstattable_entries(git_dir, work_tree)
     prewritten = False
@@ -473,6 +491,9 @@ def build_snapshot(
         listed_again: list[str] = []
         to_stage = prewrite.paths_to_stage(git_dir, work_tree, kept, listed_again) if kept else []
         unreadable.extend(folder for folder in listed_again if folder not in unaddressable)          # one of those is named already
+        if is_large:
+            large = _leave_out_large(to_stage, is_large, stored_before, skip_changing)
+            to_stage, kept_set = [path for path in to_stage if path not in large], kept_set - large
         special = {path for path in to_stage if embedded._is_special_file(str(work_tree / path))}
         if special:          # it was a file when it was stored: git named it in its list still, and could not add it, in this run and every later one (W649)
             print(f"\nWarning: {len(special)} path(s) are a named pipe, a socket or a device now and are not in the snapshot: {', '.join(sorted(special)[:10])}")
@@ -573,7 +594,9 @@ def build_snapshot(
     embedded.handle_embedded_repositories(
         git_dir, work_tree, excludes, skip_paths,
         extra_dirs=extra_dirs, report=embedded_report,
-        unreadable=unreadable, repositories=seen.repositories,
+        unreadable=unreadable, repositories=seen.repositories, before=nested_before,
+        large=(lambda paths: _leave_out_large(paths, is_large, stored_before, skip_changing)) if is_large else None,
+        folded=gitrun.config_said(git_dir, work_tree, ["--bool", "core.ignorecase"], cwd=work_tree).strip() == "true" if nested_before else False,
     )
 
     unreadable = [

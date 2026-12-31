@@ -105,7 +105,7 @@ class WhileTheLargeFilesUpload(_PayloadFixture):
         with unittest.mock.patch.object(prewrite, "prewrite_objects", renamed):
             rc, out, err = self.snapshot("--exclude", "nothing-of-this-name")
         self.assertEqual(rc, 0, out + err)
-        self.assertIn("1 file(s) were there when the run listed the tree and not when it stored them, and are not in this snapshot (first: photos/p.txt)", out)
+        self.assertIn("1 file(s) were there when the run listed the tree and not when it stored them, and are not in this snapshot under that name (first: photos/p.txt)", out)
 
     @unittest.skipIf(os.name == "nt", "no execute bit")
     def test_the_mode_is_read_with_the_bytes(self):

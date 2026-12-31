@@ -101,13 +101,14 @@ class Makers(unittest.TestCase):
         self.assertEqual(got, FILES)
 
     def test_a_typed_word_becomes_a_path_in_one_place(self):
-        """W792: ``Machine.typed`` refuses a word for which Windows opens the entry beside it; the other three look a name up in the store and ask the same question themselves."""
+        """W792: ``Machine.typed`` refuses a word for which Windows opens the entry beside it; three look a name up in the store and ask the same question themselves, and
+        ``by_a_short_name`` is such a question: it opens nothing."""
         got = set()
         for path in (ROOT / "git_remote_seafile" / "blob").glob("*.py"):
             for f in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
                 if isinstance(f, ast.FunctionDef) and any(isinstance(c, ast.Call) and ast.unparse(c.func) == "os.path.join" and c.args and ast.unparse(c.args[0]) == "m.cwd()" for c in ast.walk(f)):
                     got.add(f.name)
-        self.assertEqual(got, {"_candidates", "_resolve", "_typed_place"})
+        self.assertEqual(got, {"_candidates", "_resolve", "_typed_place", "by_a_short_name"})
 
     def test_not_fresh_has_no_other_name(self):
         for path in (ROOT / "git_remote_seafile").rglob("*.py"):

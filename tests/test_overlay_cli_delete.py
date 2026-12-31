@@ -407,6 +407,32 @@ class TwoNamesThatDifferByCase(_Cli):
         self.assertNotEqual(self.sf("delete", "--yes", "jl/longfi~1.txt")[0], 0)          # through a link the word cannot be read as it was typed
         self.assertIn("docs/longfilename.txt", writer.read_store().view())
 
+    def test_a_short_name_with_o_replaces_nothing(self):
+        """W804: ``-o`` went past the check: the long-named file in the folder was replaced, by its own older bytes or by those of the short-named one."""
+        self.assertEqual(self.sf("init", ADDRESS)[0], 0)
+        writer = op.OverlayWriter(self.store, "linux")
+        writer.put([op.FileSpec("docs/longfilename.txt", self.write("one", b"1", base=self.elsewhere), 1), op.FileSpec("docs/longfi~1.txt", self.write("two", b"2", base=self.elsewhere), 1)])
+        self.write("docs/longfilename.txt", b"never stored")
+        if not (self.home / "docs/longfi~1.txt").exists():
+            self.skipTest("this volume makes no short names")
+        self.assertNotEqual(self.sf("get", "docs/longfi~1.txt", "-o", "docs/longfi~1.txt", "--overwrite")[0], 0)
+        self.assertNotEqual(self.sf("get", "docs/longfi~1.txt", "-o", "docs", "--overwrite")[0], 0)
+        self.assertEqual(self.sf("delete", "--yes", "docs/longfi~1.txt")[0], 0)
+        self.assertNotEqual(self.sf("get", "docs/longfi~1.txt", "-o", "docs", "--overwrite")[0], 0)
+        self.assertEqual((self.home / "docs/longfilename.txt").read_bytes(), b"never stored")
+        self.ok("get", "docs/longfilename.txt", "-o", "docs", "--overwrite")
+        self.assertEqual((self.home / "docs/longfilename.txt").read_bytes(), b"1")
+
+    def test_a_link_with_a_digit_after_a_tilde_is_no_short_name(self):
+        """W804: ``jd~1x/a.txt`` was called a short name of ``docs/a.txt``."""
+        import _winapi
+        self.assertEqual(self.sf("init", ADDRESS)[0], 0)
+        self.write("docs/a.txt", b"1")
+        self.ok("put", "docs")
+        _winapi.CreateJunction(str(self.home / "docs"), str(self.home / "jd~1x"))
+        self.ok("get", "jd~1x/a.txt", "--overwrite")
+        self.ok("delete", "--yes", "jd~1x/a.txt")
+
     def test_a_folder_above_may_be_typed_by_its_short_name(self):
         """The check of W792: %TEMP% often holds one (``C:\\Users\\RUNNER~1``), and outside home and roots every such path was refused."""
         self.assertEqual(self.sf("init", ADDRESS)[0], 0)

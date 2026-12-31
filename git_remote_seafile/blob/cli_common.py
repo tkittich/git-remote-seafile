@@ -205,6 +205,8 @@ class Machine:
     def typed(self, path: str, *, to_write: bool = False) -> str:
         """The full path of a word a person typed for a file or folder on this disk.  Refused when Windows would open the entry beside it (W786, W792); *to_write*: also when none is there."""
         full = os.path.join(self.cwd(), path)
+        if to_write and (listed := names.file_by_a_short_name(full)):
+            raise Refusal("name", f"{_quote(full)} is a short name of {_quote(listed)}; nothing was changed", "type the long name")
         if odd := names.opened_as_another(full) or (full if to_write and self.flavor == "windows" and ends_in_a_dot(path) else None):
             raise Refusal("name", f"{_quote(odd)}: {NOT_OPENED}", "rename it where it was made (WSL or Linux); nothing was changed")
         return full
@@ -297,9 +299,14 @@ def by_a_short_name(m: Machine, typed: str, name: str) -> bool:
     (``+abs/...``) are only made on this machine, from the long ones."""
     if m.flavor != "windows" or name.startswith("+abs/"):
         return False
-    stored = name.split("/")[1 if name.startswith("+") else 0:]
-    return any(re.search(r"~\d", part) is not None and names.fold(part) != names.fold(kept)
-               for part, kept in zip(reversed(re.split(r"[\\/]", os.path.normpath(typed))), reversed(stored), strict=False))
+    at = os.path.normpath(os.path.join(m.cwd(), typed))
+    for kept in reversed(name.split("/")[1 if name.startswith("+") else 0:]):
+        if names.is_link_or_junction(Path(at)):          # a name of its own, and what stands before it is another path
+            return False
+        at, part = os.path.split(at)
+        if re.search(r"~\d", part) is not None and names.fold(part) != names.fold(kept):
+            return True
+    return False
 
 
 def as_typed(m: Machine, typed: str, on_disk: str) -> "str | None":

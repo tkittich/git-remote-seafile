@@ -22,6 +22,7 @@ from .url import mask_url, parse_seafile_url, refuse_uncertain, without_password
 _URL_KEY = re.compile(r"^remote\.(.+)\.(url|pushurl)$")
 USAGE = "git-remote-seafile lfs-setup [<seafile://url>]"
 AGENT = "lfs.customtransfer.seafile"
+_A_SEAFILE_REMOTE = ("seafile://", "seafile::")
 _SHELL_READS = re.compile(r"[\x00-\x7f](?<![A-Za-z0-9%+,\-./:@_~\[\]])")
 #: The LFS address given to the seafile:// remotes of a repository that has others too.  Git LFS can select an agent for one remote only by that remote's LFS address
 #: (``lfs.<url>.standalonetransferagent``), and it has no usable one for a seafile:// URL: it makes ``https://seafile///<library>...`` of it, so the key the guide advised, with the
@@ -157,7 +158,7 @@ def ours_on_another() -> "list[str]":
     """The remotes that keep the label of :func:`_select_for` though they are no ``seafile://`` ones (any more): their large files went to Seafile, or could not be pushed (W797)."""
     remotes = repository_remotes()
     labelled = {name for name, _url in remotes if _git("config", "--local", "--get", f"remote.{name}.lfsurl")[0] == SCOPE}
-    return sorted(name for name in labelled if not any(url.lower().startswith(("seafile://", "seafile::")) for url in [*(u for n, u in remotes if n == name), *_as_git_reads(name)]))
+    return sorted(name for name in labelled if not any(url.lower().startswith(_A_SEAFILE_REMOTE) for url in [*(u for n, u in remotes if n == name), *_as_git_reads(name)]))
 
 
 def _as_git_reads(name: str) -> "list[str]":
@@ -205,13 +206,30 @@ def _select_for(names: "list[str]") -> "tuple[bool, list[str]]":
         if f"remote.{name}.lfsurl" in by_hand:          # one for pushes only leaves the downloads to us
             continue
         changed = _set(f"remote.{name}.lfsurl", SCOPE) or changed
+    return changed, warnings + address_for_every_remote()
+
+
+def address_for_every_remote() -> "list[str]":
+    """What to say of an LFS address that wins over a remote's own, also one that a commit brought in ``.lfsconfig`` after lfs-setup ran (W811)."""
+    warnings = []
+    if _for_all_repositories():
+        return []
     top, _ = _git("rev-parse", "--show-toplevel")
-    for key in ("lfs.url", "lfs.pushurl"):          # these win over a remote's own address, for every remote
+    for key in ("lfs.url", "lfs.pushurl"):
         value = _git("config", "--get", key)[0] or (_git("config", "--file", f"{top}/.lfsconfig", "--get", key)[0] if top else "")
-        if value:
+        if value and not _git("config", "--get-urlmatch", "lfs.standalonetransferagent", value)[0]:          # an agent selected for every remote, or for that address, wins over it
             warnings.append(f"{key} is {mask_url(value)} (git's settings or .lfsconfig), and Git LFS uses it for every remote, so large files go there and not to Seafile; "
                             "to send those of every remote to Seafile instead, run 'git config lfs.standalonetransferagent seafile'")
-    return changed, warnings
+    return warnings
+
+
+def also_for_another() -> "str | None":
+    """What to say when the agent is selected for every remote and one is no ``seafile://`` one: taking out that remote's own label (:func:`ours_on_another`) stops nothing then (W810)."""
+    if _git("config", "--get", "lfs.standalonetransferagent")[0] != "seafile" or _for_all_repositories():
+        return None
+    others = sorted({name for name, _url in repository_remotes() if not all(url.lower().startswith(_A_SEAFILE_REMOTE) for url in _as_git_reads(name))})          # also one with a second address, to push to
+    return (f"lfs.standalonetransferagent is 'seafile', which is for every remote, so the large files of {', '.join(others)} go to Seafile too, and a clone from there cannot get them. "
+            f"If that is not meant, {_unset('lfs.standalonetransferagent')}, and lfs-setup again if there is a seafile:// remote") if others else None
 
 
 def _compared(address: str) -> str:
@@ -323,6 +341,7 @@ def run_lfs_setup(rest: list[str]) -> int:
 
     try:
         refuse_uncertain(url)
+        parse_seafile_url(url)          # what the agent would refuse is not written for it: it was, password and all (W809)
     except ValueError as exc:
         return report.usage(Usage(str(exc)))
     url = without_password(url)          # one taken from a remote holds it still, and git-lfs would put it on a command line (W705)

@@ -311,8 +311,10 @@ class NoPasswordInAMessage(unittest.TestCase):
                                 url.parse_seafile_url(typed if "seafile" in prefix else "seafile://" + typed)
                             self.assertNotIn("s3cret", str(refused.exception))
                             self.assertNotIn("s3cret", url.shown_server(typed))
-        for plain in ("seafile://https:///host/team@files/x", "seafile:///team@files/x", "seafile://https:lib/x@y", "seafile:///host:8443/team@files/x", "seafile://https:8080/a@b"):          # no login: read as before
+        for plain in ("seafile://https:///host/team@files/x", "seafile://https:lib/x@y", "seafile://https:8080/a@b"):          # no login: read as before
             self.assertEqual(url.mask_url(plain), plain)
+        for plain in ("seafile:///team@files/x", "seafile:///host:8443/team@files/x"):          # the same place, written with two slashes (W809)
+            self.assertEqual(url.mask_url(plain), url.mask_url(plain.replace("///", "//")))
         self.assertEqual(url.parse_seafile_url("seafile:///host:8443/team@files/x").library_name, "team@files")
 
     def test_a_slash_too_many_shows_no_password(self):
@@ -324,6 +326,13 @@ class NoPasswordInAMessage(unittest.TestCase):
                     for made in (url.mask_url, url.without_password, url.typed_address):
                         self.assertNotIn("s3cret", made(typed))
                     self.assertEqual(url._place(url.without_password(typed)), url._place("seafile://https://host.example/lib/x"))
+            for sign in "/?#":          # W809: that one ends the host for a parser, so no login was found behind the slashes
+                for server in ("me:s3cret@host.example", "http://me:s3cret@host.example", "https://me:s3cret@host.example"):
+                    typed = "seafile:" + slashes + server.replace("s3cret", f"s3{sign}cret") + "/lib/x"
+                    with self.subTest(typed=typed):
+                        self.assertEqual(url.mask_url(typed), url.mask_url(typed.replace(slashes, "//", 1)))
+                        self.assertNotIn("cret", url.mask_url(typed))
+                        self.assertNotIn("s3", url.mask_url(typed))
 
     def test_the_address_of_a_library_stays_that_library_with_a_path_behind_it(self):
         """W706: ``my.lib/team`` is a library and a folder, and with one folder more ``my.lib`` was read as a server."""
