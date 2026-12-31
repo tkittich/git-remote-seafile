@@ -25,7 +25,7 @@ from urllib3.util.retry import Retry
 from . import still
 from .git_util import get_git_config_bool
 from .numbering import is_numbered_copy
-from .url import mask_library
+from .url import mask_library, on_this_computer
 from .seafile_paths import get_candidate_db_paths  # noqa: F401  (the accounts reader in client_credentials looks it up here, so tests can patch it on this module)
 from .client_credentials import _CredentialsMixin
 from .client_dirs import _DirectoryMixin
@@ -455,6 +455,8 @@ class _Session(requests.Session):
     """A session whose requests a person at a terminal is told about when they take long (``still``)."""
 
     def send(self, request: Any, **kwargs: Any) -> requests.Response:
+        if on_this_computer(str(request.url)):
+            kwargs["proxies"] = {}
         with still.request(request.body):
             return super().send(request, **kwargs)
 

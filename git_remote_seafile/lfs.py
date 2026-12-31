@@ -413,7 +413,7 @@ class LFSTransferAgent:
                 folder, _, name = file_path.rpartition("/")
                 listed = any(e.get("name") == name and e.get("type") != "dir" for e in entries_of(self.client, self.repo_id, folder or "/"))
                 message = (f"Object {oid} is on Seafile, but its bytes could not be read: run the command again" if listed
-                           else f"Object {oid} not found on Seafile")
+                           else f"Object {oid} not found on Seafile in {self.lfs_dir}: this repository reads the large files of every seafile:// remote there (git-remote-seafile lfs-setup sets the place)")
                 self._send_json({"event": "complete", "oid": oid, "error": {"code": 503 if listed else 404, "message": message}})
                 return
 

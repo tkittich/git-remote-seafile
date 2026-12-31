@@ -310,10 +310,11 @@ def _doctor_history(helper: Any, set_history: int | None, report: CommandReport)
 
 def _doctor_lfs(report: CommandReport) -> None:
     """Warn when this repository's Git LFS settings point at a library its remote no longer names."""
-    from .lfs_setup import broken_lfs_address, hook_without_lfs, lfs_agent_is_set, settings_that_lose, stale_lfs_destination
+    from .lfs_setup import asked_by_ssh, away_from_the_agent, broken_lfs_address, hook_without_lfs, lfs_agent_is_set, ours_on_another, settings_that_lose, stale_lfs_destination
     try:
         broken, stale = broken_lfs_address(), stale_lfs_destination()
-        more = [*settings_that_lose(), hook_without_lfs()] if lfs_agent_is_set() else []
+        more = [*settings_that_lose(), hook_without_lfs(), None if stale else away_from_the_agent()] if lfs_agent_is_set() else []
+        by_ssh, left = asked_by_ssh() if lfs_agent_is_set() else [], ours_on_another()
     except RuntimeError as exc:
         report.warn(f"where Git LFS sends large files was not checked: {exc}")
         return
@@ -322,6 +323,11 @@ def _doctor_lfs(report: CommandReport) -> None:
                     "to another place, or cannot be pushed; run 'git-remote-seafile lfs-setup' to write it so that it arrives whole")
     for text in filter(None, more):
         report.warn(text)
+    for name in left:
+        report.warn(f"{name} is no seafile:// remote, and its large files still go to Seafile, or cannot be pushed: run 'git config --local --unset-all remote.{name}.lfsurl'")
+    if by_ssh:
+        report.warn(f"Git LFS tries 'ssh seafile' before it uses this program for {', '.join(by_ssh)}, which costs time and tells a computer of that name the library's; "
+                    "run 'git-remote-seafile lfs-setup' again to stop that")
     if stale:
         configured, remotes = stale
         report.warn(

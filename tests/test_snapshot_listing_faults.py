@@ -9,6 +9,7 @@ import pathlib
 import shutil
 import subprocess
 import sys
+import types
 import unittest
 from unittest.mock import patch
 
@@ -16,7 +17,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_snapshot_payload import _PayloadFixture  # noqa: E402
 
-from git_remote_seafile.snapshot import common, embedded, first_run, gitrun, payload_cli, payload_manifest, payload_restore, payload_upload, prewrite, stage, vault_store  # noqa: E402
+from git_remote_seafile.snapshot import cli_checks, common, embedded, first_run, gitrun, payload_cli, payload_manifest, payload_restore, payload_upload, prewrite, run_settings, stage, vault_store  # noqa: E402
 
 _ROOT = pathlib.Path(__file__).resolve().parent.parent
 _NO_RIGHTS = os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0)
@@ -315,6 +316,179 @@ class AListingThatIsWrongForAMoment(_PayloadFixture):
             payload_upload.find_payload_files(self.src, [], 100_000)
         for exclude in ("locked", "film/locked", "/film/locked", "film/l*"):
             self.assertEqual(list(payload_upload.find_payload_files(self.src, [exclude], 100_000)), ["film/one.bin"], exclude)
+
+    def test_a_file_renamed_while_the_tree_is_listed(self):
+        """W801: the listing had passed the new name and the old one was gone a moment later: neither was in the snapshot, with no word."""
+        (self.src / "d" / "b.txt").write_bytes(b"two\n")
+        self.assertEqual(self.snapshot()[0], 0)
+        real = gitrun.git
+        for many in (1, 2, 9):
+            left = [f"{n}.txt" for n in range(many)]
+            (self.src / "d" / left[0]).write_bytes(b"three\n")
+            for name in left[1:]:
+                (self.src / name).write_bytes(b"gone soon\n")
+            self.assertEqual(self.snapshot()[0], 0)
+
+            def git(git_dir, work_tree, args, left=left, **kwargs):
+                out = real(git_dir, work_tree, args, **kwargs)
+                if args[:3] == ["ls-files", "-z", "-c"] and "-o" in args and left:
+                    name = left.pop(0)
+                    if name == "0.txt":
+                        (self.src / "d" / name).replace(self.src / "d" / "new.txt")
+                    else:
+                        (self.src / name).unlink()
+                return out
+            with self.subTest(many=many), patch.object(gitrun, "git", git):
+                rc, out, err = self.snapshot()
+                self.assertEqual(rc, 0, out + err)
+                self.assertIn("d/new.txt", self.stored())
+                self.assertEqual(out.count("files kept going away"), many == 9)
+                self.assertEqual(bool(left), many == 9)          # not listed again for every one
+            for name in range(1, many):
+                (self.src / f"{name}.txt").unlink(missing_ok=True)
+
+    def test_a_rename_after_many_other_changes_is_told(self):
+        """Check of W801: rounds that a file turned folder caused were counted as deletions, and past the third nothing was listed again and nothing said."""
+        real = gitrun.git
+        for kinds in (2, 4):
+            names = ["gone.txt", *(f"k{n}" for n in range(kinds)), "old.txt"]
+            for name in names:
+                if (self.src / name).is_dir():
+                    (self.src / name / "in").unlink()
+                    (self.src / name).rmdir()
+                (self.src / name).write_bytes(name.encode())
+            (self.src / "new.txt").unlink(missing_ok=True)
+            self.assertEqual(self.snapshot()[0], 0)
+
+            def git(git_dir, work_tree, args, names=names, **kwargs):
+                out = real(git_dir, work_tree, args, **kwargs)
+                if args[:3] == ["ls-files", "-z", "-c"] and "-o" in args and names:
+                    name = names.pop(0)
+                    if name == "old.txt":
+                        (self.src / name).replace(self.src / "new.txt")
+                    else:
+                        (self.src / name).unlink()
+                        if name != "gone.txt":
+                            (self.src / name).mkdir()
+                            (self.src / name / "in").write_bytes(b"in")
+                return out
+            with self.subTest(kinds=kinds), patch.object(gitrun, "git", git):
+                rc, out, err = self.snapshot()
+                self.assertEqual((rc, names), (0, []), out + err)
+                self.assertTrue("new.txt" in self.stored() or "files kept going away" in out, out)
+
+    def test_the_note_of_files_that_go_away_is_given_once(self):
+        real, turns = gitrun.git, list(range(5))
+        for n in turns:
+            (self.src / f"g{n}").write_bytes(b"g")
+            (self.src / f"k{n}").write_bytes(b"k")
+        self.assertEqual(self.snapshot()[0], 0)
+
+        def git(git_dir, work_tree, args, **kwargs):
+            out = real(git_dir, work_tree, args, **kwargs)
+            if args[:3] == ["ls-files", "-z", "-c"] and "-o" in args and turns:
+                n = turns.pop(0)
+                (self.src / f"g{n}").unlink()
+                (self.src / f"k{n}").unlink()
+                (self.src / f"k{n}").mkdir()
+                (self.src / f"k{n}" / "in").write_bytes(b"in")
+            return out
+        with patch.object(gitrun, "git", git):
+            rc, out, err = self.snapshot()
+        self.assertEqual((rc, turns), (0, []), out + err)
+        self.assertEqual(out.count("files kept going away"), 1, out)
+
+    def test_a_new_file_that_went_away_is_named(self):
+        """Check of W801: git's list of deleted files knows only stored ones, so a new file that was renamed while the run looked was in no snapshot and in no message."""
+        self.assertEqual(self.snapshot()[0], 0)
+        real = gitrun.git
+        for after in (["ls-files", "-z", "-c"], ["ls-files", "-z", "-m"]):
+            (self.src / "new.txt").write_bytes(b"new\n")
+            done: "list[int]" = []
+
+            def git(git_dir, work_tree, args, done=done, after=after, **kwargs):
+                out = real(git_dir, work_tree, args, **kwargs)
+                if args[:3] == after and not done:
+                    done.append(1)
+                    (self.src / "new.txt").replace(self.src / "a.new")
+                return out
+            with self.subTest(after=after), patch.object(gitrun, "git", git):
+                rc, out, err = self.snapshot("--exclude", "nothing")
+                self.assertEqual((rc, done), (0, [1]), out + err)
+                self.assertIn("were there when the run listed the tree and not when it stored them, and are not in this snapshot (first: new.txt)", out)
+            (self.src / "a.new").unlink()
+
+    @unittest.skipIf(os.name == "nt", "no colon in a name")
+    def test_a_colon_in_the_path_changes_nothing_for_a_broken_repository(self):
+        self.src = self.src.rename(self.src.with_name("a:b"))
+        self.test_a_repository_whose_own_git_is_broken_is_not_answered_by_the_one_around_it()
+
+    def test_a_repository_whose_own_git_is_broken_is_not_answered_by_the_one_around_it(self):
+        """Check of W802: git went on to the outer repository, which tracks nothing there, and the committed file was left out as build output with no word."""
+        subprocess.run(["git", "init", "-q", str(self.src)], check=True, env=self.env)
+        app = self.src / "app"
+        (app / ".git").mkdir(parents=True)
+        (app / "legacy.pyc").write_bytes(b"committed\n")
+        rc, out, err = self.snapshot("--default-excludes")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("app/legacy.pyc", self.stored())
+        self.assertIn("app", err)
+
+    def test_what_a_person_typed_is_remembered_though_a_default_says_the_same(self):
+        """W800: a typed exclude that equalled one found by ``--default-excludes`` was not taken for typed, and the run said that another one had stored it."""
+        args = types.SimpleNamespace(default_excludes_on=True)
+        exclude = ["env "]
+        with patch.object(first_run, "default_exclude_candidates", return_value=[("env ", ""), ("dist", "")]), patch.object(stage, "is_left_out", return_value=False):
+            cli_checks.add_default_excludes(args, self.src, exclude)
+        self.assertEqual(run_settings._typed_excludes(exclude, args.derived_excludes), ["env "])
+        self.assertIn("dist", exclude)
+
+    def test_an_exclude_that_is_no_text_is_read_back_as_it_was_stored(self):
+        """W800: the vault's memory gave another name for it, that matches nothing, and the next run uploaded the private files."""
+        self.assertEqual(self.snapshot()[0], 0)
+        with open(self.vault / ".git" / "config", "ab") as config:
+            config.write(b"[snapshot]\n\texclude = priv\xe9\n")
+        self.assertIn("priv\udce9", run_settings._read_local_config_map(self.vault)["snapshot.exclude"])
+        self.assertEqual(vault_store._config(self.vault, "snapshot.exclude"), "priv\udce9")
+        stage.note_unmatched(self.vault, [("priv\udce9", "priv\udce9", True)])
+        self.assertEqual(stage.noted_unmatched(self.vault), ["priv\udce9"])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "a file name that is no text")
+    def test_a_private_folder_whose_name_is_no_text_stays_off_the_server(self):
+        """W800, by the command: the first run left it out, and the next, with nothing typed, uploaded it."""
+        name = os.fsdecode(b"priv\xe9")
+        (self.src / name).mkdir()
+        (self.src / name / "secret.txt").write_bytes(b"secret\n")
+        for typed in (("--exclude", name), (), ()):
+            rc, out, err = self.snapshot(*typed)
+            self.assertEqual(rc, 0, out + err)
+            self.assertNotIn("secret.txt", " ".join(self.stored()))
+        self.assertEqual(run_settings._read_local_config_map(self.vault)["snapshot.exclude"], [name])
+        rc, out, err = self.snapshot("--exclude", name, "--exclude", os.fsdecode(b"none\xe9"))
+        self.assertEqual(rc, 0, out + err)
+
+    def test_one_failed_look_does_not_hide_a_repository(self):
+        """W802: Python 3.14 answers "not there" for any error, and what a repository in the source tracks was then left out as build output."""
+        for outer in (False, True):
+            with self.subTest(outer=outer):
+                repo = self.src / f"nested{outer}"
+                repo.mkdir()
+                if outer:
+                    subprocess.run(["git", "init", "-q", str(self.src)], check=True, env=self.env)
+                (repo / "legacy.pyc").write_bytes(b"committed\n")
+                for args in (["init", "-q"], ["add", "-f", "."]):
+                    subprocess.run(["git", "-C", str(repo), *args], check=True, env=self.env)
+                real, failed = os.lstat, []
+
+                def lstat(path, *args, repo=repo, failed=failed, real=real, **kwargs):
+                    if str(path).replace("\\", "/").endswith(f"{repo.name}/.git") and not failed:
+                        failed.append(1)
+                        raise PermissionError(13, "Permission denied", str(path))
+                    return real(path, *args, **kwargs)
+                with patch.object(prewrite.os, "lstat", lstat):
+                    tracked = embedded.embedded_tracked_paths(self.src) if outer else embedded.embedded_tracked_paths_walk(self.src)
+                self.assertEqual(failed, [1])
+                self.assertIn(f"{repo.name}/legacy.pyc", tracked)
 
     def test_one_that_cannot_be_stored_ends_the_run_and_says_why(self):
         real = gitrun.git

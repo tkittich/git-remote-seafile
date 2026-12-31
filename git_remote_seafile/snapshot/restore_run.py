@@ -204,11 +204,30 @@ def links_written_as_text(repo: Path, rev: str, mismatched: list[str]) -> list[s
         return []
     setting = gitrun._run(
         ["git", "-C", str(repo), "config", "--bool", "core.symlinks"],
-        text=True, encoding="utf-8", errors="replace",
+        text=True, encoding="utf-8", errors="surrogateescape",
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
     if setting.stdout.strip() != "false":
         return []
+    return [name for name, target in _links_among(repo, rev, mismatched) if not (on_disk := payload_restore.extended_path(repo / name)).is_symlink() and on_disk.is_file() and target == on_disk.read_bytes()]
+
+
+def links_rewritten(repo: Path, rev: str, mismatched: "list[str]") -> "list[str]":
+    """The *mismatched* links whose target Windows cannot hold as it is: named, and the rest is restored (W803: the restore stopped there, before the first large file)."""
+    from . import restore_names
+    if os.name != "nt" or not mismatched:
+        return []
+    links = [name for name in _link_blobs(repo, rev).keys() & set(mismatched) if payload_restore.extended_path(repo / name).is_symlink()]
+    return restore_names.made_by_windows(repo, sorted(links)) if links else []
+
+
+def say_rewritten(links: "list[str]") -> None:
+    print(f"\nWarning: Windows cannot hold the target of {len(links)} symbolic link(s) as it is in the snapshot and changed it, so these may lead elsewhere or nowhere: "
+          f"{', '.join(links[:10])}{f' ... and {len(links) - 10} more' if len(links) > 10 else ''}. A restore on Linux or macOS gives them back exactly; everything else is restored")
+
+
+def _link_blobs(repo: Path, rev: str) -> "dict[str, str]":
+    """Every symbolic link in *rev*, with the id of the blob that holds its target."""
     listing = gitrun._run(
         ["git", "-C", str(repo), "ls-tree", "-r", "-z", "--full-tree", rev],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -219,18 +238,23 @@ def links_written_as_text(repo: Path, rev: str, mismatched: list[str]) -> list[s
         fields = meta.split()
         if len(fields) >= 3 and fields[0] == b"120000":
             links[path.decode("utf-8", errors="surrogateescape")] = fields[2].decode("ascii")
-    found: list[str] = []
-    for name in mismatched:
+    return links
+
+
+def _links_among(repo: Path, rev: str, paths: "list[str]") -> "list[tuple[str, bytes]]":
+    """Those of *paths* that are symbolic links in *rev*, each with its target."""
+    links = _link_blobs(repo, rev)
+    found: "list[tuple[str, bytes]]" = []
+    for name in paths:
         sha = links.get(name)
-        on_disk = payload_restore.extended_path(repo / name)
-        if sha is None or on_disk.is_symlink() or not on_disk.is_file():
+        if sha is None:
             continue
         blob = gitrun._run(
             ["git", "-C", str(repo), "cat-file", "blob", sha],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
-        if blob.returncode == 0 and blob.stdout == on_disk.read_bytes():
-            found.append(name)
+        if blob.returncode == 0:
+            found.append((name, blob.stdout))
     return found
 
 
@@ -519,7 +543,7 @@ def _resolve_assumed_branch(clone: Path, assumed: str, remote: str) -> str:
         ["git", "-C", str(clone), "for-each-ref", "--format=%(refname)", "refs/remotes/origin"],
         text=True,
         encoding="utf-8",
-        errors="replace",
+        errors="surrogateescape",
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
@@ -867,7 +891,7 @@ def _restore(
         ["git", "-c", "core.longpaths=true", "clone", "-c", f"{_RUN_MARK}={own.mark}", "--no-checkout", remote, str(into)],
         text=True,
         encoding="utf-8",
-        errors="replace",
+        errors="surrogateescape",
         stdout=subprocess.PIPE,
         status=f"cloning {remote}",
         measure_dir=into / ".git",
@@ -905,7 +929,7 @@ def _restore(
             ["git", "-C", str(into), "rev-parse", "--verify", f"{ref}^{{commit}}"],
             text=True,
             encoding="utf-8",
-            errors="replace",
+            errors="surrogateescape",
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
@@ -980,6 +1004,10 @@ def _restore(
             "everything else was restored and is verified below."
         )
         mismatched = [path for path in mismatched if path not in set(as_text)]
+    rewritten = links_rewritten(into, verified_rev, mismatched)
+    if rewritten:
+        say_rewritten(rewritten)
+        mismatched = [path for path in mismatched if path not in set(rewritten)]
     names_said: list[str] = []
     mismatched = restore_names.report_names_not_restored_as_named(
         into, verified_rev, set(unholdable), mismatched, names_said, unselected=unselected or None)
@@ -1003,7 +1031,7 @@ def _restore(
             ["git", "-C", str(into), "fsck", "--no-progress", "--no-dangling"],
             text=True,
             encoding="utf-8",
-            errors="replace",
+            errors="surrogateescape",
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             status="checking the restored object store", stall_limit=None,          # reads everything and writes nothing: a large one was killed after ten minutes (W759)
@@ -1032,7 +1060,7 @@ def _restore(
     print(f"restored {'at least ' if uncounted else ''}{files} files from {target} into {into}")
     # After a renamed, collided or excluded name the proof covers the files that were
     # written, not the whole snapshot (AA14); the exit status is unchanged.
-    partial = bool(unholdable or as_text or names_differ or skipped)
+    partial = bool(unholdable or as_text or rewritten or names_differ or skipped)
     if unholdable or names_differ or skipped:          # something is not on the disk; a link written as its text is
         from . import runreport
         runreport.RUN_FACTS["left_out"] = True
@@ -1045,6 +1073,7 @@ def _restore(
             else verified_rev[:12] if ref else f"{branch} ({verified_rev[:12]})")          # the branch asked for, never cut, and the commit that was checked
         + (f" ({len(unholdable)} unrepresentable name(s) excluded)" if unholdable else "")
         + (f" ({len(as_text)} link(s) written as text)" if as_text else "")
+        + (f" ({len(rewritten)} link(s) changed by Windows)" if rewritten else "")
         + (f" ({skipped} large file(s) not restored)" if skipped else "")
     )
     payload_restore.clear_restore_pending(into)          # last: a run that ends before this is continued by the same command, one that ends after it has nothing left to say

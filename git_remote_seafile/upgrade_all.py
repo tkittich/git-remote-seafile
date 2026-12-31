@@ -50,13 +50,13 @@ def find(client: SeafileClient, repo_id: str, start: str = "") -> Found:
         looked += 1
         if looked > MAX_FOLDERS:
             raise upgrade2.UpgradeError(f"more than {MAX_FOLDERS:,} folders under {start or 'the library'}: name a folder, as in upgrade seafile://<library>/<folder> --all")
-        entries = [e for e in upgrade2._listed(client, repo_id, folder or "/") if isinstance(e, dict)]          # one that cannot be read stops the search: left out, it was never said (W384)
+        entries = upgrade2._agreed(client, repo_id, folder or "/")          # asked until the answers agree: one that is short left a repository out, and "all converted" was said (W799); one that cannot be read stops the search: left out, it was never said (W384)
         names, folders = {str(e.get("name")) for e in entries}, _folders(entries)
         if ".seafile-store" in names:
             (found.stores if copied is None or backup.used(client, repo_id, copied, folder) else found.copies).append(folder)
             continue
         if "objects" in folders and (folders & {"refs", "log"} or any(n.startswith("refs.pre2-") for n in folders)):          # refs moved aside, and the run stopped before the log: half upgraded, and the single upgrade finishes it
-            inside = _folders([e for e in upgrade2._listed(client, repo_id, f"{folder}/objects") if isinstance(e, dict)])
+            inside = _folders(upgrade2._agreed(client, repo_id, f"{folder}/objects"))
             if inside & {"pack", "pack2"}:
                 reason = upgrade2.git_folder(client, repo_id, folder) if "log" not in folders else None
                 if reason:

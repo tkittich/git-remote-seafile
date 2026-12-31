@@ -307,6 +307,29 @@ class TestLfsSetup(_Repo):
         self.assertEqual(rc, 1)
         self.assertIn("has several seafile:// remotes", err)
 
+    def test_a_second_seafile_place_is_named(self):
+        """W796: a push to the second remote said 100% and put its large files at the first; a clone of the second lacked them."""
+        git(self.repo, "remote", "add", "origin", "seafile://code/one")
+        git(self.repo, "remote", "add", "same", "seafile://https://host.example/code/one/")
+        git(self.repo, "remote", "add", "backup", "seafile://code/two")
+        rc, out, err = self.setup_lfs("seafile://code/one")
+        for said in (out + err, self.doctor()):
+            self.assertIn("a push to backup (seafile://code/two) puts its large files there too", said)
+        git(self.repo, "remote", "remove", "backup")
+        rc, out, err = self.setup_lfs("seafile://code/one")
+        self.assertNotIn("one Seafile place", out + err + self.doctor())
+
+    def test_git_lfs_does_not_ask_ssh_first(self):
+        """W797: without an LFS address of its own a seafile:// remote made Git LFS run ``ssh seafile`` before every transfer."""
+        git(self.repo, "remote", "add", "origin", "seafile://code/one")
+        self.setup_lfs()
+        self.assertEqual((self.cfg("remote.origin.lfsurl"), self.cfg("lfs.standalonetransferagent")), ("https://seafile.invalid", "seafile"))
+        self.assertNotIn("ssh", self.doctor())
+        git(self.repo, "config", "--unset", "remote.origin.lfsurl")          # as an earlier version left it
+        self.assertIn("Git LFS tries 'ssh seafile' before it uses this program for origin", self.doctor())
+        git(self.repo, "config", "lfs.sshtransfer", "never")
+        self.assertNotIn("ssh", self.doctor())
+
     def test_outside_a_repository_and_bad_arguments_are_refused(self):
         with tempfile.TemporaryDirectory() as bare:
             cwd = os.getcwd()
@@ -505,6 +528,76 @@ class NoPasswordInTheSettings(_Repo):
 
 class RealGitLfs(unittest.TestCase):
     """What git-lfs itself does with the settings: a push to each remote, and where its large file lands."""
+
+    def test_no_ssh_is_started_for_one_remote(self):
+        from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper
+        if subprocess.run(["git", "lfs", "version"], capture_output=True, check=False).returncode != 0:
+            self.skipTest("no git-lfs on this machine")
+        tmp = tempfile.TemporaryDirectory(prefix="grs-lfs3-", ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        stub = SeafileStub().start()
+        self.addCleanup(stub.stop)
+        env = make_helper_env(root / "bin", stub.base_url, Path(__file__).resolve().parents[1])
+        (root / "ssh.sh").write_text(f'echo "$@" >> "{(root / "asked").as_posix()}"\nexit 255\n', encoding="utf-8", newline="\n")
+        env.update(GIT_CONFIG_GLOBAL=str(root / "home" / ".gitconfig"), GIT_CONFIG_NOSYSTEM="1", GIT_SSH_COMMAND=f'sh "{(root / "ssh.sh").as_posix()}"')
+        repo = init_repo(root / "repo", env)
+        run_git(["lfs", "install", "--local"], repo, env)
+        run_git(["remote", "add", "origin", "seafile://testlib/proj"], repo, env)
+        run_helper(["lfs-setup"], repo, env)
+        run_git(["lfs", "track", "*.bin"], repo, env)
+        run_git(["add", ".gitattributes"], repo, env)
+        commit_file(repo, "one.bin", "large", "one", env)
+        run_git(["push", "origin", "main"], repo, env)
+        self.assertTrue(any("/lfs/" in path for files in stub.files.values() for path in files))
+        self.assertFalse((root / "asked").exists())
+        run_git(["config", "--unset", "remote.origin.lfsurl"], repo, env)
+        commit_file(repo, "two.bin", "large too", "two", env)
+        run_git(["push", "origin", "main"], repo, env)
+        self.assertTrue((root / "asked").exists(), "Git LFS no longer asks ssh by itself: the label is not needed any more")
+
+    def test_a_remote_that_is_another_server_now_gets_its_own_large_files(self):
+        """W797, its first form: the label stayed on a remote moved to GitHub, whose large files went to Seafile with exit 0."""
+        from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper
+        if subprocess.run(["git", "lfs", "version"], capture_output=True, check=False).returncode != 0:
+            self.skipTest("no git-lfs on this machine")
+        tmp = tempfile.TemporaryDirectory(prefix="grs-lfs4-", ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        stub = SeafileStub().start()
+        self.addCleanup(stub.stop)
+        env = make_helper_env(root / "bin", stub.base_url, Path(__file__).resolve().parents[1])
+        env.update(GIT_CONFIG_GLOBAL=str(root / "home" / ".gitconfig"), GIT_CONFIG_NOSYSTEM="1")
+        run_git(["init", "-q", "--bare", str(root / "other.git")], root, env)
+        repo = init_repo(root / "repo", env)
+        run_git(["lfs", "install", "--local"], repo, env)
+        run_git(["remote", "add", "origin", "seafile://testlib/proj"], repo, env)
+        run_helper(["lfs-setup"], repo, env)
+        run_git(["remote", "set-url", "origin", (root / "other.git").as_uri()], repo, env)
+        run_git(["remote", "add", "sea", "seafile://testlib/proj"], repo, env)
+        said = run_helper(["doctor", "seafile://testlib/proj"], repo, env, check=False)
+        self.assertIn("origin is no seafile:// remote", said.stdout + said.stderr)
+        done = run_helper(["lfs-setup"], repo, env)
+        self.assertIn("remote.origin.lfsurl) was taken out", done.stdout + done.stderr)
+        run_git(["config", "--unset", "lfs.standalonetransferagent"], repo, env)          # what it advises
+        run_git(["lfs", "track", "*.bin"], repo, env)
+        run_git(["add", ".gitattributes"], repo, env)
+        commit_file(repo, "one.bin", "large", "one", env)
+        run_git(["push", "origin", "main"], repo, env)
+        self.assertFalse(any("/lfs/" in path for files in stub.files.values() for path in files))
+        self.assertTrue(list((root / "other.git" / "lfs").rglob("*")))
+        said = run_helper(["doctor", "seafile://testlib/proj"], repo, env, check=False)
+        self.assertNotIn("origin is no seafile:// remote", said.stdout + said.stderr)
+        # The other spellings of a Seafile remote: git makes seafile:// of them, and the label belongs there.
+        run_git(["config", "url.seafile://testlib/.insteadOf", "sf:"], repo, env)
+        for name, url in (("short", "sf:proj"), ("double", "seafile::seafile://testlib/proj")):
+            run_git(["remote", "add", name, url], repo, env)
+            run_git(["config", f"remote.{name}.lfsurl", "https://seafile.invalid"], repo, env)
+        said = run_helper(["doctor", "seafile://testlib/proj"], repo, env, check=False)
+        self.assertNotIn("is no seafile:// remote", said.stdout + said.stderr)
+        run_helper(["lfs-setup", "seafile://testlib/proj"], repo, env)
+        for name in ("short", "double"):
+            self.assertEqual(run_git(["config", f"remote.{name}.lfsurl"], repo, env).stdout.strip(), "https://seafile.invalid")
 
     def test_each_remote_gets_its_own_large_files(self):
         from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper

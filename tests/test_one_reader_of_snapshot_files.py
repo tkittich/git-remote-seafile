@@ -208,7 +208,7 @@ class NoSecondCopy(unittest.TestCase):
         "gitrun.py": {"read_file"}, "payload_manifest.py": {"manifests_in", "manifest_items"},
         "branches.py": {"warn_if_foreign_chain"}, "payload_guards.py": {"tool_of_commit"}, "status.py": {"_status_tip_facts"},          # `show -s`: the message of a commit
         "remote_ops.py": {"is_restored_snapshot"},          # chooses between two refusals only
-        "restore_run.py": {"links_written_as_text", "verify_restore"}, "vault_store.py": {"_stored_with_another_size"},          # by object id
+        "restore_run.py": {"_links_among", "verify_restore"}, "vault_store.py": {"_stored_with_another_size"},          # by object id
     }
 
     def test_no_other_function_reads_a_file_of_a_snapshot_itself(self):

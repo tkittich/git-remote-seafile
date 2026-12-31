@@ -19,7 +19,7 @@ ALLOWED = {("overlay_gc.py", "attempt"): 1, ("overlay_put.py", "_entries_after")
 
 #: (module, function, call): the plan of a put is the entrance; a migrated entry has no file on this disk; the other two only look a name up
 FILES = [("cli_put.py", "_plan_put", "FileSpec"), ("cli_put.py", "_plan_put", "FileSpec"), ("cli_put.py", "_plan_put", "walk"), ("cli_put.py", "_volume_folds_case", "listdir"),
-         ("names.py", "opened_as_another", "listdir"), ("overlay_migrate.py", "write_plan", "FileSpec")]
+         ("overlay_migrate.py", "write_plan", "FileSpec")]
 
 
 def retry_handlers(source: str) -> "list[str]":
@@ -99,6 +99,15 @@ class Makers(unittest.TestCase):
         got = sorted((path.name, *call) for path in (ROOT / "git_remote_seafile" / "blob").glob("*.py")
                      for call in calls_of(path.read_text(encoding="utf-8"), {"FileSpec", "walk", "scandir", "listdir", "rglob", "glob"}))
         self.assertEqual(got, FILES)
+
+    def test_a_typed_word_becomes_a_path_in_one_place(self):
+        """W792: ``Machine.typed`` refuses a word for which Windows opens the entry beside it; the other three look a name up in the store and ask the same question themselves."""
+        got = set()
+        for path in (ROOT / "git_remote_seafile" / "blob").glob("*.py"):
+            for f in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(f, ast.FunctionDef) and any(isinstance(c, ast.Call) and ast.unparse(c.func) == "os.path.join" and c.args and ast.unparse(c.args[0]) == "m.cwd()" for c in ast.walk(f)):
+                    got.add(f.name)
+        self.assertEqual(got, {"_candidates", "_resolve", "_typed_place"})
 
     def test_not_fresh_has_no_other_name(self):
         for path in (ROOT / "git_remote_seafile").rglob("*.py"):

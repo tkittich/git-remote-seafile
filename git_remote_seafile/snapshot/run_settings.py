@@ -44,7 +44,7 @@ def _read_config_key(git_dir: Path, key: str) -> str:
         ["git", "--git-dir", str(git_dir), "config", "--local", "--get", key],
         text=True,
         encoding="utf-8",
-        errors="replace",
+        errors="surrogateescape",
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
     )
@@ -239,7 +239,7 @@ def remember_source_only(vault: Path, source: Path, vault_config: "dict[str, lis
         return
     proc = gitrun._run(
         ["git", "-C", str(vault), "config", "--local", "snapshot.source", str(source)],
-        text=True, encoding="utf-8", errors="replace", stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, encoding="utf-8", errors="surrogateescape", stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
     if proc.returncode != 0:
         raise common.SnapshotError(
@@ -295,7 +295,7 @@ def _set_config(vault: Path, key: str, *args: str, ok_rc: tuple[int, ...] = (0,)
         ["git", "-C", str(vault), "config", "--local", *args], env=git_util.c_messages_env(),
         text=True,
         encoding="utf-8",
-        errors="replace",
+        errors="surrogateescape",
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )

@@ -60,7 +60,7 @@ def _agreed(client: SeafileClient, repo_id: str, folder: str) -> "list[dict[str,
 
 
 def _names(client: SeafileClient, repo_id: str, folder: str) -> "dict[str, str]":
-    return {e["name"]: e.get("type", "file") for e in _listed(client, repo_id, folder) if isinstance(e, dict)}
+    return {e["name"]: e.get("type", "file") for e in _agreed(client, repo_id, folder)}
 
 
 class _NotACommit(Exception):
@@ -794,7 +794,7 @@ def describe(client: SeafileClient, repo_id: str, base: str) -> "tuple[str, list
     if head is not None and (problem := repolog.ambiguous_tail(head)):
         raise UpgradeError("not started: " + problem)
     if head is not None:
-        found = fence2.strays(client, repo_id, base, head.state.taken_in)
+        found = fence2.strays(client, repo_id, base, head.state.taken_in, sure=True)
         if found:
             return "strays", [f"This repository is in format 2, and an older version of git-remote-seafile wrote into it ({', '.join(found[:3])})."]
         return "upgraded", ["This repository is already in format 2: nothing to do."]

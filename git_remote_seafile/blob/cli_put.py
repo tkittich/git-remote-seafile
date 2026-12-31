@@ -27,7 +27,7 @@ from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Sessio
                               require_write, session_of)
 from .store import Store, StoreError, StoreTransportError
 from .names import is_link_or_junction
-from .cli_common import (EXIT_TRANSPORT, Machine, Printer, _me, _modifier_of, _name_of, _quota_full, _quote, _sha256, _size, _store_made_by_011)
+from .cli_common import (EXIT_TRANSPORT, Machine, Printer, _me, _modifier_of, _name_of, _quota_full, _quote, _sha256, _size, _store_made_by_011, NOT_OPENED)
 
 if TYPE_CHECKING:
     from .overlay_put import OverlayWriter
@@ -252,9 +252,6 @@ def _left_out_hidden(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan
     return out
 
 
-_NOT_OPENED = "Windows cannot open a name that ends in a dot or a blank, and opens the one without it instead"
-
-
 def _check_child(m: Machine, entry: "dict[str, Any]", here: str, component: str, full: str) -> None:
     """A walked entry is checked like the typed top: a stored name must be storable, and in a personal store nothing directly under home may start with ``+`` (that is the tool's: round 24, C1)."""
     try:
@@ -262,7 +259,7 @@ def _check_child(m: Machine, entry: "dict[str, Any]", here: str, component: str,
     except NamesError as exc:
         raise Refusal("name", f"{full}: {exc}", "rename it; nothing was uploaded") from None
     if m.flavor == "windows" and component[-1:] in (".", " "):          # Windows drops it: the file beside it was opened, and its bytes were stored under this name (W786)
-        raise Refusal("name", f"{_quote(full)}: {_NOT_OPENED}",
+        raise Refusal("name", f"{_quote(full)}: {NOT_OPENED}",
                       f"rename it where it was made (WSL or Linux), or leave it out: {_quote('--exclude=' + glob.escape(component[:-1]) + '[' + component[-1] + ']')}; nothing was uploaded")
     if here == "" and component.startswith("+"):
         raise Refusal("name", f"a folder directly under home cannot start with '+': {component}", f"rename it: {_quote(full)}")
@@ -271,17 +268,14 @@ def _check_child(m: Machine, entry: "dict[str, Any]", here: str, component: str,
 def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: "list[str] | None" = None) -> _Plan:
     plan = _Plan()
     patterns = list(exclude or [])
-    for t in typed:
-        if odd := names.opened_as_another(os.path.join(m.cwd(), t)):
-            raise Refusal("name", f"{_quote(odd)}: {_NOT_OPENED}", "rename it where it was made (WSL or Linux); nothing was uploaded")
-    missing = [t for t in typed if not os.path.lexists(os.path.join(m.cwd(), t))]
+    missing = [t for t in typed if not os.path.lexists(m.typed(t))]
     if missing:
         raise Refusal("missing", f"{missing[0]} does not exist" + (f" (and {len(missing) - 1} more)" if len(missing) > 1 else ""), "check the path; nothing was uploaded")
     exec_bits = m.flavor == "posix"
     roots_seen: "dict[str, str]" = {}
     done: "dict[str, list[str]]" = {}
     for t in typed:
-        path = os.path.join(m.cwd(), t)
+        path = m.typed(t)
         if os.path.islink(path) or is_link_or_junction(Path(path)):
             target = os.path.realpath(path)
             raise Refusal("symlink", f"{t} is a symlink to {_quote(target)}", f"sfblob put {_quote(target)}" if os.path.exists(target) else "sfblob put PATH   (the link points at nothing)")

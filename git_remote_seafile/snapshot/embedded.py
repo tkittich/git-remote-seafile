@@ -424,18 +424,16 @@ def embedded_tracked_paths(source: Path) -> list[str]:
     had committed (the sibling of review c305b0a fable-S4-1).  Only a nested repository that git reports as
     a directory of its own is read, one level deep.
     """
-    from . import payload_restore
     said = gitrun.ask_repository(source, ["ls-files", "-z", "-o", "--exclude-standard", "--directory"], of_the_work_tree=True) or ""
     found: list[str] = []
     for entry in said.split("\0"):
         rel = entry.rstrip("/")
         if not rel or not entry.endswith("/"):
             continue
-        try:
-            has_dot_git = payload_restore.extended_path(source / rel / ".git").exists()
-        except OSError:          # a folder this account may not enter (``chmod 0``): the run refuses it or has it excluded, and what it holds is not in the snapshot either way (found by the Linux gates, round 12 part 5)
-            continue
-        if not has_dot_git:
+        dot_git = prewrite.lstat_says(source / rel / ".git")
+        if dot_git == "unreadable":          # a look that fails once is not "no repository": what it tracks was then left out as build output (W802)
+            dot_git = prewrite.lstat_says(source / rel / ".git")
+        if dot_git != "there":          # gone, or a folder this account may not enter (``chmod 0``): the run refuses that or has it excluded, and what it holds is not in the snapshot either way (found by the Linux gates, round 12 part 5)
             continue
         found.extend(_from_the_root(rel, _tracked_of_nested(source / rel, rel)))
     return found
@@ -461,7 +459,7 @@ def scopes_meet(scope: str, path: str) -> bool:
 def _tracked_of_nested(folder: Path, rel: str) -> list[str]:
     """What a repository inside the source tracks.  One git cannot read is said, not fatal: a stale worktree link must not stop every backup."""
     try:
-        said = gitrun.ask_repository(folder, ["ls-files", "-z"], of_the_work_tree=True)
+        said = gitrun.ask_repository(folder, ["ls-files", "-z"], of_the_work_tree=True, only_here=True)          # one with a broken .git was answered by the one around it: "tracks nothing"
         if said is None:          # a folder with a .git that git will not read as a repository (a broken pointer): what it tracks is not known, and not known means keep (round 10, R10-4)
             print(f"Warning: git cannot read the repository in {rel}, so --default-excludes keeps what it would have left out there.", file=sys.stderr, flush=True)
             return [CANNOT_TELL]
@@ -494,7 +492,7 @@ def embedded_tracked_paths_walk(source: Path, budget: float = 8.0, excludes: "li
         if time.monotonic() > deadline:
             found.append(CANNOT_TELL)
             break
-        if dirpath != root and any(name.lower() == ".git" for name in (*dirnames, *files)) and payload_restore.extended_path(Path(dirpath) / ".git").exists():
+        if dirpath != root and any(name.lower() == ".git" for name in (*dirnames, *files)) and prewrite.lstat_says(Path(dirpath) / ".git") != "gone":
             rel = payload_restore.below(dirpath, root).replace(os.sep, "/")
             found.extend(_from_the_root(rel, _tracked_of_nested(Path(dirpath), rel)))
         dirnames[:] = [name for name in dirnames if name != ".git"]

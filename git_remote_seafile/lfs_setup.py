@@ -11,12 +11,13 @@ from __future__ import annotations
 
 import os
 import re
+import unicodedata
 import shutil
 from pathlib import Path
 
 from .git_util import GitError, run_git
 from .report import CommandReport, Usage
-from .url import mask_url, refuse_uncertain, without_password
+from .url import mask_url, parse_seafile_url, refuse_uncertain, without_password
 
 _URL_KEY = re.compile(r"^remote\.(.+)\.(url|pushurl)$")
 USAGE = "git-remote-seafile lfs-setup [<seafile://url>]"
@@ -152,6 +153,19 @@ def _unset_elsewhere(key: str) -> str:
     return f"take it out of the file that 'git config --show-origin --get {key}' names"
 
 
+def ours_on_another() -> "list[str]":
+    """The remotes that keep the label of :func:`_select_for` though they are no ``seafile://`` ones (any more): their large files went to Seafile, or could not be pushed (W797)."""
+    remotes = repository_remotes()
+    labelled = {name for name, _url in remotes if _git("config", "--local", "--get", f"remote.{name}.lfsurl")[0] == SCOPE}
+    return sorted(name for name in labelled if not any(url.lower().startswith(("seafile://", "seafile::")) for url in [*(u for n, u in remotes if n == name), *_as_git_reads(name)]))
+
+
+def _as_git_reads(name: str) -> "list[str]":
+    """The addresses of the remote *name* after ``url.<base>.insteadOf``."""
+    asked = (_git("remote", "get-url", *more, "--all", name) for more in ((), ("--push",)))
+    return [line for out, code in asked if code == 0 for line in out.splitlines()]
+
+
 def hook_without_lfs() -> "str | None":
     """What to say when this repository's pre-push hook is not the one of Git LFS: that hook is what uploads the large files, so a push left them in this clone only,
     and nothing said so (W761).  ``None`` when it is, and when there is no hook and no file is tracked yet: Git LFS puts its own there with ``git lfs track``."""
@@ -217,13 +231,47 @@ def stale_lfs_destination() -> tuple[str, list[str]] | None:
     if code != 0:
         return None
     args = _args_used()
-    if _command_of(args) is None or _git("config", "--show-scope", "--get", f"{AGENT}.args")[0].startswith(("global", "system")):          # one library for all of the account's repositories: the person's own choice
+    if _command_of(args) is None or _for_all_repositories():
         return None
     configured = url_from_args(args)
     remotes = sorted({url for _n, url in repository_remotes() if url.lower().startswith("seafile://")})
     if not remotes or _compared(configured) in map(_compared, remotes):
         return None
     return configured, remotes
+
+
+def _for_all_repositories() -> bool:
+    """One library for the large files of all of the account's repositories, in the account's settings: the person's own choice."""
+    return _git("config", "--show-scope", "--get", f"{AGENT}.args")[0].startswith(("global", "system"))
+
+
+def other_places(remotes: "list[tuple[str, str]]", url: str) -> "str | None":
+    """What to say of the ``seafile://`` remotes that are not where the agent stores: a push to one leaves its large files at *url*, and nothing said so (W796)."""
+    def key(address: str) -> "tuple[str | None, str, str]":
+        try:
+            place = parse_seafile_url(without_password(address))
+        except ValueError:
+            return None, address, ""
+        return place.server_url, unicodedata.normalize("NFC", place.library_name), unicodedata.normalize("NFC", place.repo_path.strip("/"))
+    here = key(url)
+    away = sorted({f"{name} ({mask_url(u)})" for name, u in remotes if u.lower().startswith("seafile://") for there in [key(u)]
+                   if there[1:] != here[1:] or None not in (there[0], here[0]) and there[0] != here[0]})
+    if not away:
+        return None
+    return (f"Git LFS has one Seafile place in a repository, {mask_url(url)}: a push to {', '.join(away)} puts its large files there too and not beside the other files, "
+            f"so a clone of that remote needs {mask_url(url)} as well. Keep both, or make a full second copy from a clone of its own, set up for that remote")
+
+
+def away_from_the_agent() -> "str | None":
+    """:func:`other_places` for the agent this repository is set up with."""
+    return None if _for_all_repositories() else other_places(repository_remotes(), url_from_args(_args_used()))
+
+
+def asked_by_ssh() -> "list[str]":
+    """The ``seafile://`` remotes for which Git LFS first starts ``ssh``: without an LFS address of its own such a remote is taken for one of ssh, to a computer called ``seafile`` (W797)."""
+    if _git("config", "--get", "lfs.sshtransfer")[0].lower() == "never" or _for_all_repositories():
+        return []
+    return sorted({name for name, url in repository_remotes() if re.match(r"(?i)seafile://(?!https?:)", url) and not _git("config", "--get", f"remote.{name}.lfsurl")[0]})
 
 
 def lfs_agent_is_set() -> bool:
@@ -302,6 +350,10 @@ def run_lfs_setup(rest: list[str]) -> int:
         own_direction = _setting("--local", "--get", f"{AGENT}.direction")          # a direction set by hand is kept, as the path is (round 8, W167 row 9)
         if own_direction and own_direction != "both":
             report.note(f"keeping {AGENT}.direction = {own_direction}")
+        for name in ours_on_another():
+            if _git("config", "--local", "--unset-all", f"remote.{name}.lfsurl")[1] != 0:
+                raise RuntimeError(f"git could not take out remote.{name}.lfsurl; run 'git config --local --unset-all remote.{name}.lfsurl' and lfs-setup again")
+            report.note(f"{name} is no seafile:// remote now, so the setting that sent its large files to Seafile (remote.{name}.lfsurl) was taken out.")
         changed = [
             _set(f"{AGENT}.path", own_path or "git-remote-seafile"),
             _set(f"{AGENT}.args", before + agent_args(url)),
@@ -316,6 +368,7 @@ def run_lfs_setup(rest: list[str]) -> int:
             if everywhere and everywhere != "seafile":
                 report.note(f"lfs.standalonetransferagent was {everywhere}; it is now seafile.")
             changed.append(_set("lfs.standalonetransferagent", "seafile"))
+            changed.append(_select_for(ours)[0])          # not for the selection: without an address of its own Git LFS starts `ssh seafile` for such a remote (W797)
         elif ours:
             scoped, warnings = _select_for(ours)
             changed.append(scoped)
@@ -334,8 +387,10 @@ def run_lfs_setup(rest: list[str]) -> int:
         if any(changed) else
         f"Git LFS in this repository already stores large files in {mask_url(url)}; nothing to change."
     )
-    for text in warnings if everywhere != "seafile" else []:          # an agent selected for every remote wins over all of these
+    for text in warnings if others and everywhere != "seafile" else []:          # an agent selected for every remote wins over all of these
         report.warn(text)
+    if away := other_places(remotes, url):
+        report.warn(away)
     if mixed:
         report.warn(f"a remote with a seafile:// URL has another address too, {', '.join(mixed)}. Git LFS has one destination for a remote: its large files go to Seafile only, and a clone from "
                     "the other address could not resolve them. To keep them apart, give each address a remote of its own and run lfs-setup again")

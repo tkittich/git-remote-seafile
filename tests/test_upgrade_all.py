@@ -328,6 +328,71 @@ class AFolderThatCannotBeRead(TwoRepositories):
                     upgrade_all.find(self.client, self.rid)
 
 
+class OneShortListing(TwoRepositories):
+    """W798, W799: one answer that lacks one name, at every listing of one folder; every other answer is right."""
+
+    def asked_with_one_short(self, folder: str, name: str, run):
+        """What *run* gives with *name* left out of the first, second... listing of *folder*, until there is no such listing."""
+        real, before = SeafileClient.list_dir_checked, dict(self.files)
+        for at in range(1, 30):
+            asked = []
+
+            def short(client, repo_id, path, *args, asked=asked, at=at, **kwargs):
+                found = real(client, repo_id, path, *args, **kwargs)
+                asked += [path] if path.rstrip("/") == folder else []
+                return [e for e in found if e.get("name") != name] if found and path.rstrip("/") == folder and len(asked) == at else found
+            self.files.clear()
+            self.files.update(before)
+            with patch.object(SeafileClient, "list_dir_checked", short):
+                got = run()
+            yield got
+            if len(asked) < at:
+                self.assertGreater(at, 2, "asked once and believed")
+                return
+        self.fail("no end of listings")
+
+    def test_a_copy_called_complete_is_complete(self):
+        for name in ("refs", "objects", "HEAD"):
+            self.files[f"{REPO}/HEAD"] = b"ref: refs/heads/main\n"
+            whole = {k[len(REPO):]: v for k, v in self.files.items() if k.startswith(REPO + "/")}
+            for copied in self.asked_with_one_short(REPO, name, lambda: backup.copy(self.client, self.rid, REPO, say=lambda text: None)):
+                held = {k[len(copied):]: v for k, v in self.files.items() if k.startswith(copied + "/")}
+                self.assertIsNotNone(held.pop("/" + backup.DONE_FILE))
+                self.assertEqual(held, whole)
+
+    def test_no_repository_is_left_out_of_all(self):
+        for folder, name in (("", "team"), ("/team", "other"), (OTHER, "objects"), (OTHER, "refs"), (f"{OTHER}/objects", "pack")):
+            for found in self.asked_with_one_short(folder, name, lambda: upgrade_all.find(self.client, self.rid)):
+                self.assertEqual((found.repositories, found.stores), ([REPO, OTHER], ["/store"]))
+
+    def test_a_copy_in_use_is_not_called_a_backup(self):
+        copied = backup.copy(self.client, self.rid, REPO, say=lambda text: None)
+        self.files[f"{copied}/log/0/0000000000"] = b"x"
+        for name in (backup.DONE_FILE, "log"):
+            for used in self.asked_with_one_short(copied, name, lambda: backup.used(self.client, self.rid, copied)):
+                self.assertTrue(used)
+        del self.files[f"{copied}/log/0/0000000000"]
+        self.files[f"{copied}/fresh.txt"] = b"written later"
+
+        def asked() -> bool:
+            self.stub.mtimes.update({(self.rid, f"{copied}/{name}"): when for name, when in ((backup.DONE_FILE, 2_000_000_000), ("fresh.txt", 2_000_000_100))})
+            return backup.used(self.client, self.rid, copied)
+        for name in (backup.DONE_FILE, "fresh.txt"):
+            for used in self.asked_with_one_short(copied, name, asked):
+                self.assertTrue(used)
+
+    def test_a_branch_of_an_older_version_is_not_nothing_to_do(self):
+        self.upgrade()
+        self.files[f"{REPO}/refs/heads/late"] = b"1" * 40
+        for state, _lines in self.asked_with_one_short(f"{REPO}/refs/heads", "late", lambda: upgrade2.describe(self.client, self.rid, REPO)):
+            self.assertEqual(state, "strays")
+        del self.files[f"{REPO}/refs/heads/late"]
+        self.files[f"{REPO}/refs/heads/feat/x"] = b"1" * 40
+        for folder, name in ((f"{REPO}/refs/heads", "feat"), (f"{REPO}/refs/heads/feat", "x")):
+            for state, _lines in self.asked_with_one_short(folder, name, lambda: upgrade2.describe(self.client, self.rid, REPO)):
+                self.assertEqual(state, "strays")
+
+
 class AnEmptyCopy(UpgradeCase):
     def test_a_folder_that_lists_nothing_is_not_copied_and_marked_complete(self):
         """W385."""

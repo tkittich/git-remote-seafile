@@ -445,7 +445,7 @@ The helper makes no TLS decisions of its own: there is deliberately no `verify` 
 | `REQUESTS_CA_BUNDLE` | Path to a CA bundle — the usual answer for a **self-hosted instance with a private CA** |
 | `SSL_CERT_FILE` | Path to a CA bundle, honoured as an alternative |
 | `HTTPS_PROXY` / `HTTP_PROXY` | Proxy URL for outbound requests |
-| `NO_PROXY` | Comma-separated hosts that bypass the proxy; **include your Seafile host** if it is internal |
+| `NO_PROXY` | Comma-separated hosts that bypass the proxy; **include your Seafile host** if it is internal (`localhost` always bypasses it) |
 
 ```bash
 # A self-hosted server with an internal CA, reached through a proxy
@@ -648,7 +648,7 @@ git push origin main
 ```
 
 > [!WARNING]
-> **If you also use Git LFS, a remote with two addresses splits your objects.** Git LFS has one destination for a remote, so the large files go to Seafile only and GitHub gets LFS pointers with no objects behind them. Give each address a remote of its own and run `git-remote-seafile lfs-setup`: each then keeps its own large files (§11.1).
+> **If you also use Git LFS, a remote with two addresses splits your objects.** Git LFS has one destination for a remote, so the large files go to Seafile only and GitHub gets LFS pointers with no objects behind them. Give each address a remote of its own and run `git-remote-seafile lfs-setup`: GitHub then keeps its own large files (§11.1). **Two `seafile://` remotes do not:** a repository has one Seafile place for large files, so a push to the second remote leaves its large files at the first (`lfs-setup` and `doctor` name it). Do not delete the first; for a full second copy, push from a second clone that is set up for the second remote.
 
 ---
 
@@ -772,6 +772,8 @@ git config lfs.customtransfer.seafile.args "lfs-transfer seafile://code/myprojec
 #    lfs-setup does this for you.
 git config lfs.customtransfer.seafile.direction both
 git config lfs.standalonetransferagent seafile
+#    a label for Git LFS (see below); without it Git LFS first tries "ssh seafile"
+git config remote.origin.lfsurl https://seafile.invalid
 
 # 2. Track large files
 git lfs track "*.bin" "*.weights" "*.mp4"
@@ -789,7 +791,11 @@ git commit -m "chore: configure Git LFS for Seafile"
 > ```
 > Git LFS selects an agent for one remote by that remote's **LFS address**, and a `seafile://` remote has none, so the first line gives it one. It is a label: nothing is ever sent to it (`.invalid` never resolves), and your Seafile server's own address there does not work. An `lfs.url` (also in `.lfsconfig`) wins over it for every remote; `lfs-setup` warns about one. Leave the `lfs.customtransfer.seafile.*` settings in place: they define the agent this key selects.
 >
+> If you point a remote at another kind of server later (`git remote set-url origin <GitHub address>`), run `git-remote-seafile lfs-setup` again: until then the large files of that remote still go to Seafile. `doctor` names such a remote.
+>
 > Two things the snippet above does not say. First, `lfs.customtransfer.seafile.args` names the destination library a **second** time, so changing the push remote does not update it; a stale library name there surfaces only when a large file is actually transferred. Second, `lfs.customtransfer.seafile.concurrent` defaults to `true`, so Git LFS runs several agent processes at once — safe here, because each process gets its own scratch directory and transfers a disjoint set of objects, and the LFS path takes no repository lock.
+
+**`git lfs prune --verify-remote` verifies nothing here.** Git LFS says "verified with remote" of every file without asking this program, so prune only what `git-remote-seafile doctor` finds whole or what another copy holds.
 
 Run `git lfs install` once on each machine first. Without it `git lfs track` reports success and the files go into git whole.
 

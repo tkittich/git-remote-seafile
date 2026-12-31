@@ -8,7 +8,7 @@ import re
 import sys
 import unicodedata
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from .. import git_util
 from . import common
@@ -112,8 +112,8 @@ _NOTED = "seafile-unmatched-excludes"
 
 def noted_unmatched(vault: Path) -> "list[str]":
     try:
-        return (vault / ".git" / _NOTED).read_text(encoding="utf-8").split("\n")
-    except (OSError, UnicodeError):
+        return (vault / ".git" / _NOTED).read_text(encoding="utf-8", errors="surrogateescape").split("\n")
+    except OSError:
         return []          # nothing noted yet (or it cannot be read: the pattern is then warned about once more, which is the safe side)
 
 
@@ -123,7 +123,7 @@ def note_unmatched(vault: Path, typed: "list[tuple[str, str, bool]]") -> None:
     if now == "\n".join(noted_unmatched(vault)) or not (vault / ".git").is_dir():
         return
     try:
-        git_util.write_atomic(vault / ".git" / _NOTED, now.encode("utf-8"))
+        git_util.write_atomic(vault / ".git" / _NOTED, now.encode("utf-8", "surrogateescape"))
     except OSError as exc:
         print(f"Note: what was said about unmatched excludes could not be remembered ({exc}); the next run says it again")
 
@@ -210,12 +210,21 @@ def _changed_kind_since(work_tree: Path, entries: "list[str]", nested: "list[str
     return found | {path for path in above if prewrite.is_no_folder(work_tree / path)}
 
 
+class _Look(NamedTuple):
+    """What one listing of the source said, for the next one."""
+    changed: "set[str]"          # another kind than the listing had
+    went: "set[str]"             # gone since the run began
+    more_went: bool              # more than at the listing before
+    told: bool                   # that no further listing is made for those
+
+
 def stageable_paths(
     git_dir: Path,
     work_tree: Path,
     nested_out: "list[str] | None" = None,
     warnings_out: "list[str] | None" = None,
-    seen: "tuple[set[str], ...]" = (),
+    seen: "tuple[_Look, ...]" = (),
+    gone_before: "set[str] | None" = None,
 ) -> list[str]:
     """Every path ``git add -A -f .`` would consider, as the index spells it.
 
@@ -231,6 +240,9 @@ def stageable_paths(
     ``--deleted`` entries are dropped: they are in the index but gone from disk,
     and a pathspec naming a missing file makes ``git add`` fail outright ("did
     not match any files") rather than staging the deletion.
+
+    *gone_before* is what was gone just before: a file that goes away while the tree is listed may have been renamed to where the listing had already been, and was
+    then stored under neither name (W801), so the tree is listed again.
     """
     from . import embedded
     given = list(nested_out or [])
@@ -245,6 +257,7 @@ def stageable_paths(
             deleted.add(path.rstrip("/"))
         if said == "unreadable" and warnings_out is not None:
             warnings_out.append(path)
+    went = deleted - gone_before if gone_before is not None else set()
     entries = [entry for entry in listing.split("\0") if entry]
     deleted.update(prewrite.behind_a_link(work_tree, entries))
     if nested_out is not None:
@@ -257,12 +270,20 @@ def stageable_paths(
         if warnings_out is not None:
             warnings_out.extend(path for path in unknown if path not in deleted)
         changed = _changed_kind_since(work_tree, entries, nested_out, retyped, repos, deleted)
-        if changed and changed not in seen[-1:]:
-            if len(seen) >= 5:
+        before = seen[-1] if seen else _Look(set(), set(), False, False)
+        more_went, told = bool(went - before.went), before.told
+        again = more_went
+        if again and sum(look.more_went for look in seen) >= 3:          # a program that deletes all the time must not keep the run from ending
+            if not told:
+                told = True
+                print(f"Note: files kept going away while the source was listed ({', '.join(sorted(went)[:5])}); one that was renamed in that moment is in the next snapshot", flush=True)
+            again = False
+        if again or changed and changed != before.changed:
+            if sum(bool(look.changed) for look in seen) >= 5 and changed:
                 raise common.SnapshotError(f"files keep becoming folders, or folders files, while the source is listed: {', '.join(sorted(changed)[:10])}. Nothing was stored; run it again when "
                                            "the program that writes there has ended, or leave them out with --exclude")
             nested_out[:] = given
-            return stageable_paths(git_dir, work_tree, nested_out, warnings_out, (*seen, changed))
+            return stageable_paths(git_dir, work_tree, nested_out, warnings_out, (*seen, _Look(changed, went, more_went, told)), gone_before)
         if retyped:
             nested_out.extend(repo for repo in repos if repo not in deleted)          # behind a link now: not of this source
             entries = [e for e in entries if e not in set(retyped)]
@@ -273,8 +294,13 @@ def stageable_paths(
     ]
 
 
-def _not_stored(work_tree: Path, kept: "set[str]", indexed: "list[str]", folded: bool) -> "list[str]":
-    """The paths this run decided to store that are not in the index though the disk does not say they are gone.
+def _say_gone(paths: "list[str]") -> None:
+    print(f"\nNote: {len(paths)} file(s) were there when the run listed the tree and not when it stored them, and are not in this snapshot (first: {paths[0]}). "
+          "If they were renamed or saved again meanwhile, the next snapshot has them.")
+
+
+def _not_stored(work_tree: Path, kept: "set[str]", indexed: "list[str]", folded: bool) -> "tuple[list[str], list[str]]":
+    """The paths this run decided to store that are not in the index: those the disk does not say are gone, and those that are.
 
     The net under every step between the first listing and the index: a folder whose rights went away for a moment was in the first and not in the second, and its files were left out with
     exit 0 (W769)."""
@@ -283,17 +309,22 @@ def _not_stored(work_tree: Path, kept: "set[str]", indexed: "list[str]", folded:
         return prewrite.ignorecase_key(path) if folded else path
 
     there = {key(path) for path in indexed}
-    return [path for path in sorted(kept) if key(path) not in there and prewrite.lstat_says(work_tree / path) != "gone"]
+    missing = [path for path in sorted(kept) if key(path) not in there]
+    gone = [path for path in missing if prewrite.lstat_says(work_tree / path) == "gone"]
+    left = set(gone)
+    return [path for path in missing if path not in left], gone
 
 
 def _store_what_was_missed(git_dir: Path, work_tree: Path, kept: "set[str]", indexed: "list[str]", folded: bool) -> "list[str]":
     """Give what :func:`_not_stored` finds a second try, for a lock file or a journal comes and goes.  Returns the paths that cannot be read; one that can and is not stored ends the run."""
     from . import payload_restore
-    missed = _not_stored(work_tree, kept, indexed, folded)
+    missed, gone = _not_stored(work_tree, kept, indexed, folded)
+    if gone:          # new in this run, so git's list of deleted files does not know it: it may have been renamed to where the listing had been (W801)
+        _say_gone(gone)
     files = [path for path in missed if os.path.isfile(payload_restore.extended_path(work_tree / path)) and not os.path.islink(payload_restore.extended_path(work_tree / path))]
     if files:
         gitrun.git(git_dir, work_tree, ["update-index", "--add", "--remove", "-z", "--stdin"], cwd=work_tree, stdin="\0".join(files) + "\0", check=False)
-        missed = _not_stored(work_tree, set(missed), gitrun.git(git_dir, work_tree, ["ls-files", "-z"], cwd=work_tree).stdout.split("\0"), folded)
+        missed, _gone = _not_stored(work_tree, set(missed), gitrun.git(git_dir, work_tree, ["ls-files", "-z"], cwd=work_tree).stdout.split("\0"), folded)
     changed = [path for path in missed if prewrite.lstat_says(work_tree / path) == "there" and os.access(payload_restore.extended_path(work_tree / path), os.R_OK, **({"follow_symlinks": False} if os.access in os.supports_follow_symlinks else {}))]
     if changed:
         raise common.SnapshotError(f"{len(changed)} path(s) changed while the run was in progress (a file that became a folder or a link, or one that came and went), so they are not in the snapshot: "
@@ -358,7 +389,7 @@ def build_snapshot(
     folders_not_text = embedded.say_names_that_are_not_text(seen.not_text)
     filtered = bool(excludes or skip_paths or reserved or probe_debris or behind_junction)
     excluded: list[str] = []
-    unreadable: list[str] = prewrite.unstattable_entries(git_dir, work_tree)
+    unreadable, gone_before = prewrite.unstattable_entries(git_dir, work_tree)
     prewritten = False
     # After a pre-write the final add writes no object, so growth cannot show it
     # is alive; its limit follows the time the write pass took.
@@ -398,7 +429,7 @@ def build_snapshot(
         unaddressable: "set[str]" = set()
         candidates = stageable_paths(
             git_dir, work_tree, nested_out=nested,
-            warnings_out=unreadable,
+            warnings_out=unreadable, gone_before=gone_before,
         )
         if behind_junction is not None:
             dropped = [p for p in candidates if behind_junction(p)] + [
@@ -470,8 +501,7 @@ def build_snapshot(
             if drop_first:
                 kept_set -= set(drop_first)
                 drop_from_index(git_dir, work_tree, drop_first)
-                print(f"\nNote: {len(drop_first)} file(s) were there when the run listed the tree and not when it stored them, and are not in this snapshot (first: {drop_first[0]}). "
-                      "If they were renamed or saved again meanwhile, the next snapshot has them.")
+                _say_gone(drop_first)
             for stage_args, stage_stdin in commands:
                 def stage_once(a: list[str] = stage_args, i: str = stage_stdin) -> Any:
                     return gitrun.git(
@@ -802,13 +832,13 @@ def suggest_excludes(
     flags = " ".join(f"--exclude {p!r}" for p in found)
     told = git_dir / _ADVISED
     try:
-        before = set(told.read_text(encoding="utf-8").split("\n"))
-    except (OSError, UnicodeError):          # damaged, it ended every run in a traceback; unread, the advice is given once more
+        before = set(told.read_text(encoding="utf-8", errors="surrogateescape").split("\n"))
+    except OSError:          # unread, the advice is given once more
         before = set()
     label = "Warning" if set(found) - before else "Note"          # said before, and chosen again by running on: not a failed job every night
     if remember and git_dir.is_dir() and before != set(found):
         try:
-            git_util.write_atomic(told, "\n".join(found).encode("utf-8"))
+            git_util.write_atomic(told, "\n".join(found).encode("utf-8", "surrogateescape"))
         except OSError as exc:
             print(f"Note: what was advised about build output could not be remembered ({exc}); the next run says it again")
     print(

@@ -23,7 +23,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import Literal
 
-from ..git_util import leads_elsewhere, write_atomic
+from ..git_util import leads_elsewhere, opened_as_another, write_atomic  # noqa: F401
 from ..url import shell_quote
 
 Flavor = Literal["windows", "posix"]
@@ -189,9 +189,9 @@ class Roots:
 
     def add(self, name: str, folder: str) -> None:
         check_root_name(name)
-        roots = self.load()
+        roots = {other: held for other, held in self.load().items() if other == name or not one_path(os.path.realpath(held), os.path.realpath(folder))}          # one folder, one name (W793)
         old = roots.get(name)
-        if old is not None and os.path.isdir(old) and not one_path(os.path.realpath(old), os.path.realpath(folder)):
+        if old is not None and os.path.isdir(old) and marked_as(old) in ("", name) and not one_path(os.path.realpath(old), os.path.realpath(folder)):
             raise NamesError(f'"{name}" is already the root of {old} on this machine', f"choose another name: sfblob root {name}2 {shell_quote(folder)}   or, to give this folder the name, delete {os.path.join(old, MARKER)} and then: sfblob root {name} --remove")
         roots[name] = os.path.realpath(folder)
         self._save(roots)
@@ -217,6 +217,12 @@ class Roots:
             except OSError:
                 pass
             raise
+
+
+def marked_as(folder: str) -> str:
+    """The root *folder* itself is marked as; ``""`` without a marker."""
+    text = default_reader(PurePath(folder))
+    return "" if text is None else parse_marker(text, folder)
 
 
 def default_registry_path() -> Path:
@@ -395,20 +401,17 @@ def long_path(path: str) -> str:
     return str(extended_path(Path(path)))
 
 
-def opened_as_another(path: str) -> "str | None":
-    """The part of *path* that is listed in its folder under a name Windows does not open (a dot or a blank at the end): the path leads to the entry without it.  A shell fills in such names (W786)."""
-    if os.name != "nt" or path.startswith("\\\\?\\"):
+def reached_by_a_short_name(root: str, target: str) -> "str | None":
+    """The first entry on the way from *root* to *target* that is there under another name: Windows opens ``longfilename.txt`` for the ``LONGFI~1.TXT`` a name from Linux may spell (W792)."""
+    if os.name != "nt":
         return None
-    head = path
-    while head and os.path.dirname(head) != head:
-        head, leaf = os.path.split(head)
-        if leaf[-1:] in (".", " ") and leaf.strip(". "):
-            try:
-                for listed in os.listdir(head):
-                    if fold(listed) == fold(leaf):          # Windows tells no case apart, and a person types either
-                        return os.path.join(head, listed)
-            except OSError:          # the walk says what cannot be listed
-                continue
+    here = Path(root)
+    for part in Path(target).relative_to(here).parts:
+        here = here / part
+        if re.search(r"~\d", part) and os.path.lexists(here) and not is_link_or_junction(here):
+            listed = os.path.basename(os.path.realpath(here))
+            if fold(listed) != fold(part):
+                return str(here.with_name(listed))
     return None
 
 

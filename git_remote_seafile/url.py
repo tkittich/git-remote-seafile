@@ -156,6 +156,14 @@ def host_of(parsed: "ParseResult | SplitResult") -> str:
     return _lower_name(parsed.netloc.rpartition("@")[2].partition(":")[0])
 
 
+def on_this_computer(address: str) -> bool:
+    """Whether a request to *address* stays on this computer, so that no proxy may see it: a login over plain HTTP is allowed there for that reason alone (W795)."""
+    try:
+        return is_loopback_host(urlparse(address).hostname or "")
+    except ValueError:
+        return False
+
+
 def is_loopback_host(host: str) -> bool:
     """True for ``localhost`` and for a loopback *address* (127.0.0.0/8, ::1), never for a name.
 
@@ -202,8 +210,13 @@ def _bracketed(host: str) -> str:
 
 
 def _pasted(url: str) -> str:
-    """*url* without blanks before it: they came with a paste, and name no other place."""
-    return re.sub(r"(?i)^\s+(?=(?:seafile|https?):)", "", url)
+    """*url* without what a paste or a slip adds and no place needs: blanks before it, and a slash too many behind ``seafile://`` where a login follows (``seafile:///me:password@host``
+    is read as with two, and the password was printed, W794)."""
+    url = re.sub(r"(?i)^\s+(?=(?:seafile|https?):)", "", url)
+    more = re.match(r"(?i)(seafile://)/+", url)
+    if more and ":" in unquote(_at_the_host(re.sub("(?i)^https?:/*", "", url[more.end():]))[0] or ""):
+        return more[1] + url[more.end():]
+    return url
 
 
 def _scheme_as_kept(url: str) -> str:

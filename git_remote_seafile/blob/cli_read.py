@@ -21,7 +21,7 @@ from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Sessio
                               require_write, session_of)
 from .store import DestinationExists, NotInStore, NotWritten, ReadBackMismatch, Store, StoreError, StoreTransportError
 from .names import is_link_or_junction
-from .cli_common import (EXIT_PARTIAL, EXIT_TRANSPORT, Machine, Printer, as_typed, _candidates, _pure, _quote, _sha256, _size, deleted_since, reading_at, say_deleted_since, _what, _who_wrote)
+from .cli_common import (EXIT_PARTIAL, EXIT_TRANSPORT, Machine, Printer, another_answers, as_typed, by_a_short_name, _candidates, _pure, _quote, _sha256, _size, deleted_since, reading_at, say_deleted_since, _what, _who_wrote)
 
 
 # ---- reading a name -----------------------------------------------------------------------------------------------------------------------------------
@@ -32,6 +32,7 @@ class _Target:
     route: str                                  # "path" or "name"
     base: "str | None"                          # the typed absolute path (route "path")
     contents: bool = False
+    other: str = ""                             # what Windows opens for the stored name, when that is another file (``a.txt`` for ``a.txt.``, a long name for ``LONGFI~1.TXT``)
     top: bool = False                           # ``/``: the whole store, every form (``""`` otherwise means home: the names that do not start with ``+``)
 
 
@@ -46,19 +47,26 @@ def paths_under(view: "dict[str, Any]", name: str, home: bool = True) -> "list[s
 def _resolve(m: Machine, entry: "dict[str, Any]", view: "dict[str, Any]", typed: str, at: "str | None" = None, gone: "Sequence[str]" = ()) -> _Target:
     contents = typed.endswith("/") or typed.endswith("\\") or typed == "."
     trimmed = typed.rstrip("/\\") if typed not in ("/", "\\") else ""
-    absolute = m.realpath(os.path.join(m.cwd(), typed))
+    full, other = os.path.join(m.cwd(), typed), ""
+    as_path: "str | None" = None
+    absolute = m.realpath(full)
     try:
         as_path = names.name_of(absolute, flavor=m.flavor, home=m.realpath(m.home), wsl_mounts=m.wsl_mounts)
         spelled = as_typed(m, typed, as_path)
         if spelled is not None and paths_under(view, spelled):
+            other = "" if names.fold(spelled) == names.fold(as_path) else absolute
             as_path = spelled          # stored as it is typed: the disk's spelling may be another stored file's name (``docs/A.txt`` beside ``docs/a.txt``, W713)
+        elif another_answers(m, typed, as_path):          # not stored, and the disk's answer is the file beside it
+            as_path = None
     except NamesError:
         as_path = None
     if as_path is not None and typed not in ("/",) and paths_under(view, as_path) and not (typed.startswith("+") and not os.path.exists(absolute)):
-        return _Target(typed, as_path, "path", absolute, contents)
+        if m.flavor == "windows" and any(part[-1:] in (".", " ") for part in as_path.split("/")):          # nothing there yet: the write itself drops the dot
+            other = other or os.sep.join(part.rstrip(". ") or part for part in absolute.split(os.sep))
+        return _Target(typed, as_path, "path", absolute, contents, other)
     nm = trimmed.replace("\\", "/")
     if nm == "" and typed in ("/", "\\"):
-        return _Target(typed, "", "name", None, True, True)
+        return _Target(typed, "", "name", None, True, top=True)
     if paths_under(view, nm) and not (as_path and paths_under(dict.fromkeys(gone), as_path)):          # the file of this place was deleted since: another of that name is not it
         return _Target(typed, nm, "name", None, contents)
     if gone and any(paths_under(dict.fromkeys(gone), word) for word in (as_path, nm) if word):
@@ -92,7 +100,7 @@ def _two_files(m: Machine, tgt: _Target) -> "tuple[bool, tuple[PurePath, list[st
 
 def _lands_on_the_typed_file(m: Machine, tgt: _Target, output: str) -> bool:
     """Whether ``-o`` *output* puts what *tgt* names in the place of the file or folder typed: ``get x -o .`` in a folder with an ``x`` of its own (W595)."""
-    out = m.realpath(os.path.join(m.cwd(), output))
+    out = m.realpath(m.typed(output, to_write=True))
     into = os.path.isdir(out) or output.endswith(("/", "\\"))
     return _one_entry(_typed_place(m, tgt), os.path.join(out, tgt.name.split("/")[-1]) if into and not tgt.contents else out)
 
@@ -100,6 +108,8 @@ def _lands_on_the_typed_file(m: Machine, tgt: _Target, output: str) -> bool:
 def require_not_another_file(m: Machine, tgt: _Target) -> None:
     """For a command that replaces or hides: a word that names a file in the current folder and, only because that one is not stored, was taken for a stored name
     means one file to the person and another to the store.  ``get x --overwrite`` replaced the ``x`` under home, ``delete x`` hid it (W580)."""
+    if tgt.route == "path" and by_a_short_name(m, tgt.typed, tgt.name):
+        raise Refusal("short-name", f"{tgt.typed} is a short name of {tgt.name}; nothing was changed", "type the long name")
     two, own = _two_files(m, tgt)
     if not two:
         return
@@ -113,6 +123,10 @@ def _restore_rel(stored: str, name: str, contents: bool) -> "list[str]":
     return names.relative_to_leaf(stored, name, contents=contents)
 
 
+#: what works for a name that Windows reads as another
+ELSEWHERE = "a file goes under another name with 'sfblob get NAME -o FILE', what is in a folder with 'sfblob get NAME/ -o DIR'"
+
+
 def _destination(m: Machine, entry: "dict[str, Any]", tgt: "_Target", args: argparse.Namespace, stored: str, single: bool,
                  own: "tuple[PurePath, list[str]] | None") -> "tuple[str, PurePath]":
     """**The one place a ``get`` decides where a file goes**: ``(safe root, target)`` for the typed path, a typed name (into this machine's own place) and ``-o DIR`` / ``-o FILE``
@@ -120,12 +134,14 @@ def _destination(m: Machine, entry: "dict[str, Any]", tgt: "_Target", args: argp
     flavor = m.flavor
     suffix = stored.split("/") if tgt.name == "" else ([] if stored == tgt.name else stored[len(tgt.name):].lstrip("/").split("/"))
     if args.output:
-        out = m.realpath(os.path.join(m.cwd(), args.output))
+        out = m.realpath(m.typed(args.output, to_write=True))
         if single and len(args.paths) == 1 and not os.path.isdir(out) and not args.output.endswith(("/", "\\")):         # ``-o FILE``: this one file under the name the person gives it
             names.check_leaf(os.path.basename(out), flavor)
             return os.path.dirname(out), _pure(flavor)(out)
         rel = stored.split("/") if tgt.top else _restore_rel(stored, tgt.name, tgt.contents)
         return out, names.restore_path(rel, out, flavor)
+    if tgt.other:
+        raise NamesError(f"Windows takes that name for {tgt.other}, so nothing is written there: {ELSEWHERE}")
     if tgt.route == "path":
         base = tgt.base or ""
         if stored == tgt.name:                                                                        # one file typed by its path: its own folder is the root
@@ -247,9 +263,7 @@ def _get_by_hash(m: Machine, p: Printer, args: argparse.Namespace, store: Store)
     """``get sha256:HEX -o PATH``: the object with those bytes, whatever it is called (0.11 gave out these references, and scripts and git files still hold them)."""
     if not args.output or not all(x.startswith(refs.PREFIX) for x in args.paths):
         raise Refusal("needs-output", "a sha256: reference is not a place: it needs -o, and does not mix with paths", "sfblob get sha256:HEX -o FILE")
-    out = Path(args.output)
-    if not out.is_absolute():
-        out = Path(m.cwd()) / out
+    out = Path(m.typed(args.output, to_write=True))
     if len(args.paths) > 1 and not out.is_dir():
         raise Refusal("needs-output", f"{len(args.paths)} references need a folder", "sfblob get sha256:HEX sha256:HEX -o FOLDER")
     written = []
@@ -328,6 +342,41 @@ def cmd_cat(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     return cmd_get(m, p, args)
 
 
+def _of_another_root(folder: str, stored: str, seen: "dict[str, str]") -> str:
+    """The root *folder* is in by the nearest marker, when *stored* is not of that root: its files are not replaced by older ones of another name (W793).  Home may be a root too."""
+    first = stored.split("/")[0]
+    at = Path(folder)
+    while at != at.parent:
+        if str(at) not in seen:
+            try:
+                says = names.marked_as(str(at))
+                seen[str(at)] = f"+{says}" if says else ""
+            except NamesError:          # a marker nobody can read: some root's
+                seen[str(at)] = "another root (its marker file cannot be read)"
+        if seen[str(at)]:
+            return "" if seen[str(at)] == first else seen[str(at)]
+        at = at.parent
+    return ""
+
+
+def _short(listed: str) -> str:
+    return f"Windows takes that name for {_plain(listed)}, so nothing is written there: {ELSEWHERE}"
+
+
+def _require_that_root(tgt: _Target, folder: str, overwrite: bool) -> None:
+    """The list of roots says where ``+work`` is; the marker in that folder says what it is now.  ``get +work --overwrite`` replaced the files of a folder that had another name since (W793)."""
+    first = tgt.name.split("/")[0]
+    try:
+        says = names.marked_as(folder)
+    except NamesError as exc:
+        raise Refusal("marker", str(exc), exc.hint) from None
+    if says and says != first[1:]:
+        raise Refusal("root-moved", f"the folder this machine registered for {first} is +{says} now ({folder})", f"sfblob root {first[1:]} NEWFOLDER   or   sfblob get {_quote(tgt.typed)} -o DIR")
+    if not says and overwrite:
+        raise Refusal("root-moved", f"{folder} holds no {names.MARKER} file that says it is {first}, so it may be another folder now and nothing in it is replaced",
+                      f"if it is that folder: sfblob root {first[1:]} {_quote(folder)}   or   sfblob get {_quote(tgt.typed)} -o DIR")
+
+
 def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     sess = open_session(m, args.store)
     name, entry, store = sess.name, sess.entry, sess.store
@@ -351,6 +400,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     transport = False
     problems: "list[str]" = []
     results: "list[dict[str, Any]]" = []
+    marked: "dict[str, str]" = {}
     folded: "dict[str, list[tuple[str, str]]]" = {}          # case-folded destination -> every (stored name, destination) under it
     times = _FolderTimes()
     plans = [(typed, _resolve(m, entry, known, typed, args.at, gone)) for typed in args.paths]           # every typed word is resolved before anything is written
@@ -383,6 +433,8 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             if own is not None and tgt.name.startswith("+") and not os.path.isdir(own[0]):
                 first = tgt.name.split("/")[0]                          # a root whose registered folder is gone (moved or renamed): never recreate the old path
                 raise Refusal("root-moved", f"the folder this machine registered for {first} is not there ({own[0]})", f"sfblob root {first[1:]} NEWFOLDER   or   sfblob get {_quote(tgt.typed)} -o DIR")
+            if own is not None and tgt.name.startswith("+"):
+                _require_that_root(tgt, str(own[0]), bool(args.overwrite))
             if own is None:
                 first = tgt.name.split("/")[0]
                 if first.startswith("+") and first != "+abs":
@@ -390,7 +442,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 raise Refusal("needs-output", f"{tgt.name} is a name from outside your own place: it is not written anywhere by itself", f"sfblob get {_quote(tgt.typed)} -o DIR")
         matched = paths_under(view, tgt.name, home=not tgt.top)
         single = len(matched) == 1 and matched[0] == tgt.name
-        if args.output and matched and not (single and len(args.paths) == 1) and os.path.isfile(os.path.join(m.cwd(), args.output)):
+        if args.output and matched and not (single and len(args.paths) == 1) and os.path.isfile(m.typed(args.output, to_write=True)):
             raise Refusal("output-is-a-file", f"{args.output} is a file, and what is asked for goes into a folder", "sfblob get ... -o DIR with the name of a folder, or of one to be made")
         inside = [] if single else paths_under(folders, tgt.name, home=not tgt.top)
         if not args.dry_run and len(matched) >= 2:
@@ -420,6 +472,11 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 from ..snapshot.payload_restore import extended_path
                 dest_root, target = str(extended_path(Path(dest_root))), extended_path(Path(str(target)))
             tpath = Path(str(target))
+            if listed := names.reached_by_a_short_name(str(dest_root), str(target)):
+                problems.append(f"{stored}: {_short(listed)}")
+                failed += 1
+                results.append({"path": stored, "to": None, "status": "failed"})
+                continue
             line = f"restoring {stored} -> {shown}"
             if args.dry_run:
                 p.line(f"would restore {stored} -> {shown}")
@@ -445,6 +502,15 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                     problems.append(f"{tpath}: skipped, differs{by} ({advice})")
                     failed += 1
                     results.append({"path": stored, "to": str(tpath), "status": "skipped, differs"})
+                    continue
+                if not args.output and (root := _of_another_root(_plain(str(tpath.parent)), stored, marked)):
+                    if tpath.is_file() and not tpath.is_symlink() and _sha256(tpath) == h:
+                        skipped += 1
+                        results.append({"path": stored, "to": str(tpath), "status": "already there"})
+                        continue
+                    problems.append(f"{stored}: {shown} belongs to {root} now, so it is not replaced: -o DIR puts the copy elsewhere")
+                    failed += 1
+                    results.append({"path": stored, "to": str(tpath), "status": "failed"})
                     continue
                 if tpath.is_dir() and not tpath.is_symlink():
                     problems.append(f"{tpath}: is a folder here and a file in the store: -o DIR puts the copy elsewhere")
@@ -486,6 +552,8 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                     from ..snapshot.payload_restore import extended_path
                     dest_root, target = str(extended_path(Path(dest_root))), extended_path(Path(str(target)))
                 tpath = Path(str(target))
+                if listed := names.reached_by_a_short_name(str(dest_root), str(target)):
+                    raise OSError(_short(listed))
                 if tpath.is_symlink() or (tpath.exists() and (not tpath.is_dir() or is_link_or_junction(tpath))):
                     raise OSError(f"{tpath} is not a folder available for restore")
                 if args.dry_run or (stored == tgt.name and (tgt.contents or tgt.top)):

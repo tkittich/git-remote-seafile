@@ -23,7 +23,7 @@ import requests
 
 from .git_util import drop_leftovers
 from .report import CommandReport, Usage
-from .url import holds_login, is_loopback_host, normalize_netloc, shown_server
+from .url import holds_login, is_loopback_host, normalize_netloc, on_this_computer, shown_server
 
 OTP_HEADER = "X-SEAFILE-OTP"
 CONFIG_NAME = ".git-seafile.json"
@@ -102,6 +102,7 @@ def request_token(
             headers=headers,
             timeout=TIMEOUT_SECONDS,
             allow_redirects=False,
+            proxies={"http": "", "https": ""} if on_this_computer(server) else None,          # an empty one wins over HTTP_PROXY, which would have read the password (W795)
             auth=_no_netrc,          # an auth that changes nothing keeps requests from reading ~/.netrc and adding its password to this request (EDGE_CASES Y18)
         )
     except requests.RequestException as ex:

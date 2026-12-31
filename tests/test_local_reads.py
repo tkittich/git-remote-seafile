@@ -129,6 +129,7 @@ def _sites(hit) -> "set[str]":          # type: ignore[no-untyped-def]
 
 #: function -> the same, for a file that is opened and read in pieces.  One without a reason here simply raises.
 OPENED = {
+    "snapshot/restore_names.py:_same_link": "not the same: the difference stays an error",
     "snapshot/embedded.py:_can_be_read": "the file stays as git has it, the run says so, and the next one looks again",
     "blob/cache.py:_fsync_dir": "not flushed; the rename is there",
     "blob/cache.py:admit": "not flushed; it was read whole before",
@@ -415,7 +416,7 @@ class AFileThatCannotBeRead(Folder):
     def test_a_damaged_note_of_what_was_said_ends_no_run(self):
         vault_store.ensure_vault(self.at, "main")
         (self.at / ".git" / stage._NOTED).write_bytes(b"\xff\xfe\x00")
-        self.assertEqual(stage.noted_unmatched(self.at), [])
+        self.assertEqual(len(stage.noted_unmatched(self.at)), 1)          # the name of no pattern: the next is warned of again
         (self.at / ".git" / stage._ADVISED).write_bytes(b"\xff\xfe\x00")
         source = self.at / "src"
         source.mkdir()
@@ -554,6 +555,31 @@ class ARunsClock(unittest.TestCase):
             self.assertGreater(clock() - begun, 499)
         with mock.patch("time.time", return_value=begun + 86400):          # the machine slept: ``monotonic`` may have stood still
             self.assertGreater(clock() - begun, 86399)
+
+
+class ALookThatDecides(unittest.TestCase):
+    """W800, W802: the two shapes that gave a wrong answer for one that could not be had."""
+
+    FOLDER = pathlib.Path(__file__).resolve().parent.parent / "git_remote_seafile" / "snapshot"
+
+    def test_nothing_that_decides_what_is_stored_asks_exists(self):
+        """From Python 3.14 ``exists``, ``is_dir`` and ``is_file`` answer no for any error: ``prewrite.lstat_says`` tells the three apart."""
+        known = {"first_run.py": ["(parent / marker).is_file()", '(vault / ".git").exists()'], "stage.py": ['(vault / ".git").is_dir()', "git_dir.is_dir()"]}          # no project file: kept; the vault, not the source
+        for name in ("embedded.py", "first_run.py", "prewrite.py", "stage.py", "payload_upload.py"):
+            tree = ast.parse((self.FOLDER / name).read_text(encoding="utf-8"))
+            found = [ast.unparse(node).replace("'", '"') for node in ast.walk(tree)
+                     if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ("exists", "is_dir", "is_file") and not node.args and not node.keywords]          # with a keyword it is an entry of a listing
+            with self.subTest(name):
+                self.assertEqual(sorted(found), sorted(known.get(name, [])))
+
+    def test_what_git_answers_is_never_changed_on_the_way(self):
+        """A name read with ``errors="replace"`` is another name: an exclude that is no UTF-8 matched nothing on the next run."""
+        for path in sorted(self.FOLDER.glob("*.py")):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Call):
+                    words = {k.arg: ast.unparse(k.value) for k in node.keywords}
+                    with self.subTest(f"{path.name}:{node.lineno}"):
+                        self.assertFalse(words.get("text") == "True" and words.get("errors") == "'replace'", 'decode with errors="surrogateescape"')
 
 
 if __name__ == "__main__":

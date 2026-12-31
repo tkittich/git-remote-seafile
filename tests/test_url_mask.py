@@ -315,6 +315,16 @@ class NoPasswordInAMessage(unittest.TestCase):
             self.assertEqual(url.mask_url(plain), plain)
         self.assertEqual(url.parse_seafile_url("seafile:///host:8443/team@files/x").library_name, "team@files")
 
+    def test_a_slash_too_many_shows_no_password(self):
+        """W794: ``seafile:///me:password@host/lib`` is read as with two slashes, and doctor, gc and lfs-setup printed the password; lfs-setup kept it."""
+        for slashes in ("///", "////", "/////"):
+            for server in ("host.example", "https://host.example"):
+                typed = "seafile:" + slashes + server.replace("host", "me:s3cret@host") + "/lib/x"
+                with self.subTest(typed=typed):
+                    for made in (url.mask_url, url.without_password, url.typed_address):
+                        self.assertNotIn("s3cret", made(typed))
+                    self.assertEqual(url._place(url.without_password(typed)), url._place("seafile://https://host.example/lib/x"))
+
     def test_the_address_of_a_library_stays_that_library_with_a_path_behind_it(self):
         """W706: ``my.lib/team`` is a library and a folder, and with one folder more ``my.lib`` was read as a server."""
         for typed, base in (("seafile://my.lib/team", "seafile://https://srv.example/my.lib"), ("seafile://team@files/team", "seafile://https://srv.example/team@files"),

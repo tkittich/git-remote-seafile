@@ -234,7 +234,8 @@ def open_session(m: "Machine", given: "str | None") -> Session:
             raise Refusal("no-store", "no store is set up on this machine", "sfblob init seafile://LIBRARY/FOLDER")
         raise Refusal("which-store", "which store?", "add " + " or ".join(f"--store {n}" for n in sorted(stores)) + " to the command")
     if name not in stores:
-        raise Refusal("unknown-store", f"no store named {name!r} on this machine", "sfblob init seafile://LIBRARY/FOLDER" if not stores else "use one of: " + ", ".join(sorted(stores)))
+        said = "of the name given (not shown here, for it may hold a password)" if "@" in name or "%40" in name else f"named {name!r}"
+        raise Refusal("unknown-store", f"no store {said} on this machine", "sfblob init seafile://LIBRARY/FOLDER" if not stores else "use one of: " + ", ".join(sorted(stores)))
     sess = session_of(m, name, stores[name])
     if given:
         sess.store.typed_store = given          # for the few warnings the writer and ``recover`` write themselves

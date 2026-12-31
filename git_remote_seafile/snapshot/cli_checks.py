@@ -336,7 +336,8 @@ def add_default_excludes(args: argparse.Namespace, source: Path, exclude: "list[
             print(f"Note: --default-excludes keeps '*.pyc' for this run: {held}. Pass --exclude '*.pyc' to leave it out anyway.", flush=True)
         else:
             derived.append("*.pyc")
-    exclude.extend(d for d in derived if d not in exclude)
+    derived[:] = [d for d in derived if d not in exclude]          # what a person typed in the same words stays theirs, and is remembered (W800)
+    exclude.extend(derived)
 
 
 def check_code_remote_is_git_remote(source: Path, name: str) -> None:

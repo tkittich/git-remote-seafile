@@ -540,14 +540,15 @@ def release_links_that_became_files(git_dir: Path, work_tree: Path) -> list[str]
     return released
 
 
-def unstattable_entries(git_dir: Path, work_tree: Path) -> list[str]:
-    """Index paths git calls deleted although the file system did not say they are gone.
+def unstattable_entries(git_dir: Path, work_tree: Path) -> "tuple[list[str], set[str]]":
+    """Index paths git calls deleted although the file system did not say they are gone, and those that are gone.
 
     ``ls-files --deleted`` lists a path for any ``lstat`` error and exits 0, so a folder that lost
     its search bit, or a share that answers with an I/O error, dropped its files from the snapshot
     (or kept their old content) with exit 0 (review r55)."""
     listed = gitrun.git(git_dir, work_tree, ["ls-files", "-z", "--deleted"], cwd=work_tree).stdout
-    return [path for path in filter(None, listed.split("\0")) if lstat_says(work_tree / path) == "unreadable"]
+    said = {path: lstat_says(work_tree / path) for path in filter(None, listed.split("\0"))}
+    return [path for path, what in said.items() if what == "unreadable"], {path.rstrip("/") for path, what in said.items() if what != "there"}
 
 
 class AnchoredExclude(str):

@@ -44,7 +44,7 @@ def is_reproducible_directory(source: Path, rel: str) -> bool:
     means no: the directory is captured and named (REVIEW.be01e37 sonnet D1).
     """
     parts = rel.split("/")[:-1]
-    if any((source.joinpath(*parts[:i]) / ".git").exists() for i in range(1, len(parts) + 1)):
+    if any(prewrite.lstat_says(source.joinpath(*parts[:i]) / ".git") != "gone" for i in range(1, len(parts) + 1)):
         return False    # inside an embedded repository the outer one is silent: cannot tell (c305b0a fable-S4-1)
     if _holds_a_repository(source / rel, time.monotonic() + _MEASURE_SECONDS):
         return False    # a repository at or below it: git ignoring the folder says nothing about what that repository holds, and cannot tell means no

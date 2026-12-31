@@ -32,6 +32,46 @@ def _resp(status=200, body=None, headers=None):
     return r
 
 
+class ALoginThatStaysHere(unittest.TestCase):
+    def test_no_proxy_sees_a_request_to_this_computer(self):
+        """W795: plain HTTP is allowed to a loopback address because nobody is on the way; with HTTP_PROXY set the proxy was, and got the password and the token."""
+        import http.server
+        import threading
+
+        from git_remote_seafile.client import SeafileClient
+        from git_remote_seafile.login import request_token
+        seen: "dict[str, list[str]]" = {"proxy": [], "server": []}
+
+        def serve(who: str) -> str:
+            class Handler(http.server.BaseHTTPRequestHandler):
+                def do_GET(self) -> None:
+                    self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                    seen[who].append(self.path)
+                    body = b'{"token": "t"}'
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                do_POST = do_GET
+
+                def log_message(self, *args: object) -> None:
+                    pass
+            server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+            return f"127.0.0.1:{server.server_address[1]}"
+        proxy, here = serve("proxy"), serve("server")
+        with patch.dict(os.environ, {"HTTP_PROXY": f"http://{proxy}", "http_proxy": f"http://{proxy}", "ALL_PROXY": f"http://{proxy}", "NO_PROXY": "", "no_proxy": ""}):
+            self.assertEqual(request_token(f"http://{here}", "me", "made-up").status_code, 200)
+            client = SeafileClient(server_url=f"http://{here}", token="made-up")
+            for session in (client.session, client._file_session):
+                self.assertEqual(session.get(f"http://{here}/api2/x").status_code, 200)
+            self.assertEqual((seen["proxy"], len(seen["server"])), ([], 3))
+            self.assertEqual(client._file_session.get("http://seafile.example/x").status_code, 200)          # any other host as before
+        self.assertEqual(seen["proxy"], ["http://seafile.example/x"])
+
+
 class _Fixture(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()

@@ -10,7 +10,7 @@ from typing import Any, Callable
 
 from . import repolog
 from .client import SeafileAPIError, SeafileClient
-from .listing import entries_of
+from .listing import agreed_entries, entries_of
 
 SUFFIX = ".pre-0.12"
 #: the copy of a repository or store that is the whole library lives in a folder of this name inside it
@@ -28,13 +28,18 @@ def _listing(client: SeafileClient, repo_id: str, folder: str) -> "list[dict[str
     return [e for e in entries_of(client, repo_id, folder) if e.get("name")]
 
 
+def _top(client: SeafileClient, repo_id: str, folder: str) -> "list[dict[str, Any]]":
+    """What *folder* itself holds, asked until the answers agree: a copy made from one short answer lacked all branches or packfiles, matched that answer, and was marked complete (W798)."""
+    return [e for e in agreed_entries(client, repo_id, folder) if e.get("name")]
+
+
 def tree(client: SeafileClient, repo_id: str, folder: str, skip: "tuple[str, ...]" = ()) -> "dict[str, int]":
     """``{path under folder: size}`` of every file (a folder is ``path/`` with -1), the top names in *skip* left out."""
     found: "dict[str, int]" = {}
     stack = [""]
     while stack:
         rel = stack.pop()
-        for entry in _listing(client, repo_id, f"{folder}/{rel}".rstrip("/")):
+        for entry in (_listing if rel else _top)(client, repo_id, f"{folder}/{rel}".rstrip("/")):          # a short answer further down differs from the copy, and is refused
             name = str(entry["name"])
             if not rel and (name in skip or name == DONE_FILE or (not folder and name.startswith(ROOT_NAME))):
                 continue
@@ -94,7 +99,7 @@ def used(client: SeafileClient, repo_id: str, copied: str, folder: "str | None" 
 
     **Going back is using the copy** (``steps``), so a name alone never says that a folder is only a backup: ``upgrade --all`` left out a repository people push to, and ``doctor`` said to delete
     it (upgrade review 2026-12-25, 3).  The copy's own note is its newest file when it is made; one without that note is what a stopped run left, and only what use leaves behind speaks for it."""
-    top = _listing(client, repo_id, copied)
+    top = _top(client, repo_id, copied)
     made = next((e.get("mtime") for e in top if e["name"] == DONE_FILE), None)
     where = copied if folder is None else folder
     for name in (e["name"] for e in top if where == copied and e["name"] in _MADE_BY_USE):
@@ -105,7 +110,7 @@ def used(client: SeafileClient, repo_id: str, copied: str, folder: "str | None" 
     stack = [where]
     while stack:
         path = stack.pop()
-        for entry in _listing(client, repo_id, path):
+        for entry in (_top if path == where else _listing)(client, repo_id, path):
             if entry.get("type") == "dir":
                 stack.append(f"{path}/{entry['name']}")
             elif isinstance(entry.get("mtime"), (int, float)) and entry["mtime"] > made:

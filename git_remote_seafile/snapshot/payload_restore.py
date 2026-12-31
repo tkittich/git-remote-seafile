@@ -450,9 +450,16 @@ def _end_continued_restore(into: Path, sha: str, skipped: int) -> bool:
               f"left something out is not known; {_ASK_AGAIN}.", flush=True)
     # The other files were verified by the first run.  What differs from the snapshot now (edited,
     # deleted, or never written) is named, not changed.
-    diff = gitrun.git(into / ".git", into, ["-c", "core.quotePath=false", "diff", "--name-status", "--no-renames", sha], cwd=into, check=False)
+    diff = gitrun.git(into / ".git", into, ["-c", "core.quotePath=false", "diff", "-z", "--name-status", "--no-renames", sha], cwd=into, check=False)
     compared = diff.returncode == 0
-    changed = diff.stdout.strip().splitlines() if compared else []
+    said = diff.stdout.split("\0") if compared else []          # status, path, status, path: a name may hold what splits lines
+    changed = [f"{status}\t{path}" for status, path in zip(said[::2], said[1::2], strict=False)]
+    if os.name == "nt" and changed:          # as the fresh run: named, and not a reason for "not complete" (W803)
+        from . import restore_run
+        rewritten = restore_run.links_rewritten(into, sha, [line.split("\t", 1)[-1] for line in changed])
+        if rewritten:
+            restore_run.say_rewritten(rewritten)
+            changed = [line for line in changed if line.split("\t", 1)[-1] not in set(rewritten)]
     if not compared:
         print(f"\nWarning: could not compare the other files with the snapshot (git diff failed: {(diff.stderr or '').strip()}), so "
               f"whether they are all there is not known; {_ASK_AGAIN}.", flush=True)

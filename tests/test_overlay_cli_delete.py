@@ -375,8 +375,68 @@ class TwoNamesThatDifferByCase(_Cli):
         self.assertEqual(self.sf("delete", "--yes", "docs/a.txt")[0], 0)
         self.assertEqual(self.sf("delete", "--yes", "docs/a.txt.")[0], 0)
         self.assertEqual(self.sf("undo", "docs/a.txt")[0], 0)
-        self.assertEqual(self.sf("delete", "--yes", "docs/a.txt. ")[0], 0)          # stored nowhere as it is typed: the file on the disk says which
-        self.assertNotIn("docs/a.txt", writer.read_store().view())
+        for typed in ("docs/a.txt.", "docs/a.txt. ", "docs/...", "docs/ "):          # W792: stored nowhere (any more) as it is typed: never the one beside it, or the folder
+            with self.subTest(typed):
+                self.sf("delete", "--yes", typed)
+                before = writer.read_store().view()
+                self.assertNotEqual(self.sf("delete", "--yes", typed)[0], 0)
+                self.assertNotEqual(self.sf("get", typed, "--overwrite")[0], 0)
+                self.assertNotEqual(self.sf("get", typed, "-o", "out")[0], 0)
+                self.assertEqual(writer.read_store().view(), before)
+                self.assertLess(set(pairs.values()), {*before, "docs"})
+
+    def test_a_short_name_is_read_but_not_deleted(self):
+        """W792: with nothing stored under the short name it is the long-named file, as it always was; only a ``delete`` wants the whole name."""
+        self.assertEqual(self.sf("init", ADDRESS)[0], 0)
+        writer = op.OverlayWriter(self.store, "linux")
+        writer.put([op.FileSpec("docs/longfilename.txt", self.write("docs/longfilename.txt", b"1"), 1)])
+        if not (self.home / "docs/longfi~1.txt").exists():
+            self.skipTest("this volume makes no short names")
+        self.assertIn("longfilename", self.ok("ls", "docs/longfi~1.txt"))
+        self.ok("get", "docs/longfi~1.txt", "-o", "out.txt")
+        code, out, err = self.sf("delete", "--yes", "docs/longfi~1.txt")
+        self.assertNotEqual(code, 0)
+        self.assertIn("is a short name of docs/longfilename.txt", out + err)
+        self.assertIn("docs/longfilename.txt", writer.read_store().view())
+        self.write("docs/longfilename.txt", b"never stored")
+        self.assertNotEqual(self.sf("get", "docs/longfi~1.txt", "--overwrite")[0], 0)
+        self.assertEqual((self.home / "docs/longfilename.txt").read_bytes(), b"never stored")
+        import _winapi
+        _winapi.CreateJunction(str(self.home / "docs"), str(self.home / "jl"))
+        writer.put([op.FileSpec("docs/longfi~1.txt", self.write("n", b"2", base=self.elsewhere), 1)])
+        self.assertNotEqual(self.sf("delete", "--yes", "jl/longfi~1.txt")[0], 0)          # through a link the word cannot be read as it was typed
+        self.assertIn("docs/longfilename.txt", writer.read_store().view())
+
+    def test_a_folder_above_may_be_typed_by_its_short_name(self):
+        """The check of W792: %TEMP% often holds one (``C:\\Users\\RUNNER~1``), and outside home and roots every such path was refused."""
+        self.assertEqual(self.sf("init", ADDRESS)[0], 0)
+        self.write("a long folder/work/f.txt", b"1", base=self.elsewhere)
+        short = self.elsewhere / "ALONGF~1"
+        if not short.exists():
+            self.skipTest("this volume makes no short names")
+        self.ok("put", str(self.elsewhere / "a long folder"))
+        self.ok("delete", "--yes", str(short / "work" / "f.txt"))
+        self.ok("root", "wk", str(self.elsewhere / "a long folder"))
+        self.ok("put", str(self.elsewhere / "a long folder"))
+        self.ok("delete", "--yes", str(short / "work" / "f.txt"))
+
+    def test_a_dotted_name_is_the_one_of_this_folder_and_not_of_home(self):
+        """The check of W792: with nothing beside it on this disk, ``delete a.txt.`` typed in ``docs`` deleted the ``a.txt.`` of home."""
+        self.assertEqual(self.sf("init", ADDRESS)[0], 0)
+        writer = op.OverlayWriter(self.store, "linux")
+        both = [("a.txt.", b"home"), ("docs/a.txt.", b"in docs"), ("d./x", b"home"), ("docs/d./x", b"in docs")]
+        writer.put([op.FileSpec(name, self.write(f"n{n}", data, base=self.elsewhere), 1) for n, (name, data) in enumerate(both)])
+        self.write("docs/other", b"1")
+        self.cwd = str(self.home / "docs")
+        self.ok("get", "a.txt.", "-o", "out")
+        self.assertEqual((self.home / "docs/out").read_bytes(), b"in docs")
+        for typed, home in (("a.txt.", "a.txt."), ("./a.txt.", "a.txt."), ("d.", "d./x")):
+            with self.subTest(typed):
+                self.assertEqual(self.sf("delete", "--yes", typed)[0], 0)
+                self.assertIn(home, writer.read_store().view())
+                self.assertNotIn(f"docs/{home}", writer.read_store().view())
+                self.assertEqual(self.sf("undo", typed)[0], 0)
+                self.assertIn(f"docs/{home}", writer.read_store().view())
 
     def test_the_one_that_is_typed_is_meant_by_undo_and_by_the_history_too(self):
         """W724: seen from its own folder the name was read in the spelling of the disk only: `undo` brought the other file back, and the history was the other's."""

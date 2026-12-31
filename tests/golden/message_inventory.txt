@@ -116,8 +116,10 @@ cli.py:_doctor_history | [ok] | stdout | the library now keeps {}
 cli.py:_doctor_history | [ok] | stdout | {}
 cli.py:_doctor_lfs | Warning | stdout | Git LFS in this repository
 cli.py:_doctor_lfs | Warning | stdout | Git LFS runs its agent
+cli.py:_doctor_lfs | Warning | stdout | Git LFS tries 'ssh seafile'
 cli.py:_doctor_lfs | Warning | stdout | where Git LFS sends large
 cli.py:_doctor_lfs | Warning | stdout | {}
+cli.py:_doctor_lfs | Warning | stdout | {} is no seafile:// remote,
 cli.py:_doctor_old_format | Warning | stdout | cannot tell whether this repository
 cli.py:_doctor_old_format | Warning | stdout | {}
 cli.py:_doctor_settings | [ok] | stdout | every setting is at its
@@ -272,6 +274,7 @@ lfs_setup.py:run_lfs_setup | Note | stdout | keeping {}.direction = {}
 lfs_setup.py:run_lfs_setup | Note | stdout | keeping {}.path = {}
 lfs_setup.py:run_lfs_setup | Note | stdout | lfs.standalonetransferagent was {}; it is
 lfs_setup.py:run_lfs_setup | Note | stdout | the LFS destination was {};
+lfs_setup.py:run_lfs_setup | Note | stdout | {} is no seafile:// remote
 lfs_setup.py:run_lfs_setup | Warning | stdout | Git LFS is installed but
 lfs_setup.py:run_lfs_setup | Warning | stdout | Git LFS itself is not
 lfs_setup.py:run_lfs_setup | Warning | stdout | a remote with a seafile://
@@ -279,7 +282,7 @@ lfs_setup.py:run_lfs_setup | Warning | stdout | git-remote-seafile is not on you
 lfs_setup.py:run_lfs_setup | Warning | stdout | lfs.standalonetransferagent is 'seafile' here, which
 lfs_setup.py:run_lfs_setup | Warning | stdout | nothing is sent to Seafile
 lfs_setup.py:run_lfs_setup | Warning | stdout | the address was written so
-lfs_setup.py:run_lfs_setup | Warning | stdout | {} | x2
+lfs_setup.py:run_lfs_setup | Warning | stdout | {} | x3
 listing.py:make_again | Note | value | {}. That folder is taken
 login.py:_store_in_git | Error | stderr | git's credential store did not
 login.py:_store_in_git | Error | stderr | the token is in git's
@@ -446,14 +449,16 @@ snapshot/restore_run.py:_restore | Warning | stderr | the modification time of {
 snapshot/restore_run.py:_restore | Warning | stdout | these paths in the restored
 snapshot/restore_run.py:_restore | Warning | stdout | {} file(s) in this snapshot
 snapshot/restore_run.py:_restore | Warning | stdout | {} symbolic link(s) in this
+snapshot/restore_run.py:say_rewritten | Warning | stdout | Windows cannot hold the target
 snapshot/run_settings.py:no_remote_warning | Warning | value | no remote to push to
 snapshot/runreport.py:run_reported | Error | stderr | interrupted by a signal
 snapshot/runreport.py:run_reported | Error | stderr | {}: {} | x2
 snapshot/runreport.py:run_reported | Error | subscript.removeprefix | 
-snapshot/stage.py:build_snapshot | Note | stdout | {} file(s) were there when
+snapshot/stage.py:_say_gone | Note | stdout | {} file(s) were there when
 snapshot/stage.py:build_snapshot | Note | stdout | {} nested repositor{} left out
 snapshot/stage.py:build_snapshot | Warning | stdout | {} path(s) are a named
 snapshot/stage.py:note_unmatched | Note | stdout | what was said about unmatched
+snapshot/stage.py:stageable_paths | Note | stdout | files kept going away while
 snapshot/stage.py:suggest_excludes | Note | stdout | what was advised about build
 snapshot/status.py:_status_kept | Warning | stderr | {} branch(es) that this vault
 snapshot/status.py:_status_pushed | Warning | stderr | the newest snapshot is not

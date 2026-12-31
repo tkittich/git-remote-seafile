@@ -46,6 +46,7 @@ UNSET_MEANS: "dict[str, str]" = {
     "lfs.standalonetransferagent": "none: lfs-setup writes it",
     "lfs.url": "none: a remote's own LFS address counts",
     "lfs.pushurl": "none: as lfs.url",
+    "lfs.sshtransfer": "Git LFS tries ssh first; only read, for a warning",
     "lfs.customtransfer.seafile": "none: lfs-setup writes it",
     "snapshot.source": "the run does not know the source: it refuses or asks",
     "snapshot.remote": "no remote: the run refuses or asks",

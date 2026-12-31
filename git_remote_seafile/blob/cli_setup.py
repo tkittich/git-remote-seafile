@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import os
 from pathlib import Path
 from typing import Any, Callable
 
@@ -545,7 +544,7 @@ def cmd_root(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         p.line(f"{args.name} is forgotten on this machine (the marker file stays in the folder)")
         p.result({"root": args.name, "removed": True})
         return 0
-    folder = m.realpath(os.path.join(m.cwd(), args.folder) if args.folder else m.cwd())
+    folder = m.realpath(m.typed(args.folder) if args.folder else m.cwd())
     try:
         names.check_root_name(args.name)
         if args.dry_run:

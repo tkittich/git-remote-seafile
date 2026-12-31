@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any, Iterable
 from . import numbering
 from .client_base import STORE_MARKER
 from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient
-from .listing import entries_of, file_of, judged
+from .listing import agreed_entries, entries_of, file_of, judged
 
 if TYPE_CHECKING:
     from . import repolog
@@ -244,17 +244,18 @@ def another_inside(client: SeafileClient, repo_id: str, folder: str) -> "str | N
     return next((why for e in entries if e.get("type") == "dir" and (why := another_inside(client, repo_id, f"{folder}/{e['name']}")) is not None), None)
 
 
-def strays(client: SeafileClient, repo_id: str, repo_path: str, taken_in: "tuple[str, ...]" = ()) -> list[str]:
+def strays(client: SeafileClient, repo_id: str, repo_path: str, taken_in: "tuple[str, ...]" = (), *, sure: bool = False) -> list[str]:
     """What an older client left where only the marker belongs: files under ``refs/``, or an upgrade's renamed folder the log does not name.
 
-    *taken_in* is what the head the caller read says; when something is found, the head is read again: another machine may have taken it in since."""
+    *taken_in* is what the head the caller read says; when something is found, the head is read again: another machine may have taken it in since.  With *sure* each folder is asked
+    until its answers agree: `upgrade` says "nothing to do" from it, where a push or a gc merely looks again the next time."""
     from . import repolog          # which imports ``packs``, which imports this module
 
-    found = _strays(client, repo_id, repo_path, taken_in)
+    found = _strays(client, repo_id, repo_path, taken_in, sure)
     if found:
         later = repolog.read_head(client, repo_id, repo_path)
         if later is not None and later.state.taken_in != taken_in:
-            found = _strays(client, repo_id, repo_path, later.state.taken_in)
+            found = _strays(client, repo_id, repo_path, later.state.taken_in, sure)
     for name in found:
         folder, _, leaf = f"{repo_path.rstrip('/')}/{name}".rpartition("/")
         try:
@@ -267,25 +268,28 @@ def strays(client: SeafileClient, repo_id: str, repo_path: str, taken_in: "tuple
     return found
 
 
-def _holds_a_file(client: SeafileClient, repo_id: str, folder: str, name: str) -> bool:
+def _holds_a_file(client: SeafileClient, repo_id: str, folder: str, name: str, sure: bool) -> bool:
     """Whether *name* in *folder* is a file, or a folder with one in it.  An empty folder is no branch: what is left when a branch file is deleted in the web interface stopped every ``gc`` and
     ``push``, and the ``upgrade`` they advised found nothing to take in."""
-    if not any(e.get("type") == "dir" for e in entries_of(client, repo_id, folder) if e["name"] == name):
+    if not any(e.get("type") == "dir" for e in (agreed_entries if sure else entries_of)(client, repo_id, folder) if e["name"] == name):
         return True
     path = f"{folder}/{name}"
-    return any(_holds_a_file(client, repo_id, path, inner) for inner in sorted(_names(client, repo_id, path)))
+    return any(_holds_a_file(client, repo_id, path, inner, sure) for inner in sorted(str(e["name"]) for e in (agreed_entries if sure else entries_of)(client, repo_id, path)))
 
 
-def _strays(client: SeafileClient, repo_id: str, repo_path: str, taken_in: "tuple[str, ...]") -> list[str]:
+def _strays(client: SeafileClient, repo_id: str, repo_path: str, taken_in: "tuple[str, ...]", sure: bool) -> list[str]:
     base = repo_path.rstrip("/")
+
+    def names(folder: str) -> "set[str]":
+        return {str(e["name"]) for e in (agreed_entries if sure else entries_of)(client, repo_id, folder)}
     found: list[str] = []
-    for name in sorted(_names(client, repo_id, f"{base}/refs")):
-        if name != "heads" and _holds_a_file(client, repo_id, f"{base}/refs", name):          # an empty numbered copy is what two first pushers leave
+    for name in sorted(names(f"{base}/refs")):
+        if name != "heads" and _holds_a_file(client, repo_id, f"{base}/refs", name, sure):          # an empty numbered copy is what two first pushers leave
             found.append(f"refs/{name}")
-    for name in sorted(_names(client, repo_id, f"{base}/refs/heads")):
-        if not is_marker(name) and _holds_a_file(client, repo_id, f"{base}/refs/heads", name):          # two first pushers at once leave a copy (F6 of the 0.12 review)
+    for name in sorted(names(f"{base}/refs/heads")):
+        if not is_marker(name) and _holds_a_file(client, repo_id, f"{base}/refs/heads", name, sure):          # two first pushers at once leave a copy (F6 of the 0.12 review)
             found.append(f"refs/heads/{name}")
-    for name in sorted(_names(client, repo_id, base)):
+    for name in sorted(names(base)):
         if name.startswith("refs.pre2-") and name not in taken_in:
             found.append(name)
     return found

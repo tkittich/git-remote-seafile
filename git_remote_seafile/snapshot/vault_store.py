@@ -22,6 +22,9 @@ def expand_path(path: Path) -> Path:
         raise common.SnapshotError(f"cannot expand {path}: {exc}") from exc
     if os.name != "nt":
         return resolved
+    typed = os.path.join(os.getcwd(), path.expanduser())
+    if odd := git_util.opened_as_another(typed.removeprefix("\\\\?\\")):          # the neighbour's files went into the snapshot (W792)
+        raise common.SnapshotError(f"{odd}: Windows cannot open a name that ends in a dot or a blank, and opens the one without it instead. Rename it where it was made (WSL or Linux)")
     # A source typed with the extended-length prefix stayed prefixed: the walks yield plain paths, and
     # ``relpath`` of a plain path from a prefixed root raised ValueError (a traceback; fable-G0.4).  Every
     # stat adds the prefix itself (``extended_path``), so the plain form is the one to carry.
@@ -72,7 +75,7 @@ def ensure_vault(vault: Path, branch: str) -> Path:
             ["git", "init", "-q", str(vault)],
             text=True,
             encoding="utf-8",
-            errors="replace",
+            errors="surrogateescape",
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
@@ -99,7 +102,7 @@ def ensure_vault(vault: Path, branch: str) -> Path:
         ["git", "-C", str(vault), "symbolic-ref", "HEAD", f"refs/heads/{branch}"],
         text=True,
         encoding="utf-8",
-        errors="replace",
+        errors="surrogateescape",
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
@@ -135,7 +138,7 @@ def _config(path: Path, key: str) -> str:
     if values is None:
         listing = gitrun._run(
             ["git", "-C", str(path), "config", "--null", "--list"],
-            text=True, encoding="utf-8", errors="replace",
+            text=True, encoding="utf-8", errors="surrogateescape",
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         )
         if listing.returncode == 0:
@@ -152,7 +155,7 @@ def _config(path: Path, key: str) -> str:
         ["git", "-C", str(path), "config", "--get", key],
         text=True,
         encoding="utf-8",
-        errors="replace",
+        errors="surrogateescape",
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
@@ -215,7 +218,7 @@ def ensure_identity(
             ["git", "-C", str(vault), "config", key, inherited],
             text=True,
             encoding="utf-8",
-            errors="replace",
+            errors="surrogateescape",
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )

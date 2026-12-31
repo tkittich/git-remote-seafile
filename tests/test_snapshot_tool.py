@@ -272,6 +272,16 @@ class BasicSnapshotTests(_SnapshotFixture):
         self.assertEqual(rc, 0, err)
         self.assertIn("README.md", self.tree())
 
+    @unittest.skipUnless(os.name == "nt", "only Windows opens another entry for a name that ends in a dot")
+    def test_a_source_that_ends_in_a_dot_is_not_the_folder_beside_it(self):
+        """W792: ``code.`` (made by WSL) typed as the source snapshotted ``code``, the folder beside it."""
+        odd = "\\\\?\\" + str(self.code) + "."
+        os.mkdir(odd)
+        self.addCleanup(os.rmdir, odd)
+        for typed in (str(self.code) + ".", odd):
+            with self.subTest(typed=typed), self.assertRaisesRegex(snap.SnapshotError, "ends in a dot or a blank"):
+                snap.expand_path(pathlib.Path(typed))
+
     @unittest.skipUnless(os.name == "nt", "names only Windows cannot open")
     def test_a_name_windows_cannot_open_does_not_stop_the_snapshot(self):
         """``CON`` and a folder ending in a dot are creatable only through ``\\\\?\\``; ``git add`` stopped the whole
@@ -3067,7 +3077,7 @@ class SymlinkVerificationTests(unittest.TestCase):
         _git(repo, "add", *regular)
         scratch = self.tmp / "scratch"
         for name, target in links.items():
-            scratch.write_bytes(target.encode())
+            scratch.write_bytes(target.encode("utf-8", "surrogateescape"))
             sha = _git(repo, "hash-object", "-w", "--", str(scratch)).stdout.strip()
             # The comma form: the space-separated `--cacheinfo <mode> <sha>
             # <path>` spelling is rejected with "option `cacheinfo' takes no
@@ -3127,6 +3137,60 @@ class SymlinkVerificationTests(unittest.TestCase):
         self.assertIn("lnk", out.getvalue())
         self.assertEqual((into / "data.txt").read_bytes(), b"plain" + bytes([10]))
         self.assertIn("(1 link(s) written as text)", out.getvalue())
+
+    @unittest.skipUnless(os.name == "nt", "Windows changes the target")
+    def test_a_target_that_windows_changes(self):
+        """W803: git itself is asked what this system makes of a target; a link that somebody changed is still an error."""
+        if not snap.restore_names.can_make_links(self.tmp):
+            self.skipTest("this account cannot make links")
+        targets = ("a:b.txt", "/usr/lib/../share/x", "/usr//lib/x", "/usr/./x", "/usr/x.", "C:/a/../b", "C:/a ", "//?/C:/x", "//srv/share/../x", "caf\udce9")
+        repo = self._repo_with({"data.txt": b"plain\n"}, {f"l{n}": target for n, target in enumerate(targets)})
+        names = [f"l{n}" for n in range(len(targets))]
+        _git(repo, "config", "core.symlinks", "true")
+        _git(repo, "checkout-index", "-f", "-a")
+        self.assertEqual(snap.links_rewritten(repo, "main", names), names)
+        from git_remote_seafile.snapshot import gitrun
+        real = gitrun._run
+
+        def run(cmd, **how):
+            if "checkout-index" in cmd:
+                how["input"] = b"not there\0" + how["input"]
+            return real(cmd, **how)
+        with unittest.mock.patch.object(gitrun, "_run", run):
+            self.assertEqual(snap.links_rewritten(repo, "main", names), names)          # one that git cannot make says nothing of the others
+        for name in names:
+            (repo / name).unlink()
+            os.symlink("evil.txt", repo / name)
+        self.assertEqual(snap.links_rewritten(repo, "main", names), [])
+        self.assertEqual([p.name for p in (repo / ".git").iterdir() if "probe" in p.name], [])
+
+    def test_a_server_share_is_the_same_target(self):
+        self.assertTrue(snap.link_text_equal(b"//srv/share", b"\\\\?\\UNC\\srv\\share", windows=True))
+        self.assertFalse(snap.link_text_equal(b"//srv/other", b"\\\\?\\UNC\\srv\\share", windows=True))
+
+    @unittest.skipUnless(os.name == "nt", "Windows changes the target")
+    def test_a_restore_goes_on_past_a_link_whose_target_windows_changes(self):
+        """W803, by the command."""
+        if not snap.restore_names.can_make_links(self.tmp):
+            self.skipTest("this account cannot make links")
+        repo = self._repo_with({"data.txt": b"plain\n"}, {"lnk": "a:b.txt", "up": "/usr/lib/../share/x", "unc": "//srv/share", "good": "data.txt"})
+        _git(repo, "branch", "-m", "main", BRANCH)
+        out, err = io.StringIO(), io.StringIO()
+        into = self.tmp / "restored"
+        more = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.symlinks", "GIT_CONFIG_VALUE_0": "true"}
+        with unittest.mock.patch.dict(os.environ, more), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = snap.main(["restore", "--remote", str(repo), "--into", str(into)])
+            self.assertEqual(rc, 0, err.getvalue() + out.getvalue())
+            self.assertIn("Windows cannot hold the target of 2 symbolic link(s) as it is in the snapshot and changed it, so these may lead elsewhere or nowhere: lnk, up.", out.getvalue())
+            self.assertIn("verified byte-exact for the files written", out.getvalue())
+            self.assertIn("(2 link(s) changed by Windows)", out.getvalue())
+            self.assertEqual((into / "data.txt").read_bytes(), b"plain\n")
+            sha = _git(into, "rev-parse", "HEAD").stdout.strip()
+            ended = io.StringIO()
+            with contextlib.redirect_stdout(ended):          # the end of one that was stopped in the large files
+                snap.payload_restore._end_continued_restore(into, sha, 0)
+        self.assertIn("is complete", ended.getvalue())
+        self.assertIn("Windows cannot hold the target of 2", ended.getvalue())
 
     def test_a_link_git_could_only_write_as_text_is_reported_not_fatal(self):
         """Windows without Developer Mode: the same class as a name it cannot hold.

@@ -28,6 +28,7 @@ from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Sessio
 from .store import Store, StoreError
 
 
+NOT_OPENED = "Windows cannot open a name that ends in a dot or a blank, and opens the one without it instead"
 EXIT_USAGE, EXIT_TRANSPORT, EXIT_PARTIAL = 2, 3, 4
 
 
@@ -201,6 +202,13 @@ class Machine:
     def realpath(self, path: str) -> str:
         return os.path.realpath(path)
 
+    def typed(self, path: str, *, to_write: bool = False) -> str:
+        """The full path of a word a person typed for a file or folder on this disk.  Refused when Windows would open the entry beside it (W786, W792); *to_write*: also when none is there."""
+        full = os.path.join(self.cwd(), path)
+        if odd := names.opened_as_another(full) or (full if to_write and self.flavor == "windows" and ends_in_a_dot(path) else None):
+            raise Refusal("name", f"{_quote(odd)}: {NOT_OPENED}", "rename it where it was made (WSL or Linux); nothing was changed")
+        return full
+
 
 # ---- the machine's list of stores ---------------------------------------------------------------------------------------------------------------------
 def _save(m: Machine, data: "dict[str, Any]") -> None:
@@ -268,6 +276,32 @@ def _through_a_link(path: str, windows: bool) -> bool:
     return any(names.is_link_or_junction(part) for part in (at, *at.parents))
 
 
+def ends_in_a_dot(typed: str) -> bool:
+    """Whether a part of the typed path ends in a dot or a blank: Windows never opens an entry of that name, whatever it answers."""
+    return _dotted(typed) > 0
+
+
+def _dotted(path: str) -> int:
+    return sum(part[-1:] in (".", " ") and part not in (".", "..") for part in re.split(r"[\\/]", path))
+
+
+def another_answers(m: Machine, typed: str, on_disk: str) -> bool:
+    """Whether Windows dropped a dot or a blank of *typed*, so that *on_disk* is the entry beside it.  Then the word is a stored name or nothing: the same ``delete`` a second time took the
+    neighbour (W792).  Where there is no neighbour the disk gives the word back whole, and it means the file of this folder, not one of that name in home."""
+    return m.flavor == "windows" and _dotted(os.path.normpath(typed)) > _dotted(on_disk)
+
+
+def by_a_short_name(m: Machine, typed: str, name: str) -> bool:
+    """Whether a part of *typed* is a short name (``LONGFI~1.TXT``) of the same part of the stored *name*.  A command that hides or replaces does not take one: a second ``delete`` of a stored
+    ``longfi~1.txt`` took the long-named file (W792).  The parts are compared from the end, so a link or a short name on the way to home or to a root changes nothing, and names outside home
+    (``+abs/...``) are only made on this machine, from the long ones."""
+    if m.flavor != "windows" or name.startswith("+abs/"):
+        return False
+    stored = name.split("/")[1 if name.startswith("+") else 0:]
+    return any(re.search(r"~\d", part) is not None and names.fold(part) != names.fold(kept)
+               for part, kept in zip(reversed(re.split(r"[\\/]", os.path.normpath(typed))), reversed(stored), strict=False))
+
+
 def as_typed(m: Machine, typed: str, on_disk: str) -> "str | None":
     """The name of the path *typed* as it was typed, where the disk spells it *on_disk* and it is the same path: that may be another stored file (W713).  Not through a link: ``put`` stored
     what is behind a link ``Docs -> docs`` as ``docs``, and an older ``Docs`` was given back for it (W776)."""
@@ -287,9 +321,13 @@ def _candidates(m: Machine, entry: "dict[str, Any]", typed: str, known: "Callabl
     trimmed = typed.rstrip("/\\")
     out: "list[str]" = []
     try:
-        on_disk = names.name_of(m.realpath(os.path.join(m.cwd(), typed)), flavor=m.flavor, home=m.realpath(m.home), wsl_mounts=m.wsl_mounts)
+        full = os.path.join(m.cwd(), typed)
+        on_disk = names.name_of(m.realpath(full), flavor=m.flavor, home=m.realpath(m.home), wsl_mounts=m.wsl_mounts)
         spelled = as_typed(m, typed, on_disk)
-        out.append(spelled if spelled is not None and known(spelled) else on_disk)
+        if spelled is not None and known(spelled):
+            out.append(spelled)
+        elif not another_answers(m, typed, on_disk):
+            out.append(on_disk)
     except NamesError:
         pass
     nm = trimmed.replace("\\", "/")

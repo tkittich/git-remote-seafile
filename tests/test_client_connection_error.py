@@ -176,7 +176,7 @@ class TestABodyCutMidStreamIsAnApiError(unittest.TestCase):
         """W753: a password with a character that is not percent-encoded made ``requests`` print the whole address."""
         from unittest.mock import patch
         for sign in "/#?\\@ %":
-            for sent in (lambda: self.client.session.get("http://127.0.0.1:1/api2/ping/", timeout=2), lambda: self.client._xfer("get", "http://127.0.0.1:1/seafhttp/dl?t=link-token")):
+            for sent in (lambda: self.client.session.get("http://server.invalid:1/api2/ping/", timeout=2), lambda: self.client._xfer("get", "http://server.invalid:1/seafhttp/dl?t=link-token")):
                 address = f"http://bob:s3cr{sign}etPW@127.0.0.1:1"
                 with self.subTest(sign), patch.dict(os.environ, {"HTTP_PROXY": address, "http_proxy": address, "NO_PROXY": "", "no_proxy": ""}), self.assertRaises(SeafileConnectionError if sign in "@ %" else SeafileAPIError) as cm:
                     sent()

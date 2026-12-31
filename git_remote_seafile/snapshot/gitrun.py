@@ -575,21 +575,25 @@ def repository_at(path: Path) -> bool:
     return False
 
 
-def ask_repository(path: Path, args: list[str], *, no: "tuple[int, ...]" = (), of_the_work_tree: bool = False) -> "str | None":
-    """Ask the repository at (or above) *path*.  Its answer; ``None`` when there is no repository, or git gives its own "no" (an exit code in *no*).
+def ask_repository(path: Path, args: list[str], *, no: "tuple[int, ...]" = (), of_the_work_tree: bool = False, only_here: bool = False) -> "str | None":
+    """Ask the repository at (or above) *path*; *only_here*: never one above.  Its answer; ``None`` when there is no repository, or git gives its own "no" (an exit code in *no*).
 
     Anything else is "could not tell" and stops the run: an empty answer here once let a vault be pushed to the code remote of a source git
     refused to read (another account's folder, a disk that records no owner), with the files ``.gitignore`` keeps out of it.
     """
     if not path.is_dir() or not repository_at(path):
         return None
-    proc = _run(["git", "-C", str(path), *args], text=True, encoding="utf-8", errors="replace", stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if only_here:          # not GIT_CEILING_DIRECTORIES: a list, which a folder with a colon in its name breaks
+        below = _run(["git", "-C", str(path), "rev-parse", "--show-prefix"], text=True, encoding="utf-8", errors="surrogateescape", stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if below.returncode == 0 and str(below.stdout).strip("\r\n"):
+            raise common.SnapshotError(f"git could not read the repository at {path} (it answers for the one around it): look at its .git, and make `git -C <that folder> status` work")
+    proc = _run(["git", "-C", str(path), *args], text=True, encoding="utf-8", errors="surrogateescape", stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if proc.returncode == 0:
         return str(proc.stdout)
     if proc.returncode in no:
         return None
     if of_the_work_tree:          # a bare repository, or a folder inside one, was read fine: it has no work tree to ask about
-        inside = _run(["git", "-C", str(path), "rev-parse", "--is-inside-work-tree"], text=True, encoding="utf-8", errors="replace", stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        inside = _run(["git", "-C", str(path), "rev-parse", "--is-inside-work-tree"], text=True, encoding="utf-8", errors="surrogateescape", stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if inside.returncode == 0 and str(inside.stdout).strip() == "false":
             return None
     said = " ".join((proc.stderr or "").split())[:600]

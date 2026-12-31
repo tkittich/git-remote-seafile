@@ -313,7 +313,7 @@ def run_command(args: argparse.Namespace) -> int:
                         env={k: v for k, v in gitrun._CALLER_ENVIRONMENT.items() if k not in gitrun._REPO_ENV_VARS},
                         text=True,
                         encoding="utf-8",
-                        errors="replace",
+                        errors="surrogateescape",
                         stdout=subprocess.PIPE,
                         stderr=subprocess.STDOUT,
                     )

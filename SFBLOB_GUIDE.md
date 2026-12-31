@@ -64,7 +64,7 @@ You never type a hash or a library path. A file's name is made from where it is 
 | under a folder you made a **root** | `+<root>/` and the path below it | `E:\work\x.bin` is `+work/x.bin` on every machine that has the folder |
 | anywhere else | `+abs/` and the drive or first folder | `E:\work\x.bin` is `+abs/e/work/x.bin` |
 
-`sfblob root work E:\work` writes a small `.sfblob` marker file in the folder, so the same folder has the same name on every machine, wherever it is mounted. Nobody's name is in a stored name: a shared library is one namespace, like any shared Seafile folder.
+`sfblob root work E:\work` writes a small `.sfblob` marker file in the folder, so the same folder has the same name on every machine, wherever it is mounted. The marker decides: `sfblob get +work/...` stops when the folder this machine remembers is marked as another root, and `--overwrite` also when it has no marker any more. Nobody's name is in a stored name: a shared library is one namespace, like any shared Seafile folder.
 
 ## 4. Delete, undo, and getting space back
 
@@ -243,7 +243,7 @@ What the tool does not do, or does only within bounds. Where a number is given i
 - Whole files, by content hash. A changed file is uploaded whole again and counts in full against the quota. The server's disk grows by less: it stores files in blocks (8 MiB by default) and keeps one copy of equal blocks, so a byte changed in place or appended adds one block or less, while a byte inserted near the start shifts every block and adds the whole file (measured on Seafile CE 13.0).
 - No `mv`: a rename is a delete and a put of the same bytes, which uploads nothing.
 - Only the modification time and the executable bit are kept: no permissions, owners, ACLs or extended attributes. Symlinks and special files are skipped.
-- Windows-hostile names (`CON`, `a:b`) are stored but cannot be restored on Windows. A name that ends in a dot or a blank (made by WSL or on a share) cannot be opened on Windows: `put` there refuses it and names the `--exclude` that leaves it out.
+- Windows-hostile names (`CON`, `a:b`) are stored but cannot be restored on Windows. A name that ends in a dot or a blank (made by WSL or on a share) cannot be opened on Windows: `put` there refuses it and names the `--exclude` that leaves it out. `get` there does not write it, nor a name Windows takes for another file's short name (`LONGFI~1.TXT`): `-o` puts the copy elsewhere.
 - Names that differ only in case have not been tried on a real case-folding volume (empty folders are kept and tested).
 
 **Where it was tried**

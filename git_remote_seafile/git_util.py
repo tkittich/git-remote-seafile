@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 import tempfile
+import unicodedata
 from pathlib import Path
 from typing import Any, Iterator
 from urllib.parse import quote, unquote
@@ -1426,3 +1427,22 @@ def c_unquote(text: str) -> str | None:
         return out.decode("utf-8")
     except UnicodeDecodeError:
         return None
+
+
+def opened_as_another(path: str) -> "str | None":
+    """The part of *path* that is listed in its folder under a name Windows does not open (a dot or a blank at the end): the path leads to the entry without it.  A shell fills in such names (W786)."""
+    if os.name != "nt" or path.startswith("\\\\?\\"):
+        return None
+    head = path
+    while head and os.path.dirname(head) != head:
+        head, leaf = os.path.split(head)
+        if leaf not in ("", ".", "..") and not leaf.strip(". "):          # nothing but dots and blanks: Windows opens the folder it stands in
+            return os.path.join(head, leaf)
+        if leaf[-1:] in (".", " ") and leaf.strip(". "):
+            try:
+                for listed in os.listdir(head):
+                    if unicodedata.normalize("NFC", listed).lower() == unicodedata.normalize("NFC", leaf).lower():          # Windows tells no case apart, and a person types either
+                        return os.path.join(head, listed)
+            except OSError:          # the walk says what cannot be listed
+                continue
+    return None
