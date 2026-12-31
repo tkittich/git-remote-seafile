@@ -234,7 +234,7 @@ def also_for_another() -> "str | None":
     if _git("config", "--get", "lfs.standalonetransferagent")[0] != "seafile" or _for_all_repositories():
         return None
     others = sorted({name for name, _url in repository_remotes() if not all(url.lower().startswith(_A_SEAFILE_REMOTE) for url in _as_git_reads(name))})          # also one with a second address, to push to
-    if set(others) <= {name for name, url in repository_remotes() if url.lower().startswith("seafile://")}:          # lfs-setup would select it again (W820)
+    if others and set(others) <= {name for name, url in repository_remotes() if url.lower().startswith("seafile://")}:          # lfs-setup would select it again (W820)
         return (f"a remote with a seafile:// URL has another address too, {', '.join(others)}: its large files go to Seafile only, and a clone from the other address cannot get them. "
                 "To keep them apart, give each address a remote of its own and run lfs-setup again")
     return (f"lfs.standalonetransferagent is 'seafile', which is for every remote, so the large files of {', '.join(others)} go to Seafile too, and a clone from there cannot get them. "

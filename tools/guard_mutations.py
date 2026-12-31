@@ -1730,8 +1730,9 @@ M = [
     ('git_remote_seafile/blob/cli_put.py', '                hashcache.forget(', '                (lambda *_: None)(', 'tests.test_overlay_hashcache.TheHashCache.test_a_hash_that_was_wrong_is_not_believed_again'),
     ('git_remote_seafile/blob/cli_put.py', '                    if names.fold(f) == names.MARKER:', '                    if f == names.MARKER:', 'tests.test_overlay_nfd.TheRootThatMoved.test_a_marker_is_not_stored_when_it_is_typed', 'nt'),
     ('git_remote_seafile/lfs_setup.py', ' if code == 128 else agent', ' if False else agent', 'tests.test_lfs_setup.TestLfsSetup.test_an_address_a_commit_brings_is_named_by_doctor'),
-    ('git_remote_seafile/lfs_setup.py', '    if set(others) <= {', '    if False and set(others) <= {', 'tests.test_lfs_setup.TestLfsSetup.test_the_agent_of_every_remote_is_named_too'),
+    ('git_remote_seafile/lfs_setup.py', '    if others and set(others) <= {', '    if False and set(others) <= {', 'tests.test_lfs_setup.TestLfsSetup.test_the_agent_of_every_remote_is_named_too'),
     ('git_remote_seafile/repair2.py', 'walked[0].split(b"\\n") if', 'walked[0].decode().encode().split(b"\\n") if', 'tests.test_repair2.Repair2Tests.test_a_history_with_a_name_that_is_not_utf8_is_repaired'),
+    ('git_remote_seafile/lfs_setup.py', '    if others and set(others) <= {', '    if set(others) <= {', 'tests.test_lfs_setup.TheHookThatUploads.test_none_at_all_is_said_once_files_are_tracked'),
 ]
 
 def main() -> None:
