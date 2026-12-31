@@ -426,6 +426,8 @@ class TwoNamesThatDifferByCase(_Cli):
 
     def test_a_link_with_a_digit_after_a_tilde_is_no_short_name(self):
         """W804: ``jd~1x/a.txt`` was called a short name of ``docs/a.txt``."""
+        if os.name != "nt":
+            self.skipTest("Windows junctions")
         import _winapi
         self.assertEqual(self.sf("init", ADDRESS)[0], 0)
         self.write("docs/a.txt", b"1")
@@ -436,6 +438,8 @@ class TwoNamesThatDifferByCase(_Cli):
 
     def test_a_link_has_a_short_name_too(self):
         """W816: the exception made for ``jd~1x`` let the short name of a link through: a ``delete`` of a stored ``LONGJU~1/x.txt`` hid ``docs/x.txt``, and a ``get`` replaced it."""
+        if os.name != "nt":
+            self.skipTest("Windows junctions")
         import _winapi
         self.assertEqual(self.sf("init", ADDRESS)[0], 0)
         self.write("docs/x.txt", b"1")

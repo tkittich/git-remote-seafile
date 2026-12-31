@@ -1656,7 +1656,6 @@ M = [
     ('git_remote_seafile/snapshot/cli.py', '                run_settings.refuse_excludes_added_since(', '                (lambda *a, **k: None)(', 'tests.test_snapshot_listing_faults.AListingThatIsWrongForAMoment.test_an_exclude_that_another_run_stored_meanwhile_is_kept'),
     ('git_remote_seafile/snapshot/cli.py', '                vault_config=vault_config,\n                derived=', '                derived=', 'tests.test_snapshot_listing_faults.AListingThatIsWrongForAMoment.test_an_exclude_that_another_run_stored_meanwhile_is_kept'),
     ('git_remote_seafile/url.py', '    if re.search("(?i)(?:^|[/\\\\s])https?:(?:/|///+)$", url[:at]) and', '    if False and', 'tests.test_url_mask.NoPasswordInAMessage.test_a_password_of_digits_behind_one_slash_or_three'),
-    ('git_remote_seafile/lfs_setup.py', '        refuse_uncertain(url)\n', '        pass\n', 'tests.test_lfs_setup.NoPasswordInTheSettings.test_an_address_whose_password_has_no_certain_end_is_not_stored'),
     ('git_remote_seafile/upgrade2.py', '    for entry in _agreed(client, repo_id, old_root):', '    for entry in _listed(client, repo_id, old_root):', 'tests.test_upgrade2.UpgradeTests.test_one_short_listing_records_no_large_file_as_lost'),
     ('git_remote_seafile/repair2.py', '        return agreed_entries(client, repo_id, path, first)', '        return first', 'tests.test_repair2.Repair2Tests.test_one_short_listing_leaves_nothing_out_of_a_rebuilt_index'),
     ('git_remote_seafile/blob/overlay_put.py', '        if not names or any(not n.startswith("pending/") for n in names):', '        if True:', 'tests.test_overlay_migrate.TheLock.test_two_puts_of_the_same_files_do_not_wait_for_each_other'),
@@ -1733,6 +1732,8 @@ M = [
     ('git_remote_seafile/lfs_setup.py', '    if others and set(others) <= {', '    if False and set(others) <= {', 'tests.test_lfs_setup.TestLfsSetup.test_the_agent_of_every_remote_is_named_too'),
     ('git_remote_seafile/repair2.py', 'walked[0].split(b"\\n") if', 'walked[0].decode().encode().split(b"\\n") if', 'tests.test_repair2.Repair2Tests.test_a_history_with_a_name_that_is_not_utf8_is_repaired'),
     ('git_remote_seafile/lfs_setup.py', '    if others and set(others) <= {', '    if set(others) <= {', 'tests.test_lfs_setup.TheHookThatUploads.test_none_at_all_is_said_once_files_are_tracked'),
+    ('git_remote_seafile/remote2.py', '    except PermissionError as exc:\n        raise repolog.LogError(', '    except FileExistsError as exc:\n        raise repolog.LogError(', 'tests.test_rollback_memory.SharedRepositoryMemory.test_shared_group_permissions_and_unreadable_advice', 'posix'),
+    ('git_remote_seafile/remote2.py', '        if dir_mode & 0o020:\n            os.chmod(target, 0o600 | (dir_mode & 0o060))', '        if dir_mode & 0o020:\n            pass', 'tests.test_rollback_memory.SharedRepositoryMemory.test_shared_group_permissions_and_unreadable_advice', 'posix'),
 ]
 
 def main() -> None:

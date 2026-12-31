@@ -478,8 +478,25 @@ class AListingThatIsWrongForAMoment(_PayloadFixture):
         """W814: a download that got its name while another large file was on its way was stored in git's history without a word; W823: left out, it was in no snapshot."""
         subprocess.run(["git", "init", "-q", str(self.src / "rep")], check=True, env=self.env)
         (self.src / "rep" / "keep.txt").write_bytes(b"keep")
-        self.assertEqual(self.snapshot()[0], 0)
         real = payload_cli.run_payload_step
+        saved_vault, saved_remote = self.vault, self.remote
+        try:
+            self.vault, self.remote = self.case / "v-fresh-nested", f"{saved_remote}-fresh-nested"
+
+            def fresh_step(*args, **kwargs):
+                done = real(*args, **kwargs)
+                with open(self.src / "rep" / "film.dat", "wb") as film:
+                    film.truncate(5000)
+                return done
+            with self.subTest("fresh_nested"), patch.object(payload_cli, "run_payload_step", fresh_step):
+                rc, out, err = self.snapshot()
+                self.assertEqual(rc, 0, out + err)
+                self.assertIn("are stored in the vault's git history, not as large files: rep/film.dat", err)
+                self.assertIn("rep/film.dat", self.stored())
+        finally:
+            (self.src / "rep" / "film.dat").unlink(missing_ok=True)
+            self.vault, self.remote = saved_vault, saved_remote
+        self.assertEqual(self.snapshot()[0], 0)
         for rule in ((), ("--payload-min-size", "auto")):
             for path in ("film.dat", "rep/film.dat"):
                 size = 70 << 20 if rule else 5000

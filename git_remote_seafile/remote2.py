@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import sys
 import tempfile
 import time
@@ -55,6 +56,11 @@ def _read_seen(path: Path) -> dict[str, Any]:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
+    except PermissionError as exc:
+        raise repolog.LogError(
+            f"{path} cannot be read ({exc}), so this clone cannot tell whether the repository went backwards. "
+            f"Fix the file's permissions (in a shared repository, make {path} and its .lock readable and writable by the group) rather than deleting it"
+        ) from exc
     except (OSError, ValueError) as exc:
         # A damaged memory must not read as "this clone has seen nothing": that would switch the rollback check off.
         raise repolog.LogError(
@@ -111,6 +117,18 @@ def load_seen(git_dir: Path, repo_id: str, repo_path: str) -> tuple[int, str] | 
 _CHANGED = "This clone's record changed during rollback acceptance. Check the repository again before accepting."
 
 
+def _share_mode(git_dir: Path, target: Path) -> None:
+    """In a group-shared repository (``git init --shared=group``), give ``target`` the group read/write bits of ``git_dir``."""
+    if os.name == "nt":
+        return
+    try:
+        dir_mode = stat.S_IMODE(os.stat(git_dir).st_mode)
+        if dir_mode & 0o020:
+            os.chmod(target, 0o600 | (dir_mode & 0o060))
+    except OSError:
+        pass
+
+
 def _record(git_dir: Path, repo_id: str, repo_path: str, head: repolog.Head | None, *, accepting: tuple[int, str] | None = None, advertising: bool = False) -> None:
     # One lock per dictionary, not per remote. Keep the inode across replacements and
     # let the kernel release the lock even if the helper is killed during the write.
@@ -118,7 +136,9 @@ def _record(git_dir: Path, repo_id: str, repo_path: str, head: repolog.Head | No
 
     path = git_dir / _SEEN_FILE
     key = _key(repo_id, repo_path)
-    with (git_dir / (_SEEN_FILE + ".lock")).open("a+b") as lock:
+    lock_path = git_dir / (_SEEN_FILE + ".lock")
+    with lock_path.open("a+b") as lock:
+        _share_mode(git_dir, lock_path)
         deadline = time.monotonic() + 5
         while True:
             try:
@@ -151,6 +171,7 @@ def _record(git_dir: Path, repo_id: str, repo_path: str, head: repolog.Head | No
                 temp.write(json.dumps(data, sort_keys=True).encode("ascii"))
                 temp.flush()
                 os.fsync(temp.fileno())
+            _share_mode(git_dir, Path(temp.name))
             os.replace(temp.name, path)
         except OSError:
             Path(temp.name).unlink(missing_ok=True)

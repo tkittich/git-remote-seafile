@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -153,6 +155,33 @@ class ConcurrentMemory(unittest.TestCase):
                 patch.object(remote2.os, "replace", interrupt), self.assertRaises((OSError, repolog.LogError)):
             remote2.accept_rollback(helper)
         self.assertEqual(remote2.load_seen(*args), (2, self.head.digest))
+
+
+class SharedRepositoryMemory(unittest.TestCase):
+    """A2 (review 23): a group-shared repository shares ``seafile-log-seen.json`` and never advises deleting it on ``PermissionError``."""
+
+    def test_shared_group_permissions_and_unreadable_advice(self):
+        if os.name == "nt":
+            self.skipTest("POSIX group permissions")
+        with tempfile.TemporaryDirectory() as tmp:
+            git_dir = Path(tmp) / "shared.git"
+            git_dir.mkdir()
+            os.chmod(git_dir, 0o2775)
+            head = repolog.Head(2, "b" * 64, repolog.State(), 2)
+            remote2.remember_seen(git_dir, "id", "/one", head)
+            seen = git_dir / remote2._SEEN_FILE
+            lock = git_dir / (remote2._SEEN_FILE + ".lock")
+            self.assertEqual(stat.S_IMODE(seen.stat().st_mode) & 0o060, 0o060)
+            self.assertEqual(stat.S_IMODE(lock.stat().st_mode) & 0o060, 0o060)
+            os.chmod(seen, 0o000)
+            try:
+                with self.assertRaises(repolog.LogError) as caught:
+                    remote2.load_seen(git_dir, "id", "/one")
+            finally:
+                os.chmod(seen, 0o600)
+            said = str(caught.exception)
+            self.assertIn("permissions", said)
+            self.assertNotIn("Delete the file", said)
 
 
 class LinkedWorktreeRecords(unittest.TestCase):

@@ -94,7 +94,7 @@ def _files_of_repository(
                 keep.append(name)
             elif junctions is not None:
                 junctions.append(f"{prefix}/{payload_restore.below(full, root)}".replace(os.sep, "/"))          # not followed, and not silent either
-        dirnames[:] = keep
+        dirnames[:] = sorted(keep)
         for name in filenames:
             if name == ".git":  # a submodule's or linked worktree's pointer file
                 continue

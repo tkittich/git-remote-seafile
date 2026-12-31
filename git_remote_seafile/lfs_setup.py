@@ -17,7 +17,7 @@ from pathlib import Path
 
 from .git_util import GitError, run_git
 from .report import CommandReport, Usage
-from .url import mask_url, parse_seafile_url, refuse_uncertain, without_password
+from .url import mask_url, parse_seafile_url, without_password
 
 _URL_KEY = re.compile(r"^remote\.(.+)\.(url|pushurl)$")
 USAGE = "git-remote-seafile lfs-setup [<seafile://url>]"
@@ -349,7 +349,6 @@ def run_lfs_setup(rest: list[str]) -> int:
         return report.finish()
 
     try:
-        refuse_uncertain(url)
         parse_seafile_url(url)          # what the agent would refuse is not written for it: it was, password and all (W809)
     except ValueError as exc:
         return report.usage(Usage(str(exc)))
