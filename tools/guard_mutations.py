@@ -1734,6 +1734,9 @@ M = [
     ('git_remote_seafile/lfs_setup.py', '    if others and set(others) <= {', '    if set(others) <= {', 'tests.test_lfs_setup.TheHookThatUploads.test_none_at_all_is_said_once_files_are_tracked'),
     ('git_remote_seafile/remote2.py', '    except PermissionError as exc:\n        raise repolog.LogError(', '    except FileExistsError as exc:\n        raise repolog.LogError(', 'tests.test_rollback_memory.SharedRepositoryMemory.test_shared_group_permissions_and_unreadable_advice', 'posix'),
     ('git_remote_seafile/remote2.py', '        if dir_mode & 0o020:\n            os.chmod(target, 0o600 | (dir_mode & 0o060))', '        if dir_mode & 0o020:\n            pass', 'tests.test_rollback_memory.SharedRepositoryMemory.test_shared_group_permissions_and_unreadable_advice', 'posix'),
+    ('git_remote_seafile/doctor2.py', ' or "log" in names and bool(names & {"objects", "lists2", "payload2", "grs-tmp"})', '', 'tests.test_first_push_overtaken.ARepositoryInsideAnother.test_format2_without_refs_blocks_taken_here_and_refuse_another'),
+    ('git_remote_seafile/fence2.py', ' or kinds.get("log") == "dir"', '', 'tests.test_first_push_overtaken.ARepositoryInsideAnother.test_format2_without_refs_blocks_taken_here_and_refuse_another'),
+    ('git_remote_seafile/cli.py', '        report.no()\n        return False          # exit 0 reads as verified to a script (W391)', '        return False          # exit 0 reads as verified to a script (W391)', 'tests.test_swallowed_errors.AnUpgradeNobodyVerified.test_a_check_that_could_not_run_or_found_no_log_is_not_success'),
 ]
 
 def main() -> None:

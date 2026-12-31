@@ -230,7 +230,7 @@ def refuse_another(client: SeafileClient, repo_id: str, entries: "Iterable[dict[
     def packs(place: str) -> bool:
         return any(str(e.get("name")).endswith(".pack") for e in entries_of(client, repo_id, place))
 
-    if kinds.get(STORE_MARKER, "dir") != "dir" or kinds.get("refs") == kinds.get("objects") == "dir" and (packs(f"{folder}/objects/pack") or packs(f"{folder}/objects/pack2")):
+    if kinds.get(STORE_MARKER, "dir") != "dir" or kinds.get("objects") == "dir" and (kinds.get("refs") == "dir" or kinds.get("log") == "dir") and (packs(f"{folder}/objects/pack") or packs(f"{folder}/objects/pack2")):
         raise HoldsAnother(f"{folder} is another repository or sfblob store, in a folder that this repository keeps its own files in: move the whole folder to another place in the library's web interface, "
                            "use its new address from then on, and run this again. Remove none of its files")
 

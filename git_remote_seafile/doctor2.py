@@ -87,9 +87,10 @@ def taken_here(client: SeafileClient, repo_id: str, repo_path: str) -> "str | No
     parts = repo_path.strip("/").split("/")
     for at, name in enumerate(parts):
         above = "/" + "/".join(parts[:at])
-        if (name in _LAYOUT_DIR_NAMES or name.startswith("refs.pre2-")) and {"refs", "objects"} <= {str(e.get("name")) for e in entries_of(client, repo_id, above)}:
+        names = {str(e.get("name")) for e in entries_of(client, repo_id, above)}
+        if (name in _LAYOUT_DIR_NAMES or name.startswith("refs.pre2-")) and ({"refs", "objects"} <= names or "log" in names and bool(names & {"objects", "lists2", "payload2", "grs-tmp"})):
             return f"{repo_path} is inside the repository at {above}, in the folder '{name}' that it keeps its own files in: use another folder"
-        if name in STORE_FOLDERS and STORE_MARKER in {e.get("name") for e in entries_of(client, repo_id, above)}:
+        if name in STORE_FOLDERS and STORE_MARKER in names:
             return f"{repo_path} is inside the sfblob store at {above}, in the folder '{name}' that it keeps its own files in: use another folder"
     return store_here(client, repo_id, repo_path)
 

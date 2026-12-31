@@ -54,12 +54,14 @@ class TheWarningsAboutWhatIsNotListed(unittest.TestCase):
 
 class AnUpgradeNobodyVerified(unittest.TestCase):
     def test_a_check_that_could_not_run_or_found_no_log_is_not_success(self):
-        """W391: both printed a warning and exited 0."""
+        """W391, W827: both printed a warning/fail and exited 0 when ``report.no()`` was not called."""
         for effect, said in ((dict(side_effect=SeafileAPIError("HTTP 503")), "could not be checked"), (dict(return_value=None), "has no log after the upgrade")):
-            report = mock.Mock()
+            out, err = io.StringIO(), io.StringIO()
+            report = cli.CommandReport(out=out, err=err, routes={"note": "err", "warn": "err"})
             with self.subTest(said=said), mock.patch.object(doctor2, "check", **effect):
                 self.assertFalse(cli._verify_upgrade(helper(), "seafile://lib/p", report))
-                self.assertIn(said, str(report.mock_calls))
+                self.assertEqual(report.finish(), 1)
+                self.assertIn(said, out.getvalue() + err.getvalue())
 
 
 class ALargeFileFolderThatCannotBeListed(unittest.TestCase):

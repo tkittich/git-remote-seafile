@@ -74,6 +74,25 @@ class ARepositoryInsideAnother(unittest.TestCase):
         run_git(["push", f"{sweep.URL}/pending/x", "main"], src, w.env)          # the name alone is no reason
         run_git(["push", sweep.URL, "main:second"], src, w.env)
 
+    def test_format2_without_refs_blocks_taken_here_and_refuse_another(self):
+        """W826: a format-2 repository has ``log/`` and no ``refs/`` folder; ``taken_here`` and ``fence2.refuse_another`` must still see it."""
+        from git_remote_seafile import doctor2, fence2
+        w = sweep.World()
+        self.addCleanup(w.close)
+        w.files["/myrepo/log/000/0000000001"] = b"{}"
+        w.files["/myrepo/objects/pack2/pack-1.pack"] = b"PACK"
+        w.files["/myrepo/lists2/list-1"] = b"{}"
+        w.files["/myrepo/payload2/ab/cd"] = b"x"
+        w.files["/myrepo/grs-tmp/0-x"] = b""
+        w.files["/myrepo/refs.pre2-1/heads/main"] = b"0" * 40
+        w.files["/myproject/log/2026/a.txt"] = b"plain log dir"
+        for sub in ("/myrepo/log", "/myrepo/log/000", "/myrepo/objects", "/myrepo/objects/pack2", "/myrepo/lists2", "/myrepo/payload2", "/myrepo/grs-tmp", "/myrepo/refs.pre2-1"):
+            with self.subTest(sub=sub):
+                self.assertIn("is inside the repository at /myrepo", doctor2.taken_here(w.client, w.rid, sub) or "")
+        self.assertIsNone(doctor2.taken_here(w.client, w.rid, "/myproject/log/2026"))
+        with self.assertRaises(fence2.HoldsAnother):
+            fence2.refuse_another(w.client, w.rid, w.client.list_dir(w.rid, "/myrepo", fresh=True), "/myrepo")
+
 
 class ARepositoryThatIsAlreadyInsideAnother(unittest.TestCase):
     """From before W669, or moved there: another repository or a store in a folder that the outer one keeps for its own files."""

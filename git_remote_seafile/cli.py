@@ -682,6 +682,7 @@ def _verify_upgrade(helper: Any, url: str, report: CommandReport) -> bool:
         found = doctor2.check(helper.client, helper.repo_id, helper.repo_path)
     except Exception as ex:          # noqa: BLE001 - the upgrade is done; only the look after it failed
         report.warn(f"the upgrade is done, but the repository could not be checked afterwards ({ex}); run 'git-remote-seafile doctor {url}'")
+        report.no()
         return False          # exit 0 reads as verified to a script (W391)
     if found is None:
         report.verdict(f"the repository has no log after the upgrade: run 'git-remote-seafile doctor {url}'", ok=False)
