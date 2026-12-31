@@ -703,8 +703,7 @@ class SnapshotGuardTests(_SnapshotFixture):
         self.addCleanup(locked.chmod, 0o755)
         rc, out, err = self.snapshot()
         self.assertEqual(rc, 1, out + err)
-        self.assertIn("could not be read", err)
-        self.assertIn("locked", err)
+        self.assertIn("the folder locked could not be listed", err)
         self.assertIn("--exclude", err)
         # leaving it out on purpose is allowed
         rc, out, err = self.snapshot("--exclude", "locked")
@@ -780,8 +779,8 @@ class SnapshotGuardTests(_SnapshotFixture):
         self.addCleanup(locked.chmod, 0o755)
         rc, out, err = self.snapshot()
         self.assertEqual(rc, 1, out + err)
-        self.assertIn("could not be read", err)
-        self.assertIn("vendor", err)
+        self.assertIn("the folder vendor/locked could not be listed", err)
+        self.assertIn("--exclude", err)
 
     def test_the_embedded_walks_denied_directory_feeds_the_refusal_everywhere(self):
         """The walk's onerror hook, driven directly, so Windows sees it too."""
