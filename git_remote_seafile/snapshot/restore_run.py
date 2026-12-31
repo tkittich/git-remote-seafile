@@ -212,16 +212,42 @@ def links_written_as_text(repo: Path, rev: str, mismatched: list[str]) -> list[s
     return [name for name, target in _links_among(repo, rev, mismatched) if not (on_disk := payload_restore.extended_path(repo / name)).is_symlink() and on_disk.is_file() and target == on_disk.read_bytes()]
 
 
+def _made_by_windows(repo: Path, links: "list[str]") -> "list[str]":
+    """Those of *links* that hold what git makes of their targets on this system: Windows, and git for it, take ``..``, a doubled slash or a dot at the end out of a full path, and read
+    ``a:b`` as a drive (W803).  Git is asked to make each a second time, inside ``.git``; its rules are not repeated here, and a link that somebody changed is not one of these.
+    What git could not make a second time is not there to compare: its exit code would speak for all of them."""
+    trial = f".git/grs-link-probe-{os.getpid()}/"
+    gitrun.git(repo / ".git", repo, ["checkout-index", "-q", f"--prefix={trial}", "-z", "--stdin"], cwd=repo, check=False, stdin="\0".join(links) + "\0")
+    try:
+        return [link for link in links if _same_link(repo / trial / link, repo / link)]
+    finally:
+        git_util.remove_tree(payload_restore.extended_path(repo / trial))
+
+
+def _same_link(one: Path, two: Path) -> bool:
+    try:
+        return os.readlink(payload_restore.extended_path(one)) == os.readlink(payload_restore.extended_path(two))
+    except (OSError, ValueError):
+        return False
+
+
 def links_rewritten(repo: Path, rev: str, mismatched: "list[str]") -> "list[str]":
     """The *mismatched* links whose target Windows cannot hold as it is: named, and the rest is restored (W803: the restore stopped there, before the first large file)."""
-    from . import restore_names
     if os.name != "nt" or not mismatched:
         return []
     links = [name for name in _link_blobs(repo, rev).keys() & set(mismatched) if payload_restore.extended_path(repo / name).is_symlink()]
-    return restore_names.made_by_windows(repo, sorted(links)) if links else []
+    return _made_by_windows(repo, sorted(links)) if links else []
 
 
-def say_rewritten(links: "list[str]") -> None:
+def name_rewritten(repo: Path, rev: str, mismatched: "list[str]") -> "list[str]":
+    """:func:`links_rewritten`, and the warning that names them."""
+    links = links_rewritten(repo, rev, mismatched)
+    if links:
+        _say_rewritten(links)
+    return links
+
+
+def _say_rewritten(links: "list[str]") -> None:
     print(f"\nWarning: Windows cannot hold the target of {len(links)} symbolic link(s) as it is in the snapshot and changed it, so these may lead elsewhere or nowhere: "
           f"{', '.join(links[:10])}{f' ... and {len(links) - 10} more' if len(links) > 10 else ''}. A restore on Linux or macOS gives them back exactly; everything else is restored")
 
@@ -776,7 +802,7 @@ def restore(
         try:
             with _told():
                 return payload_restore.continue_restore(
-                    remote, into, branch, ref, branch_explicit, allow_low_disk, verify)
+                    remote, into, branch, ref, branch_explicit, allow_low_disk, verify, name_rewritten)
         except payload_restore.RestoreRefused:
             raise
         except common.SnapshotError as exc:
@@ -1004,9 +1030,8 @@ def _restore(
             "everything else was restored and is verified below."
         )
         mismatched = [path for path in mismatched if path not in set(as_text)]
-    rewritten = links_rewritten(into, verified_rev, mismatched)
+    rewritten = name_rewritten(into, verified_rev, mismatched)
     if rewritten:
-        say_rewritten(rewritten)
         mismatched = [path for path in mismatched if path not in set(rewritten)]
     names_said: list[str] = []
     mismatched = restore_names.report_names_not_restored_as_named(

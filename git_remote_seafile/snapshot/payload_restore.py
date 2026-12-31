@@ -441,8 +441,8 @@ def _marks_of_the_first_run(into: Path) -> "dict[str, str] | None":
     return found
 
 
-def _end_continued_restore(into: Path, sha: str, skipped: int) -> bool:
-    """Say what is not as the snapshot has it; True when something was left out."""
+def _end_continued_restore(into: Path, sha: str, skipped: int, name_rewritten: "Callable[[Path, str, list[str]], list[str]]") -> bool:
+    """Say what is not as the snapshot has it; True when something was left out.  *name_rewritten*: names the links that this system cannot hold as they are, and gives them back."""
     marks = _marks_of_the_first_run(into)
     left_out, as_text, not_on_disk = (marks[name] for name in (_LEFT_OUT_MARK, _AS_TEXT_MARK, _NOT_ON_DISK_MARK)) if marks is not None else ("", "", "")
     if marks is None:
@@ -454,12 +454,9 @@ def _end_continued_restore(into: Path, sha: str, skipped: int) -> bool:
     compared = diff.returncode == 0
     said = diff.stdout.split("\0") if compared else []          # status, path, status, path: a name may hold what splits lines
     changed = [f"{status}\t{path}" for status, path in zip(said[::2], said[1::2], strict=False)]
-    if os.name == "nt" and changed:          # as the fresh run: named, and not a reason for "not complete" (W803)
-        from . import restore_run
-        rewritten = restore_run.links_rewritten(into, sha, [line.split("\t", 1)[-1] for line in changed])
-        if rewritten:
-            restore_run.say_rewritten(rewritten)
-            changed = [line for line in changed if line.split("\t", 1)[-1] not in set(rewritten)]
+    if changed:          # as the fresh run: named, and not a reason for "not complete" (W803)
+        rewritten = set(name_rewritten(into, sha, [line.split("\t", 1)[-1] for line in changed]))
+        changed = [line for line in changed if line.split("\t", 1)[-1] not in rewritten]
     if not compared:
         print(f"\nWarning: could not compare the other files with the snapshot (git diff failed: {(diff.stderr or '').strip()}), so "
               f"whether they are all there is not known; {_ASK_AGAIN}.", flush=True)
@@ -486,7 +483,7 @@ def _end_continued_restore(into: Path, sha: str, skipped: int) -> bool:
 
 
 def continue_restore(remote: str, into: Path, branch: str, ref: "str | None", branch_explicit: bool,
-                     allow_low_disk: bool, verify: bool = False) -> bool:
+                     allow_low_disk: bool, verify: bool, name_rewritten: "Callable[[Path, str, list[str]], list[str]]") -> bool:
     """Download what an unfinished restore in *into* still lacks; True when the whole is not restored.
 
     Deletes and overwrites nothing.
@@ -511,7 +508,7 @@ def continue_restore(remote: str, into: Path, branch: str, ref: "str | None", br
                 f"git fsck failed in {into} (rc={proc.returncode})\n{(proc.stdout + proc.stderr).strip()}")
         print("git fsck: object store intact")
     skipped = restore_payload(remote, into, allow_low_disk=allow_low_disk, rev=sha)
-    return _end_continued_restore(into, sha, skipped)
+    return _end_continued_restore(into, sha, skipped, name_rewritten)
 
 
 def restore_payload(

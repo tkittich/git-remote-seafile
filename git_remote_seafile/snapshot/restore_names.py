@@ -38,26 +38,6 @@ def portable_link_text(actual: bytes) -> bytes:
     return (b"/" + actual[3:] if actual.startswith(b"UNC\\") else actual).replace(b"\\", b"/")
 
 
-def made_by_windows(repo: Path, links: "list[str]") -> "list[str]":
-    """Those of *links* that hold what git makes of their targets on this system: Windows, and git for it, take ``..``, a doubled slash or a dot at the end out of a full path, and read
-    ``a:b`` as a drive (W803).  Git is asked to make each a second time, inside ``.git``; its rules are not repeated here, and a link that somebody changed is not one of these.
-    What git could not make a second time is not there to compare: its exit code would speak for all of them."""
-    trial = f".git/grs-link-probe-{os.getpid()}/"
-    gitrun._run(["git", "-C", str(repo), "checkout-index", "-q", f"--prefix={trial}", "-z", "--stdin"], input="\0".join(links).encode("utf-8", "surrogateescape") + b"\0",
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    try:
-        return [link for link in links if _same_link(repo / trial / link, repo / link)]
-    finally:
-        shutil.rmtree(payload_restore.extended_path(repo / trial), ignore_errors=True)
-
-
-def _same_link(one: Path, two: Path) -> bool:
-    try:
-        return os.readlink(payload_restore.extended_path(one)) == os.readlink(payload_restore.extended_path(two))
-    except (OSError, ValueError):
-        return False
-
-
 def _place_for_probes(into: Path) -> Path:
     """Where to try out what the volume under *into* can do: in its ``.git`` when it has one, so that a trial file that cannot be deleted again is no file of what is restored (W626)."""
     return into / ".git" if (into / ".git").is_dir() else into

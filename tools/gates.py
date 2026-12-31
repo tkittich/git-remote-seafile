@@ -115,7 +115,7 @@ _SNAPSHOT_TESTS = ["test_advice_and_odd_settings", "test_repository_access", "te
                    "test_snapshot_climb", "test_snapshot_history_guard", "test_snapshot_package",
                    "test_snapshot_walk_long", "test_snapshot_flag_coverage", "test_snapshot_crashes", "test_snapshot_unused_options", "test_fault_injection_snapshot",
                    "test_snapshot_schedule", "test_snapshot_wrong_address", "test_snapshot_remembered_remote",
-                   "test_incremental_property", "test_launcher", "test_docs_consistency",
+                   "test_incremental_property", "test_launcher", "test_local_reads", "test_docs_consistency",
                    # Read the parts or the generated file by path, which no import scan sees
                    # (review 9fe723f, gemini G0.2): the raw-read guard and the env-scrub pin.
                    "test_client", "test_git_util", "test_blob_round6b", "test_write_sites", "test_cli_commands_say_how_they_write", "test_quiet_failures"]

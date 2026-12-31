@@ -449,7 +449,7 @@ snapshot/restore_run.py:_restore | Warning | stderr | the modification time of {
 snapshot/restore_run.py:_restore | Warning | stdout | these paths in the restored
 snapshot/restore_run.py:_restore | Warning | stdout | {} file(s) in this snapshot
 snapshot/restore_run.py:_restore | Warning | stdout | {} symbolic link(s) in this
-snapshot/restore_run.py:say_rewritten | Warning | stdout | Windows cannot hold the target
+snapshot/restore_run.py:_say_rewritten | Warning | stdout | Windows cannot hold the target
 snapshot/run_settings.py:no_remote_warning | Warning | value | no remote to push to
 snapshot/runreport.py:run_reported | Error | stderr | interrupted by a signal
 snapshot/runreport.py:run_reported | Error | stderr | {}: {} | x2

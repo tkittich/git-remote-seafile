@@ -187,7 +187,7 @@ class ARestoredFolderGitCannotReadOrWrite(unittest.TestCase):
     def test_a_comparison_that_fails_gives_the_cause_and_a_way_out(self):
         _git(self.into, "config", marks._PENDING_MARK, "a" * 40)
         with patch("builtins.print") as said:
-            self.assertTrue(marks._end_continued_restore(self.into, "a" * 40, 0))
+            self.assertTrue(marks._end_continued_restore(self.into, "a" * 40, 0, lambda *_asked: []))
         text = " ".join(str(c.args[0]) for c in said.call_args_list)
         self.assertRegex(text, "(?s)git diff failed: .+restore into an empty folder.*is not complete")
 

@@ -3150,13 +3150,13 @@ class SymlinkVerificationTests(unittest.TestCase):
         _git(repo, "checkout-index", "-f", "-a")
         self.assertEqual(snap.links_rewritten(repo, "main", names), names)
         from git_remote_seafile.snapshot import gitrun
-        real = gitrun._run
+        real = gitrun.git
 
-        def run(cmd, **how):
-            if "checkout-index" in cmd:
-                how["input"] = b"not there\0" + how["input"]
-            return real(cmd, **how)
-        with unittest.mock.patch.object(gitrun, "_run", run):
+        def git(git_dir, work_tree, args, **how):
+            if "checkout-index" in args:
+                how["stdin"] = "not there\0" + how["stdin"]
+            return real(git_dir, work_tree, args, **how)
+        with unittest.mock.patch.object(gitrun, "git", git):
             self.assertEqual(snap.links_rewritten(repo, "main", names), names)          # one that git cannot make says nothing of the others
         for name in names:
             (repo / name).unlink()
@@ -3188,7 +3188,7 @@ class SymlinkVerificationTests(unittest.TestCase):
             sha = _git(into, "rev-parse", "HEAD").stdout.strip()
             ended = io.StringIO()
             with contextlib.redirect_stdout(ended):          # the end of one that was stopped in the large files
-                snap.payload_restore._end_continued_restore(into, sha, 0)
+                snap.payload_restore._end_continued_restore(into, sha, 0, snap.restore_run.name_rewritten)
         self.assertIn("is complete", ended.getvalue())
         self.assertIn("Windows cannot hold the target of 2", ended.getvalue())
 

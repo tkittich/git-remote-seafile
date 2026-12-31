@@ -129,7 +129,7 @@ def _sites(hit) -> "set[str]":          # type: ignore[no-untyped-def]
 
 #: function -> the same, for a file that is opened and read in pieces.  One without a reason here simply raises.
 OPENED = {
-    "snapshot/restore_names.py:_same_link": "not the same: the difference stays an error",
+    "snapshot/restore_run.py:_same_link": "not the same: the difference stays an error",
     "snapshot/embedded.py:_can_be_read": "the file stays as git has it, the run says so, and the next one looks again",
     "blob/cache.py:_fsync_dir": "not flushed; the rename is there",
     "blob/cache.py:admit": "not flushed; it was read whole before",
