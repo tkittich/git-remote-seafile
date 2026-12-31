@@ -5,7 +5,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.12.0] - 2027-01-01
 
 ### 0.12 (the new repository format; breaks compatibility with 0.11 and earlier)
 
@@ -2887,6 +2887,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
+[0.12.0]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc12...v0.12.0
 [0.12.0rc12]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc11...0.12.0rc12
 [0.12.0rc11]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc10...0.12.0rc11
 [0.12.0rc10]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc9...0.12.0rc10
