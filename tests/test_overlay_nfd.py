@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import pathlib
+import shlex
 import sys
 import unicodedata
 import unittest
@@ -64,6 +66,37 @@ class TheLongPath(_Cli):
         self.assertGreater(len(target) - 4, 260)
         with open(target, "rb") as fh:                                          # the extended-length form reads what a plain path cannot
             self.assertEqual(fh.read(), b"deep")
+
+    def test_a_name_that_ends_in_a_dot_or_a_blank_is_not_the_file_beside_it(self):
+        """W786: Windows drops the last dot or blank, so the bytes of ``report`` were stored under ``report.`` as well, exit 0.  Real files: WSL and Linux leave such names."""
+        self.ok("init", ADDRESS)
+        self.write("d/report", b"the final report")
+        self.write("d/x/f.txt", b"plain")
+        long = "\\\\?\\" + str(self.home / "d")
+        for name in ("report.", "report ", "x.", "x "):
+            with self.subTest(name=name):
+                odd = long + "\\" + name
+                if name.startswith("x"):
+                    os.mkdir(odd)
+                    self.addCleanup(lambda odd=odd: os.path.isdir(odd) and os.rmdir(odd))
+                else:
+                    with open(odd, "wb") as fh:
+                        fh.write(b"another text")
+                    self.addCleanup(lambda odd=odd: os.path.lexists(odd) and os.remove(odd))
+                self.assertIn(name, os.listdir(long))
+                code, out, err = self.sf("put", "d")
+                self.assertNotEqual(code, 0, out + err)
+                self.assertIn("ends in a dot or a blank", out + err)
+                hint = shlex.split(out + err)
+                typed = "d/" + name.upper() if name[0] == "r" else "d/" + name + "/f.txt"          # as a shell fills it in from "d/*"
+                code, out, err = self.sf("put", "d/report", typed)
+                self.assertNotEqual(code, 0, out + err)
+                self.assertIn("ends in a dot or a blank", out + err)
+                self.assertEqual(self.writer.read_store().view(), {})
+                pattern = next(h for h in hint if h.startswith("--exclude=")).rstrip(";")
+                self.assertIn("would put 2 files", self.ok("put", "d", pattern, "--dry-run"))          # and nothing else is left out
+                (os.rmdir if name.startswith("x") else os.remove)(odd)
+        self.ok("put", "d")
 
 
 if __name__ == "__main__":

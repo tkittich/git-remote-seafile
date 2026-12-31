@@ -329,7 +329,7 @@ class TheHeldReadChecksAgain(_Auto):
         st1 = self.writer.read_store()
         self.stub.dirs.setdefault(self.rid, set()).add(f"{self.store.root}/layers/0/bogusdir")
         self.stub.touch(self.rid, f"{self.store.root}/layers/0/bogusdir")
-        root = self.writer.fresh_root()
+        root = self.writer.unproved_root()
         missed = self.writer.stale_reads(st1, root, all_shards=True)
         self.assertIn("layers/0/bogusdir", missed)
         held = self.writer._with_missing(st1)
@@ -341,7 +341,7 @@ class TheHeldReadChecksAgain(_Auto):
         self.put_and_delete()
         self.writer.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "6" * 16, "name": "wait", "value": 7200, "machine": "m1"})
         st = self.writer.read_store()
-        root = self.writer.fresh_root()
+        root = self.writer.unproved_root()
         proved = self.writer.read_proved(root)
         self.assertEqual(sorted(x.id for x in proved.layers), sorted(x.id for x in st.layers))
         self.assertEqual(sorted(x.id for x in proved.deletes), sorted(x.id for x in st.deletes))
@@ -352,7 +352,7 @@ class TheHeldReadChecksAgain(_Auto):
         self.stub.lagging_replica(before, lambda path, actor: path == folder)
         try:
             with self.assertRaises(freshness.NotFresh):
-                self.writer.read_proved(self.writer.fresh_root())
+                self.writer.read_proved(self.writer.unproved_root())
         finally:
             self.stub.lag.clear()
 

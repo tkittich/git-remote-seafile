@@ -168,7 +168,7 @@ class WhatAReadingCannotProve(_Auto):
         real = self.hk.writer._read
         for gone, proof in (("pending/", False), ("layers/", True)):
             with self.subTest(gone), patch.object(self.hk.writer, "_read", lambda path, e, gone=gone: None if path.startswith(gone) else real(path, e)):
-                root = self.hk.writer.fresh_root()
+                root = self.hk.writer.unproved_root()
                 if proof:
                     gc._read_through(self.hk, root)
                 else:

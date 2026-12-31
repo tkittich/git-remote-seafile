@@ -298,6 +298,23 @@ class NoPasswordInAMessage(unittest.TestCase):
         for kept in ("seafile::https://host.example/lib/x", "seafile://seafile::lib/x"):
             self.assertEqual(url.mask_url(kept), kept)
 
+    def test_a_password_of_digits_behind_one_slash_or_three(self):
+        """W790: ``me:12`` read as a host and its port, so the address was printed and kept whole, and an e-mail address as the user named another server."""
+        for prefix in ("seafile://https:/", "https:/", "seafile::https:/", " seafile://https:/", "seafile://https:///", "https:///", "seafile://https:", "https:"):
+            for colon in (":", "%3A"):
+                for user in ("me", "me@x.org", "me%40x.org"):
+                    for sign in ("/", "?", "#", "%2F", "%3F", "%23"):
+                        typed = f"{prefix}{user}{colon}12{sign}s3cret@host.example/lib/x"
+                        with self.subTest(typed=typed):
+                            self.assertNotIn("s3cret", url.mask_url(typed))
+                            with self.assertRaises(ValueError) as refused:
+                                url.parse_seafile_url(typed if "seafile" in prefix else "seafile://" + typed)
+                            self.assertNotIn("s3cret", str(refused.exception))
+                            self.assertNotIn("s3cret", url.shown_server(typed))
+        for plain in ("seafile://https:///host/team@files/x", "seafile:///team@files/x", "seafile://https:lib/x@y", "seafile:///host:8443/team@files/x", "seafile://https:8080/a@b"):          # no login: read as before
+            self.assertEqual(url.mask_url(plain), plain)
+        self.assertEqual(url.parse_seafile_url("seafile:///host:8443/team@files/x").library_name, "team@files")
+
     def test_the_address_of_a_library_stays_that_library_with_a_path_behind_it(self):
         """W706: ``my.lib/team`` is a library and a folder, and with one folder more ``my.lib`` was read as a server."""
         for typed, base in (("seafile://my.lib/team", "seafile://https://srv.example/my.lib"), ("seafile://team@files/team", "seafile://https://srv.example/team@files"),

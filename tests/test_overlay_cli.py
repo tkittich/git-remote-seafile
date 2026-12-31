@@ -745,8 +745,9 @@ class TheStoresThisMachineKnows(_Cli):
         self.assertNotIn("pa55word", said + path.read_text(encoding="utf-8"))
         path.write_text(path.read_text(encoding="utf-8").replace("https://host", "https://me:pa55word@host"), encoding="utf-8")          # one written by an earlier version
         self.assertNotIn("pa55word", "".join(self.sf("status")[1:]) + str(self.known()))
-        self.machine.env["SFBLOB_STORE"] = typed
-        self.assertNotIn("pa55word", "".join(self.sf("status")[1:]))
+        for address in (typed, "seafile://https:/me:12/pa55word@host.example/testlib/files", "seafile://https:me:12/pa55word@host.example/x", "seafile://https:me:pa55word@host.example/x"):
+            self.machine.env["SFBLOB_STORE"] = address
+            self.assertNotIn("pa55word", "".join(self.sf("status")[1:]), address)
 
     def test_forgetting_needs_to_be_told_which_and_a_dry_run_forgets_nothing(self):
         self.ok("init", self.GOOD)

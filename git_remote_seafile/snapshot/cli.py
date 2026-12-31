@@ -293,6 +293,9 @@ def run_command(args: argparse.Namespace) -> int:
         payload_cli.refuse_flagless_payload_vault(git_dir, source, branch, payload_min)
         remote_tip: str | None = None
         with lock.VaultLock(git_dir):
+            if not args.dry_run:
+                run_settings.refuse_excludes_added_since(vault, args.excludes_known, exclude, derived=getattr(args, "derived_excludes", None),
+                                                         default_excludes=bool(getattr(args, "default_excludes_on", False)))
             # The code push happens here -- identity is settled and no other
             # run holds the vault -- rather than first thing: every check that
             # can refuse this run has already had its say, so a refused run no

@@ -173,14 +173,15 @@ def _not_bytecode(folder: Path) -> "str | None":
     return None
 
 
-def default_exclude_candidates(source: Path, tracked: "list[str] | None" = None) -> "list[tuple[str, str | None]]":
+def default_exclude_candidates(source: Path, tracked: "list[str] | None" = None, excludes: "list[str] | None" = None) -> "list[tuple[str, str | None]]":
     """``(folder, why it is kept or None)`` for every folder under *source* a default exclude would leave out: one named like the recommended ones, or holding a ``pyvenv.cfg`` (any name).
-    The walk does not enter a candidate, ``.git`` or a link to a folder."""
+    The walk does not enter a candidate, ``.git`` or a link to a folder.  With *excludes*, a run's, a folder that cannot be listed stops it; without, for a question or advice, nothing in
+    it is a candidate."""
     if tracked is None:
         tracked = stage.source_tracked_paths(source)
     found: list[tuple[str, str | None]] = []
     root = str(source)
-    for dirpath, dirnames, filenames in payload_restore.walk_long(root):
+    for dirpath, dirnames, filenames in payload_restore.walk_long(root, onerror=(lambda _exc: None) if excludes is None else prewrite.stop_if_unlisted(source, excludes)):
         rel = payload_restore.below(dirpath, root).replace(os.sep, "/")
         if rel != "." and ("pyvenv.cfg" in filenames or os.path.basename(dirpath).lower() in _DEFAULT_NAMES):
             found.append((rel, why_kept(source, rel, tracked)))
@@ -190,11 +191,12 @@ def default_exclude_candidates(source: Path, tracked: "list[str] | None" = None)
     return sorted(found)
 
 
-def folders_named_like(source: Path, pattern: str) -> "str | None":
-    """The first *folder* under *source* whose name the glob *pattern* matches (``*.pyc`` also names a folder ``data.pyc``, whose files the matcher would drop), or ``None``."""
+def folders_named_like(source: Path, pattern: str, excludes: "list[str] | None" = None) -> "str | None":
+    """The first *folder* under *source* whose name the glob *pattern* matches (``*.pyc`` also names a folder ``data.pyc``, whose files the matcher would drop), or ``None``.
+    With *excludes*, a run's, a folder that cannot be listed stops it (W789); without, nothing is stored and the run that does will stop."""
     import fnmatch
     root = str(source)
-    for dirpath, dirnames, _files in payload_restore.walk_long(root):
+    for dirpath, dirnames, _files in payload_restore.walk_long(root, onerror=(lambda _exc: None) if excludes is None else prewrite.stop_if_unlisted(source, excludes)):
         rel = payload_restore.below(dirpath, root).replace(os.sep, "/")
         for d in dirnames:
             if fnmatch.fnmatchcase(d.lower(), pattern.lower()):

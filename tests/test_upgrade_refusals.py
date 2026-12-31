@@ -66,6 +66,7 @@ TABLE: "dict[tuple[str, str], tuple[str, str]]" = {
     ("_large_files_listed", ":"): ("concurrent", "asked before the ticket too; damaged meanwhile, it names `repair` and the rerun (test_later_versions.AnOldPushWaitsWhileAnIndexIsDamaged)"),
     ("_copy_and_check", "could not copy the"): ("rerun", "copies only what is not there yet"),
     ("_copy_and_check", "copied"): ("rerun", "copies only what is not there yet"),
+    ("_agreed", "UpgradeError(str(exc))"): ("rerun", "nothing is decided from a folder that was not read, or read differently each time"),
     ("_listed", "UpgradeError(str(exc))"): ("rerun", "nothing is decided from a folder that was not read"),
     ("_rename_refs", "the server did not move refs/ aside as a"): ("rerun", "the move is repeated or found done"),
     ("_rename_refs", "the server did not answer the move of re"): ("rerun", "the move is repeated or found done; the note says the branch files may have moved"),

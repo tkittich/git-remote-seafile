@@ -165,7 +165,7 @@ class TheFanOutListings(_Cli):
             self.write(f"tree/f{i}.txt", f"listing {i}".encode())
         self.ok("put", "tree")
         digests = [hashlib.sha256(f"listing {i}".encode()).hexdigest() for i in range(60)]
-        root = self.writer.fresh_root()
+        root = self.writer.unproved_root()
         sizes = self.writer.proved_presence(digests, root)
         self.assertEqual({d: sizes.get(d) for d in digests}, {d: len(f"listing {i}") for i, d in enumerate(digests)})
 

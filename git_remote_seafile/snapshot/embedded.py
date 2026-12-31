@@ -475,7 +475,7 @@ def _tracked_of_nested(folder: Path, rel: str) -> list[str]:
 CANNOT_TELL = "<the tree could not be looked through for repositories in time>"
 
 
-def embedded_tracked_paths_walk(source: Path, budget: float = 8.0) -> list[str]:
+def embedded_tracked_paths_walk(source: Path, budget: float = 8.0, excludes: "list[str] | None" = None) -> list[str]:
     """Paths tracked by the repositories found under a source that is not itself a repository.
 
     The same question as ``embedded_tracked_paths``, asked of a plain folder: there is no outer repository
@@ -484,12 +484,13 @@ def embedded_tracked_paths_walk(source: Path, budget: float = 8.0) -> list[str]:
     inside ``node_modules`` is as much the person's as any other (round 8, R5-4b and R5-4c).  Without it the
     fixed excludes were held against nothing and dropped what a nested repository had committed (AA73, the
     non-repository variant of fable-S4-1).  The walk has *budget* seconds; past it :data:`CANNOT_TELL` is added.
+    A folder that cannot be listed stops a run, which gives its *excludes*; ``status`` and advice give none, and what they say of the rest stays true.
     """
     from . import payload_restore
     root = str(source)
     found: list[str] = []
     deadline = time.monotonic() + budget
-    for dirpath, dirnames, files in payload_restore.walk_long(root):
+    for dirpath, dirnames, files in payload_restore.walk_long(root, onerror=(lambda _exc: None) if excludes is None else prewrite.stop_if_unlisted(source, excludes)):
         if time.monotonic() > deadline:
             found.append(CANNOT_TELL)
             break
@@ -664,12 +665,12 @@ class Look:
     not_text: "list[str]" = field(default_factory=list)          # names that are not valid text, a folder's with a "/" after it; none that an exclude covers
 
 
-def look_over(work_tree: Path, left_out: "Callable[[str], bool]") -> Look:
-    """Walk the source once.  *left_out* says whether an exclude covers a path."""
+def look_over(work_tree: Path, left_out: "Callable[[str], bool]", unlisted: "Callable[[OSError], Any]") -> Look:
+    """Walk the source once.  *left_out* says whether an exclude covers a path, and *unlisted* is told of a folder that cannot be listed."""
     from . import payload_manifest, payload_restore
     seen = Look()
     root = str(work_tree)
-    for dirpath, dirnames, filenames in payload_restore.walk_long(root):
+    for dirpath, dirnames, filenames in payload_restore.walk_long(root, onerror=unlisted):
         here = payload_restore.below(dirpath, root).replace(os.sep, "/") if dirpath != root else ""
         under = here + "/" if here else ""
         if (".git" in dirnames or ".git" in filenames) and not (here and left_out(here)):
@@ -767,13 +768,16 @@ def follow_the_disk(git_dir: Path, work_tree: Path) -> "list[str]":
         return []
     from . import payload_restore
     listings: "dict[str, tuple[dict[str, int], dict[str, str]]]" = {}
+    unlisted: "set[str]" = set()
 
     def listing(folder: str) -> "tuple[dict[str, int], dict[str, str]]":
         if folder not in listings:
             try:
                 names = {} if payload_restore.is_junction(work_tree / folder) else _names(str(payload_restore.extended_path(work_tree / folder)))
-            except OSError:          # gone, or not to be read: the listing of git says which, and the run stops on the second
+            except OSError:          # the listing of git says so too, and the run stops, unless it was for this moment only
                 names = {}
+                if prewrite.lstat_says(work_tree / folder) != "gone":
+                    unlisted.add(folder)
             listings[folder] = names, {name.casefold(): name for name in names}
         return listings[folder]
 
@@ -796,6 +800,10 @@ def follow_the_disk(git_dir: Path, work_tree: Path) -> "list[str]":
             old_names.append(path)
             continue
         folder, _, name = path.rpartition("/")
+        if folder in unlisted:          # what git holds may be old, and nothing can say so now (W789)
+            held.append(path)
+            now[path] = -1
+            continue
         if name not in listing(folder)[0]:          # deleted, or a record of ours that no file on the disk holds
             continue
         changed = now[path] = listing(folder)[0][name]

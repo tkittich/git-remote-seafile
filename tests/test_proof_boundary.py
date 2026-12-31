@@ -17,6 +17,11 @@ from git_remote_seafile.blob import freshness, proof  # noqa: E402
 ALLOWED = {("overlay_gc.py", "attempt"): 1, ("overlay_put.py", "_entries_after"): 1}
 
 
+#: (module, function, call): the plan of a put is the entrance; a migrated entry has no file on this disk; the other two only look a name up
+FILES = [("cli_put.py", "_plan_put", "FileSpec"), ("cli_put.py", "_plan_put", "FileSpec"), ("cli_put.py", "_plan_put", "walk"), ("cli_put.py", "_volume_folds_case", "listdir"),
+         ("names.py", "opened_as_another", "listdir"), ("overlay_migrate.py", "write_plan", "FileSpec")]
+
+
 def retry_handlers(source: str) -> "list[str]":
     """The function of every ``except ... NotFresh`` that sits inside a loop."""
     found: "list[str]" = []
@@ -72,6 +77,28 @@ class Makers(unittest.TestCase):
         got = sorted((path.name, *call) for path in (ROOT / "git_remote_seafile" / "blob").glob("*.py")
                      for call in calls_of(path.read_text(encoding="utf-8"), {"Settled", "Reread", "_reread_keep"}))
         self.assertEqual(got, [("overlay_gc.py", "_reread_keep", "Reread"), ("overlay_gc.py", "_run", "Settled"), ("overlay_gc.py", "_run", "_reread_keep"), ("overlay_gc.py", "_settle", "Settled")])
+
+    def test_only_a_look_for_ones_own_record_makes_a_shown_root(self):
+        """W765, W785: "already there" was said from a root as old as the read it was to prove.  mypy refuses such a root now; each maker here asks for its own record in the next lines."""
+        got = sorted((path.name, *call) for path in (ROOT / "git_remote_seafile").rglob("*.py")
+                     for call in calls_of(path.read_text(encoding="utf-8"), {"Shown", "cast"}) if call[1] == "Shown" or path.parent.name == "blob")
+        self.assertEqual(got, [("overlay_gc.py", "_runs_showing", "Shown"), ("overlay_gc.py", "_witnessed_root", "Shown"), ("overlay_hk.py", "_attempt", "Shown"),
+                               ("overlay_put.py", "_root_showing", "Shown"), ("overlay_put.py", "root_nobody_proved", "Shown"), ("overlay_put.py", "show", "Shown")])
+        calls = sorted((path.name, *call) for path in (ROOT / "git_remote_seafile").rglob("*.py") for call in calls_of(path.read_text(encoding="utf-8"), {"root_nobody_proved"}))
+        self.assertEqual(calls, [])          # handed on once, in cli_put._objects_listed, where the server takes no file
+
+    def test_what_decides_asks_for_a_shown_root(self):
+        wants = {"stale_reads", "proved_presence", "presence_by_folder", "presence_folder_by_folder", "proved_entries", "descend", "_ensure_objects", "_not_as_seen"}
+        tree = ast.parse((ROOT / "git_remote_seafile" / "blob" / "overlay_put.py").read_text(encoding="utf-8"))
+        got = {f.name: ast.unparse(a.annotation) for f in ast.walk(tree) if isinstance(f, ast.FunctionDef) and f.name in wants for a in f.args.args if a.arg == "root" and a.annotation}
+        self.assertEqual(set(got), wants)
+        self.assertEqual([name for name, kind in got.items() if "freshness.Shown" not in kind], [])
+
+    def test_a_persons_files_enter_the_store_in_one_place(self):
+        """W786: that place refuses a name Windows opens as another file; a second walk or a second list of files would have to as well."""
+        got = sorted((path.name, *call) for path in (ROOT / "git_remote_seafile" / "blob").glob("*.py")
+                     for call in calls_of(path.read_text(encoding="utf-8"), {"FileSpec", "walk", "scandir", "listdir", "rglob", "glob"}))
+        self.assertEqual(got, FILES)
 
     def test_not_fresh_has_no_other_name(self):
         for path in (ROOT / "git_remote_seafile").rglob("*.py"):

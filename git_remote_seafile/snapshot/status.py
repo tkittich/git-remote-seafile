@@ -65,7 +65,8 @@ def _status_inventory(
     """
     nested: list[str] = []
     unreadable_dirs: list[str] = []
-    embedded.hide_junctions(git_dir, embedded.look_over(source, lambda path: stage.is_left_out(path, excludes)).junctions if os.name == "nt" else [])
+    embedded.hide_junctions(git_dir, embedded.look_over(source, lambda path: stage.is_left_out(path, excludes), lambda _exc: None).junctions if os.name == "nt" else [])
+    # (what that walk could not list, git names in the next line)
     listed = stage.stageable_paths(git_dir, source, nested_out=nested, warnings_out=unreadable_dirs)
     # The three filters a run applies before staging (70_stage): a status that
     # skipped them would call "new" what no run will ever capture.
@@ -85,7 +86,7 @@ def _status_inventory(
     for repo in nested:
         root = source / repo
         files = (embedded._files_of_repository(root, repo, unreadable_dirs)
-                 if payload_restore.extended_path(root).is_dir() else [])
+                 if embedded._folder_is_there(root, repo, unreadable_dirs) else [])
         paths.extend(p for p in files if not stage.is_left_out(p, excludes))
     return sorted(set(paths)), nested, unreadable_dirs
 

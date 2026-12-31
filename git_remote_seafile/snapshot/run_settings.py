@@ -324,6 +324,17 @@ def remember_new_excludes(vault: Path, exclude: "list[str]", vault_config: "dict
         stored.append(value)
 
 
+def refuse_excludes_added_since(vault: Path, known: "tuple[frozenset[str], bool]", exclude: "list[str]", *, derived: "list[str] | None", default_excludes: bool) -> None:
+    """Stop when another run made the vault remember an exclude after this one read what it remembers: this run looked at the source without it, would upload for good what it keeps off the
+    server, and then took it out of the vault's memory (W787).  Asked under the lock, before anything is stored."""
+    now = _read_local_config_map(vault)
+    came = [value for value in now.get("snapshot.exclude", []) if value and value not in known[0] and value not in _typed_excludes(exclude, derived)]
+    if now.get("snapshot.defaultexcludes") == ["true"] and not known[1] and not default_excludes:
+        came.append("--default-excludes")
+    if came:
+        raise common.SnapshotError(f"while this run looked at the source, another one made the vault remember more to leave out ({', '.join(came[:5])}). Nothing was stored; run it again")
+
+
 def _typed_excludes(exclude: "list[str]", derived: "list[str] | None") -> "list[str]":
     """Only what a person typed, each once: what ``--default-excludes`` expanded to is worked out again on every run."""
     return list(dict.fromkeys(getattr(e, "typed", e) for e in exclude if e not in set(derived or ())))          # by the words: "/private" compares equal to "private" as a pattern (W721)
@@ -352,6 +363,8 @@ def remember_settings(
     what was remembered), or :data:`_UNSET` (the setting was *suppressed* for
     this run, e.g. by ``--no-push`` -- leave what the vault remembers alone, so
     a one-off local run does not unhook a scheduled job from its remote).
+
+    *vault_config* is what this run read before the lock, never a new read: only what it held is taken away, so what another run adds meanwhile stays (W787).
 
     Only a value that actually *changed* is written, and a value that is being
     cleared is ``--unset-all``'d.  Re-writing every key on every run would be

@@ -63,7 +63,7 @@ class HonestWriters(_Base):
     def test_a_pending_file_written_between_the_root_and_the_pending_listing(self):
         other = self.writer(machine="m2")
         w = self.writer()
-        self.once_after(w, "fresh_root", lambda: other.write_pending(1, [], 100))
+        self.once_after(w, "unproved_root", lambda: other.write_pending(1, [], 100))
         r = w.put([self.file("a.txt", b"alpha")])                     # NotFresh before round 19
         self.assertTrue(r.stored, r.why)
 

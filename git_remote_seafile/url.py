@@ -49,7 +49,7 @@ def holds_login(server: str) -> bool:
     login, host, rest = _at_the_host(server[_schemes(server):])
     if login is not None:
         return True
-    return bool(re.search(f"(?i){_AT}", rest)) and ":" in host and not re.fullmatch(r"\[[^]]*\](?::\d*)?", host)
+    return bool(re.search(f"(?i){_AT}", rest) and re.search("(?i):|%3a", host)) and not re.fullmatch(r"\[[^]]*\](?::\d*)?", host)
 
 
 def _schemes(server: str) -> int:
@@ -89,9 +89,13 @@ def _uncertain(url: str) -> bool:
     url = url[len(_gits_prefix(url)):]
     at = _schemes(url)
     login, _, rest = _at_the_host(body := url[at:])
+    if login is None and re.match("(?i)https?:(?![/\\d])[^/?#]*(?::|%3a)", body) and re.search(f"(?i){_AT}", rest):
+        return True          # ``https:me:12/word@host``: the scheme read as a host or as the user's name (W790)
     login = unquote(login or "")
     if ":" in login and (re.search(f"(?i){_AT}", rest) or "http" not in url[:at].lower() and re.search("[/?#]", login) or re.search("\uff20|\ufe6b", body[:len(body) - len(rest)])):
         return True
+    if re.search("(?i)(?:^|[/\\s])https?:(?:/|///+)$", url[:at]) and re.search("(?i):|%3a", _at_the_host(body)[1]) and re.search(f"(?i){_AT}", rest) and not _signs_behind_a_password(body):
+        return True          # ``https:///me:12/word@host``: no such address is valid, so nothing is lost, and ``me:12`` was taken for a host and its port (W790)
     signs = _signs_behind_a_password(body)
     no_port = re.match(r"(?i)[^/?#]*(?:%3a|:(?=[/?#])|\s)", body)          # ``me:/word@host``, ``Notes: 2026/lib/a@b/c`` and ``me%3Apass/word@host``: a parser takes ``me`` or all of it for a host
     if signs < (1 if no_port else 2) or not re.search("(?i)seafile|http", url[:at]):
@@ -100,7 +104,8 @@ def _uncertain(url: str) -> bool:
     return "http" in url[:at].lower() or len(parts) >= 3          # ``Notes: 2026/a@b`` without a server is a library and a folder
 
 
-def _refuse_uncertain(url: str) -> None:
+def refuse_uncertain(url: str) -> None:
+    """For the parser, and for **whoever keeps an address without parsing it**: :func:`without_password` gives such a one back as it is, password and all."""
     if _uncertain(url):
         raise ValueError("Invalid Seafile URL format: there is a user name and password in the address, and it cannot be told where the password ends. Leave them out: "
                          "they are never used (`git-remote-seafile login` keeps the account)")
@@ -599,7 +604,7 @@ def parse_seafile_url(url: str) -> SeafileURL:
     # and be silently mis-parsed (e.g. "SEAFILE:" looking host-like).
     stripped = url[10:] if url[:10].lower() == "seafile://" else url
     server_url = None
-    _refuse_uncertain(url)
+    refuse_uncertain(url)
     # Scheme comparison is case-insensitive per RFC 3986; urlparse normalizes the
     # scheme to lowercase while leaving host/path casing untouched.
     if stripped.lower().startswith(("http://", "https://")):

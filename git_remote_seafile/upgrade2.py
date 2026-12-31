@@ -21,7 +21,7 @@ from typing import Any, Callable, Iterable
 from . import backup, fence2, freshcopy, git_util, lists2, payload2, repolog, still
 from .client import MAX_TEXT_FILE_BYTES, HiddenFromMember, ListedButUnreadableError, SeafileAPIError, SeafileClient, read_listed_text
 from .diagnose import find_conflict_copies
-from .listing import entries_of, file_of, file_sizes, folder_is_there, holds_the_object, judged, listed_size, same_file
+from .listing import agreed_entries, entries_of, file_of, file_sizes, folder_is_there, holds_the_object, judged, listed_size, same_file
 from .scratch import fetch_and_verify_pack_pair, init_scratch, scratch_needed, scratch_shortfall
 from .git_util import HEX_SHA_RE, clean_git_env, lines as git_lines, remove_tree, run_git_checked
 from .packs import is_valid_pack_name
@@ -47,6 +47,14 @@ def _listed(client: SeafileClient, repo_id: str, folder: str) -> "list[dict[str,
     that are there as lost, or dropped them without a word (class D, W370; round 12, P2-4)."""
     try:
         return entries_of(client, repo_id, folder)
+    except ListedButUnreadableError as exc:
+        raise UpgradeError(str(exc)) from exc
+
+
+def _agreed(client: SeafileClient, repo_id: str, folder: str) -> "list[dict[str, Any]]":
+    """``listing.agreed_entries``, its refusal said as this module's."""
+    try:
+        return agreed_entries(client, repo_id, folder)
     except ListedButUnreadableError as exc:
         raise UpgradeError(str(exc)) from exc
 
@@ -117,7 +125,7 @@ def _packs(client: SeafileClient, repo_id: str, folder: str, say: "Callable[[str
     """``({pack name: size}, {index name: size})`` of the folder, without the placeholder.  A name that is no pack's stops the upgrade, or with *say* is said and left out."""
     packs: dict[str, int] = {}
     idx: dict[str, int] = {}
-    for entry in _listed(client, repo_id, folder):
+    for entry in _agreed(client, repo_id, folder):
         name = entry.get("name", "") if isinstance(entry, dict) else ""
         if name.startswith(_PLACEHOLDER) or entry.get("type") == "dir":
             continue
@@ -563,10 +571,10 @@ def _old_objects(client: SeafileClient, repo_id: str, base: str) -> "dict[str, d
     """``{two-hex folder: {name: size}}`` of the large files an older version stored (``payload/objects``), set-aside ``.gc-`` copies too."""
     found: "dict[str, dict[str, int]]" = {}
     old_root = f"{base}/payload/objects"
-    for entry in _listed(client, repo_id, old_root):
+    for entry in _agreed(client, repo_id, old_root):
         prefix = entry.get("name", "") if isinstance(entry, dict) else ""
         if re.fullmatch(r"[0-9a-f]{2}", prefix) and entry.get("type") == "dir":
-            names = {e["name"]: _listed_size(e) for e in _listed(client, repo_id, f"{old_root}/{prefix}")
+            names = {e["name"]: _listed_size(e) for e in _agreed(client, repo_id, f"{old_root}/{prefix}")
                      if isinstance(e, dict) and e.get("type") != "dir" and OLD_OBJECT.match(str(e.get("name", "")))}
             if names:
                 found[prefix] = names
@@ -576,9 +584,9 @@ def _old_objects(client: SeafileClient, repo_id: str, base: str) -> "dict[str, d
 def _in_payload2(client: SeafileClient, repo_id: str, base: str) -> "dict[str, dict[str, Any]]":
     """``{name: listing entry}`` of every large file in ``payload2``.  Before the first entry of the log nothing there is out of use: it is what a stopped run copied."""
     found: "dict[str, dict[str, Any]]" = {}
-    for folder in _listed(client, repo_id, f"{base}/payload2"):
+    for folder in _agreed(client, repo_id, f"{base}/payload2"):
         if folder.get("type") == "dir" and re.fullmatch(r"[0-9a-f]{2}", str(folder.get("name"))):
-            found.update({str(e["name"]): e for e in _listed(client, repo_id, f"{base}/payload2/{folder['name']}")
+            found.update({str(e["name"]): e for e in _agreed(client, repo_id, f"{base}/payload2/{folder['name']}")
                           if e.get("type") != "dir" and str(e.get("name"))[:2] == folder["name"] and payload2.parse_name(str(e.get("name")))})
     return found
 
@@ -1394,7 +1402,7 @@ def _out_of_use(client: SeafileClient, repo_id: str, base: str, wanted: "set[str
     try:
         for prefix in sorted({sha[:2] for sha in wanted}):
             folder = f"{base}/{payload2.FOLDER}/{prefix}"
-            for name, size in sorted(file_sizes(entries_of(client, repo_id, folder)).items()):
+            for name, size in sorted(file_sizes(agreed_entries(client, repo_id, folder)).items()):
                 held = {leaf[:64] for leaf in found.get(prefix, ())}
                 if payload2.parse_name(name) is not None and name[:64] in wanted - held and holds_the_object(client, repo_id, f"{folder}/{name}", name[:64]):
                     found.setdefault(prefix, {})[name] = size

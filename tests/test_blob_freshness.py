@@ -21,9 +21,16 @@ REF = refs.full(f"sha256:{SHA}")
 OTHER = refs.full("sha256:" + "ab" * 32)
 
 
+def _fresh_root(store, witness=None):
+    root = freshness._root(store)
+    if witness is not None:
+        freshness.require_shown(store, root, freshness.GC, lambda name: name == witness, f"the listing of the store's root is not proved fresh: no {witness}")
+    return root
+
+
 def read_all_verified(store, witness=None):
     """The pins, from listings proved fresh by the id chain (and, with *witness*, by the witness file), as ``free`` reads them."""
-    view = freshness.pins_view(store, freshness.fresh_root(store, witness))
+    view = freshness.pins_view(store, _fresh_root(store, witness))
     return {name: pins._read_pin_files(store, name, list(listing.entries)) for name, listing in sorted(view.items())}
 
 
@@ -41,7 +48,7 @@ class ARootThatShowsMyFile(_WithAStore):
         self.client.mkdir_p(self.store.repo_id, f"{self.store.root}/gc/runs")
         for folder in ("gc", "gc/runs"):
             self.client.upload_file(self.store.repo_id, f"{self.store.root}/{folder}", "mine", b"x", replace=False)
-            root = freshness.fresh_root(self.store)
+            root = _fresh_root(self.store)
             with self.subTest(folder):
                 self.assertIn("mine", freshness.require_shown(self.store, root, folder, lambda n: n == "mine", "not shown").names())
                 with self.assertRaisesRegex(freshness.NotFresh, "^not shown$"):
@@ -49,7 +56,7 @@ class ARootThatShowsMyFile(_WithAStore):
 
     def test_a_folder_that_is_not_there_shows_nothing(self):
         with self.assertRaises(freshness.NotFresh):
-            freshness.require_shown(self.store, freshness.fresh_root(self.store), "gc/none", lambda n: True, "not shown")
+            freshness.require_shown(self.store, _fresh_root(self.store), "gc/none", lambda n: True, "not shown")
 
     def test_nobody_else_decides_it(self):
         import ast
@@ -146,12 +153,12 @@ class WitnessTests(_WithAStore):
     def test_the_witness_is_shown_by_an_honest_root(self):
         witness = freshness.write_witness(self.store, "run1")
         self.assertIn("run1", witness)
-        root = freshness.fresh_root(self.store, witness)
+        root = _fresh_root(self.store, witness)
         self.assertIsNotNone(root.entry("gc"))
 
     def test_a_witness_that_is_not_in_the_listing_is_refused(self):
         with self.assertRaises(freshness.NotFresh):
-            freshness.fresh_root(self.store, "witness-never-written")
+            _fresh_root(self.store, "witness-never-written")
 
 
 if __name__ == "__main__":

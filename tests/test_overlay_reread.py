@@ -218,7 +218,7 @@ class TheRecordFoldersComeFromOneRoot(_WithAStore):
         self.assertTrue(self.writer.put([self.spec]).stored)
         self.delete("docs/a.txt")
         run = hk.Housekeeper(self.store, "m1", local_now=self.now, writer=op.OverlayWriter(self.store, "m1", now=self.now))
-        root = run.writer.fresh_root()
+        root = run.writer.unproved_root()
         parents = []
         real = overlay_gc.freshness._child
 

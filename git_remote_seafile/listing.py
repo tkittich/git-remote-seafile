@@ -59,6 +59,25 @@ def folder_entries(client: "_DirectoryMixin", repo_id: str, folder: str, *, fres
     return [e for e in listed if isinstance(e, dict)]
 
 
+def agreed_entries(client: "_DirectoryMixin", repo_id: str, folder: str, first: "list[dict[str, Any]] | None" = None) -> "list[dict[str, Any]]":
+    """:func:`entries_of`, given only when another listing agrees.  For what is recorded for good from what a folder does *not* show: one short answer made `upgrade` and `repair` record
+    large files that are there as lost, or name them nowhere (W791).  *first* is an answer the caller has already.
+
+    A name that was seen once and is not in the next answer, or a folder that says it is empty, is asked for until three answers in a row are the same.  One that only grows is taken: another
+    machine writes there, and nothing is missed."""
+    entries = entries_of(client, repo_id, folder) if first is None else first
+    names = seen = {str(e.get("name")) for e in entries}
+    same = 1
+    for _ in range(8):
+        entries, before = entries_of(client, repo_id, folder), names
+        names = {str(e.get("name")) for e in entries}
+        same = same + 1 if names == before else 1
+        if names >= seen and names and names >= before or same >= 3:
+            return entries
+        seen = seen | names
+    raise ListedButUnreadableError(f"{folder} is listed differently each time it is asked for: another machine is writing there, or the server gives old answers. Run the command again")
+
+
 def listed_size(entry: "dict[str, Any]") -> int:
     """The size a listing gives for a file.  A listing that gives none says nothing about the file: it is an error, never a size of 0 and never "the file is gone"."""
     size = entry.get("size")

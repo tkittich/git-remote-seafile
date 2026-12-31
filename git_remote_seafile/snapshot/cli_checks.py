@@ -271,6 +271,7 @@ def resolve_snapshot_settings(
                 )
         code_remote = args.code_remote or remembered.get("code_remote")
 
+    args.excludes_known = frozenset(map(str, remembered.get("exclude") or [])), bool(remembered.get("default_excludes"))
     first_run.offer_default_excludes(args, source, vault, remembered)
     exclude = list(args.exclude) if args.exclude is not None else list(
         remembered.get("exclude") or []
@@ -294,7 +295,7 @@ def resolve_snapshot_settings(
                    else bool(remembered.get("default_excludes")))
     args.default_excludes_on = use_default
     if walk:
-        add_default_excludes(args, source, exclude)
+        add_default_excludes(args, source, exclude, stores=False)
 
     # Everything that can be checked before a single byte is written: a typo in
     # a remote name or a vault inside a synced folder is far cheaper to catch
@@ -312,14 +313,16 @@ def resolve_snapshot_settings(
     return source, vault, remote, code_remote, exclude, branch
 
 
-def add_default_excludes(args: argparse.Namespace, source: Path, exclude: "list[str]") -> None:
-    """Add to *exclude*, in place, what ``--default-excludes`` means for this source today, and note it as derived.  It asks git and walks the source."""
+def add_default_excludes(args: argparse.Namespace, source: Path, exclude: "list[str]", *, stores: bool = True) -> None:
+    """Add to *exclude*, in place, what ``--default-excludes`` means for this source today, and note it as derived.  It asks git and walks the source.
+    With *stores* a folder that cannot be listed ends the run (W789); ``status`` and ``maintain`` store nothing and go on."""
+    decides = exclude if stores else None
     derived: "list[str]" = []
     args.derived_excludes = derived
     if not args.default_excludes_on:
         return
-    tracked = stage.source_tracked_paths(source)          # the one question for every default: does the source's own repository track what it would drop, or can that not be told?
-    for rel, why in first_run.default_exclude_candidates(source, tracked):
+    tracked = stage.source_tracked_paths(source, decides)          # the one question for every default: does the source's own repository track what it would drop, or can that not be told?
+    for rel, why in first_run.default_exclude_candidates(source, tracked, decides):
         if stage.is_left_out(rel, [*exclude, *derived]):
             continue
         if why:
@@ -328,7 +331,7 @@ def add_default_excludes(args: argparse.Namespace, source: Path, exclude: "list[
         derived.append(prewrite.literal_exclude(rel))          # that folder only: a bare name would also drop a file of that name, and every other folder of it
     if "*.pyc" not in exclude:
         held = first_run.tracked_why(tracked, "*.pyc") or (
-            f"'{folder}' is a folder, and the glob would leave out what is in it" if (folder := first_run.folders_named_like(source, "*.pyc")) else None)
+            f"'{folder}' is a folder, and the glob would leave out what is in it" if (folder := first_run.folders_named_like(source, "*.pyc", decides)) else None)
         if held:
             print(f"Note: --default-excludes keeps '*.pyc' for this run: {held}. Pass --exclude '*.pyc' to leave it out anyway.", flush=True)
         else:

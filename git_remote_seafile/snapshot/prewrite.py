@@ -486,8 +486,8 @@ def behind_a_link(work_tree: Path, listed: "list[str]") -> "set[str]":
     return {path for path in listed if any(a_link(path[:at]) for at, sign in enumerate(path) if sign == "/")}
 
 
-def retyped_to_directory(git_dir: Path, work_tree: Path) -> tuple[list[str], list[str]]:
-    """Tracked files that are now directories, and which of those hold their own ``.git``.
+def retyped_to_directory(git_dir: Path, work_tree: Path) -> tuple[list[str], list[str], list[str]]:
+    """Tracked files that are now directories, which of those hold their own ``.git``, and of which that cannot be told.
 
     ``ls-files -c`` still names the old file and ``-o`` does not repeat the path, so it went to ``git add``,
     which walks into the directory.  If a repository without a commit sits in it, ``add`` stopped every rerun
@@ -498,15 +498,18 @@ def retyped_to_directory(git_dir: Path, work_tree: Path) -> tuple[list[str], lis
     """
     from . import payload_restore
     listed = gitrun.git(git_dir, work_tree, ["ls-files", "-z", "-m"], cwd=work_tree).stdout.split("\0")
-    folders, repositories = [], []
+    folders, repositories, unreadable = [], [], []
     for path in filter(None, listed):
         here = Path(work_tree) / path
         if os.path.islink(payload_restore.extended_path(here)) or not os.path.isdir(payload_restore.extended_path(here)):
             continue
         folders.append(path)
-        if os.path.exists(payload_restore.extended_path(here / ".git")):
+        said = lstat_says(here / ".git")
+        if said == "there":
             repositories.append(path)
-    return folders, repositories
+        elif said == "unreadable":          # not "no repository": it was left out whole (W788)
+            unreadable.append(path)
+    return folders, repositories, unreadable
 
 
 def release_links_that_became_files(git_dir: Path, work_tree: Path) -> list[str]:
@@ -580,6 +583,30 @@ def lstat_says(path: Path) -> str:
     except OSError as exc:
         return "gone" if getattr(exc, "winerror", None) == 123 or exc.errno == errno.ELOOP else "unreadable"   # 123: no such name here; ELOOP: behind a link that leads to itself (W771)
     return "there"
+
+
+def is_no_folder(path: Path) -> bool:
+    """Whether something is there that is not a folder."""
+    from . import payload_restore
+    try:
+        return not stat.S_ISDIR(os.lstat(payload_restore.extended_path(path)).st_mode)
+    except OSError:
+        return False
+
+
+def stop_if_unlisted(root: Path, excludes: "list[str] | tuple[str, ...]") -> "Callable[[OSError], None]":
+    """The ``onerror`` of a walk whose answer decides what is stored: a folder that is there and cannot be listed stops the run, unless it is left out.  Read as empty for a moment,
+    it cost files with exit 0 (W784, W789)."""
+    from . import payload_restore, stage
+
+    def told(exc: OSError) -> None:
+        path = os.fspath(exc.filename or root)
+        rel = payload_restore.below(path, root).replace(os.sep, "/")
+        if rel != "." and stage.is_left_out(rel, excludes) or lstat_says(Path(path)) == "gone" or is_no_folder(Path(path)):          # a file took its place: the listings of git see it
+            return
+        raise common.SnapshotError(f"the folder {path if rel == '.' else rel} could not be listed while the run looked over the source ({exc.strerror or exc}). "
+                                   "Run it again; if it says so again, make it readable (another program may hold it), or leave it out with --exclude")
+    return told
 
 
 def links_leaving_the_source(git_dir: Path, work_tree: Path) -> list[str]:

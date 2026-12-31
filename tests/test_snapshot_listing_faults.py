@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
 import pathlib
 import shutil
@@ -14,7 +16,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_snapshot_payload import _PayloadFixture  # noqa: E402
 
-from git_remote_seafile.snapshot import common, embedded, gitrun, payload_restore, payload_upload, prewrite, stage  # noqa: E402
+from git_remote_seafile.snapshot import common, embedded, first_run, gitrun, payload_cli, payload_manifest, payload_restore, payload_upload, prewrite, stage, vault_store  # noqa: E402
 
 _ROOT = pathlib.Path(__file__).resolve().parent.parent
 _NO_RIGHTS = os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0)
@@ -87,7 +89,7 @@ class AListingThatIsWrongForAMoment(_PayloadFixture):
             return patch.object(os, "lstat", lstat)
 
         def walk(root, onerror=None):
-            for dirpath, folders, files in real_walk(root):
+            for dirpath, folders, files in real_walk(root, onerror=onerror):
                 if dirpath.endswith("film") and onerror is not None:
                     onerror(PermissionError(13, "Permission denied", dirpath))
                     continue
@@ -101,6 +103,195 @@ class AListingThatIsWrongForAMoment(_PayloadFixture):
         with patch.object(payload_upload, "_AUTO_LOWER", 100_000), patch.object(payload_upload, "_sample_ratio", return_value=None), self.assertRaises(common.SnapshotError):
             payload_upload.find_payload_files(self.src, [], 100_000, True)
         self.assertEqual(list(payload_upload.find_payload_files(self.src, [], 100_000)), ["film/one.bin"])
+
+    def test_a_file_that_becomes_a_folder_between_two_listings(self):
+        """W788: the old file was dropped for its folder, which the listing before it had not seen: neither was in the snapshot, with no word."""
+        (self.src / "t").write_bytes(b"old\n")
+        (self.src / "u").mkdir()
+        (self.src / "u" / "x.txt").write_bytes(b"x\n")
+        self.assertEqual(self.snapshot()[0], 0)
+        real, done = gitrun.git, []
+
+        def to_folder():
+            (self.src / "t").unlink()
+            (self.src / "t").mkdir()
+            (self.src / "t" / "n.txt").write_bytes(b"new\n")
+
+        def to_file():
+            shutil.rmtree(self.src / "u")
+            (self.src / "u").write_bytes(b"a file\n")
+
+        for change, after, name in ((to_folder, ["ls-files", "-z", "-c"], "t/n.txt"), (to_file, ["ls-files", "-z", "-c"], "u")):
+            done.clear()
+
+            def git(git_dir, work_tree, args, change=change, after=after, **kwargs):
+                out = real(git_dir, work_tree, args, **kwargs)
+                if args[:3] == after and "-o" in args and not done:
+                    done.append(1)
+                    change()
+                return out
+            with self.subTest(name), patch.object(gitrun, "git", git):
+                rc, out, err = self.snapshot()
+                self.assertEqual(rc, 0, out + err)
+                self.assertEqual(done, [1])
+                self.assertIn(name, self.stored())
+
+    def test_a_second_one_that_changes_during_the_second_listing(self):
+        """Check of W788: the tree was listed once more, and what changed during that was left out as before."""
+        for name in ("t0", "t1", "t2", "t3", "t4", "t5", "t6"):
+            (self.src / name).write_bytes(b"old\n")
+        self.assertEqual(self.snapshot()[0], 0)
+        real = gitrun.git
+        for many in (2, 7):
+            left = [f"t{n}" for n in range(many)]
+
+            def git(git_dir, work_tree, args, left=left, **kwargs):
+                out = real(git_dir, work_tree, args, **kwargs)
+                if args[:3] == ["ls-files", "-z", "-c"] and "-o" in args and left:
+                    name = left.pop(0)
+                    if (self.src / name).is_dir():
+                        shutil.rmtree(self.src / name)
+                        (self.src / name).write_bytes(b"a file again\n")
+                    else:
+                        (self.src / name).unlink()
+                        (self.src / name).mkdir()
+                        (self.src / name / "n.txt").write_bytes(b"new\n")
+                return out
+            with self.subTest(many=many), patch.object(gitrun, "git", git):
+                rc, out, err = self.snapshot()
+            if many == 2:
+                self.assertEqual(rc, 0, out + err)
+                self.assertLess({"t0/n.txt", "t1/n.txt"}, set(self.stored()))
+            else:
+                self.assertEqual(rc, 1, out + err)
+                self.assertIn("files keep becoming folders", err)
+
+    def test_status_and_maintain_go_on_when_a_folder_cannot_be_listed(self):
+        """Check of W789: they store nothing, and with a remembered --default-excludes both failed; then `status` called every build folder new."""
+        (self.src / "app" / "__pycache__").mkdir(parents=True)
+        (self.src / "app" / "__pycache__" / "m.pyc").write_bytes(b"x")
+        self.assertEqual(self.snapshot("--default-excludes")[0], 0)
+        with self._closed(self.src / "d"):
+            for command in ("status", "maintain"):
+                with self.subTest(command):
+                    rc, out, err = self.run_tool(command, self.src, "--vault", self.vault)
+                    self.assertEqual(rc, 0, out + err)
+                    self.assertNotIn("--default-excludes keeps", out + err)
+                    if command == "status":
+                        self.assertIn("__pycache__", next(line for line in out.splitlines() if "excludes" in line))
+            self.assertEqual(self.snapshot()[0], 1)          # a run stores something
+
+    def test_a_folder_that_became_a_file_was_listed_by_nobody_and_stops_nothing(self):
+        (self.src / "u").write_bytes(b"a file\n")
+        prewrite.stop_if_unlisted(self.src, [])(NotADirectoryError(20, "Not a directory", str(self.src / "u")))
+        with self.assertRaises(common.SnapshotError):
+            prewrite.stop_if_unlisted(self.src, [])(PermissionError(13, "Permission denied", str(self.src / "d")))
+
+    def test_an_empty_folder_in_place_of_a_file_is_no_reason_to_stop(self):
+        (self.src / "t").write_bytes(b"old\n")
+        self.assertEqual(self.snapshot()[0], 0)
+        (self.src / "t").unlink()
+        (self.src / "t").mkdir()
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertNotIn("t", self.stored())
+
+    def test_a_git_folder_that_cannot_be_looked_at_is_not_absent(self):
+        """W788: a file that became a repository was left out whole when the one look at its ``.git`` failed."""
+        (self.src / "t").write_bytes(b"old\n")
+        self.assertEqual(self.snapshot()[0], 0)
+        (self.src / "t").unlink()
+        subprocess.run(["git", "init", "-q", str(self.src / "t")], check=True, env=self.env)
+        (self.src / "t" / "work.txt").write_bytes(b"work\n")
+        real = prewrite.lstat_says
+        with patch.object(prewrite, "lstat_says", lambda path: "unreadable" if pathlib.Path(path).name == ".git" else real(path)):
+            rc, out, err = self.snapshot()
+        self.assertEqual(rc, 1, out + err)
+        self.assertEqual(self.snapshot()[0], 0)
+        self.assertIn("t/work.txt", self.stored())
+
+    def _closed(self, folder: pathlib.Path):
+        """The listing of *folder* fails, for every walk; the rest is as it is."""
+        real = os.scandir
+
+        def scandir(path="."):
+            if pathlib.Path(str(path).removeprefix("\\\\?\\")) == folder.resolve():
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path)
+        return patch.object(os, "scandir", scandir)
+
+    def test_every_walk_whose_answer_decides_what_is_stored_stops(self):
+        """W789: a folder that could not be listed for a moment was taken for an empty one: a pair of names, a folder named like a default exclude, a repository in it were not seen."""
+        locked = self.src / "d"
+        src = self.src.resolve()
+        walks = {"pair": lambda ex: vault_store.folder_with_case_pair(src, ex), "named": lambda ex: first_run.folders_named_like(src, "*.pyc", ex),
+                 "candidates": lambda ex: first_run.default_exclude_candidates(src, [], ex), "tracked": lambda ex: embedded.embedded_tracked_paths_walk(src, excludes=ex),
+                 "look over": lambda ex: embedded.look_over(src, lambda path: stage.is_left_out(path, ex), prewrite.stop_if_unlisted(src, ex))}
+        with self._closed(locked):
+            for name, walk in walks.items():
+                with self.subTest(name):
+                    with self.assertRaisesRegex(common.SnapshotError, "the folder d could not be listed"):
+                        walk([])
+                    walk(["d"])          # left out on purpose: nobody needs to read it
+            self.assertIsNone(first_run.folders_named_like(src, "*.pyc"))          # for a question or `status`: they store nothing, and the run that does stops
+            self.assertNotIn(embedded.CANNOT_TELL, embedded.embedded_tracked_paths_walk(src))
+
+    def test_the_folder_of_the_tools_own_records_is_not_called_empty(self):
+        own = self.src / ".seafile-payload"
+        own.mkdir()
+        (own / "mine.txt").write_bytes(b"x")
+        said = io.StringIO()
+        with self._closed(own), contextlib.redirect_stdout(said):
+            payload_manifest.say_reserved_folder_files(self.src.resolve())
+        self.assertIn("it cannot be listed", said.getvalue())
+
+    @unittest.skipUnless(os.name == "nt", "git sees the change time elsewhere")
+    def test_what_may_have_changed_in_a_folder_that_cannot_be_listed_is_said(self):
+        """W789 beside W646: the file was stored as it was, with no word."""
+        self.assertEqual(self.snapshot()[0], 0)
+        real = embedded._names
+
+        def names(folder):
+            if folder.replace("\\", "/").endswith("/d"):
+                raise PermissionError(13, "Permission denied", folder)
+            return real(folder)
+        with patch.object(embedded, "_names", names):
+            rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("may have been written since the last snapshot", err)
+
+    def _add_exclude(self, value: str) -> None:
+        subprocess.run(["git", "-C", str(self.vault), "config", "--add", "snapshot.exclude", value], check=True, env=self.env)
+
+    def _remembered(self) -> "list[str]":
+        return subprocess.run(["git", "-C", str(self.vault), "config", "--get-all", "snapshot.exclude"], capture_output=True, text=True, env=self.env).stdout.split()
+
+    def test_an_exclude_that_another_run_stored_meanwhile_is_kept(self):
+        """W787: a scheduled run that was looking at the source took it out of the vault's memory at its end, and the private files went to the server for good."""
+        self.assertEqual(self.snapshot("--exclude", "old")[0], 0)
+        (self.src / "private").mkdir()
+        (self.src / "private" / "key.txt").write_bytes(b"secret\n")
+        real_plan, real_build = payload_cli.plan_payload, stage.build_snapshot
+
+        def plan(*args, **kwargs):
+            self._add_exclude("private")
+            return real_plan(*args, **kwargs)
+        for typed in ([], ["--exclude", "other"]):
+            with self.subTest(typed=typed), patch.object(payload_cli, "plan_payload", plan):
+                rc, out, err = self.snapshot(*typed)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("another one made the vault remember more to leave out (private)", err)
+            self.assertIn("private", self._remembered())
+            self.assertNotIn("private/key.txt", self.stored())
+            subprocess.run(["git", "-C", str(self.vault), "config", "--unset-all", "snapshot.exclude", "private"], check=True, env=self.env)
+
+        def build(*args, **kwargs):          # after the question: too late for this snapshot, and never forgotten
+            self._add_exclude("late")
+            return real_build(*args, **kwargs)
+        with patch.object(stage, "build_snapshot", build):
+            rc, out, err = self.snapshot("--exclude", "private")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(sorted(self._remembered()), ["late", "private"])          # what was typed takes the place of what this run found
 
     @unittest.skipIf(os.name != "nt" and _NO_RIGHTS, "every folder can be read")
     def test_a_folder_that_really_cannot_be_listed(self):

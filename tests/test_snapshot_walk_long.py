@@ -34,7 +34,7 @@ class TestWalkLong(unittest.TestCase):
         with open(snap.extended_path(deep / "f.txt"), "w") as fh:
             fh.write("x")
         seen = []
-        for dirpath, _dirs, files in snap.walk_long(base):
+        for dirpath, _dirs, files in snap.walk_long(base, onerror=self.fail):
             self.assertFalse(dirpath.startswith("\\\\?\\"), dirpath)
             seen.extend(os.path.join(dirpath, name) for name in files)
         self.assertEqual(seen, [str(deep / "f.txt")])
@@ -51,7 +51,7 @@ class TestWalkLong(unittest.TestCase):
         (base / "skip").mkdir()
         (base / "skip" / "x").write_text("x")
         walked = []
-        for dirpath, dirs, _files in snap.walk_long(base):
+        for dirpath, dirs, _files in snap.walk_long(base, onerror=self.fail):
             walked.append(os.path.basename(dirpath))
             dirs[:] = [d for d in dirs if d != "skip"]
         self.assertIn("keep", walked)
@@ -62,7 +62,7 @@ class TestWalkLong(unittest.TestCase):
         base = pathlib.Path(tempfile.mkdtemp(prefix="grs-posix-"))
         self.addCleanup(remove_tree, base)
         (base / "a").mkdir()
-        self.assertEqual(list(snap.walk_long(base)), list(os.walk(base)))
+        self.assertEqual(list(snap.walk_long(base, onerror=self.fail)), list(os.walk(base)))
 
 
 if __name__ == "__main__":

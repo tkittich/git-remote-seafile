@@ -678,6 +678,29 @@ class Repair2Tests(unittest.TestCase):
         self.assertFalse([p for p in self.files if "/grs-tmp/" in p], "the run's staging folder holds nothing")
         self.assertTrue([r for r in state.retired if r.kind == "damaged"])
 
+    def test_one_short_listing_leaves_nothing_out_of_a_rebuilt_index(self):
+        """W791: one empty answer, and an object was named nowhere: `doctor` and the next `repair` said nothing."""
+        from git_remote_seafile import payload2
+        from git_remote_seafile.client import SeafileClient
+        a, b = "ab" * 32, "cd" * 32
+        real, before = SeafileClient.list_dir_checked, dict(self.files)
+        for folder in (f"/{payload2.FOLDER}", f"/{payload2.FOLDER}/ab"):
+            for at in (1, 2):
+                with self.subTest(folder=folder, at=at):
+                    self.files.clear()
+                    self.files.update(before)
+                    self.damaged_index_over((f"{a}-1-deadbeef", b"aaaa"), (f"{b}-1-cafebabe", b"bbbbbb"))
+                    head, asked = self.head(), []
+
+                    def short(client, repo_id, path, *args, at=at, folder=folder, asked=asked, **kwargs):
+                        found = real(client, repo_id, path, *args, **kwargs)
+                        asked += [path] if path.endswith(folder) else []
+                        return [] if path.endswith(folder) and len(asked) == at else found
+                    with unittest.mock.patch.object(SeafileClient, "list_dir_checked", short):
+                        state = repair2._rebuild_indexes(self.client, self.rid, REPO, head, list(head.state.indexes)).state
+                    self.assertGreaterEqual(len(asked), at)
+                    self.assertEqual(sorted(payload2.read_listing(self.client, self.rid, REPO, state.indexes).names), [a, b])
+
     def test_an_object_the_upgrade_took_in_is_listed_again_though_the_old_copy_has_the_same_last_part(self):
         """Round 12, P2-1: the upgrade retires ``payload/objects/ab/<sha>`` and the live copy is ``payload2/ab/<sha>``: one last part, two files.  A rebuild that compared last parts listed none."""
         from dataclasses import replace

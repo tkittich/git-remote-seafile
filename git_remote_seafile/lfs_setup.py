@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .git_util import GitError, run_git
 from .report import CommandReport, Usage
-from .url import mask_url, without_password
+from .url import mask_url, refuse_uncertain, without_password
 
 _URL_KEY = re.compile(r"^remote\.(.+)\.(url|pushurl)$")
 USAGE = "git-remote-seafile lfs-setup [<seafile://url>]"
@@ -273,6 +273,10 @@ def run_lfs_setup(rest: list[str]) -> int:
         )
         return report.finish()
 
+    try:
+        refuse_uncertain(url)
+    except ValueError as exc:
+        return report.usage(Usage(str(exc)))
     url = without_password(url)          # one taken from a remote holds it still, and git-lfs would put it on a command line (W705)
     if '"' in url:
         # No Seafile name holds one, and a value that ends with one is read as a quoted value of an earlier version.

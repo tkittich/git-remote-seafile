@@ -264,7 +264,7 @@ class Junctions(_Run):
 
     def test_no_walk_goes_into_one(self):
         self.packages()
-        folders = [folder for folder, _dirs, _files in itertools.islice(payload_restore.walk_long(self.src), 100)]          # without the rule it does not end
+        folders = [folder for folder, _dirs, _files in itertools.islice(payload_restore.walk_long(self.src, onerror=self.fail), 100)]          # without the rule it does not end
         self.assertEqual(len([f for f in folders if "node_modules" in f]), 3)
 
 

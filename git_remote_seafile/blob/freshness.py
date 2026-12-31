@@ -15,7 +15,7 @@ what could not be proved (I6).  ``gc`` writes the witness (``--apply``); a read-
 from __future__ import annotations
 
 import os
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Callable, NewType
 
 from ..client import SeafileAPIError
 from ..listing import Listing
@@ -26,6 +26,11 @@ if TYPE_CHECKING:
 
 GC = "gc"
 PINS = "pins"
+
+
+#: The store's root listing, **shown to hold a record this command wrote**.  A root without one can be as old as the read it is to prove, and the two agree (W765, W785).  What a file's
+#: safety is decided from takes this type, so mypy refuses any other listing; ``tests/test_proof_boundary.py`` lists who makes it.
+Shown = NewType("Shown", Listing)
 
 
 class NotFresh(StoreError):
@@ -83,15 +88,6 @@ def write_witness(store: "Store", run: str) -> str:
     except SeafileAPIError as exc:
         raise _failure(f"could not write the freshness witness: {exc}", exc) from None
     return name
-
-
-def fresh_root(store: "Store", witness: "str | None" = None) -> Listing:
-    """The store's root listing, proved as far as it can be: with *witness* it must show the witness file (through ``gc/``)."""
-    root = _root(store)
-    if witness is not None:
-        require_shown(store, root, GC, lambda name: name == witness, f"the listing of the store's root is not proved fresh: the witness file {witness} written a moment ago is not "
-                      "in it (a cache or a lagging replica answered); nothing is decided from it")
-    return root
 
 
 def pin_view(store: "Store", root: Listing, pin: str) -> Listing:

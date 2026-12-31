@@ -703,6 +703,30 @@ class UpgradeTests(UpgradeCase):
         retired = lists2.read_list(self.client, self.rid, REPO, state.retired[0].name, state.retired[0].sha256)
         self.assertIn(f"payload/objects/{sha[:2]}/{sha}", retired)
 
+    def test_one_short_listing_records_no_large_file_as_lost(self):
+        """W791: one empty answer for a folder of large files, and the files in it were recorded as lost for good."""
+        import hashlib
+        self._vault_with([b"aaaa", b"bbbb"], [b"aaaa", b"bbbb"])
+        sha = hashlib.sha256(b"aaaa").hexdigest()
+        real, before = SeafileClient.list_dir_checked, dict(self.files)
+        for folder in ("/payload/objects", f"/payload/objects/{sha[:2]}"):
+            for at in (1, 2, 3):
+                with self.subTest(folder=folder, at=at):
+                    self.files.clear()
+                    self.files.update(before)
+                    self.stub.dirs[self.rid] = set()
+                    self.stub.listing_cache.clear()
+                    asked = []
+
+                    def short(client, repo_id, path, *args, at=at, folder=folder, asked=asked, **kwargs):
+                        found = real(client, repo_id, path, *args, **kwargs)
+                        asked += [path] if path.endswith(folder) else []
+                        return [] if path.endswith(folder) and len(asked) == at else found
+                    with patch.object(SeafileClient, "list_dir_checked", short):
+                        upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None, no_backup=True)
+                    self.assertGreaterEqual(len(asked), at)
+                    self.assertEqual(self.head().state.lost, ())
+
     def test_a_large_file_a_manifest_names_that_the_old_layout_lacks_is_recorded_as_lost_and_the_upgrade_goes_on(self):
         import hashlib
 

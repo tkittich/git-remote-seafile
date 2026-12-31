@@ -17,7 +17,7 @@ from . import fence2, lists2, numbering, payload2, push2, remote2, repolog
 from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient
 from . import git_util
 from .git_util import create_packfile, get_git_dir, remove_tree, run_git, run_git_checked
-from .listing import file_sizes, folder_entries, judged, listed_size
+from .listing import agreed_entries, file_sizes, folder_entries, judged, listed_size
 from .leftovers import leftover_folders, packs_left_in
 from .packs import is_valid_pack_name
 from . import upgrade2
@@ -146,6 +146,15 @@ def _listed_folder(client: SeafileClient, repo_id: str, path: str) -> "list[Any]
     return entries
 
 
+def _agreed_folder(client: SeafileClient, repo_id: str, path: str) -> "list[Any]":
+    """The same, when two listings agree: what a rebuilt index does not name is named nowhere (W791)."""
+    first = _listed_folder(client, repo_id, path)
+    try:
+        return agreed_entries(client, repo_id, path, first)
+    except ListedButUnreadableError as exc:
+        raise CannotTell(f"{exc}; nothing was changed") from exc
+
+
 def _missing_list_folders(client: SeafileClient, repo_id: str, base: str, state: repolog.State) -> "list[str]":
     """The folder of the list files when it is gone, and with it the one of the large files when that is gone too: an index is rebuilt from the second."""
     missing: list[str] = []
@@ -250,7 +259,7 @@ def _store_packs(client: SeafileClient, repo_id: str, base: str, built: "list[Pa
 
 def _fan_out_folders(client: SeafileClient, repo_id: str, base: str) -> "list[str]":
     """The large-file folders that are there, ``00`` to ``ff``."""
-    held = _listed_folder(client, repo_id, f"{base}/{payload2.FOLDER}")
+    held = _agreed_folder(client, repo_id, f"{base}/{payload2.FOLDER}")
     there = {e.get("name") for e in held if isinstance(e, dict) and e.get("type") == "dir"}
     return [f"{n:02x}" for n in range(256) if f"{n:02x}" in there]
 
@@ -284,7 +293,7 @@ def _rebuild_indexes(client: SeafileClient, repo_id: str, base: str, head: repol
     candidates: "dict[str, dict[str, int]]" = {}          # fan-out folder -> {name: size}
     ids: "dict[str, Any]" = {}
     for prefix in _fan_out_folders(client, repo_id, base):
-        for entry in _listed_folder(client, repo_id, f"{base}/{payload2.FOLDER}/{prefix}"):
+        for entry in _agreed_folder(client, repo_id, f"{base}/{payload2.FOLDER}/{prefix}"):
             name = entry.get("name", "") if isinstance(entry, dict) else ""
             parsed = payload2.parse_name(name) if isinstance(name, str) else None
             if parsed is not None and entry.get("type") != "dir" and f"{payload2.FOLDER}/{prefix}/{name}" not in retired_now:

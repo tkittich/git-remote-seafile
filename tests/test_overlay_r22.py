@@ -33,7 +33,7 @@ class F1_AFailureAfterTheFirstTombstoneWritesADoneFile(_Slice2):
     def test_a_network_error_on_the_settle_root(self):
         h = self.put_and_delete()
         self.due_time()
-        real = self.hk.writer.fresh_root
+        real = self.hk.writer.unproved_root
         state = {"renamed": False}
         real_rename = self.hk.client.rename_entry_result
 
@@ -49,7 +49,7 @@ class F1_AFailureAfterTheFirstTombstoneWritesADoneFile(_Slice2):
             return real()
 
         self.hk.client.rename_entry_result = rename          # type: ignore[method-assign]
-        self.hk.writer.fresh_root = root                     # type: ignore[method-assign]
+        self.hk.writer.unproved_root = root                     # type: ignore[method-assign]
         report = self.hk.free()
         self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{report.run}00"], "precondition: the tombstone exists")
         body = done_body(self, report.run)
@@ -159,7 +159,7 @@ class F4_D95_AnEqualTopIdHidesAStaleShard(_Slice2):
         st = w.read_store()
         seen = {x.id for x in st.valid_layers()}
         self.assertNotIn(second.layer.id, seen, "precondition: the read missed the second layer")
-        root = w.fresh_root()
+        root = w.unproved_root()
         missed = w.stale_reads(st, root, all_shards=True)
         self.assertTrue(missed, f"FINDING F4: stale_reads found nothing although the read missed {second.layer.path}: "
                                 f"ids={ {k: v for k, v in st.folder_ids.items() if k.startswith('layers')} }, root's layers id={root.entry('layers').get('id')}")

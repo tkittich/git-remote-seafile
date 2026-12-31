@@ -395,6 +395,23 @@ def long_path(path: str) -> str:
     return str(extended_path(Path(path)))
 
 
+def opened_as_another(path: str) -> "str | None":
+    """The part of *path* that is listed in its folder under a name Windows does not open (a dot or a blank at the end): the path leads to the entry without it.  A shell fills in such names (W786)."""
+    if os.name != "nt" or path.startswith("\\\\?\\"):
+        return None
+    head = path
+    while head and os.path.dirname(head) != head:
+        head, leaf = os.path.split(head)
+        if leaf[-1:] in (".", " ") and leaf.strip(". "):
+            try:
+                for listed in os.listdir(head):
+                    if fold(listed) == fold(leaf):          # Windows tells no case apart, and a person types either
+                        return os.path.join(head, listed)
+            except OSError:          # the walk says what cannot be listed
+                continue
+    return None
+
+
 def check_leaf(component: str, flavor: Flavor) -> None:
     """``check_component`` as a ``NamesError``: for the one name a person types as ``-o FILE`` or a typed path."""
     why = check_component(component, flavor)

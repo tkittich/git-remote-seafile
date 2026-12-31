@@ -199,11 +199,23 @@ def unreadable_directories(*stderr_texts: "str | None") -> list[str]:
     return found
 
 
+def _changed_kind_since(work_tree: Path, entries: "list[str]", nested: "list[str]", retyped: "list[str]", repos: "list[str]", deleted: "set[str]") -> "set[str]":
+    """The paths where a stored file became a folder, or a folder a file, after *entries* were listed: the old is dropped and the new is not among them, so neither was in the snapshot and
+    nothing was said (W788).  The tree is listed again until this answers the same twice: a folder with nothing in it, or only what git cannot list, looks
+    the same and costs one listing."""
+    there = {*entries, *nested}
+    folders = {path[:at] for path in there if path not in deleted for at, sign in enumerate(path) if sign == "/"}
+    found = {path for path in retyped if path not in folders and path not in nested and path not in repos and path not in deleted}
+    above = {path[:at] for path in deleted for at, sign in enumerate(path) if sign == "/"} - folders - there
+    return found | {path for path in above if prewrite.is_no_folder(work_tree / path)}
+
+
 def stageable_paths(
     git_dir: Path,
     work_tree: Path,
     nested_out: "list[str] | None" = None,
     warnings_out: "list[str] | None" = None,
+    seen: "tuple[set[str], ...]" = (),
 ) -> list[str]:
     """Every path ``git add -A -f .`` would consider, as the index spells it.
 
@@ -221,6 +233,7 @@ def stageable_paths(
     not match any files") rather than staging the deletion.
     """
     from . import embedded
+    given = list(nested_out or [])
     listed = gitrun.git(git_dir, work_tree, ["ls-files", "-z", "-c", *embedded.untracked(git_dir)], cwd=work_tree)
     listing = listed.stdout
     if warnings_out is not None:
@@ -240,7 +253,16 @@ def stageable_paths(
         # failed for one with no commit.
         nested_out.extend(e.rstrip("/") for e in entries if e.endswith("/"))
         entries = [e for e in entries if not e.endswith("/")]
-        retyped, repos = prewrite.retyped_to_directory(git_dir, work_tree)
+        retyped, repos, unknown = prewrite.retyped_to_directory(git_dir, work_tree)
+        if warnings_out is not None:
+            warnings_out.extend(path for path in unknown if path not in deleted)
+        changed = _changed_kind_since(work_tree, entries, nested_out, retyped, repos, deleted)
+        if changed and changed not in seen[-1:]:
+            if len(seen) >= 5:
+                raise common.SnapshotError(f"files keep becoming folders, or folders files, while the source is listed: {', '.join(sorted(changed)[:10])}. Nothing was stored; run it again when "
+                                           "the program that writes there has ended, or leave them out with --exclude")
+            nested_out[:] = given
+            return stageable_paths(git_dir, work_tree, nested_out, warnings_out, (*seen, changed))
         if retyped:
             nested_out.extend(repo for repo in repos if repo not in deleted)          # behind a link now: not of this source
             entries = [e for e in entries if e not in set(retyped)]
@@ -330,7 +352,7 @@ def build_snapshot(
     # what the tree is.  Paths behind a junction are left out and reported; that
     # needs the candidate list, hence the filtered route on Windows.
     behind_junction = embedded._junction_filter(work_tree) if os.name == "nt" else None
-    seen = embedded.look_over(work_tree, lambda path: is_left_out(path, excludes))
+    seen = embedded.look_over(work_tree, lambda path: is_left_out(path, excludes), prewrite.stop_if_unlisted(work_tree, excludes))
     embedded.hide_junctions(git_dir, seen.junctions)
     drop_from_index(git_dir, work_tree, embedded.follow_the_disk(git_dir, work_tree))
     folders_not_text = embedded.say_names_that_are_not_text(seen.not_text)
@@ -684,7 +706,7 @@ def index_paths(git_dir: Path, work_tree: Path) -> list[str]:
     return paths
 
 
-def source_tracked_paths(source: Path) -> list[str]:
+def source_tracked_paths(source: Path, excludes: "list[str] | None" = None) -> list[str]:
     """Paths the source's own git repository tracks (a plain folder: those of the repositories under it).
 
     Read-only (``ls-files`` writes nothing).  Used so that a *recommended*
@@ -693,11 +715,11 @@ def source_tracked_paths(source: Path) -> list[str]:
     """
     from . import embedded
     if not gitrun.repository_at(source):
-        return embedded.embedded_tracked_paths_walk(source)
+        return embedded.embedded_tracked_paths_walk(source, excludes=excludes)
     said = gitrun.ask_repository(source, ["ls-files", "-z"], of_the_work_tree=True) or ""
     # The walk too: the outer repository lists neither what it ignores nor what is below an untracked folder, and a repository there has
     # committed files of its own (a source that is a subfolder of a repository was asked through git alone, and they were excluded).
-    return list(dict.fromkeys([p for p in said.split("\0") if p] + embedded.embedded_tracked_paths(source) + embedded.embedded_tracked_paths_walk(source)))
+    return list(dict.fromkeys([p for p in said.split("\0") if p] + embedded.embedded_tracked_paths(source) + embedded.embedded_tracked_paths_walk(source, excludes=excludes)))
 
 
 def excluded_summary(excluded: list[str], excludes: "list[str] | tuple[str, ...]" = (),

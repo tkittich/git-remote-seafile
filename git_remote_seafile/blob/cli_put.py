@@ -3,20 +3,23 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import functools
+import glob
 import os
 import stat
 import sys
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath
-from typing import Any, TYPE_CHECKING
+from typing import Any, Callable, TYPE_CHECKING
 
 
 from ..client import SeafileAPIError, SeafileConnectionError
 from ..git_util import PARTIAL
 from . import hashcache
 from . import progress
-from . import freshness, names, opening, overlay_ops
+from . import freshness, names, opening, overlay_ops, overlay_put
 from . import overlay as ov
 from .names import NamesError
 from .overlay_put import FileSpec, sha256_file
@@ -113,9 +116,9 @@ def _excluded(patterns: "list[str]", rel: str, stored: str, matched: "set[str]")
             below = names.fold(rel)
             # Keep the existing folded literal match. Only the path below the put root
             # participates in a typed anchored glob, never its stored prefix.
-            glob = any(ch in top_only for ch in "*?[")
+            has_glob = any(ch in top_only for ch in "*?[")
             if top_only and (below == top_only or below.startswith(top_only + "/")
-                             or (glob and exclude_matches(rel, TypedAnchoredExclude(forward.strip("/"), pattern)))):
+                             or (has_glob and exclude_matches(rel, TypedAnchoredExclude(forward.strip("/"), pattern)))):
                 hits.append(pattern)
         elif exclude_matches(rel, pattern) or exclude_matches(stored, pattern):
             hits.append(pattern)
@@ -146,20 +149,39 @@ def _already_there(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan",
     return bool(plan.specs or plan.folders)
 
 
-def _objects_listed(writer: OverlayWriter, st: Any, view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan") -> bool:
+def _objects_listed(writer: OverlayWriter, st: Any, view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan", note: "Callable[[str], None]") -> bool:
     """Whether every object those files name is on the server at its size.  The view only says what was stored once; a person deletes the local copy after "already there", so the bytes are looked for,
     and so is a record that the read *st* missed: one old listing of ``deletes/`` was enough to say it of files that another machine had deleted (W765, D82).
-    A listing that cannot be proved answers no: the ordinary put then says what is wrong."""
+    A root as old as the read agrees with it, so each root must show a record written now (W785).  It is ``for: "undo"``: it promises no layer, and no other put waits for it.
+    A listing that cannot be proved answers no: the ordinary put then says what is wrong.  A server that takes no new file (a full quota) must not fail a put with nothing to store: the listings
+    are believed as they are, and that is said."""
     wanted = {view[sp.path][0]: view[sp.path][1] for sp in plan.specs}
+    written: "list[overlay_put.Written]" = []
+    look, own, refused = writer.root_nobody_proved, frozenset[str](), None
     try:
-        root = writer.fresh_root()
-        if writer.stale_reads(st, root):
+        try:
+            shown, _ = writer.write_pending(st.next_seq(), [], overlay_put.DEFAULT_TTL, kind="undo", written=written)
+            look, own = functools.partial(writer.witness, shown), frozenset({shown.id})
+        except freshness.NotFresh:
             return False
-        found = writer.presence_folder_by_folder(sorted(wanted), root, writer.fresh_root,
-                                                 gave_up="the store kept changing while it was looked at")
-    except (freshness.NotFresh, StoreError, SeafileAPIError):
+        except (StoreError, SeafileAPIError) as exc:
+            if written:          # it may have landed: not refused
+                return False
+            refused = exc
+        root = look()
+        if writer.records_missed(st, root, own):
+            return False
+        found = writer.presence_folder_by_folder(sorted(wanted), root, functools.partial(look, 1), gave_up="the store kept changing while it was looked at")
+    except (freshness.NotFresh, StoreError, SeafileAPIError, ValueError):          # ValueError: no number is left for a record
         return False
-    return all(found.get(sha) == size for sha, size in wanted.items())
+    finally:
+        for w in list(written):
+            with contextlib.suppress(StoreError, SeafileAPIError):          # left behind it expires, and `free` takes it away
+                writer.delete_copies(w, written)
+    listed = all(found.get(sha) == size for sha, size in wanted.items())
+    if listed and refused is not None:
+        note(f"Note: the server took no new file ({refused}), so the next line rests on its listings alone; a change another machine made in the last seconds may be missing from them")
+    return listed
 
 
 def _nfc(path: str) -> str:
@@ -230,12 +252,18 @@ def _left_out_hidden(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan
     return out
 
 
+_NOT_OPENED = "Windows cannot open a name that ends in a dot or a blank, and opens the one without it instead"
+
+
 def _check_child(m: Machine, entry: "dict[str, Any]", here: str, component: str, full: str) -> None:
     """A walked entry is checked like the typed top: a stored name must be storable, and in a personal store nothing directly under home may start with ``+`` (that is the tool's: round 24, C1)."""
     try:
         names.check_storable(component)
     except NamesError as exc:
         raise Refusal("name", f"{full}: {exc}", "rename it; nothing was uploaded") from None
+    if m.flavor == "windows" and component[-1:] in (".", " "):          # Windows drops it: the file beside it was opened, and its bytes were stored under this name (W786)
+        raise Refusal("name", f"{_quote(full)}: {_NOT_OPENED}",
+                      f"rename it where it was made (WSL or Linux), or leave it out: {_quote('--exclude=' + glob.escape(component[:-1]) + '[' + component[-1] + ']')}; nothing was uploaded")
     if here == "" and component.startswith("+"):
         raise Refusal("name", f"a folder directly under home cannot start with '+': {component}", f"rename it: {_quote(full)}")
 
@@ -243,6 +271,9 @@ def _check_child(m: Machine, entry: "dict[str, Any]", here: str, component: str,
 def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: "list[str] | None" = None) -> _Plan:
     plan = _Plan()
     patterns = list(exclude or [])
+    for t in typed:
+        if odd := names.opened_as_another(os.path.join(m.cwd(), t)):
+            raise Refusal("name", f"{_quote(odd)}: {_NOT_OPENED}", "rename it where it was made (WSL or Linux); nothing was uploaded")
     missing = [t for t in typed if not os.path.lexists(os.path.join(m.cwd(), t))]
     if missing:
         raise Refusal("missing", f"{missing[0]} does not exist" + (f" (and {len(missing) - 1} more)" if len(missing) > 1 else ""), "check the path; nothing was uploaded")
@@ -398,7 +429,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             incomplete = st0.unreadable_names() or bool(st0.missing_layers() or st0.lost_layers())
             if incomplete:          # the shortcut would call a file stored on the word of an older version of it
                 p.note("Warning: the store view is incomplete, so this put stores what it was given instead of answering from the view. Run sfblob status")
-            if not incomplete and store.marker and _already_there(view0, plan, known, st0.reading()[1]) and not _put_in_flight(store, st0) and _objects_listed(writer, st0, view0, plan):
+            if not incomplete and store.marker and _already_there(view0, plan, known, st0.reading()[1]) and not _put_in_flight(store, st0) and _objects_listed(writer, st0, view0, plan, p.note):
                 p.line(f"store {name}: already there: nothing new to store ({_n(len(plan.specs), 'file')}, {_size(plan.bytes)})")
                 p.result({"store": name, "files": len(plan.specs), "bytes": plan.bytes, "already_there": True, "layer": None, "skipped": plan.skipped})
                 return 0

@@ -6,7 +6,7 @@ import errno
 from .. import git_util, still
 from ..blob import store as blob_store
 from ..client_base import status_of
-from ..url import without_password
+from ..url import mask_url, without_password
 
 import json
 import os
@@ -71,7 +71,7 @@ def is_junction(path: "str | Path") -> bool:
     return git_util.leads_elsewhere(st) and not os.path.islink(extended_path(Path(path)))
 
 
-def walk_long(root: "Path | str", onerror: "Callable[[OSError], Any] | None" = None) -> Any:
+def walk_long(root: "Path | str", onerror: "Callable[[OSError], Any]") -> Any:
     """``os.walk(root)``, but a directory past 260 characters is entered on every Windows.
 
     Without ``LongPathsEnabled`` a plain walk treats such a directory as unreadable and
@@ -79,6 +79,8 @@ def walk_long(root: "Path | str", onerror: "Callable[[OSError], Any] | None" = N
     (AA24).  The walk runs on the extended-length form and the prefix is taken off what
     it yields, so callers keep plain ``dirpath`` values (and still wrap a path in
     ``extended_path`` before a stat, as they did).  Elsewhere it is ``os.walk``.
+
+    *onerror* has no default: a folder that could not be listed was taken for an empty one in eight walks (W784, W789).  ``prewrite.stop_if_unlisted`` ends the run.
 
     A junction is yielded among the folders and never entered: the plain walk goes into one, past 260 characters without an end when two lead to each other (W650).
     """
@@ -90,9 +92,8 @@ def walk_long(root: "Path | str", onerror: "Callable[[OSError], Any] | None" = N
     long_root = extended_path(Path(os.path.abspath(str(root))))
 
     def told(exc: OSError) -> None:          # its path loses the prefix as well: compared with the source as it was, it ended the run in a traceback (check of W784)
-        if onerror is not None:
-            exc.filename = _plain(Path(os.fspath(exc.filename))) if exc.filename else exc.filename
-            onerror(exc)
+        exc.filename = _plain(Path(os.fspath(exc.filename))) if exc.filename else exc.filename
+        onerror(exc)
 
     for dirpath, dirnames, filenames in os.walk(long_root, onerror=told):
         if dirpath.startswith(prefix + "UNC" + bs):
@@ -418,7 +419,7 @@ def _require_same_restore(remote: str, into: Path, sha: str, wanted: "str | None
 
     origin = in_restored(into, "config", "--local", "--get", "remote.origin.url")
     if (made_from := without_password(origin or "")) != remote:
-        raise refuse(f"it was made from {made_from!r}, not from {remote!r}")
+        raise refuse(f"it was made from {mask_url(made_from)!r}, not from {remote!r}")
     if wanted and in_restored(into, "rev-parse", "--verify", f"{wanted}^{{commit}}") != sha:
         raise refuse(f"'{wanted}' is not that commit there")
     if in_restored(into, "rev-parse", "--verify", "HEAD") != sha:

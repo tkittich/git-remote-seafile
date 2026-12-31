@@ -147,10 +147,10 @@ class ANewRootThatCannotBeProvedOnce(_Busy):
             calls["root"] += 1
             if calls["root"] == 1:
                 raise freshness.NotFresh("a hiccup")
-            return writer.fresh_root()
+            return writer.unproved_root()
 
         with mock.patch.object(writer, "proved_presence", moved_once):
-            sizes = writer.presence_folder_by_folder(digests, writer.fresh_root(), stale_once, gave_up="gave up")
+            sizes = writer.presence_folder_by_folder(digests, writer.unproved_root(), stale_once, gave_up="gave up")
         self.assertEqual(sorted(sizes), digests)
         self.assertEqual(calls["root"], 2)
 
@@ -189,14 +189,14 @@ class AStoreThatMovesSeveralTimesInARow(_Busy):
             return real(*a, **k)
 
         with mock.patch.object(writer, "proved_presence", moving), faked_sleep() as slept:
-            sizes = writer.presence_folder_by_folder(digests, writer.fresh_root(), writer.fresh_root, gave_up="gave up")
+            sizes = writer.presence_folder_by_folder(digests, writer.unproved_root(), writer.unproved_root, gave_up="gave up")
         self.assertEqual(sorted(sizes), digests)
         self.assertEqual(len(slept), 5)
 
         calls[0] = -100                                       # for ever: it still ends, and says why
         with mock.patch.object(writer, "proved_presence", side_effect=freshness.NotFresh("for ever")), mock.patch.object(op.time, "sleep"):
             with self.assertRaises(freshness.NotFresh) as caught:
-                writer.presence_folder_by_folder(digests, writer.fresh_root(), writer.fresh_root, gave_up="gave up")
+                writer.presence_folder_by_folder(digests, writer.unproved_root(), writer.unproved_root, gave_up="gave up")
         self.assertIn("gave up", str(caught.exception))
 
 

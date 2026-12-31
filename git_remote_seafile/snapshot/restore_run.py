@@ -247,7 +247,11 @@ def _refuse_to_write_over(repo: Path, rev: str, selection: "restore_only.Selecti
     taken hours (W685).  A file with a name of its own is left.  What a file manager puts into a folder it shows is no person's work, and does not end a restore of hours."""
     key = _name_key(repo)
     came: "list[str]" = []
-    for folder, dirs, names in payload_restore.walk_long(repo):
+
+    def unlisted(exc: OSError) -> None:          # what is in it cannot be told, so it counts as in the way of a file below it
+        came.append(os.path.relpath(os.fspath(exc.filename or repo), repo).replace(os.sep, "/"))
+
+    for folder, dirs, names in payload_restore.walk_long(repo, onerror=unlisted):
         inside = os.path.relpath(folder, repo).replace(os.sep, "/")
         if inside == ".":
             inside, dirs[:] = "", [name for name in dirs if name != ".git"]
@@ -1020,11 +1024,12 @@ def _restore(
     own.whole = not (skipped or unholdable or names_differ)
 
     files = 0
-    for _folder, dirs, names in payload_restore.walk_long(into):
+    uncounted: "list[OSError]" = []
+    for _folder, dirs, names in payload_restore.walk_long(into, onerror=uncounted.append):
         if ".git" in dirs:
             dirs.remove(".git")      # as ``".git" not in p.parts`` did, at every level
         files += len(names)
-    print(f"restored {files} files from {target} into {into}")
+    print(f"restored {'at least ' if uncounted else ''}{files} files from {target} into {into}")
     # After a renamed, collided or excluded name the proof covers the files that were
     # written, not the whole snapshot (AA14); the exit status is unchanged.
     partial = bool(unholdable or as_text or names_differ or skipped)

@@ -16,7 +16,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
 from git_remote_seafile.blob.overlay_put import OverlayWriter
-from git_remote_seafile.blob import gcreport, hashcache, overlay, overlay_cli, overlay_migrate, overlay_put, pins, refs  # noqa: E402
+from git_remote_seafile.blob import freshness, gcreport, hashcache, overlay, overlay_cli, overlay_migrate, overlay_put, pins, refs  # noqa: E402
 from git_remote_seafile.blob import store as store_mod  # noqa: E402
 from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
 
@@ -490,6 +490,80 @@ class TheLock(_Old):
         self.assertEqual(given, [folder])
         self.assertIn("a.txt", self.ok("ls", "d"))
         self.assertIn("already there", self.ok("put", "d"))
+
+    def test_an_old_root_that_agrees_with_the_old_read_is_not_believed(self):
+        """W785: the listing of ``deletes`` and then the root's, both from before the delete of another machine: they agree, and "already there" was said of files in no view."""
+        self.write("d/a.txt", b"alpha alpha")
+        self.write("k.txt", b"keep")
+        self.ok("put", "d", "k.txt")
+        self.ok("delete", "k.txt", "--yes")
+        self.stub.clock += 100
+        before = {rel: OverlayWriter._listing(OverlayWriter(self.store, "linux"), rel) for rel in ("", "deletes", "deletes/0")}
+        root = freshness._root(self.store)
+        self.ok("delete", "d", "--yes")
+        self.stub.clock += 100
+        for roots in (1, 2):          # the root asked for again after a listing that did not fit is old as well
+            with self.subTest(roots=roots):
+                self._put_with_old_answers(before, root, roots)
+                self.assertIn("a.txt", self.ok("ls", "d"))
+                self.ok("delete", "d", "--yes")
+                self.stub.clock += 100
+
+    def _put_with_old_answers(self, before, root, roots):
+        read, look, given = OverlayWriter._listing, freshness._root, []
+
+        def listing(writer, rel, *args, **kwargs):
+            if before.get(rel) is not None and rel not in given:
+                given.append(rel)
+                return before[rel]
+            return read(writer, rel, *args, **kwargs)
+
+        def old_root(store, *args, **kwargs):
+            if given.count("root") < roots:
+                given.append("root")
+                return root
+            return look(store, *args, **kwargs)
+        with mock.patch.object(OverlayWriter, "_listing", listing), mock.patch.object(freshness, "_root", old_root):
+            self.assertNotIn("already there", self.ok("put", "d"))
+        self.assertEqual(given.count("root"), roots)
+        self.assertIn("deletes/0", given)
+
+    def test_already_there_leaves_no_record_behind(self):
+        """The record written for the proof would make the next puts store again until it expired."""
+        self.write("d/a.txt", b"alpha alpha")
+        self.ok("put", "d")
+        before = sorted(self.stub.files[self.rid])
+        for _ in range(2):
+            self.assertIn("already there", self.ok("put", "d"))
+        self.assertEqual(sorted(self.stub.files[self.rid]), before)
+
+    def test_a_put_with_nothing_to_store_needs_no_room_on_the_server(self):
+        """Check of W785: the record for the proof could not be written, and a nightly put of unchanged files failed on a full library."""
+        self.write("d/a.txt", b"alpha alpha")
+        self.ok("put", "d")
+        for status in (443, 403, 500):
+            with self.subTest(status=status), mock.patch.object(SeafileClient, "upload_file", side_effect=SeafileAPIError("Out of quota", http_status=status)):
+                rc, out, err = self.sf("put", "d")
+                self.assertEqual(rc, 0, out + err)
+                self.assertIn("already there", out)
+                self.assertIn("rests on its listings alone", out + err)
+
+    def test_two_puts_of_the_same_files_do_not_wait_for_each_other(self):
+        """Check of W785: each took the other's record for a put under way, and both stored a layer more, every night."""
+        self.write("d/a.txt", b"alpha alpha")
+        self.ok("put", "d")
+        before = sorted(self.stub.files[self.rid])
+        real, others = OverlayWriter.witness, []
+
+        def witness(writer, w, *args):
+            if not others:
+                others.append(writer.write_pending(9, [], 3600, kind="undo")[0])
+                self.stub.listing_cache.clear()
+            return real(writer, w, *args)
+        with mock.patch.object(OverlayWriter, "witness", witness):
+            self.assertIn("already there", self.ok("put", "d"))
+        self.assertIn("already there", self.ok("put", "d"))          # the other's is still there, read at the start
+        self.assertEqual([n for n in sorted(self.stub.files[self.rid]) if n not in before and "/layers/" in n], [])
 
     def test_a_renamed_record_is_not_called_a_file_to_delete(self):
         files = self.stub.files[self.rid]

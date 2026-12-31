@@ -291,7 +291,7 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
         witness = _settle_witness(hk, run)                         # after the tombstones were SEEN: a rename can land long after it was sent
     def reread() -> "tuple[ov.Store, list[str]]":
         # one root for the four record folders and the pins (never split: tools/proof_model.py), newer than every tombstone this run may delete
-        root = _root_showing(hk, witness) if witness else hk.writer.fresh_root()
+        root = _root_showing(hk, witness) if witness else hk.writer.unproved_root()
         return _read_through(hk, root), hk.pins_held(root)          # a 0.11 pin written since the decision (its put saw the object before the rename): every tombstone goes back
 
     try:
@@ -523,7 +523,7 @@ def _delete_expired_pending(hk: "Housekeeper", st: "Any", out: Outcome, now: int
     for pf in sorted(st.pending, key=lambda r: r.mtime):
         if (BATCH_OBJECTS is not None and len(out.pending_deleted) >= BATCH_OBJECTS) or out_of_time():
             return
-        if pf.obj.get("for") == "undo" or now <= pf.mtime + int(pf.obj["ttl"]) + ov.DRIFT + PENDING_MARGIN:
+        if pf.obj.get("for") == "undo" and pf.obj["objects"] or now <= pf.mtime + int(pf.obj["ttl"]) + ov.DRIFT + PENDING_MARGIN:
             continue
         if due.intersection(pf.obj["objects"]):
             continue                                                    # some of its objects are still waiting for a run to quarantine them
@@ -547,9 +547,9 @@ _COPY = recover.COPY
 _DUP = recover.DUP          # a numbered copy this sweep set aside under a name of its own: ``<sha>.dup-<run>-<k>``, never used twice
 
 
-def _witnessed_root(hk: "Housekeeper", run: str) -> freshness.Listing:
+def _witnessed_root(hk: "Housekeeper", run: str) -> freshness.Shown:
     """A root that shows **this run's file** under ``gc/runs``: a root with no witness may be a lagging server's old one (PROTOCOL I9; round 32, Gemini 2.1).  Raises ``NotFresh``."""
-    root = hk.writer.fresh_root()
+    root = freshness.Shown(hk.writer.unproved_root())
     freshness.require_shown(hk.store, root, "gc/runs", lambda n: n.startswith(run) and n.endswith(".json"),
                             "the run file written by this run is not in the proved gc/runs listing: nothing is decided from it")
     return root
@@ -749,7 +749,7 @@ def _sweep_staging(hk: "Housekeeper", out: "Outcome", out_of_time: "Callable[[],
     store = hk.store
     removed = held = 0
     try:
-        root = hk.writer.fresh_root()
+        root = hk.writer.unproved_root()
         if root.entry("staging") is None:
             return
         staged = freshness._child(store, root, "staging", "the staging folder")
@@ -852,14 +852,14 @@ def _settle_witness(hk: "Housekeeper", run: str) -> str:
     return name
 
 
-def _root_showing(hk: "Housekeeper", witness: str) -> freshness.Listing:
+def _root_showing(hk: "Housekeeper", witness: str) -> freshness.Shown:
     """A new root that leads to a ``gc/runs`` listing showing *witness*; ``NotFresh`` otherwise."""
     return _runs_showing(hk, witness)[0]
 
 
-def _runs_showing(hk: "Housekeeper", witness: str) -> "tuple[freshness.Listing, freshness.Listing]":
+def _runs_showing(hk: "Housekeeper", witness: str) -> "tuple[freshness.Shown, freshness.Listing]":
     """That root, and the ``gc/runs`` listing that showed it."""
-    root = hk.writer.fresh_root()
+    root = freshness.Shown(hk.writer.unproved_root())
     return root, freshness.require_shown(hk.store, root, "gc/runs", lambda n: n == witness, "the witness written after the renames is not in the proved gc/runs listing: nothing is decided from it")
 
 

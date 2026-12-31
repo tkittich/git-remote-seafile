@@ -1956,7 +1956,7 @@ class WarningAndTipTests(_SnapshotFixture):
         (venv / "Lib" / "site-packages").mkdir(parents=True)
         (venv / "pyvenv.cfg").write_bytes(b"home = x\n")
         (venv / "Lib" / "site-packages" / "mod.py").write_bytes(b"x = 1\n")
-        with unittest.mock.patch.object(stage, "source_tracked_paths", lambda _source: [embedded.CANNOT_TELL]):
+        with unittest.mock.patch.object(stage, "source_tracked_paths", lambda _source, _excludes=None: [embedded.CANNOT_TELL]):
             self.assertEqual(first_run.reproducible_candidates(self.code), [])
             rc, out, err = self.snapshot("--dry-run", "--default-excludes")
         self.assertEqual(rc, 0, out + err)

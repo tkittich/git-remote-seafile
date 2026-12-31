@@ -87,7 +87,7 @@ class PinsStopFreeing(_Old):
             calls.append(1)
             if len(calls) == 2:                            # the re-read after the renames: a 0.11 machine pinned the bytes in between
                 pins.write(self.store, "late", [refs.parse("sha256:" + h)])
-                root = hk.writer.fresh_root()
+                root = hk.writer.unproved_root()
             return real(hk, root)
 
         report = overlay_hk.Housekeeper.free

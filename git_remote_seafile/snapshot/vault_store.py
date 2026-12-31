@@ -466,7 +466,8 @@ def folder_with_case_pair(source: Path, excludes: "list[str] | tuple[str, ...]" 
     """
     from . import payload_restore, prewrite, stage
     root = str(source)
-    for dirpath, dirnames, filenames in payload_restore.walk_long(root):
+    unlisted = prewrite.stop_if_unlisted(source, excludes)
+    for dirpath, dirnames, filenames in payload_restore.walk_long(root, onerror=unlisted):
         rel = payload_restore.below(dirpath, root).replace(os.sep, "/")
         rel = "" if rel == "." else rel + "/"
         names: dict[str, str] = {}
@@ -491,7 +492,8 @@ def folder_with_case_pair(source: Path, excludes: "list[str] | tuple[str, ...]" 
                 try:     # a junction is not followed, as git does not follow it
                     if git_util.leads_elsewhere(os.lstat(payload_restore.extended_path(Path(dirpath, name)))):
                         continue
-                except OSError:
+                except OSError as exc:
+                    unlisted(OSError(exc.errno, exc.strerror, os.path.join(dirpath, name)))
                     continue
                 keep.append(name)
         dirnames[:] = keep

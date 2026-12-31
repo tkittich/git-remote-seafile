@@ -242,7 +242,7 @@ class Housekeeper:
             if risk:
                 report.refused = risk
                 return None
-            root = self.writer.fresh_root()
+            root = self.writer.unproved_root()
             if root.entry("layers") is None and root.entry("pending") is None:   # the marker rule: a store is an overlay store when layers/ or pending/ is listed (section 4)
                 report.refused = "this is not an overlay store (`layers/` and `pending/` are not listed): nothing is decided (`sfblob init`, or `upgrade`)"
                 return None
@@ -384,7 +384,7 @@ class Housekeeper:
 
     def _attempt(self, st: ov.Store, report: Report, run_file: Any, now: int) -> "dict[str, Any]":
         self.held = None
-        root = self.writer.fresh_root()                 # the one root listing: the run file is proved in it and every later read descends from it
+        root = freshness.Shown(self.writer.unproved_root())                 # the one root listing: the run file is proved in it and every later read descends from it
         report.root = root
         mine = {c.rpartition("/")[2] for c in run_file.copies}
         runs = freshness.require_shown(self.store, root, "gc/runs", lambda n: n in mine, "the run file written a moment ago is not in the proved gc/runs listing: nothing is decided from it")

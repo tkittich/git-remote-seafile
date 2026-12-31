@@ -481,6 +481,18 @@ class TheHookThatUploads(_Repo):
 class NoPasswordInTheSettings(_Repo):
     """W705: git-lfs puts what stands there on the agent's command line."""
 
+    def test_an_address_whose_password_has_no_certain_end_is_not_stored(self):
+        """Check of W790: such an address was kept as it is, for the parser to refuse, and nothing parses it here."""
+        for typed in ("seafile://https:/me:12/s3cret@h.example/lib/x", "seafile://https:/me:12?s3cret%40[::1]:80/lib/x", "seafile://https:me:12/s3cret@h.example/lib/x",
+                      "seafile://https:me:s3cret@h.example/lib/x", "seafile://https://me:p@s3cret/s3cret@h.example/lib/x"):
+            git(self.repo, "remote", "remove", "origin")
+            git(self.repo, "remote", "add", "origin", typed)
+            for args in ((), (typed,)):
+                with self.subTest(typed=typed, args=args):
+                    rc, out, err = self.setup_lfs(*args)
+                    self.assertNotIn("s3cret", out + err + self.cfg("lfs.customtransfer.seafile.args"))
+                    self.assertTrue(rc or "h.example/lib/x" in self.cfg("lfs.customtransfer.seafile.args"))
+
     def test_an_address_with_a_password_is_stored_without_it(self):
         for args in ((), ("seafile://https://me:s3cret@cloud.example.com/lib/st",)):
             with self.subTest(args=args):

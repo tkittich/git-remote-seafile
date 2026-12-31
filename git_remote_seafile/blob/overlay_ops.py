@@ -252,7 +252,7 @@ def proved_read(writer: OverlayWriter, tries: int = proof.STALL_TRIES, witnesses
     want = set(witnesses)
 
     def read() -> ov.Store:
-        st = writer.read_proved(writer.fresh_root())
+        st = writer.read_proved(writer.unproved_root())
         if want and not want <= {x.id for x in (*st.deletes, *st.undos)}:
             raise freshness.NotFresh("the proved read does not list the record written a moment ago: a replica that lags")
         return st

@@ -252,8 +252,12 @@ def say_reserved_folder_files(work_tree: Path) -> bool:
     folders = [p for p in work_tree.iterdir() if is_reserved_folder(p.name)]
     own = {payload_upload.PAYLOAD_MANIFEST, payload_upload.PAYLOAD_README, f"{payload_upload.PAYLOAD_RESERVED_DIR}/mtimes.json"}
     lost: list[str] = []
+
+    def unlisted(exc: OSError) -> None:
+        lost.append(payload_restore.below(os.fspath(exc.filename or work_tree), str(work_tree)).replace(os.sep, "/") + "/ (it cannot be listed)")
+
     for folder in folders:
-        for dirpath, _dirs, names in payload_restore.walk_long(str(folder)):
+        for dirpath, _dirs, names in payload_restore.walk_long(str(folder), onerror=unlisted):
             under = payload_restore.below(dirpath, str(work_tree)).replace(os.sep, "/")
             lost += [f"{under}/{name}" for name in names if f"{under}/{name}" not in own]
         if not folder.is_dir():

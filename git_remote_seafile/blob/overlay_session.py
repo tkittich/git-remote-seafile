@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from ..client import SeafileAPIError
-from ..url import shell_quote, without_password
+from ..url import mask_url, shell_quote, without_password
 from .metacache import SCHEMA, MetaCache, store_key
 from .overlay_put import OverlayWriter
 from .store import Store, StoreError
@@ -226,7 +226,7 @@ def open_session(m: "Machine", given: "str | None") -> Session:
         name = without_password(name)
         found = [n for n, e in stores.items() if e["address"] == name]
         if not found:
-            raise Refusal("unknown-store", f"SFBLOB_STORE names {name}, which is not set up on this machine", f"sfblob init {shell_quote(name)}")
+            raise Refusal("unknown-store", f"SFBLOB_STORE names {mask_url(name)}, which is not set up on this machine", f"sfblob init {shell_quote(mask_url(name))}")
         name = found[0]
     name = name or (next(iter(stores)) if len(stores) == 1 else None)
     if name is None:
