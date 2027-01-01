@@ -93,12 +93,12 @@ class ALargeFile(_PayloadFixture):
         when = 1_600_000_000
         os.utime(self.src / "big1.bin", (when, when))
         self.assertEqual(self.snapshot()[0], 0)
-        real = snap.payload_restore.blob_store.place_new
+        real = snap.payload_restore.fileplace.place_new
 
         def place(*a, **k):
             real(*a, **k)
             raise KeyboardInterrupt
-        with unittest.mock.patch.object(snap.payload_restore.blob_store, "place_new", place), self.assertRaises(KeyboardInterrupt):
+        with unittest.mock.patch.object(snap.payload_restore.fileplace, "place_new", place), self.assertRaises(KeyboardInterrupt):
             self.restore("r")
         rc, out, err, into = self.restore("r")
         self.assertEqual(rc, 0, out + err)

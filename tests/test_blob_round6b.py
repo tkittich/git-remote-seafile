@@ -363,8 +363,9 @@ class FetchTests(StoreCase):
         temp, target = self.work / "temp.bin", self.work / "taken.bin"
         temp.write_bytes(b"ours")
         target.write_bytes(b"theirs")
-        with patch.object(store.os, "link", side_effect=OSError(1, "no hard links")), \
-                patch.object(store, "_rename_new", return_value=None):          # so the O_EXCL claim, the guard here, is reached
+        from git_remote_seafile import fileplace
+        with patch.object(fileplace.os, "link", side_effect=OSError(1, "no hard links")), \
+                patch.object(fileplace, "_rename_new", return_value=None):          # so the O_EXCL claim, the guard here, is reached
             self.assertFalse(store.place_new(temp, target))
         self.assertEqual(target.read_bytes(), b"theirs")
 
@@ -394,7 +395,8 @@ class PlaceWithoutHardLinks(StoreCase):
         self.assertEqual((target.read_bytes(), temp.exists()), (b"ours", False))
 
     def without_links(self, renamed):
-        return (patch.object(store, "_windows", lambda: False), patch.object(store, "_rename_new", renamed),
+        from git_remote_seafile import fileplace
+        return (patch.object(fileplace, "_windows", lambda: False), patch.object(fileplace, "_rename_new", renamed),
                 patch.object(store.os, "link", side_effect=OSError(1, "no hard links")))
 
     def test_a_volume_with_neither_method_is_refused_and_nothing_takes_the_name(self):
@@ -414,7 +416,8 @@ class PlaceWithoutHardLinks(StoreCase):
 
     def test_a_scratch_name_that_cannot_be_removed_after_the_link_is_still_a_success(self):
         temp, target = self.files()
-        with patch.object(store, "_windows", lambda: False), patch.object(store, "_rename_new", return_value=None), patch.object(store.os, "link", shutil.copyfile), \
+        from git_remote_seafile import fileplace
+        with patch.object(fileplace, "_windows", lambda: False), patch.object(fileplace, "_rename_new", return_value=None), patch.object(fileplace.os, "link", shutil.copyfile), \
                 patch.object(pathlib.Path, "unlink", side_effect=PermissionError(13, "held")):
             self.assertTrue(store.place_new(temp, target, atomic_only=True))
         self.assertEqual(target.read_bytes(), b"ours")

@@ -7655,7 +7655,7 @@ class LinkAndPlacementTests(unittest.TestCase):
 
         with _tf.TemporaryDirectory() as td:
             scratch, dest = pathlib.Path(td), pathlib.Path(td) / "out.bin"
-            with unittest.mock.patch.object(snap.payload_restore.blob_store, "place_new", side_effect=PermissionError(13, "refused")):
+            with unittest.mock.patch.object(snap.payload_restore.fileplace, "place_new", side_effect=PermissionError(13, "refused")):
                 why = snap._download_verified(Client(), "rid", ["/p"], dest, item, scratch)
             self.assertIn("could not place", why)
             self.assertEqual(len(downloads), 1)

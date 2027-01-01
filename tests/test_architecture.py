@@ -33,7 +33,6 @@ CROSSINGS = {
     ("cli", "snapshot.cli"),
     ("doctor2", "blob.store"),
     ("remote2", "snapshot.gitrun"),
-    ("snapshot.payload_restore", "blob.store"),
     ("upgrade2", "snapshot.payload_guards"),
 }
 #: how many modules each group holds in which every module reaches every other through its imports.  Only smaller

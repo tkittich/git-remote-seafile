@@ -57,7 +57,7 @@ Before writing a helper, look for the job here. Each of these exists because doi
 | Replace a file of ours on this machine | `git_util.write_atomic` | |
 | Remove a folder of ours | `git_util.remove_tree` | git's files are read-only on Windows |
 | Recognise a link or a junction | `git_util.leads_elsewhere` | `is_symlink` misses junctions |
-| Put a fetched file in place | `blob.store.place_new` | |
+| Put a fetched file in place | `fileplace.place_new` | |
 | Open a long path on Windows | `winpaths.extended_path` | |
 | Do many things at once | `climb.run_climbing`, `climb.run_ramped` | never a fixed number of workers |
 | Say something and end with the right exit code | `report.CommandReport` | the file store: `blob.cli_common.Printer` |
@@ -175,8 +175,8 @@ Which objects stay, and until when, is `Store.fates`. Which files a person sees 
 
 A fetched file gets its name in one act that refuses a name that is taken. Looking first and writing afterwards leaves a gap in which a person's file can appear.
 
-- **Asked through:** `blob.store.place_new`
-- **Used by:** `snapshot.payload_restore`
+- **Asked through:** `fileplace.place_new`
+- **Used by:** `blob.store`, `snapshot.payload_restore`
 - **Held by:** `tests/test_blob_pieces.py`, `tests/test_snapshot_payload.py`
 
 ### 3.14 Windows ends a plain path at 260 characters
@@ -215,6 +215,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `doctor2` | `doctor` for a repository in format 2: read-only checks of the log and of what it names | blob.store, client, client_base, fence2, leftovers, listing, lists2, payload2, remote2, repolog, report, upgrade2 |
 | `fence2` | What keeps older versions of this tool out of a repository in format 2 | client, client_base, listing, numbering, repolog |
 | `filelock` | Non-blocking exclusive file locks for cross-process coordination on the local machine | - |
+| `fileplace` | Atomic no-replace file placement so a downloaded file never overwrites an existing one | - |
 | `freshcopy` | Copy files inside a library to names nobody has used (one place for what `payload2` and `upgrade2` both did) | client, listing |
 | `gc2` | `gc` for a repository in format 2: forget what is old enough, sweep uploads nobody named, merge small packs | client, client_base, fence2, git_util, leftovers, listing, lists2, numbering, payload2, push2, remote2, repolog, scratch, upgrade2 |
 | `git_util` | Git subprocess utilities for git-remote-seafile | children |
@@ -274,7 +275,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `snapshot.payload_history` | What older snapshots name that the kept ones do not, for `payload gc --payload-keep` | git_util, report, common, gitrun, payload_manifest, payload_upload |
 | `snapshot.payload_manifest` | The manifest, a snapshot's list of its large files: made, checked and read; and the cache of their hashes | client, climb, git_util, payload2, common, gitrun, hashing, payload_guards, payload_restore, payload_upload, prewrite, remote_ops |
 | `snapshot.payload_repair` | Repair of a damaged payload object, without deleting or renaming anything (ported from 0.10.18) | climb, git_util, common, payload_restore, payload_upload, remote_ops |
-| `snapshot.payload_restore` | Fetches the large files of a snapshot, checks each against its hash and puts it in place; also continues a restore that stopped | blob.store, client, client_base, git_util, listing, payload2, common, gitrun, mtimes, payload_guards, payload_manifest, payload_upload, remote_ops, restore_names, restore_only, runreport, still, url, winpaths |
+| `snapshot.payload_restore` | Fetches the large files of a snapshot, checks each against its hash and puts it in place; also continues a restore that stopped | client, client_base, fileplace, git_util, listing, payload2, common, gitrun, mtimes, payload_guards, payload_manifest, payload_upload, remote_ops, restore_names, restore_only, runreport, still, url, winpaths |
 | `snapshot.payload_upload` | Finds, hashes and uploads the large files of a snapshot, and checks before and after the push that the server has them | client, climb, git_util, lists2, payload2, repolog, report, scratch, common, gitrun, payload_guards, payload_manifest, payload_repair, payload_restore, prewrite, profile, remote_ops, url |
 | `snapshot.placement` | Which files go to the large-file store and which to git: what the automatic rule did, and the measurements it rests on | payload2, payload_restore, payload_upload, remote_ops, run_settings, vault_store |
 | `snapshot.prewrite` | Writes git's loose objects several at a time before `git add`, and works out what there is to stage | climb, common, embedded, gitrun, payload_restore, remote_ops, stage |
@@ -329,7 +330,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `blob.refs` | References: `sha256:<64 lowercase hex>`, and short forms of at least six hex characters | - |
 | `blob.runs` | The run files of `gc`: a start, an end, and the clock between them | store, client |
 | `blob.settings` | The store's settings in one place: the constants every module used to define for itself, and the one function that says why a `config NAME VALUE` must refuse | - |
-| `blob.store` | One store on one Seafile library: `put`, `get`, `cat`, `exists`, `stat` | cache, freshness, pins, recover, refs, transfer, client, client_base, git_util, listing, snapshot.common, snapshot.payload_repair, snapshot.payload_upload |
+| `blob.store` | One store on one Seafile library: `put`, `get`, `cat`, `exists`, `stat` | cache, freshness, pins, recover, refs, transfer, client, client_base, fileplace, git_util, listing, snapshot.common, snapshot.payload_repair, snapshot.payload_upload |
 | `blob.transfer` | Many small files of one folder in one transfer: the zip read | git_util |
 
 <!-- end of the module index -->

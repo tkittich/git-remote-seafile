@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import errno
 from .. import git_util, still
-from ..blob import store as blob_store
+from .. import fileplace
 from ..client_base import status_of
 from ..url import mask_url, without_password
 
@@ -324,7 +324,7 @@ def _download_verified(
         # folder is removed with the run, and a rerun fetches again either way.
         for tries in range(5):
             try:
-                if not blob_store.place_new(part, dest, atomic_only=True):
+                if not fileplace.place_new(part, dest, atomic_only=True):
                     raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(dest))
                 if asked:
                     ask_the_doubted_again(source_path)
