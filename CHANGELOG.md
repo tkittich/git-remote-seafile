@@ -2887,7 +2887,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
-[0.12.0]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc12...v0.12.0
+[0.12.0]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.25...v0.12.0
 [0.12.0rc12]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc11...0.12.0rc12
 [0.12.0rc11]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc10...0.12.0rc11
 [0.12.0rc10]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc9...0.12.0rc10
