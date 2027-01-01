@@ -5,6 +5,15 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.1] - 2027-01-01
+
+### Fixed and changed
+- **Snapshot tool option reductions (Principle 3):** added unified `--rehash` (replacing `--rebuild-index` and `--payload-rehash`), deprecated 9 rarely used options (`--no-object-compression`, `--record-mtimes`, `--no-record-mtimes`, `--rebuild-index`, `--payload-rehash`, `--source`, `--code-remote`, `--payload-min-size`, `--payload-auto-ratio`) with `Note:` (never `Warning:`, keeping `--exit-warnings` exit 0) for removal in 0.13, and made a fresh vault adopt the remote's recorded payload rule and auto cut-off automatically.
+- **`restore` (W672):** accepts a payload file whose manifest-recorded size was wrong when the downloaded file's SHA-256 matches, printing a `Note:`.
+- **Reliability & diagnostics:** accepted fractional `Retry-After` headers; cleaned up `servertest` probe files when read-back fails; retried `login` `os.replace` on transient Windows `PermissionError`; added `SIGHUP` unwinding, `Out of diskspace` detection, `GIT_NO_LAZY_FETCH=1` in `filter_existing_objects`, `LogError` on unwritable `.git` during `_record`, and surfaced LFS `rename_entry` errors.
+- **`backup.used` & `sfblob get --overwrite --dry-run` & `lfs-setup`:** checked inner folders with `agreed_entries` (`_top`) in `backup.used`; checked overwrite blockers before `"would restore"` in `sfblob get --dry-run`; unified `seafile::` and `insteadOf` remote detection in `lfs-setup`.
+- **Docs & tooling:** made [UPGRADING.md](UPGRADING.md) prominent in [README.md](README.md) and guides; parallelized `tools/check_red_before.py`.
+
 ## [0.12.0] - 2027-01-01
 
 ### 0.12 (the new repository format; breaks compatibility with 0.11 and earlier)
@@ -2887,6 +2896,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
+[0.12.1]: https://github.com/tkittich/git-remote-seafile/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.25...v0.12.0
 [0.12.0rc12]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc11...0.12.0rc12
 [0.12.0rc11]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc10...0.12.0rc11
