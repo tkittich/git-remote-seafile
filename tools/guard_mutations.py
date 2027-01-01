@@ -1748,6 +1748,7 @@ M = [
     ('git_remote_seafile/remote2.py', '    except PermissionError as exc:\n        raise repolog.LogError(\n            f"cannot record this clone\'s log head', '    except FileExistsError as exc:\n        raise repolog.LogError(\n            f"cannot record this clone\'s log head', 'tests.test_rollback_memory.SharedRepositoryMemory.test_unwritable_git_dir_raises_log_error', 'error_ok'),
     ('git_remote_seafile/cli.py', 'for name in ("SIGTERM", "SIGBREAK", "SIGHUP"):', 'for name in ("SIGTERM", "SIGBREAK"):', 'tests.test_cli.AnAccountAnswerThatNamesNoAccount.test_unwind_on_termination_registers_sighup'),
     ('git_remote_seafile/lfs.py', 'if rename_err is not None:', 'if False:', 'tests.test_lfs.TestLFSUploadAgainstTheStub.test_lfs_upload_surfaces_rename_error'),
+    ('git_remote_seafile/snapshot/payload_restore.py', 'digest = payload_upload._sha256_file(part)\n            if digest == item["sha256"]:', 'digest = payload_upload._sha256_file(part) if size == item["size"] else ""\n            if digest == item["sha256"]:', 'tests.test_snapshot_payload.PayloadBasicsTests.test_restore_accepts_wrong_recorded_size_when_sha256_matches'),
 ]
 
 def main() -> None:

@@ -372,6 +372,35 @@ class PayloadBasicsTests(_PayloadFixture):
         self.assertEqual((into / "small.txt").read_bytes(), b"small\n")
         self.assertEqual(list(into.rglob("*.part")), [])
 
+    def test_restore_accepts_wrong_recorded_size_when_sha256_matches(self):
+        """W672: an earlier manifest with a wrong recorded size still restores when the object's SHA-256 matches."""
+        import subprocess
+        self.assertEqual(self.snapshot()[0], 0)
+        manifest = json.loads(_git(self.vault, "show", "snapshot:.seafile-payload/manifest.json"))
+        for recorded_size, label in ((len(self.big1) - 10, "smaller"), (len(self.big1) + 10, "larger")):
+            with self.subTest(label=label):
+                edited = json.loads(json.dumps(manifest))
+                for entry in edited["files"]:
+                    if entry["path"] == "big1.bin":
+                        entry["size"] = recorded_size
+                blob = subprocess.check_output(
+                    ["git", "-C", str(self.vault), "hash-object", "-w", "--stdin"],
+                    input=json.dumps(edited).encode("utf-8"),
+                    text=False,
+                ).decode("ascii").strip()
+                _git(self.vault, "update-index", "--cacheinfo", f"100644,{blob},.seafile-payload/manifest.json")
+                tree = _git(self.vault, "write-tree").strip()
+                parent = _git(self.vault, "rev-parse", "snapshot").strip()
+                commit = _git(self.vault, "-c", "user.name=t", "-c", "user.email=t@t.invalid",
+                              "commit-tree", tree, "-p", parent, "-m", f"w672-{label}").strip()
+                _git(self.vault, "update-ref", "refs/heads/snapshot", commit)
+                with unittest.mock.patch.dict(os.environ, self.env):
+                    snap.gitrun.git(self.vault / ".git", self.src, ["push", self.remote, "snapshot"], cwd=self.src)
+                rc, out, err, into = self.restore(f"restored-{label}")
+                self.assertEqual(rc, 0, out + err)
+                self.assertEqual((into / "big1.bin").read_bytes(), self.big1)
+                self.assertIn("recorded size in snapshot", out + err)
+
     def test_an_unchanged_tree_uploads_nothing_and_commits_nothing(self):
         self.assertEqual(self.snapshot()[0], 0)
         before = self.server_files()

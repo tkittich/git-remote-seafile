@@ -397,6 +397,9 @@ class TestLfsSetup(_Repo):
         rc, out, err = self.setup_lfs("https://github.com/x/y.git")
         self.assertEqual(rc, 2)
         self.assertIn("is not a seafile:// URL", err)
+        rc, out, err = self.setup_lfs("seafile://")
+        self.assertEqual(rc, 2)
+        self.assertIn("Invalid Seafile URL format", err)
 
     def test_a_missing_helper_on_the_path_is_warned_about(self):
         git(self.repo, "remote", "add", "origin", "seafile://code/proj")

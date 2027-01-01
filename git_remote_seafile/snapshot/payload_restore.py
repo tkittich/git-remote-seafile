@@ -234,10 +234,17 @@ def _download_verified(
     def read(part: Path, source_path: str) -> "str | None":
         """One copy, as far as it comes: "" when it is the object, ``None`` for "not found", else what is wrong with it, read from byte 0.
         Fewer bytes than the object has are a failure: a proxy's page comes with 200 too, and only the listing tells it from a file that is short."""
+        from ..client import WrongSizeError
+        max_bytes: int | None = item["size"]
         while True:
             held = part.stat().st_size if part.exists() else 0
             try:
-                got = client.download_file_to(rid, source_path, part, max_bytes=item["size"], resume_from=held)
+                got = client.download_file_to(rid, source_path, part, max_bytes=max_bytes, resume_from=held)
+            except WrongSizeError:
+                if max_bytes is not None:
+                    max_bytes = None          # W672: an earlier manifest may record a smaller size than the stored object; SHA-256 below decides
+                    continue
+                raise
             except Exception as exc:
                 others = [each for each in parts if each != part and each.exists()]
                 if getattr(exc, "errno", None) == errno.ENOSPC and others:
@@ -248,8 +255,13 @@ def _download_verified(
             if not got:
                 return None
             size = part.stat().st_size
-            digest = payload_upload._sha256_file(part) if size == item["size"] else ""
+            digest = payload_upload._sha256_file(part)
             if digest == item["sha256"]:
+                if size != item["size"]:
+                    print(
+                        f"Note: {item['path']}: recorded size in snapshot ({item['size']}) differs from actual size ({size}); SHA-256 matches.",
+                        file=sys.stderr, flush=True,
+                    )
                 return ""
             part.unlink(missing_ok=True)
             if not held and size != item["size"]:
