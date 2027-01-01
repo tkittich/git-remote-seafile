@@ -8,8 +8,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor, wait
 from typing import Any, Callable
 
-from .. import still
-from ..client_base import status_of
+from . import still
+from .client_base import status_of
 
 
 #: A step up in parallelism is kept only if throughput grew by this factor over

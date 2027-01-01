@@ -59,7 +59,7 @@ Before writing a helper, look for the job here. Each of these exists because doi
 | Recognise a link or a junction | `git_util.leads_elsewhere` | `is_symlink` misses junctions |
 | Put a fetched file in place | `blob.store.place_new` | |
 | Open a long path on Windows | `snapshot.payload_restore.extended_path` | |
-| Do many things at once | `snapshot.climb.run_climbing`, `snapshot.climb.run_ramped` | never a fixed number of workers |
+| Do many things at once | `climb.run_climbing`, `climb.run_ramped` | never a fixed number of workers |
 | Say something and end with the right exit code | `report.CommandReport` | the file store: `blob.cli_common.Printer` |
 | Print a stored name or a server's words | `report.shown` | they can hold control characters |
 | Print a size | `units.format_bytes` | |
@@ -152,7 +152,7 @@ What a later version wrote is refused with "upgrade this tool". It is never repa
 Which exit code, advice or second try an error gets follows from its type and its HTTP status. Its words are for the person and get reworded.
 
 - **Asked through:** `client_base.status_of`, `blob.store.lost_connection`
-- **Used by:** `blob.cli_status`, `blob.overlay_cli`, `blob.overlay_ops`, `client`, `diagnose`, `safety`, `snapshot.climb`, `snapshot.payload_restore`
+- **Used by:** `blob.cli_status`, `blob.overlay_cli`, `blob.overlay_ops`, `client`, `climb`, `diagnose`, `safety`, `snapshot.payload_restore`
 - **Held by:** `tests/test_error_text_sites.py`, `tests/test_overlay_boundary.py`
 
 ### 3.11 `sfblob` decides from a proved reading
@@ -203,12 +203,13 @@ Made from the code. The description is the first sentence of the module's docstr
 | `backup` | A copy of a folder as it was, made inside the library before a change the tool cannot take back (`upgrade`, `sfblob upgrade`) | client, listing, repolog |
 | `children` | Child processes: the one place that starts one, waits for it and stops it, with whatever it started itself | still |
 | `cli` | Entry point for git-remote-seafile | __init__, backup, client, config, diagnose, doctor2, fence2, gc2, git_util, helper, lfs, lfs_setup, library_setup, listing, login, remote2, repair2, repolog, report, safety, servertest, settings_report, snapshot.cli, upgrade2, upgrade_all, url, utf8_mode |
-| `client` | Seafile Web API v2.1 client for git-remote-seafile | client_base, client_credentials, client_dirs, client_files, git_util, numbering, seafile_paths, snapshot.climb, still, url |
+| `client` | Seafile Web API v2.1 client for git-remote-seafile | client_base, client_credentials, client_dirs, client_files, climb, git_util, numbering, seafile_paths, still, url |
 | `client_base` | the errors and the small pure helpers of the Seafile API client (split out of client.py, unchanged) | numbering |
 | `client_credentials` | Where the token and the server come from: environment, config file, git credential store, the desktop client's accounts | client, client_base, client_host, gitcred, sqlite_read, url |
 | `client_dirs` | Directories: listing, folder ids, making folders, and what the server does with a name that is taken | client, client_base, client_host, listing |
 | `client_files` | Operations on files and libraries: rename, copy, move, delete, zip downloads, history limits | client, client_base, client_host, still |
 | `client_host` | Typing only: what the parts of `SeafileClient` (the mixins in `client_credentials`, `client_dirs` and `client_files`) find on `self` | - |
+| `climb` | The search for how much to run at once: more workers while that pays, fewer when it does not or when the server pushes back | client_base, still |
 | `config` | Git and environment configuration resolution for git-remote-seafile | git_util, url |
 | `diagnose` | Server-side checks behind `git-remote-seafile doctor <url>`, and how a refused upload is read | client_base, listing, refs |
 | `doctor2` | `doctor` for a repository in format 2: read-only checks of the log and of what it names | blob.store, client, client_base, fence2, leftovers, listing, lists2, payload2, remote2, repolog, report, upgrade2 |
@@ -252,12 +253,11 @@ Made from the code. The description is the first sentence of the module's docstr
 
 | Module | What it does | Uses |
 | :--- | :--- | :--- |
-| `snapshot.__init__` | Snapshot a working tree -- including gitignored files -- into a Seafile remote | branches, cli, cli_args, cli_checks, climb, common, embedded, first_run, gitrun, guards, hashing, lock, mtimes, payload_cli, payload_gc_run, payload_guards, payload_history, payload_manifest, payload_repair, payload_restore, payload_upload, placement, prewrite, profile, remote_ops, restore_names, restore_only, restore_run, run_settings, runreport, stage, status, subcommands, vault_store, virtualenv |
+| `snapshot.__init__` | Snapshot a working tree -- including gitignored files -- into a Seafile remote | climb, branches, cli, cli_args, cli_checks, common, embedded, first_run, gitrun, guards, hashing, lock, mtimes, payload_cli, payload_gc_run, payload_guards, payload_history, payload_manifest, payload_repair, payload_restore, payload_upload, placement, prewrite, profile, remote_ops, restore_names, restore_only, restore_run, run_settings, runreport, stage, status, subcommands, vault_store, virtualenv |
 | `snapshot.branches` | The branches of the vault: the current tip, moving and setting aside a branch, and which commit the next snapshot extends after a fetch | git_util, refs, common, gitrun, payload_cli, payload_upload, run_settings, runreport |
 | `snapshot.cli` | The entry point of `git seafile-snapshot`: runs the command that was typed, and one snapshot from the checks to the push | __init__, payload2, report, branches, cli_args, cli_checks, common, embedded, first_run, gitrun, guards, lock, mtimes, payload_cli, payload_gc_run, payload_guards, payload_upload, placement, prewrite, profile, remote_ops, restore_run, run_settings, runreport, stage, status, vault_store, url, utf8_mode |
 | `snapshot.cli_args` | The command line of the snapshot tool: every option, defined once, and the parser of each command | cli_checks, common, payload_cli, subcommands, url |
 | `snapshot.cli_checks` | What is wrong with a command line that parses, and the settings a run uses once the remembered ones are filled in | git_util, cli_args, common, first_run, guards, mtimes, payload_cli, payload_gc_run, payload_restore, prewrite, remote_ops, restore_only, restore_run, run_settings, stage, subcommands, vault_store, url |
-| `snapshot.climb` | The search for how much to run at once: more workers while that pays, fewer when it does not or when the server pushes back | client_base, still |
 | `snapshot.common` | The constants and the error that every module of the snapshot tool shares | client_base, fence2, repolog, upgrade2 |
 | `snapshot.embedded` | Repositories inside the source, whose files are captured as plain files, and names that differ only in case | git_util, common, gitrun, payload_manifest, payload_restore, prewrite, stage |
 | `snapshot.first_run` | Which folders a default exclude may leave out, the question a first run asks about them, and the warning about files that look like credentials | git_util, common, embedded, gitrun, payload_restore, prewrite, remote_ops, run_settings, stage, virtualenv |
@@ -270,10 +270,10 @@ Made from the code. The description is the first sentence of the module's docstr
 | `snapshot.payload_gc_run` | `payload verify` and `payload gc`: which large files the history of the repository needs, and taking the others out of use | client, fence2, git_util, listing, lists2, payload2, refs, repolog, report, common, gitrun, payload_guards, payload_history, payload_manifest, payload_restore, payload_upload, placement, profile, remote_ops, runreport, vault_store, upgrade2 |
 | `snapshot.payload_guards` | What is asked before and after large files move: quota, space, a newer tool, an incomplete history, files that changed meanwhile | __init__, client, git_util, later, listing, payload2, common, gitrun, payload_restore, payload_upload, remote_ops |
 | `snapshot.payload_history` | What older snapshots name that the kept ones do not, for `payload gc --payload-keep` | git_util, report, common, gitrun, payload_manifest, payload_upload |
-| `snapshot.payload_manifest` | The manifest, a snapshot's list of its large files: made, checked and read; and the cache of their hashes | client, git_util, payload2, climb, common, gitrun, hashing, payload_guards, payload_restore, payload_upload, prewrite, remote_ops |
-| `snapshot.payload_repair` | Repair of a damaged payload object, without deleting or renaming anything (ported from 0.10.18) | git_util, climb, common, payload_restore, payload_upload, remote_ops |
+| `snapshot.payload_manifest` | The manifest, a snapshot's list of its large files: made, checked and read; and the cache of their hashes | client, climb, git_util, payload2, common, gitrun, hashing, payload_guards, payload_restore, payload_upload, prewrite, remote_ops |
+| `snapshot.payload_repair` | Repair of a damaged payload object, without deleting or renaming anything (ported from 0.10.18) | climb, git_util, common, payload_restore, payload_upload, remote_ops |
 | `snapshot.payload_restore` | Fetches the large files of a snapshot, checks each against its hash and puts it in place; also continues a restore that stopped | blob.store, client, client_base, git_util, listing, payload2, common, gitrun, mtimes, payload_guards, payload_manifest, payload_upload, remote_ops, restore_names, restore_only, runreport, still, url |
-| `snapshot.payload_upload` | Finds, hashes and uploads the large files of a snapshot, and checks before and after the push that the server has them | client, git_util, lists2, payload2, repolog, report, scratch, climb, common, gitrun, payload_guards, payload_manifest, payload_repair, payload_restore, prewrite, profile, remote_ops, url |
+| `snapshot.payload_upload` | Finds, hashes and uploads the large files of a snapshot, and checks before and after the push that the server has them | client, climb, git_util, lists2, payload2, repolog, report, scratch, common, gitrun, payload_guards, payload_manifest, payload_repair, payload_restore, prewrite, profile, remote_ops, url |
 | `snapshot.placement` | Which files go to the large-file store and which to git: what the automatic rule did, and the measurements it rests on | payload2, payload_restore, payload_upload, remote_ops, run_settings, vault_store |
 | `snapshot.prewrite` | Writes git's loose objects several at a time before `git add`, and works out what there is to stage | climb, common, embedded, gitrun, payload_restore, remote_ops, stage |
 | `snapshot.profile` | How the vault stores its objects (compressed or raw), the space a run needs, and packing the vault | git_util, common, gitrun, lock, payload_manifest, payload_restore, prewrite, remote_ops, run_settings, stage, url |
@@ -315,7 +315,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `blob.overlay_hk` | One freeing run of the overlay store: read, verdict, decide, then `overlay_gc.quarantine` | format_v1, freshness, overlay, overlay_gc, overlay_ops, overlay_put, proof, recover, runs, settings, store, client, units |
 | `blob.overlay_migrate` | `sfblob upgrade`: a 0.11 store becomes readable by the overlay commands | gcreport, overlay, overlay_put, pins, putlog, record, recover, refs, store, client_base |
 | `blob.overlay_ops` | `delete` and `undo` as operations on an overlay store | freshness, overlay, overlay_put, proof, settings, store, client |
-| `blob.overlay_put` | The writer of the overlay store's `put`: pending file, objects, layer | batch_put, format_v1, freshness, metacache, names, overlay, proof, settings, store, transfer, client, listing, numbering, snapshot.climb |
+| `blob.overlay_put` | The writer of the overlay store's `put`: pending file, objects, layer | batch_put, format_v1, freshness, metacache, names, overlay, proof, settings, store, transfer, client, climb, listing, numbering |
 | `blob.overlay_session` | The one session opener of the overlay commands: every verb opens its store through here | metacache, opening, overlay_put, store, client, url |
 | `blob.pins` | Pins: what keeps an object from garbage collection | refs, store, client |
 | `blob.placement` | Where a `get` without `-o` puts a file another account wrote | cli_common, overlay, overlay_session, store, client |

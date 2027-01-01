@@ -16,7 +16,7 @@ from typing import Any, Callable
 
 from . import common
 from . import gitrun
-from . import climb
+from .. import climb
 
 
 #: Fewer files than this and the serial ``git add`` is quick enough that the

@@ -590,7 +590,7 @@ SERVER_WRITE_CEILING = 4
 
 def _server_writes(items: "list[Any]", work: "Callable[[Any], Any]", ceiling: int = SERVER_WRITE_CEILING) -> "list[Any]":
     """*work* over *items*, adaptively (``climb.run_ramped``); ``SFBLOB_WORKERS=N`` runs exactly N (``1``: one by one)."""
-    from .snapshot import climb
+    from . import climb
     count, typed = climb.env_workers("SFBLOB_WORKERS", os.environ.get("SFBLOB_WORKERS", ""), ceiling)
     return climb.run_ramped(items, work, ceiling=count, forced=typed, pushback=throttle_answers)
 

@@ -1,7 +1,7 @@
 """Repair of a damaged payload object, without deleting or renaming anything (ported from 0.10.18)."""
 from __future__ import annotations
 
-from . import climb
+from .. import climb
 from . import common
 from . import payload_upload
 from ..git_util import new_scratch, remove_tree

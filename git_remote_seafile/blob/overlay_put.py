@@ -40,7 +40,7 @@ from typing import Any, Callable, Iterable
 
 from ..client import ListedButUnreadableError, SeafileAPIError, _server_reads, TransferAborted
 from ..numbering import copy_pattern
-from ..snapshot import climb
+from .. import climb
 from ..listing import file_of, GONE_FOR_GOOD, if_gone_for_good, Listing, make_again
 from . import format_v1 as fmt, proof
 from . import freshness

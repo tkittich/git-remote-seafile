@@ -23,7 +23,7 @@ from ..url import with_url
 from . import common
 from . import gitrun
 from . import profile
-from . import climb
+from .. import climb
 from . import payload_guards
 from . import payload_manifest
 from . import prewrite

@@ -28,7 +28,7 @@ from typing import Any, Callable, Iterable, Iterator
 from . import common
 from . import gitrun
 from . import hashing
-from . import climb
+from .. import climb
 from . import payload_guards
 
 from typing import TYPE_CHECKING

@@ -10,7 +10,7 @@ from typing import Callable
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from . import climb
+    from .. import climb
 
 
 #: Less than this to hash and the serial loop is done in about a second, so a
@@ -34,7 +34,7 @@ def hash_workers() -> "tuple[int, bool]":
 
     ``1`` is the plain serial loop, exactly as before the search existed.
     """
-    from . import climb
+    from .. import climb
     return climb.env_workers(
         "SEAFILE_SNAPSHOT_HASH_WORKERS", os.environ.get("SEAFILE_SNAPSHOT_HASH_WORKERS", ""),
         max(1, min(_HASH_MAX_WORKERS, os.cpu_count() or 1)),
@@ -65,7 +65,8 @@ def run_hashing(
     ``clock`` is the time the search measures windows with; a test hands it a virtual
     one so that the readings it describes are exact (ROADMAP Z48).
     """
-    from . import climb, remote_ops
+    from .. import climb
+    from . import remote_ops
     ceiling, typed = hash_workers()
     total = sum(sizes[rel] for rel in todo)
     if ceiling < 2 or len(todo) < 2 or total < _HASH_MIN_BYTES:
