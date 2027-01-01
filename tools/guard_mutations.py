@@ -1752,6 +1752,8 @@ M = [
     ('git_remote_seafile/backup.py', 'for entry in _top(client, repo_id, path):', 'for entry in (_top if path == where else _listing)(client, repo_id, path):', 'tests.test_upgrade_all.OneShortListing.test_a_copy_with_a_newer_file_in_an_inner_folder_is_not_called_a_backup'),
     ('git_remote_seafile/blob/cli_read.py', '                if tpath.is_dir() and not tpath.is_symlink():', '                if not args.dry_run and tpath.is_dir() and not tpath.is_symlink():', 'tests.test_overlay_cli.TheLibrarysOwnSharing.test_get_overwrite_dry_run_refuses_folder_in_the_way'),
     ('git_remote_seafile/lfs_setup.py', 'ours = sorted({n for n, _u in remotes if _is_seafile_remote(n, remotes)})', 'ours = sorted({n for n, u in remotes if u.lower().startswith("seafile://")})', 'tests.test_lfs_setup.TestLfsSetup.test_seafile_colon_colon_remote_beside_github_is_scoped'),
+    ('git_remote_seafile/listing.py', '    if entries is None:\n        return Absent()', '    if entries is None:\n        return Present([])', 'tests.test_listing_answer.ListingAnswerTests.test_probe_folder_present_absent_unknown'),
+    ('git_remote_seafile/listing.py', '    if data is None:\n        return Absent()', '    if data is None:\n        return Present(b"")', 'tests.test_listing_answer.ListingAnswerTests.test_probe_file_present_absent_unknown'),
 ]
 
 def main() -> None:

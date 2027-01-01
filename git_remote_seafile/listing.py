@@ -12,7 +12,7 @@ import hashlib
 import os
 from collections.abc import Callable, Container, Iterable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, TypeVar, Union
 
 from .client_base import ListedButUnreadableError, SeafileAPIError, WrongSizeError
 
@@ -21,6 +21,46 @@ if TYPE_CHECKING:
     from .client_dirs import _DirectoryMixin
 
 T = TypeVar("T")
+
+
+@dataclass(frozen=True)
+class Present(Generic[T]):
+    value: T
+
+
+@dataclass(frozen=True)
+class Absent:
+    pass
+
+
+@dataclass(frozen=True)
+class Unknown:
+    reason: str
+
+
+Answer = Union[Present[T], Absent, Unknown]
+
+
+def probe_folder(client: "_DirectoryMixin", repo_id: str, folder: str, *, fresh: bool = True) -> "Answer[list[dict[str, Any]]]":
+    """3-valued folder read: ``Present(entries)``, ``Absent()`` only when its parent does not list it, or ``Unknown(reason)``."""
+    try:
+        entries = folder_entries(client, repo_id, folder, fresh=fresh)
+    except (SeafileAPIError, ListedButUnreadableError) as exc:
+        return Unknown(str(exc))
+    if entries is None:
+        return Absent()
+    return Present(entries)
+
+
+def probe_file(client: "SeafileClient", repo_id: str, path: str, *, max_bytes: "int | None" = None) -> "Answer[bytes]":
+    """3-valued file read: ``Present(bytes)``, ``Absent()`` only when its folder does not list it, or ``Unknown(reason)``."""
+    try:
+        data = file_of(client, repo_id, path, max_bytes=max_bytes)
+    except (SeafileAPIError, ListedButUnreadableError) as exc:
+        return Unknown(str(exc))
+    if data is None:
+        return Absent()
+    return Present(data)
 
 
 @dataclass(frozen=True)

@@ -31,6 +31,9 @@ TESTS_ONLY = {
     "evict_known_dir": "a test of the folder cache",
     "stopped_by_signal": "the report's signal outcome",
     "load_hash_cache": "tests read the vault's hash cache",
+    "Answer": "0.13 P2.3a 3-valued listing answer; callers migrate in P2.3b",
+    "probe_folder": "0.13 P2.3a 3-valued listing answer; callers migrate in P2.3b",
+    "probe_file": "0.13 P2.3a 3-valued listing answer; callers migrate in P2.3b",
 }
 
 
