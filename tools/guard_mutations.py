@@ -1798,16 +1798,16 @@ def _run_isolated(n: int, path: str, old: str, new: str, test: str, flags: "list
         return n, f"{n} {src}", f"{n} {raw}"
     norm_path = resolved.replace("\\", "/")
     with tempfile.TemporaryDirectory(prefix=f"grs-gm-{n}-", ignore_cleanup_errors=True) as tmp:
-        pkg_copy = os.path.join(tmp, "git_remote_seafile")
-        shutil.copytree("git_remote_seafile", pkg_copy, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        for folder in ("git_remote_seafile", "tools", "tests"):
+            if os.path.isdir(folder):
+                shutil.copytree(folder, os.path.join(tmp, folder), ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         target = os.path.join(tmp, norm_path)
         open(target, "w", encoding="utf-8", newline="").write(raw.replace(old, new))
         env = dict(os.environ)
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         env["PYTHONPATH"] = tmp + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
         try:
-            boot = "import sys, unittest; sys.path.insert(0, sys.argv[1]); unittest.main(module=None, argv=['unittest', sys.argv[2]])"
-            r = subprocess.run([sys.executable, "-c", boot, tmp, test], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60 if "hangs" in flags else 300)
+            r = subprocess.run([sys.executable, "-m", "unittest", test], cwd=tmp, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60 if "hangs" in flags else 300)
         except subprocess.TimeoutExpired:
             msg = f"{n} {'RED (hang, reviewed)' if 'hangs' in flags else 'TIMEOUT: the guard may not be what failed'} {test.split('.')[-1][:70]}"
             return n, msg, (None if "hangs" in flags else f"{n} timeout")
