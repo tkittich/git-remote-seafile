@@ -166,5 +166,41 @@ class SnapshotOutcomes(_ReportFixture):
         self.check(self.gc())
 
 
+class MaintainAndDispatchOutcomeTests(_ReportFixture):
+    """P0.1 black-box coverage for ``maintain`` and ``git-remote-seafile snapshot`` dispatch without touching platform-neutral golden rows."""
+
+    def test_maintain_json_after_a_snapshot(self):
+        self.assertEqual(self.snapshot()[0], 0)
+        rc, out, err = self.run_tool("maintain", "--source", self.src, "--vault", self.vault, "--json")
+        self.assertEqual(rc, 0, out + err)
+        doc = json.loads(out)
+        self.assertEqual((doc["schema"], doc["status"], doc["exit_code"], doc["mode"]), (1, "ok", 0, "maintain"))
+
+    def test_maintain_full_repack_json_after_a_snapshot(self):
+        self.assertEqual(self.snapshot()[0], 0)
+        rc, out, err = self.run_tool("maintain", "--source", self.src, "--vault", self.vault, "--full-repack", "--json")
+        self.assertEqual(rc, 0, out + err)
+        doc = json.loads(out)
+        self.assertEqual((doc["schema"], doc["status"], doc["exit_code"], doc["mode"]), (1, "ok", 0, "maintain"))
+
+    def test_cli_snapshot_dispatch_and_help(self):
+        import subprocess
+        root = pathlib.Path(__file__).resolve().parents[1]
+        env = dict(self.env, PYTHONPATH=str(root))
+        help_run = subprocess.run([sys.executable, "-m", "git_remote_seafile", "snapshot", "--help"],
+                                  cwd=str(self.case), env=env, capture_output=True, text=True, timeout=60, check=False)
+        self.assertEqual(help_run.returncode, 0, help_run.stdout + help_run.stderr)
+        self.assertIn("maintain", help_run.stdout)
+        self.assertIn("drill", help_run.stdout)
+        self.assertEqual(self.snapshot()[0], 0)
+        status_run = subprocess.run(
+            [sys.executable, "-m", "git_remote_seafile", "snapshot", "status", "--source", str(self.src), "--vault", str(self.vault), "--remote", self.remote, "--json"],
+            cwd=str(self.case), env=env, capture_output=True, text=True, timeout=60, check=False,
+        )
+        self.assertEqual(status_run.returncode, 0, status_run.stdout + status_run.stderr)
+        doc = json.loads(status_run.stdout)
+        self.assertEqual((doc["schema"], doc["status"], doc["mode"]), (1, "ok", "status"))
+
+
 if __name__ == "__main__":
     unittest.main()
