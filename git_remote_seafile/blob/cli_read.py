@@ -488,9 +488,6 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 results.append({"path": stored, "to": None, "status": "failed"})
                 continue
             line = f"restoring {stored} -> {shown}"
-            if args.dry_run:
-                p.line(f"would restore {stored} -> {shown}")
-                continue
             key = str(tpath).casefold()                                               # the volume is asked only when two stored names differ in nothing but case
             clash = next((name for name, other in folded.get(key, []) if name != stored and (other == str(tpath) or _one_file(other, tpath))), "")
             if clash:
@@ -527,6 +524,9 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                     failed += 1
                     results.append({"path": stored, "to": str(tpath), "status": "failed"})
                     continue
+            if args.dry_run:
+                p.line(f"would restore {stored} -> {shown}")
+                continue
             try:
                 times.making(dest_root, tpath.parent)
                 names.make_dirs_under(dest_root, tpath.parent)

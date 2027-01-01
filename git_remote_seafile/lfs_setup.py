@@ -154,11 +154,17 @@ def _unset_elsewhere(key: str) -> str:
     return f"take it out of the file that 'git config --show-origin --get {key}' names"
 
 
+def _is_seafile_remote(name: str, remotes: "list[tuple[str, str]]") -> bool:
+    """Whether *name* resolves to a Seafile remote (including ``seafile::`` and ``url.<base>.insteadOf``)."""
+    urls = [*(u for n, u in remotes if n == name), *_as_git_reads(name)]
+    return bool(urls) and any(url.lower().startswith(_A_SEAFILE_REMOTE) for url in urls)
+
+
 def ours_on_another() -> "list[str]":
     """The remotes that keep the label of :func:`_select_for` though they are no ``seafile://`` ones (any more): their large files went to Seafile, or could not be pushed (W797)."""
     remotes = repository_remotes()
     labelled = {name for name, _url in remotes if _git("config", "--local", "--get", f"remote.{name}.lfsurl")[0] == SCOPE}
-    return sorted(name for name in labelled if not any(url.lower().startswith(_A_SEAFILE_REMOTE) for url in [*(u for n, u in remotes if n == name), *_as_git_reads(name)]))
+    return sorted(name for name in labelled if not _is_seafile_remote(name, remotes))
 
 
 def _as_git_reads(name: str) -> "list[str]":
@@ -233,8 +239,9 @@ def also_for_another() -> "str | None":
     """What to say when the agent is selected for every remote and one is no ``seafile://`` one: taking out that remote's own label (:func:`ours_on_another`) stops nothing then (W810)."""
     if _git("config", "--get", "lfs.standalonetransferagent")[0] != "seafile" or _for_all_repositories():
         return None
-    others = sorted({name for name, _url in repository_remotes() if not all(url.lower().startswith(_A_SEAFILE_REMOTE) for url in _as_git_reads(name))})          # also one with a second address, to push to
-    if others and set(others) <= {name for name, url in repository_remotes() if url.lower().startswith("seafile://")}:          # lfs-setup would select it again (W820)
+    remotes = repository_remotes()
+    others = sorted({name for name, _url in remotes if not all(url.lower().startswith(_A_SEAFILE_REMOTE) for url in _as_git_reads(name))})          # also one with a second address, to push to
+    if others and set(others) <= {name for name, _u in remotes if _is_seafile_remote(name, remotes)}:          # lfs-setup would select it again (W820)
         return (f"a remote with a seafile:// URL has another address too, {', '.join(others)}: its large files go to Seafile only, and a clone from the other address cannot get them. "
                 "To keep them apart, give each address a remote of its own and run lfs-setup again")
     return (f"lfs.standalonetransferagent is 'seafile', which is for every remote, so the large files of {', '.join(others)} go to Seafile too, and a clone from there cannot get them. "
@@ -386,9 +393,9 @@ def run_lfs_setup(rest: list[str]) -> int:
             _set(f"{AGENT}.args", before + agent_args(url)),
             _set(f"{AGENT}.direction", own_direction or "both"),
         ]
-        ours = sorted({n for n, u in remotes if u.lower().startswith("seafile://")})
+        ours = sorted({n for n, _u in remotes if _is_seafile_remote(n, remotes)})
         others = sorted({f"{n} ({mask_url(u)})" for n, u in remotes if n not in ours})
-        mixed = sorted({f"{n} ({mask_url(u)})" for n, u in remotes if n in ours and not u.lower().startswith("seafile://")})
+        mixed = sorted({f"{n} ({mask_url(u)})" for n, u in remotes if n in ours and not all(a.lower().startswith(_A_SEAFILE_REMOTE) for a in _as_git_reads(n))})
         everywhere = _setting("--get", "lfs.standalonetransferagent")
         warnings: "list[str]" = []
         if not others:

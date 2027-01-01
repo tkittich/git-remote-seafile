@@ -1749,6 +1749,9 @@ M = [
     ('git_remote_seafile/cli.py', 'for name in ("SIGTERM", "SIGBREAK", "SIGHUP"):', 'for name in ("SIGTERM", "SIGBREAK"):', 'tests.test_cli.AnAccountAnswerThatNamesNoAccount.test_unwind_on_termination_registers_sighup'),
     ('git_remote_seafile/lfs.py', 'if rename_err is not None:', 'if False:', 'tests.test_lfs.TestLFSUploadAgainstTheStub.test_lfs_upload_surfaces_rename_error'),
     ('git_remote_seafile/snapshot/payload_restore.py', 'digest = payload_upload._sha256_file(part)\n            if digest == item["sha256"]:', 'digest = payload_upload._sha256_file(part) if size == item["size"] else ""\n            if digest == item["sha256"]:', 'tests.test_snapshot_payload.PayloadBasicsTests.test_restore_accepts_wrong_recorded_size_when_sha256_matches'),
+    ('git_remote_seafile/backup.py', 'for entry in _top(client, repo_id, path):', 'for entry in (_top if path == where else _listing)(client, repo_id, path):', 'tests.test_upgrade_all.OneShortListing.test_a_copy_with_a_newer_file_in_an_inner_folder_is_not_called_a_backup'),
+    ('git_remote_seafile/blob/cli_read.py', '                if tpath.is_dir() and not tpath.is_symlink():', '                if not args.dry_run and tpath.is_dir() and not tpath.is_symlink():', 'tests.test_overlay_cli.TheLibrarysOwnSharing.test_get_overwrite_dry_run_refuses_folder_in_the_way'),
+    ('git_remote_seafile/lfs_setup.py', 'ours = sorted({n for n, _u in remotes if _is_seafile_remote(n, remotes)})', 'ours = sorted({n for n, u in remotes if u.lower().startswith("seafile://")})', 'tests.test_lfs_setup.TestLfsSetup.test_seafile_colon_colon_remote_beside_github_is_scoped'),
 ]
 
 def main() -> None:

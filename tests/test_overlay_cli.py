@@ -979,6 +979,16 @@ class TheLibrarysOwnSharing(_Cli):
         code, _o, err = self.sf("init", ADDRESS)
         self.assertIn("this library is shared with 2 other accounts", err)
 
+    def test_get_overwrite_dry_run_refuses_folder_in_the_way(self):
+        self.ok("init", ADDRESS)
+        self.write("item.txt", b"hello")
+        self.ok("put", "item.txt")
+        (self.work / "item.txt").mkdir(parents=True, exist_ok=True)
+        code, out, err = self.sf("get", "item.txt", "-o", str(self.work), "--overwrite", "--dry-run")
+        self.assertNotEqual(code, 0)
+        self.assertNotIn("would restore", out)
+        self.assertIn("is a folder here", out + err)
+
     def test_a_library_nobody_else_uses_says_nothing(self):
         self.serve(mine=True, shared_with=0)
         code, _o, err = self.sf("init", ADDRESS)

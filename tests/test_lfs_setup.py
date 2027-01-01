@@ -401,6 +401,13 @@ class TestLfsSetup(_Repo):
         self.assertEqual(rc, 2)
         self.assertIn("Invalid Seafile URL format", err)
 
+    def test_seafile_colon_colon_remote_beside_github_is_scoped(self):
+        git(self.repo, "remote", "add", "origin", "https://github.com/x/y.git")
+        git(self.repo, "remote", "add", "sea", "seafile::seafile://code/proj")
+        rc, out, err = self.setup_lfs("seafile://code/proj")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(git(self.repo, "config", "--local", "--get", "remote.sea.lfsurl").stdout.strip(), "https://seafile.invalid")
+
     def test_a_missing_helper_on_the_path_is_warned_about(self):
         git(self.repo, "remote", "add", "origin", "seafile://code/proj")
         with patch("git_remote_seafile.lfs_setup.shutil.which", return_value=None):

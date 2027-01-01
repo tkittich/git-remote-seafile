@@ -110,7 +110,7 @@ def used(client: SeafileClient, repo_id: str, copied: str, folder: "str | None" 
     stack = [where]
     while stack:
         path = stack.pop()
-        for entry in (_top if path == where else _listing)(client, repo_id, path):
+        for entry in _top(client, repo_id, path):
             if entry.get("type") == "dir":
                 stack.append(f"{path}/{entry['name']}")
             elif isinstance(entry.get("mtime"), (int, float)) and entry["mtime"] > made:

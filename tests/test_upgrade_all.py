@@ -426,6 +426,20 @@ class OneShortListing(TwoRepositories):
             for used in self.asked_with_one_short(copied, name, asked):
                 self.assertTrue(used)
 
+    def test_a_copy_with_a_newer_file_in_an_inner_folder_is_not_called_a_backup(self):
+        copied = backup.copy(self.client, self.rid, REPO, say=lambda text: None)
+        self.files[f"{copied}/refs/heads/late"] = b"1" * 40
+
+        def asked() -> bool:
+            self.stub.mtimes.update({
+                (self.rid, f"{copied}/{backup.DONE_FILE}"): 2_000_000_000,
+                (self.rid, f"{copied}/refs/heads/late"): 2_000_000_100,
+            })
+            return backup.used(self.client, self.rid, copied)
+
+        for used in self.asked_with_one_short(f"{copied}/refs/heads", "late", asked):
+            self.assertTrue(used)
+
     def test_a_branch_of_an_older_version_is_not_nothing_to_do(self):
         self.upgrade()
         self.files[f"{REPO}/refs/heads/late"] = b"1" * 40
