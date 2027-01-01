@@ -18,12 +18,14 @@ import types
 import unittest
 import unittest.mock
 
-import e2e_harness
-from _helpers import remove_tree
-from git_remote_seafile import children, gc2, repair2, repolog
-from git_remote_seafile.client import SeafileClient
-from git_remote_seafile.snapshot import common, gitrun, mtimes, payload_restore, remote_ops, restore_run
-from test_snapshot_payload import REPO_ID, _git, _PayloadFixture, _sha
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+import e2e_harness  # noqa: E402
+from _helpers import remove_tree  # noqa: E402
+from git_remote_seafile import children, gc2, payload2, repair2, repolog  # noqa: E402
+from git_remote_seafile.client import SeafileClient  # noqa: E402
+from git_remote_seafile.snapshot import common, gitrun, mtimes, payload_restore, remote_ops, restore_run  # noqa: E402
+from test_snapshot_payload import REPO_ID, _git, _PayloadFixture, _sha  # noqa: E402
 
 
 class OnlyACopyOutOfUseIsWhole(_PayloadFixture):
@@ -125,7 +127,7 @@ class OnlyACopyOutOfUseIsWhole(_PayloadFixture):
                     del self.files()[live]
                 elif damage != "not readable":
                     self.files()[live] = there[:-1] if damage == "cut" else bytes([there[0] ^ 1]) + there[1:]
-                with unittest.mock.patch.object(gc2, "same_file", return_value=False) if damage == "not readable" else contextlib.nullcontext(), \
+                with unittest.mock.patch.object(payload2, "same_file", return_value=False) if damage == "not readable" else contextlib.nullcontext(), \
                         self.unreadable(live, False) if damage == "not readable" else contextlib.nullcontext():
                     report = self.forget(40)
                 self.assertIn(old, self.files())
@@ -147,7 +149,7 @@ class OnlyACopyOutOfUseIsWhole(_PayloadFixture):
     def test_gc_reads_a_listed_copy_that_the_server_calls_another_file(self):
         """One stored again can be cut up in another way, which gives it another id."""
         old, live = self.used_again()
-        with unittest.mock.patch.object(gc2, "same_file", return_value=False):
+        with unittest.mock.patch.object(payload2, "same_file", return_value=False):
             self.assertEqual(self.forget(40).notes or [], [])
         self.assertNotIn(old, self.files())
         self.assertIn(live, self.files())

@@ -79,8 +79,8 @@ Most bugs found before 0.12 were not inside one module: one module changed a rul
 
 A large file of a repository can be stored more than once: under several names an index lists, on a retired list, and as a copy a stopped run left. Only a name that an index of the newest entry lists is in use, and even that copy can be damaged while another one is whole. Whoever fetches, checks, deletes, lists or converts large files asks which copies there are and which one is whole; no command may take the first name for the file.
 
-- **Asked through:** `payload2.read_listing`, `snapshot.payload_restore.live_paths`, `snapshot.payload_restore.candidate_paths`, `listing.same_file`
-- **Used by:** `gc2`, `push2`, `repair2`, `snapshot.payload_gc_run`, `snapshot.payload_upload`, `upgrade2`
+- **Asked through:** `payload2.read_listing`, `payload2.has_whole_copy`, `payload2.find_whole_copies`, `snapshot.payload_restore.live_paths`, `snapshot.payload_restore.candidate_paths`, `listing.same_file`
+- **Used by:** `gc2`, `payload2`, `push2`, `repair2`, `snapshot.payload_gc_run`, `snapshot.payload_upload`, `upgrade2`
 - **Held by:** `tests/test_snapshot_review2.py`, `tests/test_upgrade2.py`, `tests/test_payload2.py`
 
 ### 3.2 "Cannot tell" is never "absent"

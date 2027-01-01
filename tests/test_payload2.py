@@ -210,5 +210,39 @@ class OneRuleTests(PushCase):
         self.assertIsNone(payload2.parse_name("not-an-object"))
 
 
+class WholeCopyHelperTests(PushCase):
+    def test_has_whole_copy_accepts_same_file_or_verified_listed_copy(self):
+        data = b"hello"
+        sha = hashlib.sha256(data).hexdigest()
+        good = payload2.object_name(sha, 0)
+        bad = payload2.object_name(sha, 1)
+        folder = f"{REPO}/{payload2.FOLDER}/{sha[:2]}"
+        self.client.upload_file(self.rid, folder, good, data, replace=True)
+        self.client.upload_file(self.rid, folder, bad, b"wrong", replace=True)
+        entries = {e["name"]: e for e in self.client.list_dir(self.rid, folder, fresh=True)}
+        good_path = f"{folder}/{good}"
+        bad_path = f"{folder}/{bad}"
+
+        self.assertTrue(payload2.has_whole_copy(self.client, self.rid, {good_path: entries[good]}, sha, same_as=entries[good]))
+        self.assertFalse(payload2.has_whole_copy(self.client, self.rid, {bad_path: entries[bad]}, sha, same_as=entries[good]))
+        self.assertTrue(payload2.has_whole_copy(self.client, self.rid, {bad_path: entries[bad], good_path: entries[good]}, sha))
+        self.assertFalse(payload2.has_whole_copy(self.client, self.rid, {good_path: None}, sha))
+
+    def test_find_whole_copies_skips_damaged_and_keeps_one_whole_per_hash(self):
+        data = b"payload-bytes"
+        sha = hashlib.sha256(data).hexdigest()
+        folder = f"{REPO}/{payload2.FOLDER}/{sha[:2]}"
+        bad = f"{sha}-0-00000001"
+        good1 = f"{sha}-0-00000002"
+        good2 = f"{sha}-0-00000003"
+        self.client.upload_file(self.rid, folder, bad, b"corrupt-bytes", replace=True)
+        self.client.upload_file(self.rid, folder, good1, data, replace=True)
+        self.client.upload_file(self.rid, folder, good2, data, replace=True)
+        self.client.upload_file(self.rid, folder, "not-an-object", data, replace=True)
+
+        found = payload2.find_whole_copies(self.client, self.rid, REPO, {sha})
+        self.assertEqual(found, {sha[:2]: {good1: len(data)}})
+
+
 if __name__ == "__main__":
     unittest.main()

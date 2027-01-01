@@ -15,7 +15,7 @@ from typing import Any, Callable, Iterable
 from . import fence2, git_util, lists2, numbering, payload2, repolog
 from .client import SeafileClient
 from .leftovers import files_left_in, large_files_of, packs_of
-from .listing import entries_of, holds_the_object, same_file
+from .listing import entries_of, holds_the_object
 from .client_base import NotAFileError, SeafileAPIError
 
 DAY = 86400.0
@@ -217,11 +217,8 @@ class _LastCopies:
                 return ("the log records it as lost and this copy may be whole: download it, put it back where the snapshot had it, and take a new snapshot; if nobody needs it, delete it in the web interface"
                         if whole else "" if whole is None else None)
             listed = {path: self._entry(path) for path in (payload2.object_path(self.base, n) for n in self.names[sha])}
-            if any(same_file(own, entry) for entry in listed.values()):
+            if payload2.has_whole_copy(self.client, self.repo_id, listed, sha, same_as=own):
                 return None
-            for path, entry in listed.items():
-                if entry is not None and holds_the_object(self.client, self.repo_id, path, sha):
-                    return None
             if if_whole and not (whole := holds_the_object(self.client, self.repo_id, f"{self.base}/{name}", sha)):
                 return "" if whole is None else None
         except (SeafileAPIError, OSError, RuntimeError, ValueError) as exc:          # not looked at is not "may go"

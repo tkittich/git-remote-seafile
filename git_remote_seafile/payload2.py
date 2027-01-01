@@ -21,7 +21,7 @@ from typing import Any, Iterable, Iterator
 
 from . import freshcopy, later, lists2, repolog
 from .client import _server_reads, SeafileAPIError, SeafileClient
-from .listing import entries_of, file_sizes, folder_is_there, GONE_FOR_GOOD, if_gone_for_good, make_again
+from .listing import agreed_entries, entries_of, file_sizes, folder_is_there, GONE_FOR_GOOD, holds_the_object, if_gone_for_good, make_again, same_file
 from .report import shown
 
 FOLDER = "payload2"
@@ -105,6 +105,30 @@ class Listing:
 
     def hashes(self) -> "set[str]":
         return set(self.names)
+
+
+def has_whole_copy(client: SeafileClient, repo_id: str, listed: "dict[str, dict[str, Any] | None]", sha: str, *, same_as: "dict[str, Any] | None" = None) -> bool:
+    """Whether any listed copy in *listed* (``{path: entry or None}``) is whole: either the same server file as *same_as*, or read and confirmed to hold *sha*."""
+    if same_as is not None and any(same_file(same_as, entry) for entry in listed.values()):
+        return True
+    for path, entry in listed.items():
+        if entry is not None and holds_the_object(client, repo_id, path, sha):
+            return True
+    return False
+
+
+def find_whole_copies(client: SeafileClient, repo_id: str, base: str, wanted: "set[str]") -> "dict[str, dict[str, int]]":
+    """One whole copy of each *wanted* large file found under ``payload2/<prefix>``, as ``{fan-out folder: {name: size}}``.
+
+    Uses :func:`agreed_entries` for folder listings and :func:`holds_the_object` for bytes so a damaged copy is never taken for the file."""
+    found: "dict[str, dict[str, int]]" = {}
+    for prefix in sorted({sha[:2] for sha in wanted}):
+        folder = f"{base}/{FOLDER}/{prefix}"
+        for name, size in sorted(file_sizes(agreed_entries(client, repo_id, folder)).items()):
+            held = {leaf[:64] for leaf in found.get(prefix, ())}
+            if parse_name(name) is not None and name[:64] in wanted - held and holds_the_object(client, repo_id, f"{folder}/{name}", name[:64]):
+                found.setdefault(prefix, {})[name] = size
+    return found
 
 
 def read_listing(client: SeafileClient, repo_id: str, repo_path: str, indexes: "tuple[repolog.Listed, ...]", *, again: "str | None" = "run the same command again") -> Listing:

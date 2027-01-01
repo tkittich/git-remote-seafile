@@ -1672,14 +1672,15 @@ class ATakeInOfALargeFileThatWasOutOfUse(UpgradeCase):
         self.assertEqual(len(self.head().state.lost), 1)
 
     def test_a_folder_that_cannot_be_asked_for_records_nothing_as_lost(self):
-        real = upgrade2.holds_the_object
+        from git_remote_seafile import payload2
+        real = payload2.holds_the_object
 
         def unread(client, repo_id, path, sha, **kwargs):
             if "/payload2/" in path:
                 raise SeafileAPIError("injected")
             return real(client, repo_id, path, sha, **kwargs)
         before = self.head().seq
-        with patch.object(upgrade2, "holds_the_object", unread), self.assertRaisesRegex(upgrade2.UpgradeError, "nothing was recorded as lost"):
+        with patch.object(payload2, "holds_the_object", unread), self.assertRaisesRegex(upgrade2.UpgradeError, "nothing was recorded as lost"):
             upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None)
         self.assertEqual(self.head().seq, before)
 

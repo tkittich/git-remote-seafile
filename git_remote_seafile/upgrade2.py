@@ -1401,17 +1401,10 @@ def _needed_by_taken_in(walk: "_Walk", head: repolog.Head, tips: "list[str]", fo
 def _out_of_use(client: SeafileClient, repo_id: str, base: str, wanted: "set[str]") -> "dict[str, dict[str, int]]":
     """One whole copy of each *wanted* large file that no index names and that is there all the same, as ``{fan-out folder: {name: size}}``: recorded as lost, one that a cleanup had taken out of
     use was deleted with its month (W710).  The folders say what is there and the bytes what it is; a retired list that is gone just now said "nowhere" (W715)."""
-    found: "dict[str, dict[str, int]]" = {}
     try:
-        for prefix in sorted({sha[:2] for sha in wanted}):
-            folder = f"{base}/{payload2.FOLDER}/{prefix}"
-            for name, size in sorted(file_sizes(agreed_entries(client, repo_id, folder)).items()):
-                held = {leaf[:64] for leaf in found.get(prefix, ())}
-                if payload2.parse_name(name) is not None and name[:64] in wanted - held and holds_the_object(client, repo_id, f"{folder}/{name}", name[:64]):
-                    found.setdefault(prefix, {})[name] = size
+        return payload2.find_whole_copies(client, repo_id, base, wanted)
     except SeafileAPIError as exc:
         raise UpgradeError(f"the large files that are out of use could not be looked through ({exc}), so nothing was taken in and nothing was recorded as lost; run the command again") from exc
-    return found
 
 
 def _take_in_old_payload(client: SeafileClient, repo_id: str, base: str, head: repolog.Head, needed: "set[str]",
