@@ -213,7 +213,7 @@ class TheQuota(_Cli):
 
     def test_a_put_that_would_not_fit_the_quota_warns_before_it_uploads(self):
         self.write("a.txt", b"x" * 5000)
-        with mock.patch("git_remote_seafile.snapshot.payload_guards._account_quota", return_value=(9000, 10000)):
+        with mock.patch("git_remote_seafile.quota.account_quota", return_value=(9000, 10000)):
             code, _o, err = self.sf("put", "a.txt")
         self.assertEqual(code, 0, err)
         self.assertIn("these files are up to", err)
@@ -225,7 +225,7 @@ class TheQuota(_Cli):
         def cut(*a, **k):
             raise SeafileConnectionError("Connection aborted.")
 
-        with mock.patch("git_remote_seafile.snapshot.payload_guards._account_quota", return_value=(990, 1000)), mock.patch("git_remote_seafile.blob.overlay_put.OverlayWriter.put", cut):
+        with mock.patch("git_remote_seafile.quota.account_quota", return_value=(990, 1000)), mock.patch("git_remote_seafile.blob.overlay_put.OverlayWriter.put", cut):
             code, _o, err = self.sf("put", "a.txt")
         self.assertEqual(code, 1)
         self.assertIn("the library's quota looks full (990 bytes of 1000 bytes used)", err)
@@ -237,13 +237,13 @@ class TheQuota(_Cli):
         def cut(*a, **k):
             raise SeafileConnectionError("Connection aborted.")
 
-        with mock.patch("git_remote_seafile.snapshot.payload_guards._account_quota", return_value=(10, 1000)), mock.patch("git_remote_seafile.blob.overlay_put.OverlayWriter.put", cut):
+        with mock.patch("git_remote_seafile.quota.account_quota", return_value=(10, 1000)), mock.patch("git_remote_seafile.blob.overlay_put.OverlayWriter.put", cut):
             code, _o, err = self.sf("put", "a.txt")
         self.assertEqual(code, 3)
         self.assertIn("check your network connection", err)
 
     def test_status_shows_the_quota_of_the_owner(self):
-        with mock.patch("git_remote_seafile.snapshot.payload_guards._account_quota", return_value=(3 * 1024 ** 3, 10 * 1024 ** 3)):
+        with mock.patch("git_remote_seafile.quota.account_quota", return_value=(3 * 1024 ** 3, 10 * 1024 ** 3)):
             out = self.ok("status")
         self.assertIn("quota: 3.0 GiB of 10.0 GiB used", out)
 

@@ -131,11 +131,11 @@ def account_of(store: Store) -> str:
 
 def _quota_full(store: Store) -> "str | None":
     """``"X of Y used"`` when the account's quota is nearly used up (the owner's: the one that counts), else ``None``."""
-    from ..snapshot import payload_guards
+    from .. import quota
     if not library_access(store).mine:
         return None                                                     # a shared writer's bytes count against the owner's quota, which this account cannot read: say nothing it does not know
     try:
-        q = payload_guards._account_quota(store.client)
+        q = quota.account_quota(store.client)
     except Exception:  # noqa: BLE001 - informational
         return None
     if q is None or q[0] < q[1] * 0.98:

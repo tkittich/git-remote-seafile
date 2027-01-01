@@ -104,7 +104,7 @@ _ALWAYS = ["test_message_style", "test_message_coverage", "test_suite_shape",
            "test_advised_commands", "test_message_inventory", "test_config_defaults"]
 #: Package modules that everything imports: a change that reaches one of them, through
 #: any chain of imports, runs the whole suite.
-_SHARED_STEMS = {"client", "git_util", "url", "climb", "winpaths", "filelock", "fileplace"}
+_SHARED_STEMS = {"client", "git_util", "url", "climb", "winpaths", "filelock", "fileplace", "quota"}
 #: Every way a file names a package module: ``import git_remote_seafile.x``,
 #: ``from git_remote_seafile.x import``, a ``mock.patch("git_remote_seafile.x....")``
 #: target, a path, and ``from git_remote_seafile import x, y``.

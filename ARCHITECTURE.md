@@ -233,6 +233,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `packs` | Packfile transfer, verification and staging for git-remote-seafile | client, fence2, git_util |
 | `payload2` | Large files (snapshot payload) in repository format 2 | client, freshcopy, later, listing, lists2, repolog, report |
 | `push2` | A push to a repository in format 2: the pack goes up under a name used once, and one log entry moves the refs | client, config, diagnose, doctor2, fence2, git_util, listing, payload2, refs, remote2, repolog, servertest, units |
+| `quota` | Account storage quota lookup shared across commands | - |
 | `refs` | Recursive discovery of the remote ref namespace on Seafile | client, fence2 |
 | `remote2` | The helper's side of repository format 2: what `list` and `fetch` read from the log | client, filelock, git_util, refs, repolog, snapshot.gitrun |
 | `repair2` | `repair` for a repository in format 2: it only adds, and nothing it takes out of use is ever deleted | client, fence2, git_util, leftovers, listing, lists2, numbering, packs, payload2, push2, remote2, repolog, report, scratch, upgrade2 |
@@ -246,7 +247,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `sqlite_read` | open a Seafile client database without disturbing it | git_util |
 | `still` | Tells a person at a terminal that a command which has printed nothing for a while still works, and what it waits for | - |
 | `units` | How the tool writes a byte count | - |
-| `upgrade2` | `upgrade`: move a repository made by an earlier version to format 2, in place, and take in what an old client wrote afterwards | backup, client, diagnose, doctor2, fence2, freshcopy, git_util, library_setup, listing, lists2, packs, payload2, refs, repolog, report, scratch, servertest, snapshot.payload_guards, still |
+| `upgrade2` | `upgrade`: move a repository made by an earlier version to format 2, in place, and take in what an old client wrote afterwards | backup, client, diagnose, doctor2, fence2, freshcopy, git_util, library_setup, listing, lists2, packs, payload2, quota, refs, repolog, report, scratch, servertest, still |
 | `upgrade_all` | `upgrade seafile://<library> --all`: every repository of a library, found, shown and converted one at a time | backup, client, doctor2, repolog, upgrade2, url |
 | `url` | Seafile URL parsing and normalization for git-remote-seafile | - |
 | `utf8_mode` | Every command that hands names to git or to the disk runs in Python's UTF-8 mode (POSIX): :func:`restart_if_needed`, the first thing each entry point does | - |
@@ -271,7 +272,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `snapshot.mtimes` | Modification times: recorded in a snapshot, and set again on what a restore wrote | report, gitrun, payload_cli, payload_manifest, payload_restore, payload_upload, restore_names, run_settings, vault_store |
 | `snapshot.payload_cli` | The large-file options, what a vault remembers of them, and the large-file step of a snapshot run | doctor2, payload2, repolog, branches, common, gitrun, payload_gc_run, payload_guards, payload_history, payload_manifest, payload_restore, payload_upload, remote_ops, run_settings, vault_store, upgrade2, url |
 | `snapshot.payload_gc_run` | `payload verify` and `payload gc`: which large files the history of the repository needs, and taking the others out of use | client, fence2, git_util, listing, lists2, payload2, refs, repolog, report, common, gitrun, payload_guards, payload_history, payload_manifest, payload_restore, payload_upload, placement, profile, remote_ops, runreport, vault_store, upgrade2 |
-| `snapshot.payload_guards` | What is asked before and after large files move: quota, space, a newer tool, an incomplete history, files that changed meanwhile | __init__, client, git_util, later, listing, payload2, common, gitrun, payload_restore, payload_upload, remote_ops |
+| `snapshot.payload_guards` | What is asked before and after large files move: quota, space, a newer tool, an incomplete history, files that changed meanwhile | __init__, client, git_util, later, listing, payload2, quota, common, gitrun, payload_restore, payload_upload, remote_ops |
 | `snapshot.payload_history` | What older snapshots name that the kept ones do not, for `payload gc --payload-keep` | git_util, report, common, gitrun, payload_manifest, payload_upload |
 | `snapshot.payload_manifest` | The manifest, a snapshot's list of its large files: made, checked and read; and the cache of their hashes | client, climb, git_util, payload2, common, gitrun, hashing, payload_guards, payload_restore, payload_upload, prewrite, remote_ops |
 | `snapshot.payload_repair` | Repair of a damaged payload object, without deleting or renaming anything (ported from 0.10.18) | climb, git_util, common, payload_restore, payload_upload, remote_ops |
@@ -300,18 +301,18 @@ Made from the code. The description is the first sentence of the module's docstr
 | `blob.batch_put` | Batched upload of small objects | store, transfer, client |
 | `blob.cache` | The local cache of fetched objects | appdirs, refs, filelock, git_util |
 | `blob.cli_change` | `delete` and `undo` | cli_common, cli_put, cli_read, overlay, overlay_hk, overlay_ops, overlay_session |
-| `blob.cli_common` | What every overlay command shares: the printer, the machine, and small helpers | format_v1, metacache, names, overlay, overlay_ops, overlay_session, settings, store, client, git_util, snapshot.payload_guards, units, url |
+| `blob.cli_common` | What every overlay command shares: the printer, the machine, and small helpers | format_v1, metacache, names, overlay, overlay_ops, overlay_session, settings, store, client, git_util, quota, units, url |
 | `blob.cli_put` | `put`: the plan, the "already there" check and the write | cli_common, freshness, hashcache, names, opening, overlay, overlay_ops, overlay_put, overlay_session, progress, store, client, git_util, snapshot.prewrite, snapshot.stage |
 | `blob.cli_read` | `get` and `ls` | cli_common, names, overlay, overlay_ops, overlay_session, placement, recover, refs, store, client, git_util, still, winpaths |
 | `blob.cli_setup` | `init`, `migrate`, `root`, `config` and `free` | backup, cli_common, freshness, gcreport, names, overlay, overlay_hk, overlay_migrate, overlay_ops, overlay_put, overlay_session, pins, record, refs, settings, store, client, library_setup, upgrade2, url |
-| `blob.cli_status` | `status`, with `--verify` and `--repair` | batch_put, cache, cli_common, format_v1, metacache, overlay, overlay_hk, overlay_ops, overlay_put, overlay_session, pins, recover, refs, runs, settings, store, client, listing, snapshot.payload_guards |
+| `blob.cli_status` | `status`, with `--verify` and `--repair` | batch_put, cache, cli_common, format_v1, metacache, overlay, overlay_hk, overlay_ops, overlay_put, overlay_session, pins, recover, refs, runs, settings, store, client, listing, quota |
 | `blob.format_v1` | The overlay store's format v1: every file kind, serialised and parsed | later |
 | `blob.freshness` | The freshness proof `gc` needs before it decides anything from a listing | store, client, listing |
 | `blob.gcreport` | `gc` in this version: a report, and nothing else | pins, store |
 | `blob.hashcache` | `put` does not read a file again when it cannot have changed | snapshot.payload_guards, snapshot.payload_manifest, snapshot.payload_upload, winpaths |
 | `blob.metacache` | The local cache of an overlay store's records and folder listings, stage 1 | - |
 | `blob.names` | Names: how a stored name is made from a path, and where a stored name may be restored | appdirs, git_util, url, winpaths |
-| `blob.opening` | Opening a store, and whether the account's quota has room | cache, store, client, snapshot.payload_guards, units, url |
+| `blob.opening` | Opening a store, and whether the account's quota has room | cache, store, client, quota, units, url |
 | `blob.overlay` | The overlay store's core, as pure functions over a listing | format_v1, settings |
 | `blob.overlay_cli` | The commands of the overlay store | __init__, appdirs, cli_change, cli_common, cli_put, cli_read, cli_setup, cli_status, format_v1, names, overlay_hk, overlay_put, overlay_session, store, client, git_util, report, url, utf8_mode |
 | `blob.overlay_gc` | A freeing run's second half: tombstone, re-read, rescue, and the run's own delete | batch_put, format_v1, freshness, overlay, overlay_migrate, proof, recover, runs, settings, store, client, listing |

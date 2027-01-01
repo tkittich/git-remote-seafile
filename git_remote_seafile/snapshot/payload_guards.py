@@ -14,6 +14,7 @@ from .. import later
 from .. import git_util
 from ..client import MAX_TEXT_FILE_BYTES
 from ..listing import file_of
+from .. import quota
 from . import common
 from . import gitrun
 
@@ -90,18 +91,7 @@ def check_min_tool(manifest: dict[str, Any], where: str) -> None:
 # -- preflight: say it before hours of upload, not after -------------------------
 
 
-def _account_quota(client: SeafileClient) -> tuple[int, int] | None:
-    """``(usage, total)`` bytes of the signed-in account, or ``None`` if unknown/unlimited."""
-    resp = client.session.get(f"{client.server_url}/api2/account/info/", timeout=client.timeout)
-    if resp.status_code != 200:
-        return None
-    data = resp.json()
-    usage, total = data.get("usage"), data.get("total")
-    if isinstance(usage, bool) or isinstance(total, bool):
-        return None
-    if not isinstance(usage, int) or not isinstance(total, int) or total <= 0:
-        return None
-    return usage, total
+_account_quota = quota.account_quota
 
 
 def quota_note(client: SeafileClient, need_bytes: int, *, action: str = "uploads") -> str | None:

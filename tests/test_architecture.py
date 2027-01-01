@@ -19,21 +19,17 @@ import module_map  # noqa: E402
 
 #: imports from the lower part into the two tools, and between the two.  Only fewer: what two parts need belongs in the lowest part
 CROSSINGS = {
-    ("blob.cli_common", "snapshot.payload_guards"),
     ("blob.cli_put", "snapshot.prewrite"),
     ("blob.cli_put", "snapshot.stage"),
-    ("blob.cli_status", "snapshot.payload_guards"),
     ("blob.hashcache", "snapshot.payload_guards"),
     ("blob.hashcache", "snapshot.payload_manifest"),
     ("blob.hashcache", "snapshot.payload_upload"),
-    ("blob.opening", "snapshot.payload_guards"),
     ("blob.store", "snapshot.common"),
     ("blob.store", "snapshot.payload_repair"),
     ("blob.store", "snapshot.payload_upload"),
     ("cli", "snapshot.cli"),
     ("doctor2", "blob.store"),
     ("remote2", "snapshot.gitrun"),
-    ("upgrade2", "snapshot.payload_guards"),
 }
 #: how many modules each group holds in which every module reaches every other through its imports.  Only smaller
 GROUPS = [34, 5, 4, 2]

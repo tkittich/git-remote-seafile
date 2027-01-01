@@ -52,14 +52,14 @@ def quota_warning(client: SeafileClient, need_bytes: int) -> "str | None":
     *need_bytes* is an upper bound (objects already in the store are not uploaded again), so this is a warning and
     never a refusal. The quota that counts is the library owner's, which is not necessarily this account.
     """
-    from ..snapshot import payload_guards
+    from .. import quota
     try:
-        quota = payload_guards._account_quota(client)
+        info = quota.account_quota(client)
     except Exception:                      # informational only
         return None
-    if quota is None:
+    if info is None:
         return None
-    usage, total = quota
+    usage, total = info
     free = max(total - usage, 0)
     if need_bytes <= free:
         return None

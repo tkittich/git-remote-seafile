@@ -649,9 +649,9 @@ def room_needed(client: SeafileClient, repo_id: str, base: str, no_backup: bool)
 
 def quota_short(client: SeafileClient, needed: int) -> "str | None":
     """Why the copies would not fit in the quota, or ``None``; a quota that cannot be read (only the owner's counts) does not refuse: the copy itself says if it is full."""
-    from .snapshot import payload_guards
+    from . import quota as quota_mod
     try:
-        quota = payload_guards._account_quota(client)
+        quota = quota_mod.account_quota(client)
     except Exception:          # noqa: BLE001 - informational
         return None
     if quota is None or quota[1] - quota[0] >= needed:

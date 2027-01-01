@@ -85,11 +85,11 @@ def _store_status(m: Machine, name: str, entry: "dict[str, Any]") -> "dict[str, 
     last = max((r.finished for r in runs.values() if r.finished is not None), default=None)
     dead = sum(1 for r in runs.values() if r.finished is None)
     expired = sum(1 for pf in st.pending if pf.obj["for"] == "put" and pf.obj["objects"] and now > pf.mtime + pf.obj["ttl"] + ov.DRIFT)
-    from ..snapshot import payload_guards
+    from .. import quota
     try:
-        quota = payload_guards._account_quota(store.client) if library_access(store).mine else None
+        quota_info = quota.account_quota(store.client) if library_access(store).mine else None
     except Exception:  # noqa: BLE001 - informational
-        quota = None
+        quota_info = None
     try:
         reverted = hk_mod.last_revert(store.client, store.repo_id, since=now - settings_mod.RESTORE_QUIET)
     except hk_mod.HistoryUnanswered:
@@ -97,7 +97,7 @@ def _store_status(m: Machine, name: str, entry: "dict[str, Any]") -> "dict[str, 
     if reverted is not None and reverted < now - settings_mod.RESTORE_QUIET:
         reverted = None                                                 # old news: only a restore inside RESTORE_QUIET (a week) is said
     return {"store": name, "address": entry["address"], "staging": _staging(store), "files": len(view), "objects": len(unique), "bytes": sum(unique.values()),
-            "quota": quota, "reverted": reverted, "due": {"objects": len(due), "bytes": sum(due.values())}, "largest": sorted(by_top.items(), key=lambda kv: -kv[1])[:3], "layers": len(st.valid_layers()), "late": len(st.late_layers()), "late_kept": len([x for x in st.late_layers() if x.id not in st.replaced_layers()]) + len(st.late_undos()), "deleted": rows,
+            "quota": quota_info, "reverted": reverted, "due": {"objects": len(due), "bytes": sum(due.values())}, "largest": sorted(by_top.items(), key=lambda kv: -kv[1])[:3], "layers": len(st.valid_layers()), "late": len(st.late_layers()), "late_kept": len([x for x in st.late_layers() if x.id not in st.replaced_layers()]) + len(st.late_undos()), "deleted": rows,
             "runs_unread": runs_unread, "wait": wait, "history_days": days, "history_ok": ok, "history_note": "" if ok else why, "last_run": last, "dead_runs": dead, "pending": len(st.pending), "pending_expired": expired,
             "invalid": [{"path": pth, "size": size, "listed": t, "ours": fmt.parse_path(pth) is not None} for pth, size, t in st.invalid_files], "too_new": st.too_new, "_st": st, "_store": store, "_writer": writer, "_sess": sess}
 

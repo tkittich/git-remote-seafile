@@ -17,7 +17,7 @@ from e2e_harness import commit_file, init_repo, run_git, run_helper  # noqa: E40
 from test_upgrade2 import REPO, URL, UpgradeCase  # noqa: E402
 
 from git_remote_seafile import backup, fence2, repolog, upgrade2, upgrade_all  # noqa: E402
-from git_remote_seafile.snapshot import payload_guards  # noqa: E402
+from git_remote_seafile import quota  # noqa: E402
 
 
 class Unhappy(UpgradeCase):
@@ -256,7 +256,7 @@ class RoomForTheCopies(Unhappy):
         with patch.object(upgrade2, "_copy_packs", side_effect=upgrade2.UpgradeError("the server refused to copy the packs")), self.assertRaises(upgrade2.UpgradeError):
             self.go()
         packs = sum(len(v) for p, v in self.files.items() if p.startswith(f"{REPO}/objects/pack/"))
-        with patch.object(payload_guards, "_account_quota", lambda client: (0, packs + 50)):
+        with patch.object(quota, "account_quota", lambda client: (0, packs + 50)):
             self.assertIn("Upgraded", self.go())
 
 

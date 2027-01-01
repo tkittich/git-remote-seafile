@@ -745,16 +745,16 @@ class UpgradeTests(UpgradeCase):
         self.assertTrue(any(p.startswith(f"{REPO}/refs/") for p in self.files), "nothing was moved")
 
     def test_a_quota_with_no_room_for_the_copies_starts_nothing_and_one_that_fits_does(self):
-        from git_remote_seafile.snapshot import payload_guards
-        with patch.object(payload_guards, "_account_quota", lambda client: (90, 100)):
+        from git_remote_seafile import quota
+        with patch.object(quota, "account_quota", lambda client: (90, 100)):
             self.assertIn("the quota has 10 free", upgrade2.quota_short(self.client, 50))
             self.assertIsNone(upgrade2.quota_short(self.client, 5))
-        with patch.object(payload_guards, "_account_quota", lambda client: None):
+        with patch.object(quota, "account_quota", lambda client: None):
             self.assertIsNone(upgrade2.quota_short(self.client, 10**15))
         need = upgrade2.room_needed(self.client, self.rid, REPO, False)
         only_backup = need - upgrade2.room_needed(self.client, self.rid, REPO, True)
         before = dict(self.files)
-        with patch.object(payload_guards, "_account_quota", lambda client: (0, only_backup)):          # the backup alone fits, the pack copies do not
+        with patch.object(quota, "account_quota", lambda client: (0, only_backup)):          # the backup alone fits, the pack copies do not
             with self.assertRaisesRegex(upgrade2.UpgradeError, "not started: the upgrade copies"):
                 upgrade2.upgrade(self.client, self.rid, REPO, say=lambda t: None, sleep=lambda s: None)
         self.assertEqual(self.files, before)
@@ -1834,12 +1834,12 @@ class TakeInGuards(UpgradeCase):
 
     def test_the_quota_is_asked_before_the_lock_like_the_upgrade_does(self):
         """Round 11, Opus O5: the take-in copies packs inside the library too; on a full one it stopped after the lock and the rename of refs/."""
-        from git_remote_seafile.snapshot import payload_guards
+        from git_remote_seafile import quota
         self.old_push()
         pack = next(k for k in list(self.files) if k.startswith(f"{REPO}/objects/pack2/") and k.endswith(".pack"))
         self.files[f"{REPO}/objects/pack/pack-{'b' * 40}.pack"] = self.files[pack]
         self.files[f"{REPO}/objects/pack/pack-{'b' * 40}.idx"] = self.files[pack[:-5] + ".idx"]
-        with patch.object(payload_guards, "_account_quota", lambda client: (90, 100)), self.assertRaises(upgrade2.UpgradeError) as caught:
+        with patch.object(quota, "account_quota", lambda client: (90, 100)), self.assertRaises(upgrade2.UpgradeError) as caught:
             self.take_in()
         self.assertIn("not started", str(caught.exception))
         self.assertIn("quota", str(caught.exception))
@@ -2332,9 +2332,9 @@ class TheWayBack(UpgradeCase):
     def test_a_quota_too_small_for_the_copy_stops_before_anything(self):
         from unittest.mock import patch
 
-        from git_remote_seafile.snapshot import payload_guards
+        from git_remote_seafile import quota
         before = dict(self.files)
-        with patch.object(payload_guards, "_account_quota", lambda client: (90, 100)), self.assertRaises(upgrade2.UpgradeError) as caught:
+        with patch.object(quota, "account_quota", lambda client: (90, 100)), self.assertRaises(upgrade2.UpgradeError) as caught:
             upgrade2.upgrade(self.client, self.rid, REPO, say=lambda t: None, sleep=lambda s: None)
         self.assertIn("--no-backup", str(caught.exception))
         self.assertEqual(self.files, before)
