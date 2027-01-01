@@ -2,7 +2,28 @@
 
 What may change for you from one release to the next, newest first. Apart from the one `upgrade` step of 0.12 (below), there is no migration step and no state stored outside your libraries and the small local caches of `sfblob`: reinstall (see [User Guide section 5](USER_GUIDE.md#upgrading--version-compatibility)) and run `git-remote-seafile doctor`. Every entry says the same two things, what is stored and what is renamed, and then the behaviours that may surface on a workflow that already works. The full list of changes is in [CHANGELOG.md](CHANGELOG.md); running a mixed fleet of versions is covered in the [User Guide](USER_GUIDE.md#upgrading--version-compatibility).
 
-**Start here if you are moving to 0.12:** [Coming from 0.10](#coming-from-010) or [Coming from 0.11](#coming-from-011). Both go straight to 0.12. **On 0.9 or earlier?** Go to 0.10.25 first: [Coming from 0.9 or earlier](#coming-from-09-or-earlier). **Several repositories in one library?** Read [Upgrading a whole library](#upgrading-a-whole-library) first: one command does them all. The release-by-release notes are [further down](#release-by-release).
+**Start here:**
+- **Already on 0.12.x → 0.13?** Go to [Coming from 0.12](#coming-from-012) — just reinstall and check if any script passes one of the 9 removed snapshot flags (no `upgrade` step).
+- **Coming from 0.10 or 0.11 → 0.13?** Go straight to [Coming from 0.10](#coming-from-010) or [Coming from 0.11](#coming-from-011) (reinstall and run `git-remote-seafile upgrade`).
+- **On 0.9 or earlier?** Go to 0.10.25 first: [Coming from 0.9 or earlier](#coming-from-09-or-earlier).
+- **Several repositories in one library?** Read [Upgrading a whole library](#upgrading-a-whole-library) first: one command converts them all.
+
+The release-by-release notes are [further down](#release-by-release).
+
+## Coming from 0.12
+
+Nothing about what is stored changes, and no `git-remote-seafile upgrade` step is needed. Reinstall on each machine, run `git-remote-seafile doctor` to verify, and update any scheduled script that still uses one of the nine `git seafile-snapshot` options removed in 0.13:
+
+| Removed option (0.12.x) | What to do in 0.13 |
+|---|---|
+| `--source DIR` | Pass `DIR` as a positional argument (`git seafile-snapshot DIR ...`). |
+| `--rebuild-index`, `--payload-rehash` | Use `--rehash`. |
+| `--payload-min-size`, `--payload-auto-ratio` | Use `--no-payload` to disable automatic large-file mode, or set `snapshot.payload` / `snapshot.payloadratio` via `git -C <vault> config`. |
+| `--code-remote REMOTE` | Run `git push <remote>` before `git seafile-snapshot`. |
+| `--no-object-compression` | Set `core.compression 0` in the vault via `git -C <vault> config core.compression 0`. |
+| `--record-mtimes`, `--no-record-mtimes` | Automatic by default; existing vaults keep honoring `snapshot.mtimes=0`. |
+
+Existing vaults keep honoring remembered `snapshot.payload`, `snapshot.payloadratio`, `snapshot.mtimes=0`, and `snapshot.coderemote` settings, and a fresh vault joining an existing remote adopts the remote's payload rule and auto cut-off automatically.
 
 ## Upgrading a whole library
 
@@ -52,15 +73,15 @@ For anyone on 0.10. 0.12 changes how a repository is stored, so **every machine 
 
 1. **On Seafile Professional, run `upgrade` as the library's owner.** **Nothing to prepare for the way back:** it copies the repository's folder inside the library before it changes anything ([Taking an upgrade back](#taking-an-upgrade-back)). Have about **twice the repository's size** free in the quota: once for that copy, and once for the converted files, because the old ones stay a month. With too little, `upgrade` says so and changes nothing.
 2. **Stop scheduled jobs** (snapshot and gc tasks) on every machine that uses the repository.
-3. **Install 0.12 on every machine**, the way you installed it before:
+3. **Install 0.13 (or 0.12+) on every machine**, the way you installed it before:
 
    ```bash
-   uv tool install --force git+https://github.com/tkittich/git-remote-seafile.git@v0.12.0
+   uv tool install --force git+https://github.com/tkittich/git-remote-seafile.git@v0.13.0
    # or
-   pipx install --force git+https://github.com/tkittich/git-remote-seafile.git@v0.12.0
+   pipx install --force git+https://github.com/tkittich/git-remote-seafile.git@v0.13.0
    # or, installed from a checkout
    cd /path/to/your/checkout && git pull && pip install -e .
-   git-remote-seafile version                                     # must say 0.12
+   git-remote-seafile version                                     # must say 0.13
    ```
 
 4. **Convert each repository once**, from any one machine. `upgrade <url> --dry-run` says first whether it would go through and how much it copies, and changes nothing. The URL is what `git remote -v` shows. A snapshot vault's destination is a repository too: `git seafile-snapshot status` in the source folder shows it as `remote`. Several in one library: [Upgrading a whole library](#upgrading-a-whole-library).
@@ -121,7 +142,7 @@ For anyone on 0.11.x; go straight to 0.12. **0.11 does not have the fix of 0.10.
 
 1. **Check the quota.** Both conversions below first copy the folder inside the library, so that there is a way back ([Taking an upgrade back](#taking-an-upgrade-back)); each copy counts against the quota. For a repository have about twice its size free, for a file store its size once.
 2. **Stop scheduled jobs**, and stop writing to file stores from every machine.
-3. **Install 0.12 on every machine** (the commands of step 3 under Coming from 0.10).
+3. **Install 0.13 (or 0.12+) on every machine** (the commands of step 3 under Coming from 0.10).
 4. **Convert each repository once:** `git-remote-seafile upgrade seafile://<library>/<path>` (what it does is step 4 above). What your last large-file cleanup recorded about branches and tags comes along.
 5. **Convert each file store once.** Did you keep records with `put --record`? Then give them all in this first run, `sfblob upgrade --record FILE` (repeat the option), so the files get their names: a file that no pin holds cannot be renamed by a later run.
 

@@ -1,8 +1,8 @@
-# sfblob: User's Guide (0.12)
+# sfblob: User's Guide
 
 Keep files on a Seafile library and get them back, with the names you gave them. Put a folder today, put it again after you changed it, restore any of it, delete it, and take the delete back for a while. Nothing is ever changed in place, so a mistake is a command away from being undone.
 
-> This guide is for 0.12. 0.11's commands are gone; `sfblob upgrade` brings a store made by 0.11 up to date ([section 7](#7-coming-from-011-upgrade), [UPGRADING.md](UPGRADING.md)).
+> This guide is for 0.12 and later. 0.11's commands are gone; `sfblob upgrade` brings a store made by 0.11 up to date ([section 7](#7-coming-from-011-upgrade), [UPGRADING.md](UPGRADING.md)).
 
 It is for people who keep **their own files** (photos, datasets, documents, backups) on a Seafile library and want them stored and found by name. A reference of 0.11 (`sha256:...`) still fetches its bytes: `sfblob get sha256:... -o PATH`.
 
@@ -256,7 +256,7 @@ What the tool does not do, or does only within bounds. Where a number is given i
 | Command | What it does |
 |---|---|
 | `init [ADDRESS]` | name a store on this machine; no address lists the libraries (`--remove` forgets it here) |
-| `root NAME [FOLDER]` | make a folder a root: one name on every machine (`--remove` forgets it here) |
+| `root NAME [FOLDER]` | make a folder a root: one name on every machine (`--dry-run` validates path and conflicts without writing; `--remove` forgets it here) |
 | `put PATH...` | store files and folders (`--exclude`, `--dry-run`, `--rehash`) |
 | `get PATH...` | restore (`-o DIR`, `--overwrite`, `--at ID\|AGE\|DATE`); `get NAME -o -` or `cat NAME` writes one file to standard output |
 | `ls [PATH]` | list (`--history`, `--deleted`, `--at`) |
@@ -271,4 +271,4 @@ Common options, before or after the command: `--store NAME`, `--json`, `--dry-ru
 
 ## Whose files `get` puts in your folders
 
-On a library several accounts write to, `sfblob get .` (the whole of home) restores **only your own files** in place; what another account wrote goes under `~/<store>-from-<account>/`, and the `get` says how many files. `sfblob get NAME` (a folder or a root you name) puts another account's files in place too (so `get docs` gives you everyone's `docs`), except under a dot name or a startup, profile or program folder, and a loose file at the top of home you did not name: those go under `~/<store>-from-<account>/`. Another account's file is never made runnable. `-o DIR` puts everything where you say. Nothing is stored on your machine for this: it is worked out from the store each time. See `LIMITATIONS.md` (S1) for what is left open.
+On a library several accounts write to, `sfblob get .` (the whole of home) restores **only your own files** in place; what another account wrote goes under `~/<store>-from-<account>/`, and the `get` says how many files. `sfblob get NAME` (a folder or a root you name) puts another account's files in place too (so `get docs` gives you everyone's `docs`), except under a dot name or a startup, profile or program folder, and a loose file at the top of home you did not name: those go under `~/<store>-from-<account>/`. Another account's file is never made runnable. `sfblob get` also refuses to write a stored `.sfblob` root marker. `-o DIR` puts everything where you say. Nothing is stored on your machine for this: it is worked out from the store each time. See `LIMITATIONS.md` (S1) for what is left open.

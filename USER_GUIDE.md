@@ -2,6 +2,9 @@
 
 `git-remote-seafile` is a transparent Git remote helper that allows you to use any private Seafile server (Community Edition or Professional) as an authentic Git remote.
 
+> [!TIP]
+> **Jump right in:** [§5 Installation](#5-installation) → [§6 Authentication](#6-authentication--configuration) → [§8 Daily Workflows](#8-daily-workflows) (or keep reading for why it works this way and the Golden Rule).
+
 **Contents**
 
 1. [Why `git-remote-seafile`?](#1-why-git-remote-seafile)
@@ -288,9 +291,9 @@ git pull
 pip install -e .
 ```
 
-What may change for you in each release (newest first) is in **[UPGRADING.md](UPGRADING.md)**; the repository format changed in 0.12 and needs that one `upgrade` per repository. `upgrade` first copies the folder inside the library, which is the way back ([UPGRADING.md](UPGRADING.md#taking-an-upgrade-back)). With several repositories in one library, `upgrade seafile://<library> --all` does them all ([UPGRADING.md](UPGRADING.md#upgrading-a-whole-library)). 
+What may change for you in each release (newest first) is in **[UPGRADING.md](UPGRADING.md)**. Moving from `0.12` to `0.13` is a plain reinstall with no repository `upgrade` step (only check `UPGRADING.md` if snapshot scripts used removed flags). The repository format changed in 0.12 and needs that one `upgrade` per repository from 0.11 or earlier. `upgrade` first copies the folder inside the library, which is the way back ([UPGRADING.md](UPGRADING.md#taking-an-upgrade-back)). With several repositories in one library, `upgrade seafile://<library> --all` does them all ([UPGRADING.md](UPGRADING.md#upgrading-a-whole-library)).
 
-- **Older lock protocols are gone.** Since 0.12 there is no lock at all (section 12). After `upgrade` two files are left for older versions only, a ticket in `.git-lock.d/` and a `.git-lock.json`: they are what keeps those versions out, so do not delete them. A push of this version writes them again if they go missing.
+- **Older lock protocols are gone.** From 0.12 onward there is no lock at all (section 12). After `upgrade` two files are left for older versions only, a ticket in `.git-lock.d/` and a `.git-lock.json`: they are what keeps those versions out, so do not delete them. A push of this version writes them again if they go missing.
 
 After `upgrade`, an older version refuses the repository (the fence: a marker file and a ticket it cannot get past), and none from 0.5 on can damage it. Its message blames the server and not the version; update every machine first, then upgrade once.
 

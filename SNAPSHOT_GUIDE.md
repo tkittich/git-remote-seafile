@@ -3,7 +3,7 @@
 How to take, restore and verify whole-tree snapshots of a working directory, ignored files included, with `git seafile-snapshot`. This was chapter 15 of the [User Guide](USER_GUIDE.md); the design, the measurements and the reasoning behind it are in [SNAPSHOT.md](SNAPSHOT.md), the large-file mode is specified in [PAYLOAD.md](PAYLOAD.md), and what changed between releases is in [UPGRADING.md](UPGRADING.md).
 
 > [!IMPORTANT]
-> **Upgrading to 0.12:** snapshot vaults use the same repository format and need `git-remote-seafile upgrade <vault-url>` (or `--all`) once after updating every machine — see [UPGRADING.md](UPGRADING.md).
+> **Upgrading from 0.11 or earlier:** snapshot vaults use the same repository format and need `git-remote-seafile upgrade <vault-url>` (or `--all`) once after updating every machine. Coming from `0.12` to `0.13` needs no vault upgrade — only drop any removed flags listed in [UPGRADING.md](UPGRADING.md).
 
 ## Contents
 
@@ -287,7 +287,7 @@ packed, uploaded. For a tree that is mostly large, immutable, already-compressed
 data -- rasters, archives, arrays, video -- that is pure overhead: a second local
 copy, a long staging pass, and a pack cap. **Payload mode** keeps such files out of
 git. Each is hashed (SHA-256) and stored on the server under that hash, inside the
-vault's own remote directory (`<path>/payload2/`, in a vault made or upgraded by 0.12; `<path>/payload/objects/` in an older one); the snapshot records a
+vault's own remote directory (`<path>/payload2/`, in 0.12 and later; `<path>/payload/objects/` in an older one); the snapshot records a
 manifest (path, mode, size, hash, mtime) instead. Measured on a real server: a 131 GiB
 tree (633 payload files, 124.6 GB) snapshotted in 38 minutes and restored
 byte-exact.
@@ -330,7 +330,9 @@ What to know:
   about to move an *existing* vault's large files out of git, the run prints a
   `NOTICE` saying how many files and bytes, **before** it hashes or uploads anything
   (a preview says "would move"); interrupt the run and use `--no-payload` to keep
-  the vault as it was.
+  the vault as it was. A fresh vault joining an existing remote adopts the remote's
+  payload rule and auto cut-off automatically; to tune an existing vault's thresholds
+  directly, set `snapshot.payload` or `snapshot.payloadratio` via `git -C <vault> config`.
 - **A plain `git clone` of a payload vault does not contain the large files.** It
   holds the manifest and `.seafile-payload/README.txt`; get the tree back with
   `restore`.

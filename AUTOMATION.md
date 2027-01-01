@@ -112,7 +112,7 @@ Two more things a scheduler can see. `--default-excludes` that keeps a `build`,
 `Warning:`, so exit `0`), and every run that leaves something out lists it by
 directory or glob. A restore onto Windows without `core.symlinks` prints a
 `Warning:` for each link it could only write as a text file, so
-`restore --exit-warnings` exits `3`. (0.12's `payload gc` takes nothing out of use by a clock: the log's own order
+`restore --exit-warnings` exits `3`. (From 0.12, `payload gc` takes nothing out of use by a clock: the log's own order
 decides what is old, so there is no server-clock refusal.)
 
 ## An unattended run never asks a question
