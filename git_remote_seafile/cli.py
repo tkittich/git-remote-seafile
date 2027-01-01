@@ -311,11 +311,12 @@ def _doctor_history(helper: Any, set_history: int | None, report: CommandReport)
 
 def _doctor_lfs(report: CommandReport) -> None:
     """Warn when this repository's Git LFS settings point at a library its remote no longer names."""
-    from .lfs_setup import address_for_every_remote, also_for_another, asked_by_ssh, away_from_the_agent, broken_lfs_address, hook_without_lfs, lfs_agent_is_set, ours_on_another, settings_that_lose, stale_lfs_destination
+    from .lfs_setup import address_for_every_remote, also_for_another, asked_by_ssh, away_from_the_agent, broken_lfs_address, hook_without_lfs, lfs_agent_is_set, ours_on_another, read_lfs_config, settings_that_lose, stale_lfs_destination
     try:
-        broken, stale = broken_lfs_address(), stale_lfs_destination()
-        more = [*settings_that_lose(), hook_without_lfs(), None if stale else away_from_the_agent(), *address_for_every_remote(), also_for_another()] if lfs_agent_is_set() else []
-        by_ssh, left = asked_by_ssh() if lfs_agent_is_set() else [], ours_on_another()
+        cfg = read_lfs_config()
+        broken, stale = broken_lfs_address(), stale_lfs_destination(cfg)
+        more = [*settings_that_lose(), hook_without_lfs(), None if stale else away_from_the_agent(cfg), *address_for_every_remote(), also_for_another(cfg)] if lfs_agent_is_set() else []
+        by_ssh, left = asked_by_ssh() if lfs_agent_is_set() else [], ours_on_another(cfg)
     except RuntimeError as exc:
         report.warn(f"where Git LFS sends large files was not checked: {exc}")
         return

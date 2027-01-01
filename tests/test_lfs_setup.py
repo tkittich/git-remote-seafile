@@ -775,5 +775,30 @@ class TestStaleLfsDestination(_Repo):
                 os.chdir(cwd)
 
 
+class ReadLfsConfigTests(_Repo):
+    """P2.4: one resolver classifies seafile://, seafile::, insteadOf, and mixed remotes identically."""
+
+    def test_classifies_seafile_colon_colon_insteadof_and_mixed_remotes(self):
+        from git_remote_seafile.lfs_setup import also_for_another, ours_on_another, read_lfs_config
+
+        git(self.repo, "remote", "add", "gh", "https://github.com/org/repo.git")
+        git(self.repo, "remote", "add", "sf", "seafile://code/proj")
+        git(self.repo, "remote", "add", "legacy", "seafile::code/legacy")
+        git(self.repo, "config", "--local", "url.seafile://code/.insteadOf", "sfalias:")
+        git(self.repo, "remote", "add", "aliased", "sfalias:other")
+        git(self.repo, "remote", "add", "mixed", "seafile://code/m")
+        git(self.repo, "remote", "set-url", "--add", "--push", "mixed", "https://github.com/org/mirror.git")
+        git(self.repo, "config", "--local", "lfs.standalonetransferagent", "seafile")
+
+        cfg = read_lfs_config()
+        self.assertEqual(cfg.ours, ("aliased", "legacy", "mixed", "sf"))
+        self.assertEqual(cfg.others, ("gh",))
+        self.assertEqual(cfg.mixed, ("mixed",))
+        self.assertEqual(cfg.seafile_urls, ("seafile://code/m", "seafile://code/proj"))
+        self.assertEqual(cfg.global_agent, "seafile")
+        self.assertEqual(ours_on_another(cfg), ours_on_another())
+        self.assertEqual(also_for_another(cfg), also_for_another())
+
+
 if __name__ == "__main__":
     unittest.main()

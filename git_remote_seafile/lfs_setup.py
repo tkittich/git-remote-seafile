@@ -13,6 +13,7 @@ import os
 import re
 import unicodedata
 import shutil
+from dataclasses import dataclass
 from pathlib import Path
 
 from .git_util import GitError, run_git
@@ -160,11 +161,50 @@ def _is_seafile_remote(name: str, remotes: "list[tuple[str, str]]") -> bool:
     return bool(urls) and any(url.lower().startswith(_A_SEAFILE_REMOTE) for url in urls)
 
 
-def ours_on_another() -> "list[str]":
-    """The remotes that keep the label of :func:`_select_for` though they are no ``seafile://`` ones (any more): their large files went to Seafile, or could not be pushed (W797)."""
+@dataclass(frozen=True)
+class LfsConfig:
+    """Single resolved view of this repository's remotes and Seafile Git LFS agent settings."""
+
+    remotes: tuple[tuple[str, str], ...]
+    seafile_urls: tuple[str, ...]
+    ours: tuple[str, ...]
+    others: tuple[str, ...]
+    mixed: tuple[str, ...]
+    global_agent: str
+    args: str
+    for_all_repositories: bool
+
+
+def read_lfs_config(*, include_settings: bool = True) -> LfsConfig:
+    """Resolve remotes (including ``seafile::`` and ``url.<base>.insteadOf``) and agent settings once for ``lfs-setup`` and ``doctor``."""
     remotes = repository_remotes()
+    seafile_urls = tuple(sorted({url for _n, url in remotes if url.lower().startswith("seafile://")}))
+    ours_list = sorted({n for n, _u in remotes if _is_seafile_remote(n, remotes)})
+    ours = tuple(ours_list)
+    ours_set = set(ours_list)
+    others = tuple(sorted({n for n, _u in remotes if n not in ours_set}))
+    mixed = tuple(sorted({n for n in ours_list if not all(a.lower().startswith(_A_SEAFILE_REMOTE) for a in _as_git_reads(n))}))
+    global_agent = _setting("--get", "lfs.standalonetransferagent") if include_settings else ""
+    args = _args_used() if include_settings else ""
+    for_all = _for_all_repositories() if include_settings else False
+    return LfsConfig(
+        remotes=tuple(remotes),
+        seafile_urls=seafile_urls,
+        ours=ours,
+        others=others,
+        mixed=mixed,
+        global_agent=global_agent,
+        args=args,
+        for_all_repositories=for_all,
+    )
+
+
+def ours_on_another(cfg: "LfsConfig | None" = None) -> "list[str]":
+    """The remotes that keep the label of :func:`_select_for` though they are no ``seafile://`` ones (any more): their large files went to Seafile, or could not be pushed (W797)."""
+    remotes = list(cfg.remotes) if cfg is not None else repository_remotes()
+    ours_set = set(cfg.ours) if cfg is not None else {name for name, _u in remotes if _is_seafile_remote(name, remotes)}
     labelled = {name for name, _url in remotes if _git("config", "--local", "--get", f"remote.{name}.lfsurl")[0] == SCOPE}
-    return sorted(name for name in labelled if not _is_seafile_remote(name, remotes))
+    return sorted(name for name in labelled if name not in ours_set)
 
 
 def _as_git_reads(name: str) -> "list[str]":
@@ -235,13 +275,21 @@ def address_for_every_remote() -> "list[str]":
     return warnings
 
 
-def also_for_another() -> "str | None":
+def also_for_another(cfg: "LfsConfig | None" = None) -> "str | None":
     """What to say when the agent is selected for every remote and one is no ``seafile://`` one: taking out that remote's own label (:func:`ours_on_another`) stops nothing then (W810)."""
-    if _git("config", "--get", "lfs.standalonetransferagent")[0] != "seafile" or _for_all_repositories():
+    global_agent = cfg.global_agent if cfg is not None else _git("config", "--get", "lfs.standalonetransferagent")[0]
+    for_all = cfg.for_all_repositories if cfg is not None else _for_all_repositories()
+    if global_agent != "seafile" or for_all:
         return None
-    remotes = repository_remotes()
-    others = sorted({name for name, _url in remotes if not all(url.lower().startswith(_A_SEAFILE_REMOTE) for url in _as_git_reads(name))})          # also one with a second address, to push to
-    if others and set(others) <= {name for name, _u in remotes if _is_seafile_remote(name, remotes)}:          # lfs-setup would select it again (W820)
+    if cfg is not None:
+        remotes = list(cfg.remotes)
+        others = sorted({*cfg.others, *cfg.mixed})
+        ours_set = set(cfg.ours)
+    else:
+        remotes = repository_remotes()
+        others = sorted({name for name, _url in remotes if not all(url.lower().startswith(_A_SEAFILE_REMOTE) for url in _as_git_reads(name))})          # also one with a second address, to push to
+        ours_set = {name for name, _u in remotes if _is_seafile_remote(name, remotes)}
+    if others and set(others) <= ours_set:          # lfs-setup would select it again (W820)
         return (f"a remote with a seafile:// URL has another address too, {', '.join(others)}: its large files go to Seafile only, and a clone from the other address cannot get them. "
                 "To keep them apart, give each address a remote of its own and run lfs-setup again")
     return (f"lfs.standalonetransferagent is 'seafile', which is for every remote, so the large files of {', '.join(others)} go to Seafile too, and a clone from there cannot get them. "
@@ -253,7 +301,7 @@ def _compared(address: str) -> str:
     return _shell_safe(without_password(address)).rstrip("/")
 
 
-def stale_lfs_destination() -> tuple[str, list[str]] | None:
+def stale_lfs_destination(cfg: "LfsConfig | None" = None) -> tuple[str, list[str]] | None:
     """``(configured, remotes)`` when this repository's LFS agent names a place none of its Seafile remotes does.
 
     The library is spelled twice -- in the remote and in ``lfs.customtransfer.seafile.args`` -- so a
@@ -264,11 +312,12 @@ def stale_lfs_destination() -> tuple[str, list[str]] | None:
     _dir, code = _git("rev-parse", "--git-dir")
     if code != 0:
         return None
-    args = _args_used()
-    if _command_of(args) is None or _for_all_repositories():
+    args = cfg.args if cfg is not None else _args_used()
+    for_all = cfg.for_all_repositories if cfg is not None else _for_all_repositories()
+    if _command_of(args) is None or for_all:
         return None
     configured = url_from_args(args)
-    remotes = sorted({url for _n, url in repository_remotes() if url.lower().startswith("seafile://")})
+    remotes = list(cfg.seafile_urls) if cfg is not None else sorted({url for _n, url in repository_remotes() if url.lower().startswith("seafile://")})
     if not remotes or _compared(configured) in map(_compared, remotes):
         return None
     return configured, remotes
@@ -296,8 +345,10 @@ def other_places(remotes: "list[tuple[str, str]]", url: str) -> "str | None":
             f"so a clone of that remote needs {mask_url(url)} as well. Keep both, or make a full second copy from a clone of its own, set up for that remote")
 
 
-def away_from_the_agent() -> "str | None":
+def away_from_the_agent(cfg: "LfsConfig | None" = None) -> "str | None":
     """:func:`other_places` for the agent this repository is set up with."""
+    if cfg is not None:
+        return None if cfg.for_all_repositories else other_places(list(cfg.remotes), url_from_args(cfg.args))
     return None if _for_all_repositories() else other_places(repository_remotes(), url_from_args(_args_used()))
 
 
@@ -331,11 +382,12 @@ def run_lfs_setup(rest: list[str]) -> int:
         return report.finish()
 
     try:
-        remotes = repository_remotes()
+        cfg = read_lfs_config(include_settings=False)
+        remotes = list(cfg.remotes)
     except RuntimeError as ex:
         report.error(f"{ex}")
         return report.finish()
-    seafile_urls = sorted({url for _n, url in remotes if url.lower().startswith("seafile://")})
+    seafile_urls = list(cfg.seafile_urls)
     if positional:
         url = positional[0]
         if not url.lower().startswith("seafile://"):
@@ -393,9 +445,10 @@ def run_lfs_setup(rest: list[str]) -> int:
             _set(f"{AGENT}.args", before + agent_args(url)),
             _set(f"{AGENT}.direction", own_direction or "both"),
         ]
-        ours = sorted({n for n, _u in remotes if _is_seafile_remote(n, remotes)})
+        ours = list(cfg.ours)
         others = sorted({f"{n} ({mask_url(u)})" for n, u in remotes if n not in ours})
-        mixed = sorted({f"{n} ({mask_url(u)})" for n, u in remotes if n in ours and not all(a.lower().startswith(_A_SEAFILE_REMOTE) for a in _as_git_reads(n))})
+        mixed_set = set(cfg.mixed)
+        mixed = sorted({f"{n} ({mask_url(u)})" for n, u in remotes if n in mixed_set})
         everywhere = _setting("--get", "lfs.standalonetransferagent")
         warnings: "list[str]" = []
         if not others:
