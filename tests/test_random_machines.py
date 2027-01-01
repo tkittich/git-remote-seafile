@@ -220,5 +220,20 @@ class WhatPayloadGcAdvises(unittest.TestCase):
         self.assertIn("a snapshot of a's unchanged folder did not upload its large file again", self.trial.bad)
 
 
+class ShrinkHistoryTests(unittest.TestCase):
+    def test_reduces_fifty_ops_with_two_op_failure_to_exact_two(self):
+        ops = list(range(50))
+
+        def fails(seq: list[int]) -> bool:
+            return 7 in seq and 42 in seq
+
+        self.assertEqual(random_machines.shrink_history(ops, fails), [7, 42])
+
+    def test_empty_and_passing_inputs(self):
+        self.assertEqual(random_machines.shrink_history([], lambda seq: True), [])
+        ops = [1, 2, 3]
+        self.assertEqual(random_machines.shrink_history(ops, lambda seq: False), [1, 2, 3])
+
+
 if __name__ == "__main__":
     unittest.main()

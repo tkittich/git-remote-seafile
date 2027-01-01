@@ -506,6 +506,33 @@ class Trial(sweep.World):
         self.judge_now(False, done)
 
 
+def shrink_history(ops: "list[Any]", fails: "Callable[[list[Any]], bool]") -> "list[Any]":
+    """Delta-debugging shrinker: return a 1-minimal subsequence of *ops* for which ``fails(candidate)`` stays True.
+
+    Removes chunks of size ``n/2, n/4, ..., 1`` until no single removal preserves the failure."""
+    current = list(ops)
+    if not current or not fails(current):
+        return current
+    chunk = max(1, len(current) // 2)
+    while chunk >= 1 and current:
+        removed = False
+        i = 0
+        while i < len(current):
+            candidate = current[:i] + current[i + chunk:]
+            if candidate and fails(candidate):
+                current = candidate
+                removed = True
+            else:
+                i += chunk
+        if not removed:
+            if chunk == 1:
+                break
+            chunk = max(1, chunk // 2)
+        else:
+            chunk = min(chunk, max(1, len(current) // 2))
+    return current
+
+
 def run_trial(profile: str, seed: int, steps: int) -> "tuple[int, list[str], list[str]]":
     """``(steps played, violations, what happened)``."""
     trial = Trial(seed, profile)
