@@ -38,9 +38,10 @@ class TypedPathTests(unittest.TestCase):
         self.assertEqual(winpaths.repo_rel_path(""), winpaths.RepoRelPath(""))
 
     def test_to_extended_and_extended_path(self) -> None:
+        p = pathlib.Path("/tmp/a")
         with patch.object(winpaths.os, "name", "posix"):
             self.assertEqual(winpaths.to_extended("/tmp/a"), winpaths.ExtendedPath("/tmp/a"))
-            self.assertEqual(winpaths.extended_path(pathlib.Path("/tmp/a")), pathlib.Path("/tmp/a"))
+            self.assertEqual(winpaths.extended_path(p), p)
         if os.name == "nt":
             bs = "\\"
             abs_win = f"C:{bs}dir{bs}file.txt"
