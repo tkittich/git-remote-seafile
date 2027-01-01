@@ -479,7 +479,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 apart_count[account] = apart_count.get(account, 0) + 1
             shown = Path(str(target))
             if os.name == "nt" and len(str(target)) >= 248:                          # past the usual Windows limit: both in the extended form, so the containment check compares like with like
-                from ..snapshot.payload_restore import extended_path
+                from ..winpaths import extended_path
                 dest_root, target = str(extended_path(Path(dest_root))), extended_path(Path(str(target)))
             tpath = Path(str(target))
             if listed := names.reached_by_a_short_name(str(dest_root), str(target)):
@@ -559,7 +559,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             try:
                 dest_root, target = _destination(m, entry, tgt, args, stored, False, own)
                 if os.name == "nt" and len(str(target)) >= 248:
-                    from ..snapshot.payload_restore import extended_path
+                    from ..winpaths import extended_path
                     dest_root, target = str(extended_path(Path(dest_root))), extended_path(Path(str(target)))
                 tpath = Path(str(target))
                 if listed := names.reached_by_a_short_name(str(dest_root), str(target)):

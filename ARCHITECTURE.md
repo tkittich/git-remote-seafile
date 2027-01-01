@@ -58,7 +58,7 @@ Before writing a helper, look for the job here. Each of these exists because doi
 | Remove a folder of ours | `git_util.remove_tree` | git's files are read-only on Windows |
 | Recognise a link or a junction | `git_util.leads_elsewhere` | `is_symlink` misses junctions |
 | Put a fetched file in place | `blob.store.place_new` | |
-| Open a long path on Windows | `snapshot.payload_restore.extended_path` | |
+| Open a long path on Windows | `winpaths.extended_path` | |
 | Do many things at once | `climb.run_climbing`, `climb.run_ramped` | never a fixed number of workers |
 | Say something and end with the right exit code | `report.CommandReport` | the file store: `blob.cli_common.Printer` |
 | Print a stored name or a server's words | `report.shown` | they can hold control characters |
@@ -183,8 +183,8 @@ A fetched file gets its name in one act that refuses a name that is taken. Looki
 
 A path below a folder the person chose can be longer. It is opened through the long form, or the file is taken for missing.
 
-- **Asked through:** `snapshot.payload_restore.extended_path`, `blob.names.long_path`
-- **Used by:** `blob.cli_put`, `blob.cli_read`, `blob.hashcache`, `blob.names`, `snapshot.cli_checks`, `snapshot.embedded`, `snapshot.first_run`, `snapshot.gitrun`, `snapshot.mtimes`, `snapshot.payload_cli`, `snapshot.payload_guards`, `snapshot.payload_manifest`, `snapshot.payload_repair`, `snapshot.payload_upload`, `snapshot.placement`, `snapshot.prewrite`, `snapshot.profile`, `snapshot.restore_names`, `snapshot.restore_run`, `snapshot.stage`, `snapshot.status`, `snapshot.vault_store`
+- **Asked through:** `winpaths.extended_path`, `snapshot.payload_restore.extended_path`, `blob.names.long_path`
+- **Used by:** `blob.cli_put`, `blob.cli_read`, `blob.hashcache`, `blob.names`, `snapshot.cli_checks`, `snapshot.embedded`, `snapshot.first_run`, `snapshot.gitrun`, `snapshot.mtimes`, `snapshot.payload_cli`, `snapshot.payload_guards`, `snapshot.payload_manifest`, `snapshot.payload_repair`, `snapshot.payload_restore`, `snapshot.payload_upload`, `snapshot.placement`, `snapshot.prewrite`, `snapshot.profile`, `snapshot.restore_names`, `snapshot.restore_run`, `snapshot.stage`, `snapshot.status`, `snapshot.vault_store`
 - **Held by:** `tests/test_snapshot_walk_long.py`, `tests/test_sfblob_paths.py`
 
 ## 4. Every module
@@ -248,6 +248,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `upgrade_all` | `upgrade seafile://<library> --all`: every repository of a library, found, shown and converted one at a time | backup, client, doctor2, repolog, upgrade2, url |
 | `url` | Seafile URL parsing and normalization for git-remote-seafile | - |
 | `utf8_mode` | Every command that hands names to git or to the disk runs in Python's UTF-8 mode (POSIX): :func:`restart_if_needed`, the first thing each entry point does | - |
+| `winpaths` | Windows extended-length (`\\?\`) path helpers so paths past 260 characters work everywhere | - |
 
 ### The snapshot tool (`git_remote_seafile/snapshot/`)
 
@@ -272,7 +273,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `snapshot.payload_history` | What older snapshots name that the kept ones do not, for `payload gc --payload-keep` | git_util, report, common, gitrun, payload_manifest, payload_upload |
 | `snapshot.payload_manifest` | The manifest, a snapshot's list of its large files: made, checked and read; and the cache of their hashes | client, climb, git_util, payload2, common, gitrun, hashing, payload_guards, payload_restore, payload_upload, prewrite, remote_ops |
 | `snapshot.payload_repair` | Repair of a damaged payload object, without deleting or renaming anything (ported from 0.10.18) | climb, git_util, common, payload_restore, payload_upload, remote_ops |
-| `snapshot.payload_restore` | Fetches the large files of a snapshot, checks each against its hash and puts it in place; also continues a restore that stopped | blob.store, client, client_base, git_util, listing, payload2, common, gitrun, mtimes, payload_guards, payload_manifest, payload_upload, remote_ops, restore_names, restore_only, runreport, still, url |
+| `snapshot.payload_restore` | Fetches the large files of a snapshot, checks each against its hash and puts it in place; also continues a restore that stopped | blob.store, client, client_base, git_util, listing, payload2, common, gitrun, mtimes, payload_guards, payload_manifest, payload_upload, remote_ops, restore_names, restore_only, runreport, still, url, winpaths |
 | `snapshot.payload_upload` | Finds, hashes and uploads the large files of a snapshot, and checks before and after the push that the server has them | client, climb, git_util, lists2, payload2, repolog, report, scratch, common, gitrun, payload_guards, payload_manifest, payload_repair, payload_restore, prewrite, profile, remote_ops, url |
 | `snapshot.placement` | Which files go to the large-file store and which to git: what the automatic rule did, and the measurements it rests on | payload2, payload_restore, payload_upload, remote_ops, run_settings, vault_store |
 | `snapshot.prewrite` | Writes git's loose objects several at a time before `git add`, and works out what there is to stage | climb, common, embedded, gitrun, payload_restore, remote_ops, stage |
@@ -299,15 +300,15 @@ Made from the code. The description is the first sentence of the module's docstr
 | `blob.cli_change` | `delete` and `undo` | cli_common, cli_put, cli_read, overlay, overlay_hk, overlay_ops, overlay_session |
 | `blob.cli_common` | What every overlay command shares: the printer, the machine, and small helpers | format_v1, metacache, names, overlay, overlay_ops, overlay_session, settings, store, client, git_util, snapshot.payload_guards, units, url |
 | `blob.cli_put` | `put`: the plan, the "already there" check and the write | cli_common, freshness, hashcache, names, opening, overlay, overlay_ops, overlay_put, overlay_session, progress, store, client, git_util, snapshot.prewrite, snapshot.stage |
-| `blob.cli_read` | `get` and `ls` | cli_common, names, overlay, overlay_ops, overlay_session, placement, recover, refs, store, client, git_util, snapshot.payload_restore, still |
+| `blob.cli_read` | `get` and `ls` | cli_common, names, overlay, overlay_ops, overlay_session, placement, recover, refs, store, client, git_util, still, winpaths |
 | `blob.cli_setup` | `init`, `migrate`, `root`, `config` and `free` | backup, cli_common, freshness, gcreport, names, overlay, overlay_hk, overlay_migrate, overlay_ops, overlay_put, overlay_session, pins, record, refs, settings, store, client, library_setup, upgrade2, url |
 | `blob.cli_status` | `status`, with `--verify` and `--repair` | batch_put, cache, cli_common, format_v1, metacache, overlay, overlay_hk, overlay_ops, overlay_put, overlay_session, pins, recover, refs, runs, settings, store, client, listing, snapshot.payload_guards |
 | `blob.format_v1` | The overlay store's format v1: every file kind, serialised and parsed | later |
 | `blob.freshness` | The freshness proof `gc` needs before it decides anything from a listing | store, client, listing |
 | `blob.gcreport` | `gc` in this version: a report, and nothing else | pins, store |
-| `blob.hashcache` | `put` does not read a file again when it cannot have changed | snapshot.payload_guards, snapshot.payload_manifest, snapshot.payload_restore, snapshot.payload_upload |
+| `blob.hashcache` | `put` does not read a file again when it cannot have changed | snapshot.payload_guards, snapshot.payload_manifest, snapshot.payload_upload, winpaths |
 | `blob.metacache` | The local cache of an overlay store's records and folder listings, stage 1 | - |
-| `blob.names` | Names: how a stored name is made from a path, and where a stored name may be restored | appdirs, git_util, snapshot.payload_restore, url |
+| `blob.names` | Names: how a stored name is made from a path, and where a stored name may be restored | appdirs, git_util, url, winpaths |
 | `blob.opening` | Opening a store, and whether the account's quota has room | cache, store, client, snapshot.payload_guards, units, url |
 | `blob.overlay` | The overlay store's core, as pure functions over a listing | format_v1, settings |
 | `blob.overlay_cli` | The commands of the overlay store | __init__, appdirs, cli_change, cli_common, cli_put, cli_read, cli_setup, cli_status, format_v1, names, overlay_hk, overlay_put, overlay_session, store, client, git_util, report, url, utf8_mode |

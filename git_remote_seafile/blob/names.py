@@ -397,7 +397,7 @@ def long_path(path: str) -> str:
     """*path* in Windows' extended-length form when it is near the 260-character limit (a machine that has not opted in to long paths fails on it otherwise); unchanged elsewhere."""
     if os.name != "nt" or len(path) < 248:
         return path
-    from ..snapshot.payload_restore import extended_path
+    from ..winpaths import extended_path
     return str(extended_path(Path(path)))
 
 

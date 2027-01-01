@@ -19,7 +19,8 @@ import stat
 from pathlib import Path
 from typing import Any, Callable
 
-from ..snapshot import payload_guards, payload_manifest, payload_restore, payload_upload
+from .. import winpaths
+from ..snapshot import payload_guards, payload_manifest, payload_upload
 
 CACHE_NAME = "put-hashes.json"
 ENTRIES_MAX = 500_000                  # past this only the files of the put in hand are kept: it is a cache
@@ -65,7 +66,7 @@ def forget(cache_file: Path, source: Path) -> None:
 def _candidate(path: Path) -> "tuple[Any, ...] | None":
     """The same fields payload's walk records for one file, or ``None`` (not a regular file, or gone)."""
     try:
-        st = os.lstat(payload_restore.extended_path(path))
+        st = os.lstat(winpaths.extended_path(path))
     except OSError:
         return None
     if not stat.S_ISREG(st.st_mode):
