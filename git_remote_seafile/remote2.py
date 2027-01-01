@@ -137,45 +137,50 @@ def _record(git_dir: Path, repo_id: str, repo_path: str, head: repolog.Head | No
     path = git_dir / _SEEN_FILE
     key = _key(repo_id, repo_path)
     lock_path = git_dir / (_SEEN_FILE + ".lock")
-    with lock_path.open("a+b") as lock:
-        _share_mode(git_dir, lock_path)
-        deadline = time.monotonic() + 5
-        while True:
+    try:
+        with lock_path.open("a+b") as lock:
+            _share_mode(git_dir, lock_path)
+            deadline = time.monotonic() + 5
+            while True:
+                try:
+                    cache._try_lock(lock.fileno())
+                    break
+                except (PermissionError, BlockingIOError) as exc:
+                    if time.monotonic() >= deadline:
+                        raise repolog.LogError(f"could not lock {path} to record this clone's log head ({exc})") from exc
+                    time.sleep(0.02)
+            data = _read_seen(path)
+            old = _observed(path, data, key)
+            if accepting is not None:
+                if old != accepting:
+                    raise repolog.LogError(_CHANGED)
+            elif old is not None and head is not None:
+                if old[0] == head.seq and old[1] != head.digest:
+                    raise repolog.LogRolledBack(f"this clone has already seen a different log entry at {head.seq}")
+                if advertising and old[0] > head.seq:
+                    raise repolog.LogRolledBack(f"this clone has seen entry {old[0]} since this listing began. Retry the fetch")
+                if old[0] >= head.seq:
+                    return
+            if head is None:
+                assert accepting is not None
+                del data[key]
+            else:
+                data[key] = [head.seq, head.digest]
+            temp = tempfile.NamedTemporaryFile(dir=git_dir, prefix=_SEEN_FILE + ".", suffix=".tmp", delete=False)
             try:
-                cache._try_lock(lock.fileno())
-                break
-            except (PermissionError, BlockingIOError) as exc:
-                if time.monotonic() >= deadline:
-                    raise repolog.LogError(f"could not lock {path} to record this clone's log head ({exc})") from exc
-                time.sleep(0.02)
-        data = _read_seen(path)
-        old = _observed(path, data, key)
-        if accepting is not None:
-            if old != accepting:
-                raise repolog.LogError(_CHANGED)
-        elif old is not None and head is not None:
-            if old[0] == head.seq and old[1] != head.digest:
-                raise repolog.LogRolledBack(f"this clone has already seen a different log entry at {head.seq}")
-            if advertising and old[0] > head.seq:
-                raise repolog.LogRolledBack(f"this clone has seen entry {old[0]} since this listing began. Retry the fetch")
-            if old[0] >= head.seq:
-                return
-        if head is None:
-            assert accepting is not None
-            del data[key]
-        else:
-            data[key] = [head.seq, head.digest]
-        temp = tempfile.NamedTemporaryFile(dir=git_dir, prefix=_SEEN_FILE + ".", suffix=".tmp", delete=False)
-        try:
-            with temp:
-                temp.write(json.dumps(data, sort_keys=True).encode("ascii"))
-                temp.flush()
-                os.fsync(temp.fileno())
-            _share_mode(git_dir, Path(temp.name))
-            os.replace(temp.name, path)
-        except OSError:
-            Path(temp.name).unlink(missing_ok=True)
-            raise
+                with temp:
+                    temp.write(json.dumps(data, sort_keys=True).encode("ascii"))
+                    temp.flush()
+                    os.fsync(temp.fileno())
+                _share_mode(git_dir, Path(temp.name))
+                os.replace(temp.name, path)
+            except OSError:
+                Path(temp.name).unlink(missing_ok=True)
+                raise
+    except PermissionError as exc:
+        raise repolog.LogError(
+            f"cannot record this clone's log head in {git_dir} ({exc}): check write permissions on {git_dir}"
+        ) from exc
 
 
 def remember_seen(git_dir: Path, repo_id: str, repo_path: str, head: repolog.Head) -> None:

@@ -846,6 +846,14 @@ class AnAccountAnswerThatNamesNoAccount(unittest.TestCase):
             self.assertNotIn("logged in", mock_out.getvalue(), body)
             self.assertIn("not a Seafile account object", mock_out.getvalue() + mock_err.getvalue(), body)
 
+    def test_unwind_on_termination_registers_sighup(self):
+        from git_remote_seafile import cli as cli_mod
+        registered: list[int] = []
+        with patch("git_remote_seafile.cli.signal.SIGHUP", 99, create=True), \
+                patch("git_remote_seafile.cli.signal.signal", side_effect=lambda sig, _h: registered.append(sig)):
+            cli_mod._unwind_on_termination()
+        self.assertIn(99, registered)
+
 
 if __name__ == "__main__":
     unittest.main()

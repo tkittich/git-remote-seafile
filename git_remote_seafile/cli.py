@@ -1258,7 +1258,7 @@ def _unwind_on_termination() -> None:
     def handler(signum: int, frame: Any) -> None:
         raise _Terminated(128 + signum)
 
-    for name in ("SIGTERM", "SIGBREAK"):
+    for name in ("SIGTERM", "SIGBREAK", "SIGHUP"):
         number = getattr(signal, name, None)
         if number is None:
             continue

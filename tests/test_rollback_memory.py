@@ -183,6 +183,16 @@ class SharedRepositoryMemory(unittest.TestCase):
             self.assertIn("permissions", said)
             self.assertNotIn("Delete the file", said)
 
+    def test_unwritable_git_dir_raises_log_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            git_dir = Path(tmp) / "ro.git"
+            git_dir.mkdir()
+            head = repolog.Head(2, "b" * 64, repolog.State(), 2)
+            with patch.object(Path, "open", side_effect=PermissionError(13, "Permission denied")):
+                with self.assertRaises(repolog.LogError) as caught:
+                    remote2.remember_seen(git_dir, "id", "/one", head)
+            self.assertIn("check write permissions", str(caught.exception))
+
 
 class LinkedWorktreeRecords(unittest.TestCase):
     """W306, W318: only release candidates wrote a record per worktree; the refusal must say what to do with one."""

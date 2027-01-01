@@ -1743,6 +1743,11 @@ M = [
     ('git_remote_seafile/snapshot/cli.py', '        if flag in cli_args.DEPRECATED_OPTIONS:\n            print(', '        if False:\n            print(', 'tests.test_snapshot_unused_options.DeprecatedOptionTests.test_each_deprecated_option_prints_a_note_and_does_not_trigger_exit_warnings'),
     ('git_remote_seafile/snapshot/cli.py', '        rebuild_index = bool(args.rebuild_index or args.rehash)', '        rebuild_index = bool(args.rebuild_index)', 'tests.test_advice_and_odd_settings.AVault.test_a_damaged_index_is_made_again_when_asked'),
     ('git_remote_seafile/snapshot/payload_cli.py', '    if previous.get("rule") != "auto":', '    if False:', 'tests.test_snapshot_payload.PayloadDefaultAndSafeguardTests.test_a_fresh_vault_is_refused_when_the_remote_used_another_rule'),
+    ('git_remote_seafile/git_util.py', '|out of diskspace', '', 'tests.test_git_util.AGitThatWasStopped.test_out_of_diskspace_is_recognized_as_stopped'),
+    ('git_remote_seafile/git_util.py', 'env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},', 'env=None,', 'tests.test_git_util.AGitThatWasStopped.test_filter_existing_objects_sets_git_no_lazy_fetch'),
+    ('git_remote_seafile/remote2.py', '    except PermissionError as exc:\n        raise repolog.LogError(\n            f"cannot record this clone\'s log head', '    except FileExistsError as exc:\n        raise repolog.LogError(\n            f"cannot record this clone\'s log head', 'tests.test_rollback_memory.SharedRepositoryMemory.test_unwritable_git_dir_raises_log_error', 'error_ok'),
+    ('git_remote_seafile/cli.py', 'for name in ("SIGTERM", "SIGBREAK", "SIGHUP"):', 'for name in ("SIGTERM", "SIGBREAK"):', 'tests.test_cli.AnAccountAnswerThatNamesNoAccount.test_unwind_on_termination_registers_sighup'),
+    ('git_remote_seafile/lfs.py', 'if rename_err is not None:', 'if False:', 'tests.test_lfs.TestLFSUploadAgainstTheStub.test_lfs_upload_surfaces_rename_error'),
 ]
 
 def main() -> None:

@@ -1484,6 +1484,23 @@ class AGitThatWasStopped(unittest.TestCase):
             self.assertIsNone(git_util.get_git_config("seafile.server"))
         self.assertIn("could not read the setting seafile.server", said.getvalue())
 
+    def test_out_of_diskspace_is_recognized_as_stopped(self):
+        self.assertTrue(git_util.was_stopped(128, "fatal: Out of diskspace"))
+
+    def test_filter_existing_objects_sets_git_no_lazy_fetch(self):
+        sha = "a" * 40
+        seen_envs: list[dict[str, str] | None] = []
+
+        def fake_comm(cmd, stdin_bytes, timeout, *, env=None):
+            seen_envs.append(env)
+            return f"{sha} blob 1\n".encode("utf-8"), b"", 0
+
+        with unittest.mock.patch.object(git_util, "_communicate", side_effect=fake_comm):
+            self.assertEqual(git_util.filter_existing_objects([sha]), [sha])
+        self.assertGreaterEqual(len(seen_envs), 1)
+        self.assertIsNotNone(seen_envs[-1])
+        self.assertEqual(seen_envs[-1]["GIT_NO_LAZY_FETCH"], "1")
+
 
 if __name__ == "__main__":
     unittest.main()

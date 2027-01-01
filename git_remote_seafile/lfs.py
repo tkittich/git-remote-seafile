@@ -333,9 +333,11 @@ class LFSTransferAgent:
                         reader.complete and reader.hexdigest() == oid)
                     if not vouched:
                         raise RuntimeError("the file changed while it was being uploaded; nothing was stored, push again")
+                rename_err: SeafileAPIError | None = None
                 try:
                     self.client.rename_entry(self.repo_id, f"{parent_dir}/{temp}", filename)
                 except SeafileAPIError as exc:          # the listing below says whether the object is there; the part stays ours to remove
+                    rename_err = exc
                     sys.stderr.write(f"Note: {exc}\n")
                 else:
                     temp = None                      # the rename took it: no part file of ours is left
@@ -351,9 +353,14 @@ class LFSTransferAgent:
             if after == "unknown":
                 raise RuntimeError(f"the object was uploaded and could not be confirmed ({self._unlisted}): push again")
             if after != "ok":
+                if rename_err is not None:
+                    raise RuntimeError(
+                        f"the server refused to place {filename} ({rename_err}); "
+                        "upload could not be confirmed, push again"
+                    )
                 raise RuntimeError(
                     f"the server accepted the upload but does not list {filename} as a file of "
-                    f"{local_size} bytes; nothing was stored, push again"
+                    f"{local_size} bytes; upload could not be confirmed, push again"
                 )
             last_bytes = throttle.last_bytes
             final_delta = local_size - last_bytes

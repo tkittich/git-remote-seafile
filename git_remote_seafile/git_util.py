@@ -291,7 +291,7 @@ class GitStopped(GitError, RuntimeError):
     """Git did not get to its answer: no time, memory or room on the disk, or somebody ended it.  It says nothing about what git was asked about: a good packfile was called damaged (W714)."""
 
 
-_NO_ROOM = re.compile("out of memory|cannot allocate memory|not enough memory|cannot be mapped|mmap failed|no space left|disk full|not enough space|too many open files|unable to create thread|disk quota exceeded", re.I)
+_NO_ROOM = re.compile("out of memory|cannot allocate memory|not enough memory|cannot be mapped|mmap failed|no space left|disk full|not enough space|too many open files|unable to create thread|disk quota exceeded|out of diskspace", re.I)
 
 
 def was_stopped(code: int, words: "str | bytes | None") -> bool:
@@ -591,7 +591,8 @@ def filter_existing_objects(shas: list[str] | str | None) -> list[str]:
 
     try:
         out, _, returncode = _communicate(
-            cmd, ("\n".join(candidates) + "\n").encode("utf-8"), limit
+            cmd, ("\n".join(candidates) + "\n").encode("utf-8"), limit,
+            env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},
         )
         if returncode != 0:
             return []

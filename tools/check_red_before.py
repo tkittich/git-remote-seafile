@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import argparse
 import ast
+import concurrent.futures
+import os
 import re
 import shutil
 import subprocess
@@ -71,7 +73,14 @@ def changes_code(parent: str, commit: str) -> bool:
     return any(not n.endswith((".md", ".txt")) for n in names)
 
 
-def check_commit(commit: str) -> tuple[list[str], list[str]]:
+def _run_one_test(tree: Path, test: str) -> tuple[str, bool]:
+    ran = subprocess.run([sys.executable, "-m", "unittest", f"tests.{test}"], cwd=tree,
+                         stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                         encoding="utf-8", errors="replace")
+    return test, ran.returncode != 0
+
+
+def check_commit(commit: str, *, jobs: int = 1) -> tuple[list[str], list[str]]:
     """``(tests that were red without the code, tests that were not)`` for one commit."""
     parent = _git("rev-parse", f"{commit}^").stdout.strip()
     commit = _git("rev-parse", commit).stdout.strip()
@@ -87,10 +96,9 @@ def check_commit(commit: str) -> tuple[list[str], list[str]]:
                 _git("checkout", parent, "--", path, cwd=tree)
         red: list[str] = []
         green: list[str] = []
-        for test in ids:
-            ran = subprocess.run([sys.executable, "-m", "unittest", f"tests.{test}"], cwd=tree,
-                                 capture_output=True, text=True, encoding="utf-8", errors="replace")
-            (red if ran.returncode != 0 else green).append(test)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+            for test, is_red in pool.map(lambda t: _run_one_test(tree, t), ids):
+                (red if is_red else green).append(test)
         return red, green
     finally:
         _git("worktree", "remove", "--force", str(tree), check=False)
@@ -102,6 +110,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("ref", nargs="?", default="HEAD")
     parser.add_argument("--since", help="check every commit in <since>..HEAD instead of one")
     parser.add_argument("--repo", type=Path, help="the repository to check (default: this one)")
+    parser.add_argument("-j", "--jobs", type=int, default=min(12, os.cpu_count() or 1),
+                        help="parallel test workers per commit (default: min(12, cpu_count))")
     args = parser.parse_args(argv)
     global ROOT
     if args.repo is not None:
@@ -110,7 +120,7 @@ def main(argv: list[str] | None = None) -> int:
                if args.since else [args.ref])
     not_red = 0
     for commit in commits:
-        red, green = check_commit(commit)
+        red, green = check_commit(commit, jobs=args.jobs)
         subject = _git("log", "-1", "--format=%h %s", commit).stdout.strip()
         if not red and not green:
             print(f"skip   {subject}  (no new test, or no code change)")
