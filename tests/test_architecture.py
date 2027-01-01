@@ -32,9 +32,7 @@ CROSSINGS = {
     ("blob.store", "snapshot.payload_upload"),
     ("cli", "snapshot.cli"),
     ("doctor2", "blob.store"),
-    ("remote2", "blob.cache"),
     ("remote2", "snapshot.gitrun"),
-    ("snapshot.lock", "blob.cache"),
     ("snapshot.payload_restore", "blob.store"),
     ("upgrade2", "snapshot.payload_guards"),
 }

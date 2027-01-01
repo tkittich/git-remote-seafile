@@ -22,6 +22,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from .. import filelock
 from ..git_util import write_atomic
 from . import refs
 
@@ -72,15 +73,7 @@ def _fsync_dir(path: Path) -> None:
         os.close(fd)
 
 
-def _try_lock(fd: int) -> None:
-    """Take an exclusive lock on the whole file without waiting; ``OSError`` when another holder has it."""
-    os.lseek(fd, 0, 0)
-    if sys.platform == "win32":
-        import msvcrt
-        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-    else:
-        import fcntl
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+_try_lock = filelock.try_lock
 
 
 def _lstat_mode(path: Path) -> int:
@@ -99,14 +92,7 @@ def _names_the_open_file(fd: int, path: Path) -> bool:
     return (held.st_dev, held.st_ino) == (named.st_dev, named.st_ino)
 
 
-def _unlock(fd: int) -> None:
-    os.lseek(fd, 0, 0)
-    if sys.platform == "win32":
-        import msvcrt
-        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-    else:
-        import fcntl
-        fcntl.flock(fd, fcntl.LOCK_UN)
+_unlock = filelock.unlock
 
 
 _UNREAD_LIMITS: "set[str]" = set()          # said once a run

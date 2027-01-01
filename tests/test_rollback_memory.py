@@ -91,11 +91,11 @@ class ConcurrentMemory(unittest.TestCase):
                 self.assertEqual(remote2.load_seen(self.folder, "id", "/one"), (2, self.head.digest))
 
     def test_a_busy_lock_refuses_without_changing_memory(self):
-        from git_remote_seafile.blob import cache
+        from git_remote_seafile import filelock
         args = self.folder, "id", "/one"
         remote2.remember_seen(*args, self.head)
         old = remote2.load_seen(*args)
-        with patch.object(cache, "_try_lock", side_effect=PermissionError("busy")), patch.object(remote2.time, "monotonic", side_effect=[0, 100]):
+        with patch.object(filelock, "try_lock", side_effect=PermissionError("busy")), patch.object(remote2.time, "monotonic", side_effect=[0, 100]):
             with self.assertRaisesRegex(repolog.LogError, "could not lock"):
                 remote2.remember_seen(*args, replace(self.head, seq=3))
         self.assertEqual(remote2.load_seen(*args), old)

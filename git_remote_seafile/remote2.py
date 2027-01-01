@@ -132,7 +132,7 @@ def _share_mode(git_dir: Path, target: Path) -> None:
 def _record(git_dir: Path, repo_id: str, repo_path: str, head: repolog.Head | None, *, accepting: tuple[int, str] | None = None, advertising: bool = False) -> None:
     # One lock per dictionary, not per remote. Keep the inode across replacements and
     # let the kernel release the lock even if the helper is killed during the write.
-    from .blob import cache
+    from . import filelock
 
     path = git_dir / _SEEN_FILE
     key = _key(repo_id, repo_path)
@@ -143,7 +143,7 @@ def _record(git_dir: Path, repo_id: str, repo_path: str, head: repolog.Head | No
             deadline = time.monotonic() + 5
             while True:
                 try:
-                    cache._try_lock(lock.fileno())
+                    filelock.try_lock(lock.fileno())
                     break
                 except (PermissionError, BlockingIOError) as exc:
                     if time.monotonic() >= deadline:

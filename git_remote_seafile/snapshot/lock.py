@@ -207,10 +207,10 @@ class VaultLock:
 
     @contextmanager
     def _reclaim_guard(self) -> Iterator[None]:
-        from ..blob import cache
+        from .. import filelock
 
         with (self.path.parent / "seafile-snapshot.reclaim").open("a+b") as guard:
-            cache._try_lock(guard.fileno())
+            filelock.try_lock(guard.fileno())
             yield
 
     def _remove_if_still(self, holder: "tuple[str, int, str | None] | None") -> bool:
