@@ -34,11 +34,13 @@ class ListingAnswerTests(unittest.TestCase):
         missing = listing.probe_folder(self.client, self.rid, "/no-such-dir")
         self.assertEqual(missing, listing.Absent())
 
-        with patch.object(self.client, "list_dir_checked", side_effect=SeafileAPIError("HTTP 500")):
+        err = SeafileAPIError("HTTP 500")
+        with patch.object(self.client, "list_dir_checked", side_effect=err):
             uncertain = listing.probe_folder(self.client, self.rid, "/present-dir")
         self.assertIsInstance(uncertain, listing.Unknown)
         assert isinstance(uncertain, listing.Unknown)
         self.assertIn("HTTP 500", uncertain.reason)
+        self.assertIs(uncertain.error, err)
 
     def test_probe_file_present_absent_unknown(self) -> None:
         found = listing.probe_file(self.client, self.rid, "/present-dir/hello.txt", max_bytes=1024)
@@ -47,11 +49,13 @@ class ListingAnswerTests(unittest.TestCase):
         missing = listing.probe_file(self.client, self.rid, "/present-dir/missing.txt", max_bytes=1024)
         self.assertEqual(missing, listing.Absent())
 
-        with patch.object(self.client, "get_file_bytes", side_effect=SeafileAPIError("HTTP 503")):
+        err = SeafileAPIError("HTTP 503")
+        with patch.object(self.client, "get_file_bytes", side_effect=err):
             uncertain = listing.probe_file(self.client, self.rid, "/present-dir/hello.txt", max_bytes=1024)
         self.assertIsInstance(uncertain, listing.Unknown)
         assert isinstance(uncertain, listing.Unknown)
         self.assertIn("HTTP 503", uncertain.reason)
+        self.assertIs(uncertain.error, err)
 
 
 if __name__ == "__main__":

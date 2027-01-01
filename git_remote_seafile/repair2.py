@@ -17,7 +17,7 @@ from . import fence2, lists2, numbering, payload2, push2, remote2, repolog
 from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient
 from . import git_util
 from .git_util import create_packfile, get_git_dir, remove_tree, run_git, run_git_checked
-from .listing import agreed_entries, file_sizes, folder_entries, judged, listed_size
+from .listing import Absent, agreed_entries, file_sizes, judged, listed_size, Present, probe_folder, Unknown
 from .leftovers import leftover_folders, packs_left_in
 from .packs import is_valid_pack_name
 from . import upgrade2
@@ -137,13 +137,15 @@ def _wrong_lists(client: SeafileClient, repo_id: str, base: str, head: repolog.H
 
 def _listed_folder(client: SeafileClient, repo_id: str, path: str) -> "list[Any]":
     """What a folder that is there holds.  "It is not there" is not "it is empty": an index built from that would leave its files to ``gc`` (W363), and a missing pack folder is not every pack lost (W378)."""
-    try:
-        entries = folder_entries(client, repo_id, path)
-    except ListedButUnreadableError as exc:
-        raise CannotTell(f"{path} is listed but could not be read; nothing was changed: run repair again") from exc
-    if entries is None:
+    ans = probe_folder(client, repo_id, path)
+    if isinstance(ans, Absent):
         raise FolderGone(path)
-    return entries
+    if isinstance(ans, Unknown):
+        if isinstance(ans.error, ListedButUnreadableError):
+            raise CannotTell(f"{path} is listed but could not be read; nothing was changed: run repair again") from ans.error
+        raise ans.error or SeafileAPIError(ans.reason)
+    assert isinstance(ans, Present)
+    return ans.value
 
 
 def _agreed_folder(client: SeafileClient, repo_id: str, path: str) -> "list[Any]":

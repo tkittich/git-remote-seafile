@@ -20,7 +20,7 @@ from .client import (
     SeafilePermanentError,
     MAX_TEXT_FILE_BYTES,
 )
-from .listing import file_of, folder_entries, folder_is_there_in_parent
+from .listing import Absent, file_of, folder_is_there_in_parent, probe_folder, Unknown
 from .packs import (
     check_remote_has_packs,
     fetch_and_install_pack,
@@ -461,11 +461,13 @@ class RemoteHelper:
         where = f"'{self.repo_path}' in library '{self.library_name}'"
         if self.path_defaulted:
             where += f" (the default: {mask_url(self.raw_url)} names no folder)"
-        listed = folder_entries(self.client, self.repo_id, self.repo_path)
-        if listed is None:
+        ans = probe_folder(self.client, self.repo_id, self.repo_path)
+        if isinstance(ans, Unknown):
+            raise ans.error or SeafileAPIError(ans.reason)
+        if isinstance(ans, Absent):
             found = f"there is no folder {where}"
-        elif listed:
-            names = sorted(str(e.get("name")) for e in listed)
+        elif ans.value:
+            names = sorted(str(e.get("name")) for e in ans.value)
             found = f"there is no git repository in the folder {where}, which holds {shown(', '.join(names[:3]))}" + (f" and {len(names) - 3} more" if len(names) > 3 else "")
         else:
             found = f"the folder {where} is empty"

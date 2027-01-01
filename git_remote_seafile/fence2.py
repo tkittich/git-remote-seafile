@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any, Iterable
 from . import numbering
 from .client_base import STORE_MARKER
 from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient
-from .listing import agreed_entries, entries_of, file_of, judged
+from .listing import Absent, agreed_entries, entries_of, judged, Present, probe_file, Unknown
 
 if TYPE_CHECKING:
     from . import repolog
@@ -165,7 +165,13 @@ def take_lock_file(client: SeafileClient, repo_id: str, repo_path: str) -> "bool
         if not client.server_time_measured or client.get_server_time() < lock.ends:          # this machine's clock must not decide that an old push is over
             return None
     client.upload_file(repo_id, base or "/", LOCK_FILE, LOCK_BODY, replace=lock is not None)
-    return True if file_of(client, repo_id, path, max_bytes=65536) == LOCK_BODY else None
+    ans = probe_file(client, repo_id, path, max_bytes=65536)
+    if isinstance(ans, Unknown):
+        raise ans.error or SeafileAPIError(ans.reason)
+    if isinstance(ans, Absent):
+        return None
+    assert isinstance(ans, Present)
+    return True if ans.value == LOCK_BODY else None
 
 
 def put_ticket(client: SeafileClient, repo_id: str, repo_path: str) -> bool:
