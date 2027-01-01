@@ -25,20 +25,17 @@ VERIFY = ["payload", "verify", "all", "--remote", "r"]
 
 #: (mode line, mode named in the message, the options refused there with a value that parses)
 REFUSED = (
-    (DRILL, "drill", [("--no-payload",), ("--payload-auto-ratio", "0.5"),
-                                ("--payload-skip-changing",)]),
-    (RESTORE, "restore", [("--payload-rehash",)]),
+    (DRILL, "drill", [("--no-payload",), ("--payload-skip-changing",)]),
+    (RESTORE, "restore", [("--rehash",)]),
     (["status"], "status", [("--message", "hi"), ("--allow-low-disk",)]),
     (["maintain"], "maintain", [("--remote", "r"), ("--branch", "b"), ("--allow-low-disk",),
-                                    ("--payload-rehash",)]),
-    (GC, "payload gc", [("--source", "s"), ("--branch", "b"), ("--code-remote", "c"), ("--default-excludes",),
-                          ("--message", "m"), ("--no-object-compression",),
-                          ("--rebuild-index",)]),
-    (VERIFY, "payload verify", [("--source", "s"), ("--branch", "b"), ("--code-remote", "c"),
+                                    ("--rehash",)]),
+    (GC, "payload gc", [("--source", "s"), ("--branch", "b"), ("--default-excludes",),
+                          ("--message", "m"), ("--rehash",)]),
+    (VERIFY, "payload verify", [("--source", "s"), ("--branch", "b"),
                                   ("--default-excludes",), ("--message", "m"),
-                                  ("--no-object-compression",), ("--rebuild-index",)]),
-    (["--no-push"], "--no-push", [("--payload-auto-ratio", "0.5"),
-                                  ("--payload-skip-changing",), ("--payload-rehash",)]),
+                                  ("--rehash",)]),
+    (["--no-push"], "--no-push", [("--payload-skip-changing",)]),
 )
 
 
@@ -64,9 +61,9 @@ class UnusedOptionTests(unittest.TestCase):
         self.assertNotIn("will be refused from 0.11", text)
 
     def test_a_refused_option_names_the_commands_that_read_it(self):
-        rc, text = _main(*RESTORE, "--payload-rehash")
+        rc, text = _main(*RESTORE, "--rehash")
         self.assertEqual(rc, snap.EXIT_USAGE)
-        self.assertIn("--payload-rehash does not apply to restore (it is an option of: snapshot)", text)
+        self.assertIn("--rehash does not apply to restore (it is an option of: snapshot)", text)
         rc, text = _main("--ref", "x")
         self.assertIn("--ref does not apply to snapshot (it is an option of: restore, drill)", text)
 
@@ -84,7 +81,7 @@ class UnusedOptionTests(unittest.TestCase):
             [*GC, "--vault", "v", "--allow-low-disk", "--payload-keep", "2"],
             [*RESTORE, "--ref", "x", "--allow-low-disk"],
             ["--no-push"],
-            ["--remote", "r", "--payload-rehash", "--message", "m"],
+            ["--remote", "r", "--rehash", "--message", "m"],
         ):
             with self.subTest(argv=argv):
                 snap.validate_args(snap.parse_args(argv))
@@ -99,6 +96,15 @@ class RemovedOptionTests(unittest.TestCase):
                     snap.parse_args(["--no-push", flag])
                 self.assertEqual(caught.exception.code, snap.EXIT_USAGE)
                 self.assertIn(f"{flag} was removed in 0.12", err.getvalue())
+
+    def test_an_option_removed_in_013_says_what_happens_now(self):
+        for flag in snap.cli_args.REMOVED_OPTIONS_013:
+            with self.subTest(flag=flag):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as caught:
+                    snap.parse_args(["--no-push", flag])
+                self.assertEqual(caught.exception.code, snap.EXIT_USAGE)
+                self.assertIn(f"{flag} was removed in 0.13", err.getvalue())
 
 class RetiredOptionTests(unittest.TestCase):
     """The options that only tuned a run are accepted by every command and said, so that a scheduled task that passes one goes on."""
@@ -153,36 +159,16 @@ class DeprecatedOptionTests(unittest.TestCase):
             subprocess.run(["git", "-C", str(vault), "config", "user.name", "t"], check=True)
             subprocess.run(["git", "-C", str(vault), "config", "user.email", "t@t.invalid"], check=True)
             for flag, value in (
-                ("--no-object-compression", []),
-                ("--record-mtimes", []),
-                ("--no-record-mtimes", []),
-                ("--rebuild-index", []),
-                ("--payload-rehash", []),
                 ("--source", [str(src)]),
-                ("--code-remote", ["origin"]),
                 ("--payload-min-size", ["1M"]),
-                ("--payload-auto-ratio", ["0.5"]),
             ):
                 with self.subTest(flag=flag):
-                    # Use --no-push (or dry-run / status) so it exercises run_command's Note loop without needing a server.
-                    if flag in ("--code-remote", "--payload-min-size", "--payload-auto-ratio", "--payload-rehash", "--no-object-compression"):
-                        if flag == "--code-remote":
-                            subprocess.run(["git", "-C", str(src), "init", "-q"], check=True)
-                            subprocess.run(["git", "-C", str(src), "remote", "add", "origin", str(pathlib.Path(tmp) / "origin.git")], check=True)
-                        cmd = ["status", flag, *value, "--vault", str(vault), "--exit-warnings"]
-                        if flag != "--source":
-                            cmd.append(str(src))
+                    if flag == "--payload-min-size":
+                        cmd = ["status", flag, *value, "--vault", str(vault), "--exit-warnings", str(src)]
                     else:
                         cmd = ["--no-push", flag, *value, "--vault", str(vault), "--exit-warnings"]
-                        if flag != "--source":
-                            cmd.append(str(src))
-                    if flag in ("--payload-rehash", "--no-object-compression"):
-                        # status does not read --payload-rehash/--no-object-compression, so test via validate_args/run_command up to Note
-                        rc, text = _main(*cmd)
-                        self.assertEqual(rc, snap.EXIT_USAGE)
-                    else:
-                        rc, text = _main(*cmd)
-                        self.assertEqual(rc, 0, text)
+                    rc, text = _main(*cmd)
+                    self.assertEqual(rc, 0, text)
                     self.assertIn(f"Note: {flag} is deprecated and will be removed in 0.13:", text)
 
     def test_rehash_works_with_no_push_and_remembered_mtimes_zero_prints_note(self):
@@ -196,9 +182,6 @@ class DeprecatedOptionTests(unittest.TestCase):
             subprocess.run(["git", "init", "-q", str(vault)], check=True)
             subprocess.run(["git", "-C", str(vault), "config", "user.name", "t"], check=True)
             subprocess.run(["git", "-C", str(vault), "config", "user.email", "t@t.invalid"], check=True)
-            rc, text = _main(str(src), "--vault", str(vault), "--no-push", "--no-record-mtimes", "--exit-warnings")
-            self.assertEqual(rc, 0, text)
-            self.assertIn("Note: --no-record-mtimes is deprecated", text)
             subprocess.run(["git", "-C", str(vault), "config", "snapshot.mtimes", "0"], check=True)
             rc, text = _main(str(src), "--vault", str(vault), "--no-push", "--rehash", "--exit-warnings")
             self.assertEqual(rc, 0, text)

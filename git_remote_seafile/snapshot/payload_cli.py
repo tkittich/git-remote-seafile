@@ -98,14 +98,6 @@ def payload_conflicts(args: argparse.Namespace) -> list[str]:
             "only on the server, so a snapshot that is not pushed would reference files "
             "that were never uploaded"
         )
-    if args.payload_auto_ratio is not None:
-        if isinstance(args.payload_auto_ratio, float) and not 0 < args.payload_auto_ratio <= 1:
-            problems.append("--payload-auto-ratio must be above 0 and at most 1")
-        if args.no_payload or (
-            args.payload_min_size is not None and args.payload_min_size.strip().lower() != "auto"
-        ):
-            problems.append("--payload-auto-ratio only applies to the auto rule "
-                            "(--payload-min-size auto)")
     return problems
 
 
@@ -167,8 +159,7 @@ def remember_payload_value(vault: Path, value: str | None, *, dry_run: bool) -> 
 
 #: the options of a snapshot run that act only on large files: attribute -> spelling.  A new ``--payload-*`` option of a snapshot run goes here or says why not
 #: (tests/test_snapshot_flag_coverage.py).
-NEEDS_PAYLOAD = {"payload_rehash": "--payload-rehash", "payload_skip_changing": "--payload-skip-changing",
-                 "payload_auto_ratio": "--payload-auto-ratio"}
+NEEDS_PAYLOAD = {"payload_skip_changing": "--payload-skip-changing"}
 
 
 def warn_payload_options_without_payload(args: Any, min_size: "int | None") -> None:
@@ -178,19 +169,6 @@ def warn_payload_options_without_payload(args: Any, min_size: "int | None") -> N
     for name, flag in NEEDS_PAYLOAD.items():
         if getattr(args, name, None) not in (None, False):
             print(f"Note: {flag} did nothing: large-file (payload) mode is off for this run")          # not a Warning: nothing is at risk, and a standing command would fail for ever
-
-
-def parse_ratio_argument(text: str) -> float | str:
-    """``--payload-auto-ratio``: a ratio above 0 and at most 1, or ``measure``."""
-    if text.strip().lower() == "measure":
-        return "measure"
-    try:
-        value = float(text)
-    except ValueError:
-        raise argparse.ArgumentTypeError(
-            f"not a ratio: {text!r} (a number above 0 and at most 1, or 'measure')"
-        ) from None
-    return value
 
 
 def resolve_payload_ratio(value: float | str | None, vault: Path) -> float:

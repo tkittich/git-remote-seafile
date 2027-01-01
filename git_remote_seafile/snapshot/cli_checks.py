@@ -14,7 +14,6 @@ from typing import Any
 from . import common
 from . import vault_store
 from . import stage
-from . import mtimes
 from . import payload_gc_run
 from . import payload_cli
 from . import remote_ops
@@ -81,8 +80,7 @@ def local_snapshot_problems(args: argparse.Namespace) -> list[str]:
     if args.mode != "snapshot" or not args.no_push:
         return []
     given: tuple[tuple[str, Any], ...] = (
-        ("--payload-auto-ratio", args.payload_auto_ratio is not None),
-        ("--payload-skip-changing", args.payload_skip_changing), ("--payload-rehash", args.payload_rehash),
+        ("--payload-skip-changing", args.payload_skip_changing),
     )
     return [f"{flag} does not apply to --no-push" for flag, value in given if value]
 
@@ -129,7 +127,6 @@ def validate_args(args: argparse.Namespace) -> None:
     problems: list[str] = (
         options_for_other_commands(args)
         + payload_gc_run.payload_gc_conflicts(args) + payload_cli.payload_conflicts(args)
-        + mtimes.mtimes_conflicts(args)
         + local_snapshot_problems(args) + requires_remote(args)
     )
     # Missing operands are a wrong command line too: exit 2, not the 1 of a failed run (fable-E3).
@@ -146,21 +143,6 @@ def validate_args(args: argparse.Namespace) -> None:
     if args.mode == "snapshot" and args.no_push:
         if args.remote:
             problems.append("--no-push and --remote contradict each other")
-        if args.no_object_compression:
-            # The raw profile is the vault's: written, every later scheduled run stored
-            # its objects uncompressed (review 06cc623, glm G4.1, gemini G4.1a), and a
-            # --no-push run remembers nothing (SNAPSHOT section 4).
-            problems.append(
-                "--no-object-compression sets the vault's profile for every later run, which "
-                "a --no-push run does not change; run it with a push, or drop --no-push"
-            )
-        if args.code_remote:
-            # Only the typed flag: a remembered code remote under --no-push is a
-            # default, and is skipped without complaint.
-            problems.append(
-                "--code-remote pushes the source repository, which --no-push "
-                "forbids; drop one of them"
-            )
     if (
         args.source is not None
         and args.source_positional is not None
@@ -269,7 +251,7 @@ def resolve_snapshot_settings(
                     "you can read.",
                     flush=True,
                 )
-        code_remote = args.code_remote or remembered.get("code_remote")
+        code_remote = remembered.get("code_remote")
 
     args.excludes_known = frozenset(map(str, remembered.get("exclude") or [])), bool(remembered.get("default_excludes"))
     first_run.offer_default_excludes(args, source, vault, remembered)

@@ -13,6 +13,7 @@ import json
 import os
 import pathlib
 import random
+import subprocess
 import sys
 import unittest
 import unittest.mock
@@ -67,7 +68,9 @@ class TestStatusCountsWhatTheNextSnapshotChanges(_SnapshotFixture):
                 src = self.tmp / f"status-src-{seed}"
                 vault = self.tmp / f"status-vault-{seed}"
                 generate(src, seed)
-                rc, out, err = self.run_tool("--source", src, "--vault", vault, "--no-push", "--record-mtimes")
+                subprocess.run(["git", "init", "-q", str(vault)], check=True)
+                subprocess.run(["git", "-C", str(vault), "config", "snapshot.mtimes", "1"], check=True)
+                rc, out, err = self.run_tool("--source", src, "--vault", vault, "--no-push")
                 self.assertEqual(rc, 0, f"seed {seed}: snapshot failed\n{out}\n{err}")
                 before = {
                     path: data for path, data in _files(src).items()

@@ -200,15 +200,16 @@ def run_command(args: argparse.Namespace) -> int:
             args.payload_min_size, vault, remote=remote, no_push=args.no_push,
             no_payload=args.no_payload,
         )
-        payload_ratio = payload_cli.resolve_payload_ratio(args.payload_auto_ratio, vault)
+        adopted_ratio: float | str | None = None
+        payload_ratio = payload_cli.resolve_payload_ratio(None, vault)
         payload_survey = payload_upload.new_survey()
         payload_min, payload_candidates, payload_rule = payload_cli.plan_payload(
             args.payload_min_size, remote, source, exclude,
-            ratio=payload_ratio, ratio_typed=args.payload_auto_ratio is not None,
+            ratio=payload_ratio, ratio_typed=False,
             survey=payload_survey, size_typed=size_typed, before_walk=before_walk,
         )
         tuning_kind = placement.tuning_mode(
-            args.payload_auto_ratio, vault, dry_run=args.dry_run,
+            None, vault, dry_run=args.dry_run,
             auto_rule=payload_rule == "auto" and bool(payload_min), remote=remote,
             has_history=(vault / ".git").exists()
             and branches.current_tip(vault / ".git", source, branch) is not None,
@@ -225,7 +226,7 @@ def run_command(args: argparse.Namespace) -> int:
                 payload_survey = payload_upload.new_survey()
                 payload_min, payload_candidates, payload_rule = payload_cli.plan_payload(
                     args.payload_min_size, remote, source, exclude,
-                    ratio=payload_ratio, ratio_typed=args.payload_auto_ratio is not None,
+                    ratio=payload_ratio, ratio_typed=False,
                     survey=payload_survey, sampled=band, size_typed=size_typed,
                 )
         before_walk()          # without large-file mode nothing has walked yet
@@ -246,7 +247,7 @@ def run_command(args: argparse.Namespace) -> int:
                 payload_survey, payload_candidates, payload_ratio, source, vault_config
             ):
                 print(line, flush=True)
-        rebuild_index = bool(args.rebuild_index or args.rehash)
+        rebuild_index = bool(args.rehash)
         if not args.dry_run:
             # A preview writes nothing -- not even the byte-exactness config
             # and the inherited identity.  Those writes were safe-looking but
@@ -261,11 +262,8 @@ def run_command(args: argparse.Namespace) -> int:
             vault_store.ensure_byte_exact(vault, git_dir, vault_config=vault_config)
             vault_store.ensure_case_rule(vault, git_dir, source, vault_config, exclude)
             vault_store.say_if_modes_are_lost(vault_config)
-            if args.no_object_compression:
-                profile.apply_large_payload_profile(vault, git_dir)
-            else:
-                profile.choose_profile(vault, git_dir, source, exclude, vault_config,
-                               write=not args.no_push, skip=payload_skip or None)
+            profile.choose_profile(vault, git_dir, source, exclude, vault_config,
+                           write=not args.no_push, skip=payload_skip or None)
         else:
             # The identity *check* still runs on a preview (failing early
             # beats a commit-tree traceback), read-only: a dry run writes nothing
@@ -274,9 +272,8 @@ def run_command(args: argparse.Namespace) -> int:
             # The one thing a preview does write: it stages, and a later run takes what it staged as it is, converted line endings and LFS pointers included (W369).
             vault_store.ensure_byte_exact(vault, git_dir, vault_config=vault_config)
             vault_store.note_case_rule_unapplied(vault, source, vault_config, exclude)
-            if not args.no_object_compression:
-                profile.choose_profile(vault, git_dir, source, exclude, vault_config, write=False,
-                               skip=payload_skip or None)
+            profile.choose_profile(vault, git_dir, source, exclude, vault_config, write=False,
+                           skip=payload_skip or None)
         # Free what a killed earlier run left behind first, under the vault
         # lock: it can be tens of GiB, and the free-space check that follows is
         # only honest once it is gone.
@@ -361,13 +358,13 @@ def run_command(args: argparse.Namespace) -> int:
                     payload_min=payload_min, payload_rule=payload_rule,
                     payload_ratio=payload_ratio, payload_candidates=payload_candidates,
                     ratio_remembered=payload_cli.vault_remembers_ratio(vault),
-                    ratio_typed=args.payload_auto_ratio is not None,
+                    ratio_typed=False,
                     size_typed=size_typed,
                     payload_min_size=args.payload_min_size,
                 )
                 if adopted is not None:
                     (payload_min, payload_candidates, payload_rule, payload_ratio,
-                     args.payload_min_size, args.payload_auto_ratio, payload_default) = adopted
+                     args.payload_min_size, adopted_ratio, payload_default) = adopted
                     payload_skip = frozenset(payload_candidates)
 
             # A dry run stops one step before the branch move, so it does not
@@ -382,8 +379,8 @@ def run_command(args: argparse.Namespace) -> int:
                 dry_run=args.dry_run, rule=payload_rule,
                 ratio=payload_ratio,
                 ratio_remembered=payload_cli.vault_remembers_ratio(vault),
-                ratio_typed=args.payload_auto_ratio is not None,
-                rehash=bool(args.payload_rehash or args.rehash), from_default=payload_default,
+                ratio_typed=adopted_ratio is not None,
+                rehash=bool(args.rehash), from_default=payload_default,
                 skip_changing=args.payload_skip_changing,
             )
             embedded_report: list[tuple[str, int]] = []
@@ -588,9 +585,8 @@ def run_command(args: argparse.Namespace) -> int:
         if not args.dry_run:          # changes no setting a later run acts on, so a --no-push run writes it too
             stage.note_unmatched(vault, getattr(args, "typed_excludes", []))
         payload_cli.remember_payload_value(vault, args.payload_min_size, dry_run=frozen)
-        payload_cli.remember_payload_ratio(vault, args.payload_auto_ratio, dry_run=frozen)
+        payload_cli.remember_payload_ratio(vault, adopted_ratio, dry_run=frozen)
         placement.remember_tuning(vault, payload_tuning, dry_run=frozen)
-        mtimes.remember_record_mtimes(vault, args, dry_run=frozen)
         if not args.no_push:
             run_settings.remember_settings(
                 vault,

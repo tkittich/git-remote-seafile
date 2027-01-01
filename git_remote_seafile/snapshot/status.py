@@ -199,7 +199,7 @@ def status_command(
     if payload_value is None:
         payload_mode = "off"
     elif payload_value == "auto":
-        payload_mode = f"auto (ratio {payload_cli.resolve_payload_ratio(args.payload_auto_ratio, vault):.2f})"
+        payload_mode = f"auto (ratio {payload_cli.resolve_payload_ratio(None, vault):.2f})"
     elif payload_upload.parse_size(payload_value) == 0:
         payload_mode = "off"      # --no-payload, a size of 0, or a remembered 0 (gemini-S3-4); junk raises
     else:

@@ -332,7 +332,7 @@ class TimesThatCannotBeRecorded(_Run):
             os.utime(self.src / name, ns=(far, far))
         if (self.src / "large.dat").stat().st_mtime_ns != far:
             self.skipTest("this disk cannot hold such a time")
-        said = self.run_well("--record-mtimes")
+        said = self.run_well()
         self.assertIn("1 file(s) have a time before 1970 or after 2115", said)
         self.assertIn("1 large file(s) have a time before 1970 or after 2115, for example large.dat", said)
 

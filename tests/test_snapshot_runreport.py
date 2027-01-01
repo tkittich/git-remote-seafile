@@ -471,24 +471,24 @@ class RestoreDrillTests(_ReportFixture):
     def test_the_drill_refuses_the_flags_of_a_snapshot_run(self):
         """gemini-4-hydrogen-2-E3: each of these was accepted and ignored."""
         rc, out, err = self.run_tool(
-            "drill", "--remote", self.remote, "--payload-min-size", "64M", "--record-mtimes")
+            "drill", "--remote", self.remote, "--payload-min-size", "64M", "--rehash")
         self.assertEqual(rc, snap.EXIT_USAGE, out + err)
-        for flag in ("--payload-min-size", "--record-mtimes"):
+        for flag in ("--payload-min-size", "--rehash"):
             self.assertIn(f"{flag} does not apply to drill", err)
 
     def test_the_drill_refuses_the_rest_of_the_snapshot_flags_too(self):
         """fable-S4-14: deleting any of these rows left the test above green."""
         rc, out, err = self.run_tool(
-            "drill", "--remote", self.remote, "--payload-rehash", "--no-object-compression", "--no-record-mtimes")
+            "drill", "--remote", self.remote, "--rehash", "--payload-skip-changing", "--message", "m")
         self.assertEqual(rc, snap.EXIT_USAGE, out + err)
-        for flag in ("--payload-rehash", "--no-object-compression", "--no-record-mtimes"):
+        for flag in ("--rehash", "--payload-skip-changing", "--message"):
             self.assertIn(f"{flag} does not apply to drill", err)
 
     def test_status_refuses_the_flags_of_a_snapshot_run(self):
         rc, out, err = self.run_tool(
-            "status", "--message", "m", "--payload-rehash")
+            "status", "--message", "m", "--rehash")
         self.assertEqual(rc, snap.EXIT_USAGE, out + err)
-        for flag in ("--message", "--payload-rehash"):
+        for flag in ("--message", "--rehash"):
             self.assertIn(f"{flag} does not apply to status", err)
 
     def test_the_drill_needs_a_remote_and_a_sane_count(self):

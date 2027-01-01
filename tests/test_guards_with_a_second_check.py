@@ -53,14 +53,16 @@ class APayloadVaultWithoutItsFlag(_PayloadFixture):
         subprocess.run(["git", "init", "-q", "--bare", str(code)], check=True, capture_output=True)
         _git(self.src, "remote", "add", "code", str(code))
         _git(self.src, "push", "-q", "-u", "code", "main")
-        rc, out, err = self.snapshot("--code-remote", "code")
+        subprocess.run(["git", "init", "-q", str(self.vault)], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(self.vault), "config", "snapshot.coderemote", "code"], check=True, capture_output=True)
+        rc, out, err = self.snapshot()
         self.assertEqual(rc, 0, out + err)
         pushed = subprocess.run(["git", "-C", str(code), "for-each-ref"], check=True, capture_output=True).stdout
         self.assertTrue(pushed)
         (self.src / "small.txt").write_bytes(b"changed\n")
         _git(self.src, "commit", "-qam", "more")
         with patch.object(snap.payload_cli, "plan_payload", return_value=(None, {}, None)):          # as every run that ends up with no payload rule
-            rc, out, err = self.run_tool(self.src, "--vault", self.vault, "--remote", self.remote, "--code-remote", "code")
+            rc, out, err = self.run_tool(self.src, "--vault", self.vault, "--remote", self.remote)
         self.assertNotEqual(rc, 0)
         self.assertIn("would stage them into git instead", out + err)
         self.assertEqual(subprocess.run(["git", "-C", str(code), "for-each-ref"], check=True, capture_output=True).stdout, pushed)

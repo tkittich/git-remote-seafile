@@ -274,24 +274,22 @@ def command_list() -> str:
 #: Options that were deprecated in 0.12.1 and will be removed in 0.13: flag -> (argparse kwargs, replacement advice).
 #: Hidden from ``--help`` and accepted with a ``Note:`` so scheduled jobs keep working.
 DEPRECATED_OPTIONS: dict[str, tuple[dict[str, Any], str]] = {
-    "--no-object-compression": (
-        {"action": "store_true"},
-        "auto-detected from the tree; set with 'git -C <vault> config core.compression 0' if needed",
-    ),
-    "--record-mtimes": ({"action": "store_true"}, "modification times are recorded by default"),
-    "--no-record-mtimes": ({"action": "store_true"}, "modification times are recorded by default"),
-    "--rebuild-index": ({"action": "store_true"}, "use --rehash instead"),
-    "--payload-rehash": ({"action": "store_true"}, "use --rehash instead"),
     "--source": ({"type": Path, "default": None}, "pass SOURCE as a positional argument instead"),
-    "--code-remote": ({"default": None}, "run 'git push <remote>' before 'git seafile-snapshot' instead"),
     "--payload-min-size": (
         {"metavar": "SIZE|auto", "nargs": "?", "const": "auto", "default": None},
         "large-file mode is automatic; pass --no-payload to disable it",
     ),
-    "--payload-auto-ratio": (
-        {"type": payload_cli.parse_ratio_argument, "default": None, "metavar": "R|measure"},
-        "large-file mode is automatic and adopts the remote's setting",
-    ),
+}
+
+#: Options deprecated in 0.12.1 and removed in 0.13: flag -> replacement advice.
+REMOVED_OPTIONS_013: dict[str, str] = {
+    "--no-object-compression": "auto-detected from the tree; set with 'git -C <vault> config core.compression 0' if needed",
+    "--record-mtimes": "modification times are recorded by default",
+    "--no-record-mtimes": "modification times are recorded by default",
+    "--rebuild-index": "use --rehash instead",
+    "--payload-rehash": "use --rehash instead",
+    "--code-remote": "run 'git push <remote>' before 'git seafile-snapshot' instead",
+    "--payload-auto-ratio": "large-file mode is automatic and adopts the remote's setting",
 }
 
 
@@ -390,6 +388,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         flag = token.split("=", 1)[0]
         if flag in REMOVED_OPTIONS:
             build_parser(mode).error(f"{flag} was removed in 0.12: {REMOVED_OPTIONS[flag]}")
+        if flag in REMOVED_OPTIONS_013:
+            build_parser(mode).error(f"{flag} was removed in 0.13: {REMOVED_OPTIONS_013[flag]}")
         if flag in subcommands.OLD_FLAGS:
             build_parser(mode).error(
                 f"{flag} was removed in 0.12: it is the command `git seafile-snapshot {subcommands.OLD_FLAGS[flag]}`")

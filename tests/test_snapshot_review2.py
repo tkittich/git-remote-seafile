@@ -239,7 +239,7 @@ class OnlyACopyOutOfUseIsWhole(_PayloadFixture):
         self.assertEqual(self.snapshot()[0], 0)
         first = self.object_key(self.big1)
         self.files()[first] = self.big1[:-1]
-        self.assertEqual(self.snapshot("--payload-rehash")[0], 0)
+        self.assertEqual(self.snapshot("--rehash")[0], 0)
         second = next(k for k in self.files() if _sha(self.big1) in k and k != first)
         self.files()[first] = bytes([self.big1[0] ^ 1]) + self.big1[1:]
         real = payload_restore.live_paths

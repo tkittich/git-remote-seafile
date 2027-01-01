@@ -35,13 +35,6 @@ def mtimes_path() -> str:
     return f"{payload_upload.PAYLOAD_RESERVED_DIR}/{_MTIMES_NAME}"
 
 
-def mtimes_conflicts(args: argparse.Namespace) -> list[str]:
-    problems: list[str] = []
-    if args.record_mtimes and args.no_record_mtimes:
-        problems.append("--record-mtimes and --no-record-mtimes contradict each other")
-    return problems
-
-
 def parent_has_mtimes(git_dir: Path, work_tree: Path, parent: str | None) -> bool:
     """Whether snapshot ``parent`` carries a times record."""
     if not parent:
@@ -63,29 +56,17 @@ def resolve_record_mtimes(
     stays off, so nothing that worked before changes.
     """
     from . import payload_cli
-    if args.no_record_mtimes:
-        return False
-    if args.record_mtimes:
-        return True
     if (vault / ".git").exists():
         remembered = vault_store._config(vault, "snapshot.mtimes")
         if remembered in ("0", "1"):
             if remembered == "0":
                 print(
-                    "Note: this vault remembers snapshot.mtimes=0 (--no-record-mtimes is deprecated and will be removed in 0.13); "
+                    "Note: this vault remembers snapshot.mtimes=0 (--no-record-mtimes was removed in 0.13); "
                     f"run 'git -C {vault} config --unset snapshot.mtimes' to record modification times again.",
                     file=sys.stderr, flush=True,
                 )
             return remembered == "1"
     return parent_has_record or payload_cli.payload_by_default_possible(remote, no_push)
-
-
-def remember_record_mtimes(vault: Path, args: argparse.Namespace, *, dry_run: bool) -> None:
-    """Remember an explicit choice after a complete real run (never a default)."""
-    if dry_run or not (args.record_mtimes or args.no_record_mtimes):
-        return
-    from . import run_settings
-    run_settings.write_vault_setting(vault, "snapshot.mtimes", "0" if args.no_record_mtimes else "1")
 
 
 def _blobs_of_tree(git_dir: Path, work_tree: Path, rev: str) -> dict[str, str]:

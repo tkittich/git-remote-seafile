@@ -63,7 +63,9 @@ class AJobWithAShortPath(_Installed):
     def test_the_push_of_the_code_finds_it_too(self):
         subprocess.run(["git", "remote", "add", "origin", "seafile://testlib/code"], cwd=self.src, check=True)
         subprocess.run(["git", "config", "push.default", "current"], cwd=self.src, check=True)
-        done = self.job("--vault", self.vault, "--remote", self.remote, "--code-remote", "origin")
+        subprocess.run(["git", "init", "-q", str(self.vault)], check=True)
+        subprocess.run(["git", "-C", str(self.vault), "config", "snapshot.coderemote", "origin"], check=True)
+        done = self.job("--vault", self.vault, "--remote", self.remote)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertTrue([k for k in self.server_files() if k.startswith("/code/")])
 

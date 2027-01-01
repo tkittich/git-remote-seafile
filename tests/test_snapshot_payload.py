@@ -13,7 +13,6 @@ not).
 
 from __future__ import annotations
 
-import argparse
 import contextlib
 import hashlib
 import io
@@ -1463,9 +1462,10 @@ class PayloadManifestAndSelectionTests(_PayloadFixture):
             self.assertEqual(paid(), {"noise.bin"})  # unchanged default
             self.assertEqual(snap._config(self.vault, "snapshot.payloadratio"), "")
 
+            _git(self.vault, "config", "snapshot.payloadratio", "0.3")
             rc, out, err = self.run_tool(
                 self.src, "--vault", self.vault, "--remote", self.remote,
-                "--payload-min-size", "auto", "--payload-auto-ratio", "0.3",
+                "--payload-min-size", "auto",
             )
             self.assertEqual(rc, 0, out + err)
             self.assertEqual(paid(), {"noise.bin", "half.bin"})
@@ -1954,15 +1954,6 @@ class PayloadDefaultAndSafeguardTests(_PayloadFixture):
              "contradict each other"),
             (("restore", "--remote", self.remote, "--into", self.case / "x", "--no-payload"), "does not apply"),
             (("--vault", self.vault, "--payload-delete"), "--payload-delete does not apply to snapshot"),
-            (("--vault", self.vault, "--payload-auto-ratio", "0"), "above 0 and at most 1"),
-            (("--vault", self.vault, "--payload-auto-ratio", "1.5"), "above 0 and at most 1"),
-            (("--vault", self.vault, "--payload-min-size", "1000", "--payload-auto-ratio", "0.5"),
-             "only applies to the auto rule"),
-            (("--vault", self.vault, "--no-payload", "--payload-auto-ratio", "0.5"),
-             "only applies to the auto rule"),
-            (("restore", "--remote", self.remote, "--into", self.case / "x", "--payload-auto-ratio", "0.5"), "does not apply to restore"),
-            (("payload", "verify", "--remote", self.remote, "--payload-auto-ratio", "0.5"),
-             "does not apply to payload verify"),
             (("payload", "gc",), "requires --remote"),
             (("restore", "--remote", self.remote, "--into", self.case / "x", "--payload-min-size", "1000"), "does not apply"),
         )
@@ -2696,7 +2687,9 @@ class PayloadRetentionTests(_PayloadFixture):
 
     def test_a_fresh_vault_is_refused_when_the_remote_used_another_ratio(self):
         """A fresh vault adopts the remote's auto cut-off instead of moving files between git and payload."""
-        self.assertEqual(self.bare("--payload-auto-ratio", "0.5")[0], 0)
+        snap.ensure_vault(self.vault, "snapshot")
+        _git(self.vault, "config", "snapshot.payloadratio", "0.5")
+        self.assertEqual(self.bare()[0], 0)
         manifest = json.loads(_git(self.vault, "show", "snapshot:.seafile-payload/manifest.json"))
         self.assertEqual(manifest["ratio"], 0.5)
         fresh_vault = self.case / "fresh-ratio"
@@ -2708,7 +2701,9 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertEqual(_git(fresh_vault, "config", "--get", "snapshot.payloadratio").strip(), "0.5")
         # A vault that remembers its own ratio keeps its choice.
         other = self.case / "chose-ratio"
-        rc, out, err = self.bare("--payload-auto-ratio", "0.9", vault=other)
+        snap.ensure_vault(other, "snapshot")
+        _git(other, "config", "snapshot.payloadratio", "0.9")
+        rc, out, err = self.bare(vault=other)
         self.assertEqual(rc, 0, out + err)
 
     def test_a_cache_written_by_another_machine_is_not_trusted(self):
@@ -3762,7 +3757,9 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
         """A payload snapshot taken with --no-record-mtimes has a manifest but no
         baseline for the git-stored files; the report must say so instead of
         counting every one of them as new."""
-        self.assertEqual(self.snapshot("--no-record-mtimes")[0], 0)
+        snap.ensure_vault(self.vault, "snapshot")
+        _git(self.vault, "config", "snapshot.mtimes", "0")
+        self.assertEqual(self.snapshot()[0], 0)
         rc, out, err = self.run_tool("status", self.src, "--vault", self.vault)
         self.assertEqual(rc, 0, out + err)
         self.assertIn("0 new", out)
@@ -3851,7 +3848,7 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
         self.age_cache_entries(10)      # old enough to be trusted
         rc, out, err = self.snapshot()
         self.assertEqual(out.count("hashing ["), 0, out)
-        rc, out, err = self.snapshot("--payload-rehash")
+        rc, out, err = self.snapshot("--rehash")
         self.assertEqual(rc, 0, out + err)
         self.assertEqual(out.count("hashing ["), 3, out)
 
@@ -4607,12 +4604,6 @@ class PayloadTuningTests(_PayloadFixture):
         self.assertLess(middle, 0.9)
         self.assertAlmostEqual(middle, 1.2 * (1 / 2.0 + 1 / 2000.0 - 1 / 88.0), places=6)
 
-    def test_the_ratio_argument_is_a_ratio_or_measure(self):
-        self.assertEqual(snap.parse_ratio_argument("measure"), "measure")
-        self.assertEqual(snap.parse_ratio_argument("0.5"), 0.5)
-        with self.assertRaises(argparse.ArgumentTypeError):
-            snap.parse_ratio_argument("fast")
-
     def test_the_probe_measures_the_link_and_leaves_nothing_behind(self):
         with unittest.mock.patch.dict(os.environ, self.env):
             result = snap.probe_link(self.remote)
@@ -4692,23 +4683,6 @@ class PayloadTuningTests(_PayloadFixture):
         self.assertEqual(rc, 0, out + err)
         self.assertIn("could not measure the link", out)
         self.assertEqual(self.setting("snapshot.payloadratio"), "")
-
-    def test_measure_asks_again_even_for_an_established_vault_and_a_shared_remote(self):
-        snap.ensure_vault(self.vault, "snapshot")
-        _git(self.vault, "config", "snapshot.payload", "auto")
-        _git(self.vault, "config", "snapshot.payloadratio", "0.9")
-        self.orphan()
-        rc, out, err = self.bare("--payload-auto-ratio", "measure")
-        self.assertEqual(rc, 0, out + err)
-        self.assertIn("tuned: cut-off 0.50", out)
-        self.assertEqual(self.setting("snapshot.payloadratio"), "0.5")
-
-    def test_a_typed_ratio_is_not_overridden(self):
-        with self.no_probe():
-            rc, out, err = self.bare("--payload-auto-ratio", "0.9")
-        self.assertEqual(rc, 0, out + err)
-        self.assertEqual(self.setting("snapshot.payloadratio"), "0.9")
-        self.assertEqual(self.setting("snapshot.payloadratiosource"), "typed")
 
     def test_a_dry_run_never_touches_the_server_to_measure(self):
         with self.no_probe():
@@ -4845,7 +4819,7 @@ class AFileThatIsStillBeingCopied(_PayloadFixture):
                 os.utime(big, old)
             return found
         with unittest.mock.patch.object(snap.payload_upload, "hash_and_size", changed_after):
-            self.assertEqual(self.snapshot("--payload-rehash")[0], 0)
+            self.assertEqual(self.snapshot("--rehash")[0], 0)
         rc, out, err = self.snapshot()
         self.assertEqual(rc, 0, err)
         self.assertIn("] big1.bin", out)

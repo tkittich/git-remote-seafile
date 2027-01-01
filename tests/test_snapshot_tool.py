@@ -738,7 +738,7 @@ class SnapshotGuardTests(_SnapshotFixture):
         rc, out, err = self.snapshot()
         self.assertEqual(rc, 0, out + err)
         # The audit run re-reads the bytes even though the stats agree.
-        rc, out, err = self.snapshot("--rebuild-index")
+        rc, out, err = self.snapshot("--rehash")
         self.assertEqual(rc, 0, out + err)
         self.assertIn("rebuilding the vault index", out + err)
         shown = _git(self.vault, "show", "HEAD:tracked.txt").stdout
@@ -746,10 +746,10 @@ class SnapshotGuardTests(_SnapshotFixture):
         # And the flag is refused where it cannot apply (a run-failure exit,
         # like every other argument conflict).
         rc, out, err = self.run_tool(
-            "restore", "--remote", self.remote, "--into", str(self.tmp / "nope"), "--rebuild-index",
+            "restore", "--remote", self.remote, "--into", str(self.tmp / "nope"), "--rehash",
         )
         self.assertEqual(rc, snap.EXIT_USAGE, out + err)
-        self.assertIn("--rebuild-index does not apply to restore", out + err)
+        self.assertIn("--rehash does not apply to restore", out + err)
 
     @requires_non_ascii_names
     def test_an_exclude_typed_composed_matches_a_decomposed_name(self):
@@ -1795,7 +1795,9 @@ class DryRunTests(_SnapshotFixture):
         # Pointed at a repository that does not exist, so a real push would
         # fail.  --dry-run promising "do not push" has to cover this too.
         _git(self.code, "remote", "add", "origin", str(self.tmp / "absent.git"))
-        rc, out, err = self.snapshot("--dry-run", "--code-remote", "origin")
+        snap.ensure_vault(self.vault, BRANCH)
+        _git(self.vault, "config", "snapshot.coderemote", "origin")
+        rc, out, err = self.snapshot("--dry-run")
         self.assertEqual(rc, 0, err)
         self.assertIn("would push the source repo", out)
         self.assertNotIn("pushing source repo", out)
@@ -2032,7 +2034,9 @@ class WarningAndTipTests(_SnapshotFixture):
         # Review r61: a colleague's push, a branch with no upstream or a detached HEAD stopped
         # every scheduled backup, which is what holds the commits that could not be pushed.
         _git(self.code, "remote", "add", "origin", str(self.tmp / "absent.git"))
-        rc, out, err = self.snapshot("--remote", self.remote, "--code-remote", "origin")
+        snap.ensure_vault(self.vault, BRANCH)
+        _git(self.vault, "config", "snapshot.coderemote", "origin")
+        rc, out, err = self.snapshot("--remote", self.remote)
         self.assertEqual(rc, 1, out + err)
         self.assertIn("the snapshot is taken all the same", err)
         self.assertIn("something else in this run failed", err)
@@ -3324,7 +3328,9 @@ class AnExcludeThatDidNothingTests(_SnapshotFixture):
 
 
     def test_status_names_it_too(self):
-        rc, out, err = self.snapshot("--no-push", "--no-record-mtimes")          # no change records: status compares nothing, and still says it
+        snap.ensure_vault(self.vault, BRANCH)
+        _git(self.vault, "config", "snapshot.mtimes", "0")
+        rc, out, err = self.snapshot("--no-push")          # no change records: status compares nothing, and still says it
         self.assertEqual(rc, 0, out + err)
         rc, out, err = self.run_tool("status", "--source", self.code, "--vault", self.vault, "--exclude", "privte", "--exit-warnings")
         self.assertIn("--exclude 'privte' matched nothing", out + err)
@@ -3334,11 +3340,10 @@ class APayloadOptionThatDidNothingTests(_SnapshotFixture):
     """The command line refuses the options that contradict it; a remote or a vault that turns the mode off was not looked at (scan G4)."""
 
     def test_it_is_named_when_the_remote_leaves_large_file_mode_off(self):
-        rc, out, err = self.snapshot("--remote", self.remote, "--payload-rehash", "--payload-skip-changing", "--exit-warnings")
+        rc, out, err = self.snapshot("--remote", self.remote, "--payload-skip-changing", "--exit-warnings")
         said = out + err
         self.assertNotIn("Warning: --payload", said)          # a note: nothing is at risk, and a standing command line repeats it
-        for flag in ("--payload-rehash", "--payload-skip-changing"):
-            self.assertIn(f"{flag} did nothing", said)
+        self.assertIn("--payload-skip-changing did nothing", said)
 
 
 class ExcludeMatchingTests(unittest.TestCase):
@@ -3567,7 +3572,9 @@ class VaultMemoryTests(_SnapshotFixture):
         _git(self.tmp, "init", "-q", "--bare", str(origin))
         _git(self.code, "remote", "add", "origin", str(origin))
         _git(self.code, "push", "-q", "-u", "origin", "main")
-        self.snapshot("--code-remote", "origin")
+        snap.ensure_vault(self.vault, BRANCH)
+        _git(self.vault, "config", "snapshot.coderemote", "origin")
+        self.snapshot()
         self.assertEqual(
             snap._read_config_key(self.vault / ".git", "snapshot.coderemote"),
             "origin",
@@ -3598,7 +3605,7 @@ class VaultMemoryTests(_SnapshotFixture):
         # A small "large tree" bar, so the profile is sampled again on this run.
         with unittest.mock.patch.object(snap.profile, "_PROFILE_MIN_TREE_BYTES", 1024):
             rc, out, err = self.snapshot("--no-push", "--exclude", "src", "--branch", "side",
-                                         "--no-record-mtimes", "--default-excludes")
+                                         "--default-excludes")
         self.assertEqual(rc, 0, err)
         self.assertIn("id_rsa", out)
         self.assertEqual(config.read_bytes(), before, "a --no-push run wrote a setting")
@@ -3606,13 +3613,6 @@ class VaultMemoryTests(_SnapshotFixture):
         self.assertEqual(rc, 0, err)
         self.assertIn("src/kept.txt", self.tree())
         self.assertIn("id_rsa", out, "the push was not warned about the new key file")
-
-    def test_no_object_compression_is_refused_with_no_push(self):
-        # It sets the vault's profile for every later run (glm G4.1, gemini G4.1a).
-        rc, _, err = self.snapshot("--no-push", "--no-object-compression")
-        self.assertEqual(rc, snap.EXIT_USAGE, err)
-        self.assertIn("--no-object-compression sets the vault's profile", err)
-        self.assertFalse((self.vault / ".git").exists())
 
     def test_a_dry_run_does_not_write_the_remembered_settings(self):
         self.snapshot("--dry-run", "--remote", self.remote)
@@ -3941,15 +3941,6 @@ class ArgumentValidationTests(unittest.TestCase):
         )
         self.assertEqual(rc, snap.EXIT_USAGE)
         self.assertIn("--source does not apply to restore", err)
-
-    def test_no_object_compression_with_restore_is_refused(self):
-        # A restore writes no new objects, so the flag would be silently
-        # ignored there.
-        rc, _, err = self.run_tool(
-            "restore", "--remote", "seafile://code/x", "--into", "C:/tmp/x", "--no-object-compression",
-        )
-        self.assertEqual(rc, snap.EXIT_USAGE)
-        self.assertIn("--no-object-compression does not apply to restore", err)
 
     def test_maintain_rejects_snapshot_only_flags(self):
         # Housekeeping works on the object store alone; a snapshot flag here
@@ -7071,9 +7062,14 @@ class ModificationTimeTests(_SnapshotFixture):
         os.utime(self.code / name, ns=(stamp, stamp))
         return stamp
 
+    def _with_mtimes(self, value: str = "1") -> None:
+        snap.ensure_vault(self.vault, BRANCH)
+        _git(self.vault, "config", "snapshot.mtimes", value)
+
     def test_a_restore_puts_the_recorded_times_back(self):
         want = self._age("README.md")
-        rc, out, err = self.snapshot("--remote", str(self.remote), "--record-mtimes")
+        self._with_mtimes("1")
+        rc, out, err = self.snapshot("--remote", str(self.remote))
         self.assertEqual(rc, 0, out + err)
         self.assertIn(".seafile-payload/mtimes.json", self.tree())
         rc, out, err = self.restore_to(self.restored)
@@ -7087,20 +7083,22 @@ class ModificationTimeTests(_SnapshotFixture):
 
     def test_touching_a_file_does_not_make_a_new_snapshot(self):
         self._age("README.md")
-        self.assertEqual(self.snapshot("--record-mtimes")[0], 0)
+        self._with_mtimes("1")
+        self.assertEqual(self.snapshot()[0], 0)
         before = self.commits()
         self._age("README.md", self.WHEN + 86_400)  # touched, same bytes
-        rc, out, err = self.snapshot("--record-mtimes")
+        rc, out, err = self.snapshot()
         self.assertEqual(rc, 0, out + err)
         self.assertEqual(self.commits(), before)
         self.assertIn("no changes since the last snapshot", out)
 
     def test_new_content_records_its_own_time(self):
         self._age("README.md")
-        self.assertEqual(self.snapshot("--record-mtimes")[0], 0)
+        self._with_mtimes("1")
+        self.assertEqual(self.snapshot()[0], 0)
         (self.code / "README.md").write_bytes(b"changed\n")
         later = self._age("README.md", self.WHEN + 5 * 86_400)
-        self.assertEqual(self.snapshot("--record-mtimes", "--remote", str(self.remote))[0], 0)
+        self.assertEqual(self.snapshot("--remote", str(self.remote))[0], 0)
         rc, out, err = self.restore_to(self.restored)
         self.assertEqual(rc, 0, out + err)
         self.assertEqual((self.restored / "README.md").stat().st_mtime_ns, later)
@@ -7114,21 +7112,23 @@ class ModificationTimeTests(_SnapshotFixture):
         (self.code / "s.o").write_bytes(b"built from A\n")
         os.utime(self.code / "s.c", ns=(self.WHEN * 10**9,) * 2)
         os.utime(self.code / "s.o", ns=((self.WHEN + 10) * 10**9,) * 2)
-        self.assertEqual(self.snapshot("--record-mtimes")[0], 0)
+        self._with_mtimes("1")
+        self.assertEqual(self.snapshot()[0], 0)
         (self.code / "s.c").write_bytes(b"B\n")
         (self.code / "s.o").write_bytes(b"built from B\n")
         os.utime(self.code / "s.o", ns=((self.WHEN + 30) * 10**9,) * 2)
         (self.code / "s.c").write_bytes(b"A\n")  # reverted: identical to snapshot 1's content
         reverted = (self.WHEN + 40) * 10**9
         os.utime(self.code / "s.c", ns=(reverted, reverted))
-        self.assertEqual(self.snapshot("--record-mtimes")[0], 0)
+        self.assertEqual(self.snapshot()[0], 0)
         record = json.loads(_git(self.vault, "show", f"{BRANCH}:.seafile-payload/mtimes.json").stdout)
         self.assertEqual(record["files"]["s.c"], reverted)
         self.assertGreater(record["files"]["s.c"], record["files"]["s.o"])
 
     def test_a_local_run_keeps_recording_when_the_last_snapshot_did(self):
         self._age("README.md")
-        self.assertEqual(self.snapshot("--record-mtimes")[0], 0)
+        self._with_mtimes("1")
+        self.assertEqual(self.snapshot()[0], 0)
         _git(self.vault, "config", "--unset", "snapshot.mtimes")  # nothing remembered, nothing typed
         (self.code / "more.txt").write_bytes(b"more\n")
         rc, out, err = self.snapshot()  # no remote: the default alone would say "off"
@@ -7136,21 +7136,15 @@ class ModificationTimeTests(_SnapshotFixture):
         self.assertIn(".seafile-payload/mtimes.json", self.tree())
 
     def test_the_choice_is_remembered_and_can_be_reversed(self):
-        self.assertEqual(self.snapshot("--record-mtimes")[0], 0)
+        self._with_mtimes("1")
+        self.assertEqual(self.snapshot()[0], 0)
         (self.code / "more.txt").write_bytes(b"x\n")
         self.assertEqual(self.snapshot()[0], 0)  # remembered
         self.assertIn(".seafile-payload/mtimes.json", self.tree())
         (self.code / "more2.txt").write_bytes(b"y\n")
-        self.assertEqual(self.snapshot("--no-record-mtimes")[0], 0)
+        self._with_mtimes("0")
+        self.assertEqual(self.snapshot()[0], 0)
         self.assertNotIn(".seafile-payload/mtimes.json", self.tree())
-
-    def test_the_flags_contradict_and_do_not_apply_to_a_restore(self):
-        rc, out, err = self.snapshot("--record-mtimes", "--no-record-mtimes")
-        self.assertEqual(rc, snap.EXIT_USAGE)
-        self.assertIn("contradict", err)
-        rc, out, err = self.run_tool("restore", "--remote", self.remote, "--into", self.restored, "--record-mtimes")
-        self.assertEqual(rc, snap.EXIT_USAGE)
-        self.assertIn("--record-mtimes does not apply to restore", err)
 
     @unittest.skipUnless(os.name == "nt", "extended_path is the identity elsewhere")
     def test_a_recorded_time_past_max_path_is_applied(self):
@@ -7243,7 +7237,8 @@ class ModificationTimeTests(_SnapshotFixture):
         self.assertEqual((into / "ok.txt").stat().st_mtime_ns, before)
 
     def test_a_snapshot_without_a_record_restores_exactly_as_before(self):
-        self.assertEqual(self.snapshot("--remote", str(self.remote), "--no-record-mtimes")[0], 0)
+        self._with_mtimes("0")
+        self.assertEqual(self.snapshot("--remote", str(self.remote))[0], 0)
         rc, out, err = self.restore_to(self.restored)
         self.assertEqual(rc, 0, out + err)
         self.assertNotIn("modification time", out)
@@ -7264,12 +7259,6 @@ class OddNameAndLockFailureTests(_SnapshotFixture):
         self.assertFalse(lock.exists())
         rc, _, err = self.snapshot("--dry-run")
         self.assertEqual(rc, 0, err)
-
-    def test_code_remote_with_no_push_is_refused(self):
-        rc, _, err = self.snapshot("--no-push", "--code-remote", "origin")
-        self.assertEqual(rc, snap.EXIT_USAGE)
-        self.assertIn("--code-remote", err)
-        self.assertIn("--no-push", err)
 
     @unittest.skipIf(os.name == "nt", "NTFS cannot hold these names")
     def test_verify_restore_hashes_names_that_start_with_a_quote_or_hold_a_newline(self):
@@ -7339,7 +7328,9 @@ class StatusTests(_SnapshotFixture):
     def test_status_and_maintain_write_nothing(self):
         """Both are documented as read-only, and only reviewers' one-off runs held it (T23):
         not the vault's index or config, not a lock file, not the source."""
-        self.assertEqual(self.snapshot("--no-push", "--record-mtimes")[0], 0)
+        snap.ensure_vault(self.vault, BRANCH)
+        _git(self.vault, "config", "snapshot.mtimes", "1")
+        self.assertEqual(self.snapshot("--no-push")[0], 0)
         (self.code / "later.txt").write_text("a change status should count, not record\n")
         before = self._fingerprint()
         rc, out, err = self.status()
@@ -7352,7 +7343,9 @@ class StatusTests(_SnapshotFixture):
         self.assertEqual(changed, [], "a read-only mode wrote to the vault or the source")
 
     def test_a_fresh_snapshot_reports_zero_changes(self):
-        self.assertEqual(self.snapshot("--no-push", "--record-mtimes")[0], 0)
+        snap.ensure_vault(self.vault, BRANCH)
+        _git(self.vault, "config", "snapshot.mtimes", "1")
+        self.assertEqual(self.snapshot("--no-push")[0], 0)
         rc, out, err = self.status()
         self.assertEqual(rc, 0, out + err)
         self.assertIn("last snapshot :", out)
@@ -7366,7 +7359,9 @@ class StatusTests(_SnapshotFixture):
         Fed git's own warning so it runs on every platform."""
         (self.code / "locked").mkdir()
         (self.code / "locked" / "b.txt").write_bytes(b"b\n")
-        self.assertEqual(self.snapshot("--no-push", "--record-mtimes")[0], 0)
+        snap.ensure_vault(self.vault, BRANCH)
+        _git(self.vault, "config", "snapshot.mtimes", "1")
+        self.assertEqual(self.snapshot("--no-push")[0], 0)
         real_git = snap.git
 
         def git_with_a_warning(git_dir, work_tree, args, **kw):
@@ -7394,7 +7389,9 @@ class StatusTests(_SnapshotFixture):
         """A run filters out probe debris, the reserved directory and anything
         behind a Windows junction; a status that listed them as new would never
         reach zero.  The junction predicate is injected so this runs everywhere."""
-        self.assertEqual(self.snapshot("--no-push", "--record-mtimes")[0], 0)
+        snap.ensure_vault(self.vault, BRANCH)
+        _git(self.vault, "config", "snapshot.mtimes", "1")
+        self.assertEqual(self.snapshot("--no-push")[0], 0)
         (self.code / ".grs-clock-probe-1-2").write_bytes(b"x")
         (self.code / ".seafile-payload").mkdir()
         (self.code / ".seafile-payload" / "README.txt").write_bytes(b"x")
@@ -7417,7 +7414,9 @@ class StatusTests(_SnapshotFixture):
         """The record held an mtime only, so a copy tool that preserves timestamps (or
         a deliberate utime) hid a rewrite of a different length: the report said
         nothing had changed and the next run committed it.  Three reviews found it."""
-        self.assertEqual(self.snapshot("--no-push", "--record-mtimes")[0], 0)
+        snap.ensure_vault(self.vault, BRANCH)
+        _git(self.vault, "config", "snapshot.mtimes", "1")
+        self.assertEqual(self.snapshot("--no-push")[0], 0)
         record = json.loads(_git(self.vault, "show", f"{BRANCH}:.seafile-payload/mtimes.json").stdout)
         self.assertEqual(record["sizes"]["README.md"], len((self.code / "README.md").read_bytes()))
         self.assertEqual(set(record["sizes"]) - set(record["files"]), set())
@@ -7430,7 +7429,9 @@ class StatusTests(_SnapshotFixture):
         self.assertIn("changed: README.md", out)
 
     def test_a_snapshot_recorded_before_sizes_existed_is_compared_by_mtime_alone(self):
-        self.assertEqual(self.snapshot("--no-push", "--record-mtimes")[0], 0)
+        snap.ensure_vault(self.vault, BRANCH)
+        _git(self.vault, "config", "snapshot.mtimes", "1")
+        self.assertEqual(self.snapshot("--no-push")[0], 0)
         before = (self.code / "README.md").stat()
         (self.code / "README.md").write_bytes(b"a much longer line than before, same mtime\n")
         os.utime(self.code / "README.md", ns=(before.st_atime_ns, before.st_mtime_ns))
@@ -7444,7 +7445,9 @@ class StatusTests(_SnapshotFixture):
         """After a ``--no-push`` run the local tip is a snapshot the remote never
         received, and ``--status`` printed its time and "0 changed" as if all were
         well.  The vault records the tip it last pushed; the report compares."""
-        self.assertEqual(self.snapshot("--remote", str(self.remote), "--record-mtimes")[0], 0)
+        snap.ensure_vault(self.vault, BRANCH)
+        _git(self.vault, "config", "snapshot.mtimes", "1")
+        self.assertEqual(self.snapshot("--remote", str(self.remote))[0], 0)
         rc, out, err = self.status()
         self.assertEqual(rc, 0, out + err)
         self.assertIn("pushed        : yes", out)
@@ -7468,7 +7471,9 @@ class StatusTests(_SnapshotFixture):
 
     def test_a_push_to_another_remote_is_not_reported_as_pushed_to_this_one(self):
         # fable-S3-3: the record named only the branch and the commit, so a re-pointed vault said "yes".
-        self.assertEqual(self.snapshot("--remote", str(self.remote), "--record-mtimes")[0], 0)
+        snap.ensure_vault(self.vault, BRANCH)
+        _git(self.vault, "config", "snapshot.mtimes", "1")
+        self.assertEqual(self.snapshot("--remote", str(self.remote))[0], 0)
         elsewhere = self.tmp / "elsewhere.git"
         _git(self.tmp, "init", "-q", "--bare", str(elsewhere))
         rc, out, err = self.status("--remote", str(elsewhere))
@@ -7494,7 +7499,9 @@ class StatusTests(_SnapshotFixture):
 
     def test_a_record_of_no_files_still_counts_as_a_record(self):
         # gemini-S3-3: a tree of payload-only files has "files": {}, and a new file read as "uncomparable".
-        self.assertEqual(self.snapshot("--no-push", "--record-mtimes")[0], 0)
+        snap.ensure_vault(self.vault, BRANCH)
+        _git(self.vault, "config", "snapshot.mtimes", "1")
+        self.assertEqual(self.snapshot("--no-push")[0], 0)
         (self.code / "added.txt").write_bytes(b"new\n")
         with unittest.mock.patch.object(snap.mtimes, "_recorded_mtimes", return_value={}):
             rc, out, err = self.status()
@@ -7525,7 +7532,9 @@ class StatusTests(_SnapshotFixture):
         self.assertNotIn("pushed        :", out)
 
     def test_the_report_says_it_cannot_tell_whether_the_snapshot_was_pushed(self):
-        self.assertEqual(self.snapshot("--no-push", "--record-mtimes")[0], 0)
+        snap.ensure_vault(self.vault, BRANCH)
+        _git(self.vault, "config", "snapshot.mtimes", "1")
+        self.assertEqual(self.snapshot("--no-push")[0], 0)
         rc, out, err = self.status()
         self.assertEqual(rc, 0, out + err)
         self.assertIn("does not contact the remote", out)
@@ -7533,7 +7542,9 @@ class StatusTests(_SnapshotFixture):
         self.assertIn("for a git-stored one whose snapshot recorded sizes", out)
 
     def test_changes_are_named_and_counted(self):
-        self.assertEqual(self.snapshot("--no-push", "--record-mtimes")[0], 0)
+        snap.ensure_vault(self.vault, BRANCH)
+        _git(self.vault, "config", "snapshot.mtimes", "1")
+        self.assertEqual(self.snapshot("--no-push")[0], 0)
         (self.code / "README.md").write_bytes(b"changed\n")
         (self.code / "added.txt").write_bytes(b"new\n")
         (self.code / "app.log").unlink()
@@ -7551,7 +7562,9 @@ class StatusTests(_SnapshotFixture):
         report's Note names both directions of the error -- a change that keeps
         size and mtime hides, and a touch shows.
         """
-        self.assertEqual(self.snapshot("--no-push", "--record-mtimes")[0], 0)
+        snap.ensure_vault(self.vault, BRANCH)
+        _git(self.vault, "config", "snapshot.mtimes", "1")
+        self.assertEqual(self.snapshot("--no-push")[0], 0)
         (self.code / "README.md").write_bytes(b"hello\n")
         import os as _os
         _os.utime(self.code / "README.md", ns=(1, 1))
@@ -7561,7 +7574,9 @@ class StatusTests(_SnapshotFixture):
         self.assertIn("though the next run would find nothing new", out)
 
     def test_a_held_lock_is_reported(self):
-        self.assertEqual(self.snapshot("--no-push", "--record-mtimes")[0], 0)
+        snap.ensure_vault(self.vault, BRANCH)
+        _git(self.vault, "config", "snapshot.mtimes", "1")
+        self.assertEqual(self.snapshot("--no-push")[0], 0)
         lock = self.vault / ".git" / "seafile-snapshot.lock"
         lock.write_text(f"{socket.gethostname()} 999999 start\n", encoding="utf-8")
         rc, out, err = self.status()
@@ -7569,7 +7584,9 @@ class StatusTests(_SnapshotFixture):
         self.assertIn("lock          : held by", out)
 
     def test_status_is_json_too(self):
-        self.assertEqual(self.snapshot("--no-push", "--record-mtimes")[0], 0)
+        snap.ensure_vault(self.vault, BRANCH)
+        _git(self.vault, "config", "snapshot.mtimes", "1")
+        self.assertEqual(self.snapshot("--no-push")[0], 0)
         (self.code / "README.md").write_bytes(b"changed\n")
         rc, out, err = self.status("--json")
         self.assertEqual(rc, 0, out + err)
@@ -7595,7 +7612,9 @@ class StatusTests(_SnapshotFixture):
         own copy of the capture's walk, which skipped ``.git`` only as a folder -- so a
         submodule's (or separate-git-dir's) ``.git`` pointer file read as new, while no
         snapshot ever captures it."""
-        self.assertEqual(self.snapshot("--no-push", "--record-mtimes")[0], 0)
+        snap.ensure_vault(self.vault, BRANCH)
+        _git(self.vault, "config", "snapshot.mtimes", "1")
+        self.assertEqual(self.snapshot("--no-push")[0], 0)
         nested = self.code / "sub_new"
         _git(self.tmp, "init", "-q", "--separate-git-dir", str(self.tmp / "sepgit"), str(nested))
         self.assertTrue((nested / ".git").is_file())
@@ -7607,9 +7626,9 @@ class StatusTests(_SnapshotFixture):
         self.assertIn("1 new", out)
 
     def test_status_refuses_the_options_of_a_snapshot_run(self):
-        rc, out, err = self.status("--record-mtimes")
+        rc, out, err = self.status("--rehash")
         self.assertEqual(rc, snap.EXIT_USAGE, out + err)
-        self.assertIn("--record-mtimes does not apply to status", err)
+        self.assertIn("--rehash does not apply to status", err)
         for flag in ("--no-push", "--dry-run"):
             rc, out, err = self.status(flag)
             self.assertEqual(rc, snap.EXIT_USAGE, out + err)

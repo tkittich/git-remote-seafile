@@ -25,7 +25,7 @@ import seafile_snapshot as snap  # noqa: E402
 class TestTheTableAndTheParserAgree(unittest.TestCase):
     def test_every_option_the_parser_defines_is_read_by_some_command(self):
         flags = frozenset(snap.option_table().values())
-        self.assertGreater(len(flags), 30, "the parser was not found")
+        self.assertGreater(len(flags), 25, "the parser was not found")
         read = set()
         for mode in snap.subcommands.BY_MODE:
             read |= snap.subcommands.allowed(mode, flags)
@@ -57,8 +57,8 @@ class TestTheTableAndTheParserAgree(unittest.TestCase):
 ACCEPTED = {
     "restore": {"--branch", "--ref", "--only", "--allow-synced", "--allow-low-disk", "--verify", "--json", "--exit-warnings"},
     "drill": {"--branch", "--ref", "--allow-synced", "--allow-low-disk", "--json", "--exit-warnings"},
-    "status": {"--source", "--vault", "--branch", "--remote", "--code-remote", "--exclude", "--default-excludes",
-               "--allow-synced", "--payload-min-size", "--no-payload", "--payload-auto-ratio", "--json",
+    "status": {"--source", "--vault", "--branch", "--remote", "--exclude", "--default-excludes",
+               "--allow-synced", "--payload-min-size", "--no-payload", "--json",
                "--exit-warnings"},
     "maintain": {"--source", "--vault", "--allow-synced", "--json", "--exit-warnings", "--full-repack"},
     "gc": {"--allow-low-disk", "--allow-synced", "--exit-warnings", "--json",
@@ -122,7 +122,7 @@ class TestEveryModeDecidesEveryOption(unittest.TestCase):
                 except (SystemExit, snap.SnapshotError):
                     continue
                 accepted.add(option)
-        self.assertGreaterEqual(len(accepted), 4)
+        self.assertGreaterEqual(len(accepted), 2)
         said = set(snap.payload_cli.NEEDS_PAYLOAD.values()) | {"--payload-min-size"}          # the size turns the mode on and off
         self.assertEqual(sorted(accepted - said), [], "add it to payload_cli.NEEDS_PAYLOAD")
 

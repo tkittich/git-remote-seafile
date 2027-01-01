@@ -880,7 +880,7 @@ class OddSourcesTests(_Fixture):
         from git_remote_seafile.snapshot import mtimes
         self.write("a.txt")
         with unittest.mock.patch.object(mtimes, "os", Os()):
-            code, out, err = self.snapshot("--record-mtimes")
+            code, out, err = self.snapshot()
         self.assertEqual(code, 0, out + err)
         self.assertIn("Warning: the time of 1 file(s) could not be read and is not recorded, for example a.txt (Permission denied)", err)
 
