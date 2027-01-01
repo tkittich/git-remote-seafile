@@ -445,6 +445,63 @@ class RealServerTests(unittest.TestCase):
         plain = sorted(x for x in names if "(" not in x)
         self.assertEqual(plain, [f"{n:010d}" for n in range(len(plain))], names)
 
+    def test_concurrent_push_and_gc_preserve_every_commit(self):
+        """Two-writer real-server probe: pushing new commits while gc2 compacts must keep every pushed commit intact."""
+        from git_remote_seafile import gc2, repolog
+
+        repo_name = "push_gc_race"
+        url = self._url(repo_name)
+        repo_path = f"/{self.base}/{repo_name}"
+        seed = self._repo(repo_name)
+        self._commit(seed, "a.txt", "0\n", "c0")
+        self._git(["remote", "add", "origin", url], seed)
+        self._git(["push", "-q", "origin", "main"], seed)
+
+        done_pushing = threading.Event()
+        push_errors: list[str] = []
+        gc_errors: list[str] = []
+        last_sha: list[str] = []
+
+        def writer() -> None:
+            try:
+                for i in range(1, 4):
+                    self._commit(seed, "a.txt", f"{i}\n", f"c{i}")
+                    p = subprocess.run(["git", "push", "origin", "main"], cwd=str(seed), env=self.env,
+                                       capture_output=True, text=True, timeout=600)
+                    if p.returncode != 0:
+                        push_errors.append(f"push {i} rc={p.returncode}: {p.stderr}")
+                        return
+                last_sha.append(self._git(["rev-parse", "HEAD"], seed).stdout.strip())
+            except Exception as exc:  # noqa: BLE001
+                push_errors.append(repr(exc))
+            finally:
+                done_pushing.set()
+
+        def cleaner() -> None:
+            while not done_pushing.is_set():
+                try:
+                    gc2.gc(self.client, self.rid, repo_path, threshold=2)
+                except repolog.OutcomeUnknown:
+                    pass
+                except Exception as exc:  # noqa: BLE001
+                    gc_errors.append(repr(exc))
+                    return
+
+        tw = threading.Thread(target=writer)
+        tg = threading.Thread(target=cleaner)
+        tw.start()
+        tg.start()
+        tw.join()
+        tg.join()
+
+        self.assertEqual(push_errors, [], push_errors)
+        self.assertEqual(gc_errors, [], gc_errors)
+        self.assertEqual(len(last_sha), 1)
+        fresh = self.tmp / f"{repo_name}_clone"
+        self._git(["clone", "-q", url, str(fresh)], self.tmp)
+        self.assertEqual(self._git(["rev-parse", "HEAD"], fresh).stdout.strip(), last_sha[0])
+        self._git(["fsck", "--full"], fresh)
+
     def test_concurrent_same_path_uploads_report_success_and_leave_conflict_copies(self):
         """The reason the lock exists, observed rather than assumed."""
         from git_remote_seafile.client import SeafileClient
