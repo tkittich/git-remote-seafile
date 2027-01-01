@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import ast
 import concurrent.futures
+import re
 import shutil
 import subprocess
 import sys
@@ -87,6 +88,37 @@ def mutants(text: str) -> list[tuple[int, str, int, int, str]]:
     return sorted(set(found))
 
 
+_HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+
+
+def changed_lines_from_diff(diff_text: str) -> dict[str, set[int]]:
+    """Map each modified ``git_remote_seafile/.../*.py`` path to its added/changed line numbers."""
+    found: dict[str, set[int]] = {}
+    current: str | None = None
+    for line in diff_text.splitlines():
+        if line.startswith("+++ b/"):
+            path = line[6:].strip()
+            current = path if path.startswith("git_remote_seafile/") and path.endswith(".py") else None
+        elif line.startswith("+++ "):
+            current = None
+        elif current is not None and line.startswith("@@ "):
+            match = _HUNK_RE.match(line)
+            if match:
+                start = int(match.group(1))
+                count = 1 if match.group(2) is None else int(match.group(2))
+                if count > 0:
+                    found.setdefault(current, set()).update(range(start, start + count))
+    return found
+
+
+def _changed_lines(ref: str) -> dict[str, set[int]]:
+    proc = subprocess.run(
+        ["git", "diff", "-U0", ref, "--", "git_remote_seafile"],
+        cwd=ROOT, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    return changed_lines_from_diff(proc.stdout)
+
+
 def _run_one(item: tuple[int, tuple[int, str, int, int, str]], part: str, tests: list[str], work: Path,
              timeout: float, then: "list[str] | None" = None) -> tuple[int, str, str, str]:
     index, (line, what, start, end, replacement) = item
@@ -100,12 +132,12 @@ def _run_one(item: tuple[int, tuple[int, str, int, int, str]], part: str, tests:
     outcome = "SURVIVED"
     try:
         ran = subprocess.run([sys.executable, "-m", "unittest", "--failfast", *tests], cwd=copy,
-                             capture_output=True, timeout=timeout)
+                             stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
         if ran.returncode != 0:
             outcome = "killed"
         elif then:      # a cheap first pass, the slow wider set only for what it missed
             again = subprocess.run([sys.executable, "-m", "unittest", "--failfast", *then], cwd=copy,
-                                   capture_output=True, timeout=timeout)
+                                   stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
             if again.returncode != 0:
                 outcome = "killed"
     except subprocess.TimeoutExpired:
@@ -117,13 +149,57 @@ def _run_one(item: tuple[int, tuple[int, str, int, int, str]], part: str, tests:
 
 def main(argv: "list[str] | None" = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("part", help="a module of the snapshot tool, e.g. git_remote_seafile/snapshot/embedded.py")
-    parser.add_argument("--tests", nargs="+", required=True, help="unittest targets that should notice")
+    parser.add_argument("part", nargs="?", help="a module of the snapshot tool, e.g. git_remote_seafile/snapshot/embedded.py")
+    parser.add_argument("--tests", nargs="+", help="unittest targets that should notice")
     parser.add_argument("--then", nargs="+", help="a wider, slower set run only for a mutation the first set missed")
+    parser.add_argument("--changed", nargs="?", const="HEAD", default=None, metavar="REF",
+                        help="mutate only lines changed since REF (default: HEAD) across git_remote_seafile/")
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--lines", help="only mutations on these lines, A-B")
     parser.add_argument("--timeout", type=float, default=900)
     args = parser.parse_args(argv)
+
+    if args.changed is not None:
+        by_file = _changed_lines(args.changed)
+        if not by_file:
+            print(f"no changed Python lines under git_remote_seafile/ since {args.changed}")
+            return 0
+        sys.path.insert(0, str(ROOT / "tools"))
+        import gates
+        total_survivors = 0
+        for part, line_set in sorted(by_file.items()):
+            text = (ROOT / part).read_text(encoding="utf-8")
+            todo = [m for m in mutants(text) if m[0] in line_set]
+            if not todo:
+                continue
+            if args.tests:
+                tests = list(args.tests)
+            else:
+                reached = gates.suite_for_changes([part])
+                if reached is None:
+                    print(f"skip {part}: shared module reaches the whole suite; pass --tests to sweep it")
+                    continue
+                tests = [f"tests.{m}" for m in reached]
+            print(f"{len(todo)} mutations of {part} (changed lines), {args.jobs} at a time", flush=True)
+            survivors = 0
+            began = time.monotonic()
+            with tempfile.TemporaryDirectory(prefix="grs-mutants-") as raw:
+                work = Path(raw)
+                with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
+                    futures = [pool.submit(_run_one, (i, m), part, tests, work, args.timeout, args.then) for i, m in enumerate(todo)]
+                    for done, future in enumerate(concurrent.futures.as_completed(futures), 1):
+                        line, what, shown, outcome = future.result()
+                        if outcome == "SURVIVED":
+                            survivors += 1
+                            print(f"SURVIVED {part}:{line}: {what}: {shown!r}", flush=True)
+                        if done % 20 == 0:
+                            print(f"  ... {done}/{len(todo)} after {time.monotonic() - began:.0f} s", flush=True)
+            print(f"{part}: {len(todo) - survivors} killed, {survivors} survived")
+            total_survivors += survivors
+        return 1 if total_survivors else 0
+
+    if not args.part or not args.tests:
+        parser.error("part and --tests are required unless --changed is given")
 
     part = Path(args.part).as_posix()
     text = (ROOT / part).read_text(encoding="utf-8")
