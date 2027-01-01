@@ -8,7 +8,6 @@ from typing import Iterator
 import os
 import re
 import shutil
-import stat
 import subprocess
 import sys
 import sysconfig
@@ -525,54 +524,10 @@ def pinned_git_environment() -> "Iterator[None]":
 
 
 #: stale ``.git`` pointers already warned about, so that one is said once a run
-_STALE_POINTERS_SAID: set[str] = set()
-
-
-def _mode_at(path: Path) -> int:
-    """``st_mode`` of *path*, 0 when nothing is there.  Anything else raises: ``Path.is_file`` answers False for it on Python 3.14,
-    and "cannot look" is not "nothing there"."""
-    from . import payload_restore          # which imports this module
-    try:
-        if os.name == "nt":          # the long-path form takes ".." literally, so it goes first
-            path = payload_restore.extended_path(Path(os.path.abspath(path)))
-        return os.stat(payload_restore.extended_path(path)).st_mode
-    except (FileNotFoundError, NotADirectoryError):
-        return 0
-
-
-def _is_git_folder(folder: Path) -> bool:
-    return stat.S_ISREG(_mode_at(folder / "HEAD")) and stat.S_ISDIR(_mode_at(folder / "objects")) and stat.S_ISDIR(_mode_at(folder / "refs"))
-
-
-def repository_at(path: Path) -> bool:
-    """Would git find a repository at *path* or above it?  Asked of the folders, so that git's refusal to read one is not taken for there being none.
-
-    As git looks: a ``.git`` pointer file ends the search (at a repository only if what it names is one: a stale pointer is none, and is said),
-    and so does a filesystem boundary (not on Windows, where git reports no device numbers and so crosses it).  What cannot be looked at counts
-    as there: git is asked, and what git cannot read stops the run.
-    """
-    try:
-        path = Path(os.path.abspath(path))
-        device = path.stat().st_dev
-        cross = os.environ.get("GIT_DISCOVERY_ACROSS_FILESYSTEM", "").strip().lower() not in ("", "0", "false", "no", "off")
-        for folder in (path, *path.parents):
-            if os.name != "nt" and folder.stat().st_dev != device and not cross:
-                return False
-            dot = folder / ".git"
-            if stat.S_ISREG(_mode_at(dot)):
-                text = dot.read_text(encoding="utf-8", errors="surrogateescape").strip()
-                target = text[len("gitdir:"):].strip() if text.startswith("gitdir:") else ""
-                if target and stat.S_ISREG(_mode_at(folder / target / "HEAD")):
-                    return True
-                if str(dot) not in _STALE_POINTERS_SAID:
-                    _STALE_POINTERS_SAID.add(str(dot))
-                    print(f"Warning: {dot} names no repository that is there, so what it tracked and its remotes are not known to this run", file=sys.stderr)
-                return False
-            if stat.S_ISREG(_mode_at(dot / "HEAD")) or _is_git_folder(folder):
-                return True
-    except OSError:
-        return True
-    return False
+_STALE_POINTERS_SAID = git_util._STALE_POINTERS_SAID
+_mode_at = git_util._mode_at
+_is_git_folder = git_util._is_git_folder
+repository_at = git_util.repository_at
 
 
 def ask_repository(path: Path, args: list[str], *, no: "tuple[int, ...]" = (), of_the_work_tree: bool = False, only_here: bool = False) -> "str | None":

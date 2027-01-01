@@ -184,7 +184,7 @@ A fetched file gets its name in one act that refuses a name that is taken. Looki
 A path below a folder the person chose can be longer. It is opened through the long form, or the file is taken for missing.
 
 - **Asked through:** `winpaths.extended_path`, `snapshot.payload_restore.extended_path`, `blob.names.long_path`
-- **Used by:** `blob.cli_put`, `blob.cli_read`, `blob.hashcache`, `blob.names`, `snapshot.cli_checks`, `snapshot.embedded`, `snapshot.first_run`, `snapshot.gitrun`, `snapshot.mtimes`, `snapshot.payload_cli`, `snapshot.payload_guards`, `snapshot.payload_manifest`, `snapshot.payload_repair`, `snapshot.payload_restore`, `snapshot.payload_upload`, `snapshot.placement`, `snapshot.prewrite`, `snapshot.profile`, `snapshot.restore_names`, `snapshot.restore_run`, `snapshot.stage`, `snapshot.status`, `snapshot.vault_store`
+- **Used by:** `blob.cli_put`, `blob.cli_read`, `blob.hashcache`, `blob.names`, `git_util`, `snapshot.cli_checks`, `snapshot.embedded`, `snapshot.first_run`, `snapshot.mtimes`, `snapshot.payload_cli`, `snapshot.payload_guards`, `snapshot.payload_manifest`, `snapshot.payload_repair`, `snapshot.payload_restore`, `snapshot.payload_upload`, `snapshot.placement`, `snapshot.prewrite`, `snapshot.profile`, `snapshot.restore_names`, `snapshot.restore_run`, `snapshot.stage`, `snapshot.status`, `snapshot.vault_store`
 - **Held by:** `tests/test_snapshot_walk_long.py`, `tests/test_sfblob_paths.py`
 
 ## 4. Every module
@@ -212,13 +212,13 @@ Made from the code. The description is the first sentence of the module's docstr
 | `climb` | The search for how much to run at once: more workers while that pays, fewer when it does not or when the server pushes back | client_base, still |
 | `config` | Git and environment configuration resolution for git-remote-seafile | git_util, url |
 | `diagnose` | Server-side checks behind `git-remote-seafile doctor <url>`, and how a refused upload is read | client_base, listing, refs |
-| `doctor2` | `doctor` for a repository in format 2: read-only checks of the log and of what it names | blob.store, client, client_base, fence2, leftovers, listing, lists2, payload2, remote2, repolog, report, upgrade2 |
+| `doctor2` | `doctor` for a repository in format 2: read-only checks of the log and of what it names | client, client_base, fence2, leftovers, listing, lists2, payload2, remote2, repolog, report, upgrade2 |
 | `fence2` | What keeps older versions of this tool out of a repository in format 2 | client, client_base, listing, numbering, repolog |
 | `filelock` | Non-blocking exclusive file locks for cross-process coordination on the local machine | - |
 | `fileplace` | Atomic no-replace file placement so a downloaded file never overwrites an existing one | - |
 | `freshcopy` | Copy files inside a library to names nobody has used (one place for what `payload2` and `upgrade2` both did) | client, listing |
 | `gc2` | `gc` for a repository in format 2: forget what is old enough, sweep uploads nobody named, merge small packs | client, client_base, fence2, git_util, leftovers, listing, lists2, numbering, payload2, push2, remote2, repolog, scratch, upgrade2 |
-| `git_util` | Git subprocess utilities for git-remote-seafile | children |
+| `git_util` | Git subprocess utilities for git-remote-seafile | children, winpaths |
 | `gitcred` | the `git credential` fallback | children, url |
 | `helper` | Git remote helper protocol implementation for Seafile | client, config, fence2, git_util, listing, packs, push2, refs, remote2, repolog, report, safety, still, url |
 | `later` | What says that a file was written by a later version of this program: asked before anything calls such a file damaged, or takes it for one this version understands | __init__ |
@@ -235,7 +235,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `push2` | A push to a repository in format 2: the pack goes up under a name used once, and one log entry moves the refs | client, config, diagnose, doctor2, fence2, git_util, listing, payload2, refs, remote2, repolog, servertest, units |
 | `quota` | Account storage quota lookup shared across commands | - |
 | `refs` | Recursive discovery of the remote ref namespace on Seafile | client, fence2 |
-| `remote2` | The helper's side of repository format 2: what `list` and `fetch` read from the log | client, filelock, git_util, refs, repolog, snapshot.gitrun |
+| `remote2` | The helper's side of repository format 2: what `list` and `fetch` read from the log | client, filelock, git_util, refs, repolog |
 | `repair2` | `repair` for a repository in format 2: it only adds, and nothing it takes out of use is ever deleted | client, fence2, git_util, leftovers, listing, lists2, numbering, packs, payload2, push2, remote2, repolog, report, scratch, upgrade2 |
 | `repolog` | The log of repository format 2: one write-once file per change | __init__, client, git_util, later, listing, lists2, numbering, packs, refs, report |
 | `report` | One report object per command: what was said, and how the command ended | git_util, still, url |
@@ -265,7 +265,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `snapshot.common` | The constants and the error that every module of the snapshot tool shares | client_base, fence2, repolog, upgrade2 |
 | `snapshot.embedded` | Repositories inside the source, whose files are captured as plain files, and names that differ only in case | git_util, common, gitrun, payload_manifest, payload_restore, prewrite, stage |
 | `snapshot.first_run` | Which folders a default exclude may leave out, the question a first run asks about them, and the warning about files that look like credentials | git_util, common, embedded, gitrun, payload_restore, prewrite, remote_ops, run_settings, stage, virtualenv |
-| `snapshot.gitrun` | How the snapshot tool runs git: the environment, the limits, the progress line, and what an answer or a failure means | __init__, children, git_util, common, lock, payload_restore, remote_ops |
+| `snapshot.gitrun` | How the snapshot tool runs git: the environment, the limits, the progress line, and what an answer or a failure means | __init__, children, git_util, common, lock, remote_ops |
 | `snapshot.guards` | Where a vault goes when none is named, and the refusal of a source or a vault inside a library that a Seafile client syncs | common |
 | `snapshot.hashing` | Hashes many large files at a time, as many as the disk can feed | climb, remote_ops |
 | `snapshot.lock` | The lock of a vault, and whether the process that holds it still runs on this machine | children, filelock, common, gitrun |

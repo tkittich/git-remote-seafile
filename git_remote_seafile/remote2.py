@@ -32,7 +32,7 @@ def _clone_dir() -> "Path | None":
     try:
         return get_git_dir(common=True)
     except GitError as exc:
-        from .snapshot.gitrun import repository_at
+        from .git_util import repository_at
 
         if os.environ.get("GIT_DIR"):          # the working folder need not be inside this repository
             raise repolog.LogError(f"git cannot read the repository here, so whether the log went back cannot be checked: {exc}") from exc

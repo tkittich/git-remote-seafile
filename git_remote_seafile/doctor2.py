@@ -74,7 +74,7 @@ def _late_findings(client: SeafileClient, repo_id: str, base: str, retired: "set
 
 def store_here(client: SeafileClient, repo_id: str, repo_path: str) -> "str | None":
     """Why git must not write into *repo_path*: it is an ``sfblob`` store (a push there was accepted, and ``doctor`` suggested it)."""
-    from .blob.store import MARKER
+    from .client_base import STORE_MARKER as MARKER
 
     if any(e.get("name") == MARKER for e in client.list_dir(repo_id, repo_path or "/", fresh=True) if isinstance(e, dict)):
         return f"{repo_path or '/'} is an sfblob store (it holds {MARKER}), so it takes no git repository: push to another folder"

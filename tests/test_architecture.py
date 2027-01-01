@@ -28,11 +28,9 @@ CROSSINGS = {
     ("blob.store", "snapshot.payload_repair"),
     ("blob.store", "snapshot.payload_upload"),
     ("cli", "snapshot.cli"),
-    ("doctor2", "blob.store"),
-    ("remote2", "snapshot.gitrun"),
 }
 #: how many modules each group holds in which every module reaches every other through its imports.  Only smaller
-GROUPS = [34, 5, 4, 2]
+GROUPS = [25, 5, 4, 4, 2, 2]
 
 _NAME = re.compile(r"`([A-Za-z_][\w.]*)`")
 _RULE = re.compile(r"^### (3\.\d+ .+)\n\n(.+)\n\n- \*\*Asked through:\*\* (.+)\n- \*\*Used by:\*\* (.+)\n- \*\*Held by:\*\* (.+)$", re.M)
