@@ -106,8 +106,7 @@ def anchor_len(parts: "list[str]") -> int:
 def _excluded(patterns: "list[str]", rel: str, stored: str, matched: "set[str]") -> bool:
     """``put --exclude PATTERN``, the same rules as ``git seafile-snapshot`` (round 3, C9): a bare name is a file or folder of that name at any depth, a path is a prefix, ``*`` and ``?`` match,
     case and Unicode form do not matter, and a leading ``/`` means the top of the folder being put.  Matched against the path below that folder and against the stored name."""
-    from ..snapshot.prewrite import TypedAnchoredExclude
-    from ..snapshot.stage import exclude_matches
+    from ..excludes import TypedAnchoredExclude, exclude_matches
     hits = []
     for pattern in patterns:                                             # every one is tried: a pattern is judged by whether it did anything
         forward = pattern.strip().replace("\\", "/")

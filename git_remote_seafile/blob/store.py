@@ -596,7 +596,7 @@ class Store:
         if have == size:
             return Put(ref, size, uploaded=False)
         directory = self.blob_dir(ref.hex)
-        from ..snapshot import payload_upload      # the one commit rule payload and LFS share (RESUME.md D1)
+        from .. import object_repair      # the one commit rule payload and LFS share (RESUME.md D1)
         temp = ""
         try:
             repaired = self._repair(path, directory, ref, size) if have is not None else None
@@ -610,7 +610,7 @@ class Store:
                 raise StoreError(f"{path} changed while it was being uploaded; nothing was stored, run again")
             if self.verify_by_download:
                 self._prove_temporary(directory, temp, ref, size)
-            if not payload_upload._commit_object(self.client, self.repo_id, directory, temp, ref.hex, size):
+            if not object_repair._commit_object(self.client, self.repo_id, directory, temp, ref.hex, size):
                 self._drop(directory, temp)
                 # A file of another size under the name stays: another writer may be repairing it right
                 # now, and a delete decided from an earlier listing would take the good copy.  The next
@@ -638,11 +638,11 @@ class Store:
         never delete and rename (the rule of the released line, from 0.10.18).  True when this call uploaded it, False
         when another writer had repaired it, None when nothing is there any more, so the object is published the
         ordinary way."""
-        from ..snapshot import common, payload_repair
+        from .. import object_repair
         try:
-            outcome = payload_repair.repair_object(
+            outcome = object_repair.repair_object(
                 self.client, self.repo_id, directory, path.parent, path.name, ref.hex, size, None)
-        except common.SnapshotError as exc:
+        except object_repair.RepairSpaceError as exc:
             raise StoreError(f"the damaged object {ref} was not repaired: {exc}") from None
         if outcome == "changed":
             raise StoreError(f"{path} changed while it was being read; nothing was replaced, run again")

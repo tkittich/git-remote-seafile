@@ -397,22 +397,9 @@ def _unchanged(source: Path, rel: str, size: int, mtime_ns: int) -> bool:
 
 
 def _commit_object(client: SeafileClient, rid: str, directory: str, temp: str, name: str, size: int) -> bool:
-    """Give the verified temporary file its name, and say whether the object is stored.  Used by the file store (``sfblob``), whose objects are named by their hash;
-    the snapshot tool's objects are uploaded under names used once and need no rename.
-
-    Stored means the listing, after the rename, shows a **file** with that name at the expected size (RESUME.md D1 step 5: no reply names anything).
-    """
-    from . import payload_repair
-    temp_path = f"{directory}/{temp}"
-    try:
-        client.rename_entry(rid, temp_path, name)
-        renamed = True
-    except SeafileAPIError:          # the listing decides
-        renamed = False
-    stored = payload_repair._holds_object(client.list_dir(rid, directory, fresh=True), name, size)
-    if stored and not renamed:
-        client.remove_leftover(rid, temp_path)
-    return stored
+    """Delegate to :func:`git_remote_seafile.object_repair._commit_object`."""
+    from .. import object_repair
+    return object_repair._commit_object(client, rid, directory, temp, name, size)
 
 
 def _stored(client: SeafileClient, rid: str, directory: str, name: str, size: int) -> bool:

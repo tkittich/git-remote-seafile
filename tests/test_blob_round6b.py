@@ -103,11 +103,11 @@ class ReadBackProofTests(StoreCase):
         self.assertIn(key, self.files())
 
     def test_a_repair_with_no_room_for_its_private_copy_is_an_error_with_a_reason(self):
-        from git_remote_seafile.snapshot import common
+        from git_remote_seafile import object_repair
         self.store.put(self.source)
         self.stub.files[self.rid][f"{ROOT}/blobs/{SHA[:2]}/{SHA}"] = DATA[:100]
-        with patch("git_remote_seafile.snapshot.payload_repair.repair_object",
-                   side_effect=common.SnapshotError("not enough free space")):
+        with patch("git_remote_seafile.object_repair.repair_object",
+                   side_effect=object_repair.RepairSpaceError("not enough free space")):
             with self.assertRaises(store.StoreError) as caught:
                 self.store.put(self.source)
         self.assertIn("was not repaired: not enough free space", str(caught.exception))
@@ -116,14 +116,14 @@ class ReadBackProofTests(StoreCase):
         self.store.put(self.source)
         self.stub.files[self.rid][f"{ROOT}/blobs/{SHA[:2]}/{SHA}"] = DATA[:100]
         for outcome, says in (("changed", "changed while it was being read; nothing was replaced"), ("failed:the server said no", "was not repaired: the server said no")):
-            with self.subTest(outcome), patch("git_remote_seafile.snapshot.payload_repair.repair_object", return_value=outcome), self.assertRaises(store.StoreError) as caught:
+            with self.subTest(outcome), patch("git_remote_seafile.object_repair.repair_object", return_value=outcome), self.assertRaises(store.StoreError) as caught:
                 self.store.put(self.source)
             self.assertIn(says, str(caught.exception))
 
     def test_a_repair_another_writer_made_first_is_not_reported_as_an_upload(self):
         self.store.put(self.source)
         self.stub.files[self.rid][f"{ROOT}/blobs/{SHA[:2]}/{SHA}"] = DATA[:100]
-        with patch("git_remote_seafile.snapshot.payload_repair.repair_object", return_value="present"):
+        with patch("git_remote_seafile.object_repair.repair_object", return_value="present"):
             self.assertFalse(self.store.put(self.source).uploaded)
 
     def test_a_proved_upload_over_http_is_stored_under_its_name(self):

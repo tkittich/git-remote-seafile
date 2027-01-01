@@ -16,7 +16,7 @@ from typing import Any, Callable
 
 from . import common
 from . import gitrun
-from .. import climb
+from .. import climb, excludes
 
 
 #: Fewer files than this and the serial ``git add`` is quick enough that the
@@ -551,27 +551,9 @@ def unstattable_entries(git_dir: Path, work_tree: Path) -> "tuple[list[str], set
     return [path for path, what in said.items() if what == "unreadable"], {path.rstrip("/") for path, what in said.items() if what != "there"}
 
 
-class AnchoredExclude(str):
-    """A directory the tool found itself: it names that one, never others of the same name deeper.
-    A pattern a person typed keeps meaning "at any depth": narrowing one would start uploading what
-    it left out until now, a ``.env`` among them (review r57)."""
-
-
-def literal_exclude(path: str) -> str:
-    """Keep the spelling seen on disk. Escaping it as a glob can name a different, real folder."""
-    return AnchoredExclude(path)
-
-
-class TypedAnchoredExclude(AnchoredExclude):
-    """A pattern a person typed with a leading ``/`` and one name (``/private``): the top folder only, as git reads it (0.12, P17).
-    ``typed`` is the spelling the vault remembers, so that the next run reads the same words in the same way."""
-
-    typed: str
-
-    def __new__(cls, pattern: str, typed: str) -> "TypedAnchoredExclude":
-        obj = super().__new__(cls, pattern)
-        obj.typed = typed
-        return obj
+AnchoredExclude = excludes.AnchoredExclude
+literal_exclude = excludes.literal_exclude
+TypedAnchoredExclude = excludes.TypedAnchoredExclude
 
 
 def lstat_says(path: Path) -> str:

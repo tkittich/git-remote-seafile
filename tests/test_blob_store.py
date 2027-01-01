@@ -151,7 +151,7 @@ class HonestyTests(StoreCase):
             self.stub.files[rid][key] = DATA + b"\r"          # the object is there, one byte too long
             return False
 
-        with patch("git_remote_seafile.snapshot.payload_upload._commit_object", landed_wrong):
+        with patch("git_remote_seafile.object_repair._commit_object", landed_wrong):
             with self.assertRaises(store.StoreError):
                 self.store.put(self.source)
         self.assertEqual(self.files()[key], DATA + b"\r", "left for the next put, not deleted")

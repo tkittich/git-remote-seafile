@@ -54,7 +54,7 @@ class SizesAreReadInOnePlace(unittest.TestCase):
     READERS = {
         "backup.py": {"tree"}, "helper.py": {"cmd_fetch", "download_missing"}, "lfs.py": {"_classify", "handle_upload", "handle_download"},
         "client.py": {"_landed_after_lost_answer", "_says_what_it_stored", "_wrong_stored_size", "_upload_chunked", "_chunk_verdict"},
-        "listing.py": {"listed_size", "file_of", "judged"}, "refs.py": {"iter_refs"}, "repolog.py": {"_decode", "sizes"},
+        "listing.py": {"listed_size", "file_of", "judged"}, "object_repair.py": {"_holds_object", "repair_object"}, "refs.py": {"iter_refs"}, "repolog.py": {"_decode", "sizes"},
     }
 
     @staticmethod

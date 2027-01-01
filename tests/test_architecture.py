@@ -19,18 +19,13 @@ import module_map  # noqa: E402
 
 #: imports from the lower part into the two tools, and between the two.  Only fewer: what two parts need belongs in the lowest part
 CROSSINGS = {
-    ("blob.cli_put", "snapshot.prewrite"),
-    ("blob.cli_put", "snapshot.stage"),
     ("blob.hashcache", "snapshot.payload_guards"),
     ("blob.hashcache", "snapshot.payload_manifest"),
     ("blob.hashcache", "snapshot.payload_upload"),
-    ("blob.store", "snapshot.common"),
-    ("blob.store", "snapshot.payload_repair"),
-    ("blob.store", "snapshot.payload_upload"),
     ("cli", "snapshot.cli"),
 }
 #: how many modules each group holds in which every module reaches every other through its imports.  Only smaller
-GROUPS = [25, 5, 4, 4, 2, 2]
+GROUPS = [24, 5, 4, 4, 2, 2]
 
 _NAME = re.compile(r"`([A-Za-z_][\w.]*)`")
 _RULE = re.compile(r"^### (3\.\d+ .+)\n\n(.+)\n\n- \*\*Asked through:\*\* (.+)\n- \*\*Used by:\*\* (.+)\n- \*\*Held by:\*\* (.+)$", re.M)
