@@ -4,116 +4,129 @@
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 [![Python](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 
-A transparent, zero-thrash **Git remote helper** for Seafile servers.
+Use your private Seafile server (Community or Professional Edition 13.0) as a direct HTTPS Git remote, whole-tree backup destination, and verifiable file store — without putting working trees into Seafile desktop sync.
 
-Three tools, one login: the Git remote helper itself, `git seafile-snapshot` (whole-tree backups, ignored files included) and, rebuilt in 0.12, **`sfblob`** (your own files kept on a library by name, verified, with undo).
+### Which tool do I use?
 
-`git-remote-seafile` allows you to use your private Seafile server (Community or Professional Edition; both editions of 13.0 are tested: CE 13.0.29 and Pro 13.0.29) as an authentic, secure (HTTPS/TLS), access-controlled Git remote backend using native Git commands (`git clone`, `git push`, `git pull`).
+Three tools ship in one package and share one login:
 
-> **Status: soft maintenance mode (v0.10.0 onwards).** Fixes, each with a test that fails without it, and important changes (a feature, a restructure, a redesign) with a written reason and the maintainer's yes. See [CONTRIBUTING](CONTRIBUTING.md#maintenance-mode-soft). **Supported versions:** the current release only; the last 0.10 release gets no backports.
+| Need | Tool | Short form |
+| :--- | :--- | :--- |
+| Push/clone Git repositories (`git clone`, `git push`, `git pull`) + Git LFS | `git-remote-seafile` | — |
+| Versioned whole-folder backups (`.env`, gitignored & multi-GB files included) | `git seafile-snapshot` | `sfsnap`, `git sfsnap` |
+| Keep large files/folders on Seafile by name, verified, with `undo` | `seafile-blob` | `sfblob`, `git-seafile-blob` |
 
 > [!IMPORTANT]
-> **Existing users upgrading to 0.12:** 0.12 changes the repository format. Update every machine that uses a repository first, read **[UPGRADING.md](UPGRADING.md)** (*Coming from 0.10*, *Coming from 0.11*, or *Upgrading a whole library*), then run `git-remote-seafile upgrade <url>` (or `git-remote-seafile upgrade seafile://<library> --all`) once. For 0.11 `sfblob` stores, run `sfblob upgrade`.
+> **Upgrading from an earlier version?**
+> - **From 0.12:** reinstall and see [UPGRADING.md](UPGRADING.md#release-by-release) (9 legacy `git seafile-snapshot` options were removed in 0.13).
+> - **From 0.10 or 0.11:** update every machine first, read [UPGRADING.md](UPGRADING.md), then run `git-remote-seafile upgrade <url>` (or `git-remote-seafile upgrade seafile://<library> --all`) and `sfblob upgrade` once.
 
 ---
 
 ## Quick Start
 
 ```bash
-# 1. Install (the snapshot tool comes with it; both land on your PATH)
+# 1. Install (includes git-remote-seafile, git-seafile-snapshot / sfsnap, and sfblob)
 uv tool install git+https://github.com/tkittich/git-remote-seafile.git
 #    or: pipx install git+https://github.com/tkittich/git-remote-seafile.git
 
-# 2. Check the login and the destination. With the Seafile desktop client
-#    installed and signed in there is nothing to configure.
+# 2. Verify login and destination (uses the signed-in Seafile desktop client if present)
 git-remote-seafile doctor seafile://code/myproject
 
-# 3. Use it like any other remote
-cd ~/code/myproject                       # outside any Seafile-synced folder
+# 3. Use it like any other Git remote (from an unsynced folder)
+cd ~/code/myproject
 git remote add origin seafile://code/myproject
 git push -u origin main
 
-# On another machine (install and log in there too)
+# On another machine (install and sign in there too)
 git clone seafile://code/myproject
 ```
 
-It is not a git server: read [what it cannot guarantee](LIMITATIONS.md) before relying on it.
-
-`code` is a library on your Seafile server. A push does not create it, but `doctor` can: run it with `--create-library` (or answer `y` when it asks on a terminal) and it makes the library with 30 days of history, which is what you want -- Git is already the history, see [User Guide 8.0.1](USER_GUIDE.md#801-library-history-setting). Or make it in the web UI (**New Library**) and set *Library settings -> History Setting* to a few days. Either way leave it **unsynced** in the desktop client. Nothing else needs configuring; every setting has a default, and `git-remote-seafile doctor` lists any you have changed.
-
-No desktop client? Run `git-remote-seafile login`. For a script or CI set `SEAFILE_SERVER` and `SEAFILE_TOKEN`, or write `~/.git-seafile.json` -- [User Guide 6](USER_GUIDE.md#6-authentication--configuration). Installing from a checkout instead: `pip install -e .`. This repository ships wheels and sdists as [GitHub Release](https://github.com/tkittich/git-remote-seafile/releases) assets; PyPI publication is deferred to the official Seafile repository once this code is merged upstream.
-
-Something not working? `git-remote-seafile doctor <url>` checks, in order, the login, how the URL is read, the safety guards and write access, and says which step failed.
+- **Library setup:** A push does not create the Seafile library (`code`), but `git-remote-seafile doctor seafile://code/myproject --create-library` creates it with 30 days of history. Leave it **unsynced** in the desktop client.
+- **No desktop client?** Run `git-remote-seafile login`, or set `SEAFILE_SERVER` and `SEAFILE_TOKEN` (see [USER_GUIDE.md §6](USER_GUIDE.md#6-authentication--configuration)).
+- **Not a Git server:** Read [LIMITATIONS.md](LIMITATIONS.md) before relying on it.
+- **Installing from source:** `pip install -e .` (prebuilt wheels/sdists are on [GitHub Releases](https://github.com/tkittich/git-remote-seafile/releases)).
 
 ---
 
-## Critical Rule: Working Repository Placement
+## Critical Rule: Keep Working Trees Out of Seafile Sync
 
 > [!CAUTION]
-> ### DO NOT keep your working repository inside any folder synced by Seafile!
-> 
-> Your active Git repository (the directory containing your working tree and `.git/`) **MUST be located outside of any folder actively synced by the Seafile desktop client**.
-> 
-> - **Safe locations**: Any folder that Seafile does not watch or sync, such as `C:\code\myproject`, `C:\Projects\myproject`, or `~/code/myproject`.
-> - **Unsafe locations**: Any local directory currently mapped to a Seafile library in your desktop client (such as `C:\Users\<username>\Seafile\...` or a synced folder).
-> 
-> **Why?**
-> If your local repository directory is actively watched by the Seafile desktop client, the sync daemon will continuously monitor, lock, and re-index the internal `.git/` files on every commit or branch switch. `git-remote-seafile` communicates directly with your Seafile server over HTTP/HTTPS Seafile Web API (`/api2`)—just like GitHub or GitLab. Keeping your working folder unsynced allows Git to operate at native filesystem speed with zero desktop client interference.
-> 
-> **Need to store remotes in a synced library?**
-> If you store remotes in a synced library like `Documents`, store them under an ignored subfolder such as **`seafile-git/`** (`seafile://Documents/seafile-git/myproject`) or any folder name of your choice (e.g. `git-vault/`), and add that subfolder name to `<library-root>/seafile-ignore.txt`. The name `seafile-git/` is not mandatory—any folder name works as long as it is ignored!
+> **Keep active Git repositories and snapshot vaults outside any folder watched by the Seafile desktop client** (e.g. use `C:\code\myproject` or `~/code/myproject`, never `~/Seafile/...`).
 >
-> ⚠️ **`seafile-ignore.txt` Traps**:
-> - **Must be at library root**: `seafile-ignore.txt` must sit in the synced library root (subfolder ignore files are ignored by the Seafile desktop client).
-> - **Never-synced files only**: It only works on files/folders that have not yet been synced; it cannot retroactively ignore already-synced folders.
+> `git-remote-seafile` talks directly to Seafile over HTTPS (`/api2`). Letting the desktop sync client watch `.git/` causes lock races, continuous re-indexing, and `(SFConflict ...)` corruption.
 >
-> *(For a completely trouble-free setup, we recommend using a dedicated unsynced library instead!)*
+> If you must keep a remote inside a synced library, place it in an ignored subfolder (e.g. `seafile://Documents/seafile-git/myproject`) and list that folder in `<library-root>/seafile-ignore.txt` (at the library root, before anything is synced). A dedicated unsynced library is simpler and safer — see [USER_GUIDE.md](USER_GUIDE.md).
 
 ---
 
-## Built-in CLI Subcommands
-`git-remote-seafile` provides CLI subcommands for verification, diagnostics, and repository care:
+## Commands at a Glance
 
-| Command | Description |
+### Git remote helper (`git-remote-seafile`)
+
+| Command | What it does |
 | :--- | :--- |
-| `git-remote-seafile login [server] [--user NAME]` | Sign in with your username and password (and a two-factor code if the server asks) and save the API token in git's credential store, or in `~/.git-seafile.json` when git has none (`--store file` or `--store credential` chooses). For machines without the Seafile desktop client; the password is never stored. |
-| `git-remote-seafile doctor [url] [--create-library] [--set-history DAYS]` | Check everything. With no URL: your login, and any settings not at their default. With a URL: also how it is read, the safety guards, reading its branches and tags, a write/delete probe, the library's history setting, whether this repository's Git LFS settings still name its remote's library, and a search for conflict copies. `--create-library` makes a missing library (30 days of history), `--set-history` changes the days kept. |
-| `git-remote-seafile gc <url> [--full]` | Tidy a repository in the 0.12 format: delete what a retired list says is old enough, sweep uploads nobody named, merge small packfiles. With `--full` it does not merge: instead it moves what no branch or tag reaches into a pack that is kept a month, then deleted. Every delete follows an entry that no longer names the file; nothing is deleted on one look. |
-| `git-remote-seafile upgrade <url> [--all] [--dry-run] [--yes] [--no-backup]` | Move a repository made by an earlier version to the 0.12 format. Update every machine that uses it first: older versions stop working with an upgraded repository (their message, "contains packfiles but no refs could be listed", blames the server: update that machine). It first copies the folder inside the library (`<name>.pre-0.12`), which is the way back ([UPGRADING.md](UPGRADING.md#taking-an-upgrade-back)); `--dry-run` says whether it would go through. `--all` does every repository in the library (or under the folder named), one at a time, after listing them and asking once. Run again if it stops. |
-| `git-remote-seafile repair <url> [--dry-run]` | Restore what a packfile the log names lost, from the clone you run it in. Adds only; a damaged pack's name is kept for ever and nothing is deleted. |
-| `git-remote-seafile lfs-setup [url]` | Point Git LFS in the current repository at Seafile: writes the `lfs.*` settings, taking the library from the repository's own `seafile://` remote. Safe to re-run; it will not send other remotes' large files to Seafile (set `lfs.standalonetransferagent` yourself if you want that). |
-| `git-remote-seafile lfs-transfer <url>` | Git LFS Custom Transfer Agent—invoked by Git LFS itself once you point it here (`git config lfs.customtransfer.seafile.*`, see [USER_GUIDE.md](USER_GUIDE.md)). No manual invocation needed. |
-| `git-remote-seafile set-head <url> <branch>` | Set default branch (`HEAD`) pointer after verifying branch exists. |
-| `git-remote-seafile desktop-url <path>` | Convert a local synced directory path to a `seafile://` remote URL. |
-| `git-remote-seafile version` | Display the helper version. |
+| `git-remote-seafile login [server] [--user NAME]` | Sign in (2FA supported) and store the API token in Git's credential store or `~/.git-seafile.json` (`--store`). |
+| `git-remote-seafile doctor [url] [--create-library] [--set-history DAYS]` | Check login, settings, URL guards, branch/tag reads, write access, LFS config, library history, and conflict copies. |
+| `git-remote-seafile gc <url> [--full]` | Reclaim space after retired deletions and merge small packs (`--full` archives unreachable commits for 1 month). |
+| `git-remote-seafile upgrade <url> [--all] [--dry-run] [--yes] [--no-backup]` | Upgrade pre-0.12 repositories (`--all` scans a library or folder; backs up to `<name>.pre-0.12` first). |
+| `git-remote-seafile repair <url> [--dry-run]` | Restore a missing packfile from retired packs or your local clone. |
+| `git-remote-seafile lfs-setup [url]` | Configure Git LFS in the current repository to store large assets in Seafile. |
+| `git-remote-seafile lfs-transfer <url>` | Internal Git LFS custom transfer agent (invoked automatically by `git-lfs`). |
+| `git-remote-seafile set-head <url> <branch>` | Set the remote's default branch (`HEAD`) after verifying it exists. |
+| `git-remote-seafile desktop-url <path>` | Convert a local Seafile-synced directory path to a `seafile://` URL. |
+| `git-remote-seafile version` | Show the installed version. |
+
+### Whole-tree snapshots (`git seafile-snapshot` / `sfsnap`)
+
+`.gitignore`d files (`.env`, local databases, build artefacts) never enter Git commits. `git seafile-snapshot` captures the entire working tree byte-exact into a separate vault repository and pushes it to Seafile — without touching your source directory.
+
+```bash
+cd C:/code/myproject
+
+# Snapshot into C:/code/myproject-vault and push (infers seafile://code/myproject-vault)
+git seafile-snapshot
+
+# Preview without pushing or changing remembered settings
+git seafile-snapshot --dry-run
+
+# Restore byte-exact into a fresh folder
+git seafile-snapshot restore --remote seafile://code/myproject-vault \
+    --into C:/restore/myproject
+```
+
+- **Zero-config repeats:** Destination, branch, and exclusions are remembered in the vault after the first run, so scheduled jobs can run bare `git seafile-snapshot` (`--json` + `--exit-warnings` for monitoring, `drill` to test restores end-to-end).
+- **Automatic large-file handling:** Multi-MB incompressible files bypass Git and upload by SHA-256 directly (`--no-payload` disables it; `payload gc` / `payload verify` manage them).
+- **Note on `.git` and secrets:** Snapshots capture `.env` and keys by design (push only to a private library), and do **not** back up `.git` history — keep using `git push` for commits and branches.
+- **Help tip:** `git seafile-snapshot -h` or `git-seafile-snapshot --help` (`git` intercepts `--help` on subcommands). See [SNAPSHOT_GUIDE.md](SNAPSHOT_GUIDE.md) and [PAYLOAD.md](PAYLOAD.md).
+
+### Verifiable file store (`sfblob`)
+
+Store photos, datasets, or documents on Seafile by name, verify every download by SHA-256, and undo mistakes.
+
+```bash
+sfblob init seafile://data/blobs        # once: name a store (a folder nothing else uses)
+sfblob put photos/ notes.txt            # upload new/changed files
+sfblob ls photos                        # list stored paths
+sfblob get photos/2019 -o restore/      # download and verify SHA-256
+sfblob delete photos/2019               # hide now (`sfblob undo` restores within the wait window)
+sfblob free                             # reclaim space once the delete wait window has passed
+sfblob status                           # check store health and next actions
+```
+
+See [SFBLOB_GUIDE.md](SFBLOB_GUIDE.md) before relying on it for shared or long-term storage.
 
 ---
 
 ## Why This Exists
 
-Storing active Git repositories inside Seafile desktop-synced folders (e.g. `Documents/code/`) causes severe thrashing:
-- A single `git commit` writes ~15 files into `.git/` in milliseconds, triggering hundreds of continuous library re-index cycles per day.
-- Ephemeral `.git/*.lock` files sync across machines, freezing Git commands on secondary machines.
-- Diverging edits generate destructive `(SFConflict ...)` copies instead of Git merges.
-
-### The Solution
-Instead of syncing the local `.git/` folder, `git-remote-seafile` communicates directly with the **Seafile Web API (`/api2`)**:
-- **Zero Daemon Churn**: The desktop sync client never scans or indexes your working repository.
-- **Automated Pre-Flight Safety**: Built-in guardrails detect and block path collisions (Trap 1) and download reflection loops (Trap 2) before any data is transferred.
-- **Fast & Efficient**: Commits are packed using Git packfiles (`.pack` and `.idx`). Pushing 100 commits uploads only **two files**, with disk-staged streaming avoiding memory spikes.
-- **Git LFS**: A custom transfer agent streams large assets straight into Seafile, so multi-GB models and datasets live in the library and quota you already pay for. Both directions stream — peak memory on a 64 MB transfer is **0.16 MB**, against **128 MB** for the same payload held in memory. (`tracemalloc` over 16 KiB reads; `tests/test_client.py::TestStreamingTransfers` pins the property, with a 16 MB payload required to stay under 1 MB.)
-- **Smart Pack Filtering**: Bypasses redundant remote pack downloads during fetch when requested commits already exist locally.
-- **Fast-forward Protection**: Rejects non-fast-forward pushes unless force-pushed, preventing accidental clobbering.
-- **Honest Dry Runs**: `git push --dry-run` answers exactly as a real push would—same namespace and fast-forward decisions—while building no packfile and writing nothing.
-- **SHA-1 and SHA-256 Repositories**: The helper negotiates the remote's object format during ref listing (`option object-format` / `:object-format`), so SHA-256 repositories clone and push natively instead of producing corrupted packs.
-- **A write-once log instead of a lock**: a repository's state is its newest entry in `log/`; a push wins by being first to the next number, and reads its entry back before saying `ok`, so two pushes at once cannot overwrite each other, a late request cannot undo a newer one, and a failed push leaves nothing to clean up. Older versions are kept out of an upgraded repository by an empty marker, a valid empty pack and a never-expiring ticket (checked against v0.8.0, v0.9.13 and v0.10.23).
+Syncing `.git/` through Seafile's desktop client causes continuous re-indexing on every commit, cross-machine `.git/*.lock` freezes, and `(SFConflict ...)` corruption. `git-remote-seafile` talks directly to Seafile's Web API (`/api2`) instead:
+- **Zero daemon churn** and automated pre-flight guards against synced-folder mistakes.
+- **Packfile transport & streaming Git LFS:** Multi-GB transfers stream in < 1 MiB of memory.
+- **Safe concurrency:** Write-once log entries read back before confirming, so concurrent pushes cannot clobber each other (`fetch first`) and failed pushes leave no lock to clean up. Supports SHA-1 and SHA-256 repositories and honest `--dry-run`.
 
 > [!NOTE]
-> **Packfiles accumulate until you merge them.** Every push adds one small packfile pair and deletes nothing; when there are 20 small ones the helper says so. Run `git-remote-seafile gc <url>` from time to time to merge them. `gc <url> --full` is for something else: it takes commits that no branch or tag reaches out of use, and does not merge small packs.
-
----
-
-## Architecture Overview
+> Every push adds a packfile pair. When small packs accumulate, the helper suggests running `git-remote-seafile gc <url>` to merge them. (`gc <url> --full` archives unreachable commits instead.)
 
 ```mermaid
 flowchart TD
@@ -127,159 +140,30 @@ flowchart TD
     style D fill:#2d3748,stroke:#1a202c,stroke-width:2px,color:#fff
 ```
 
----
-
-## Is This the Right Tool?
-
-It is a **storage and transport backend** for Git on a Seafile server you already run: no new infrastructure, your existing accounts and quota, Git LFS included. It is not a forge -- there are no pull requests, code review or CI runners -- so use GitHub, GitLab or Gitea for those, or both at once (`git remote set-url --add --push origin seafile://...` mirrors every push to Seafile).
-
-Why not just keep the repository in a synced folder, a bare repo, a bundle or a cloud-sync client? Each was tried and fails in a way Seafile's sync model cannot avoid; the comparison and the success and failure modes of nine alternatives are in [ALTERNATIVES.md](ALTERNATIVES.md).
+**Right tool for the job?** It is a private storage and transport backend, not a forge (no PRs/CI) — pair it with GitHub/GitLab/Gitea (`git remote set-url --add --push`) if you want both. Nine alternative setups and why each fails are compared in [ALTERNATIVES.md](ALTERNATIVES.md).
 
 ---
 
 ## Documentation
 
-**Use it**
+**Use it:**
+[USER_GUIDE.md](USER_GUIDE.md) · [Known Limitations](LIMITATIONS.md) · [SNAPSHOT_GUIDE.md](SNAPSHOT_GUIDE.md) · [SFBLOB_GUIDE.md](SFBLOB_GUIDE.md) · [AUTOMATION.md](AUTOMATION.md) · [UPGRADING.md](UPGRADING.md) · [CHANGELOG.md](CHANGELOG.md)
 
-- [User's Guide (USER_GUIDE.md)](USER_GUIDE.md): Full walkthrough of setup, configuration files, multi-account usage, and dual-remote (GitHub + Seafile) setups.
-- [Known limitations (USER_GUIDE.md §14)](USER_GUIDE.md#known-limitations-and-what-they-mean-for-you): The places the tool, Git or Seafile stops short — what the server cannot guarantee, request and object size limits (including Git for Windows and 4 GiB files), encrypted libraries, tested-server scope, snapshot caveats — and what each means for you.
-- [Snapshot Guide (SNAPSHOT_GUIDE.md)](SNAPSHOT_GUIDE.md): How to take, restore and verify a snapshot with `git seafile-snapshot`, and what it costs.
-- [sfblob Guide (SFBLOB_GUIDE.md)](SFBLOB_GUIDE.md): the 0.12 commands (`init root put get cat ls delete undo status config free upgrade`): files kept by name on a library, deletes you can undo, space freed when you run `sfblob free`, `upgrade` from 0.11.
-- [Automation & AI Agents (AUTOMATION.md)](AUTOMATION.md): The one-page contract for schedulers, scripts and agents — exit codes, message levels, `--json`, `jq` recipes, and which commands an agent may run without asking.
-- [Upgrading (UPGRADING.md)](UPGRADING.md): What may change for you from one release to the next.
-- [Changelog (CHANGELOG.md)](CHANGELOG.md): What changed in each release.
+**Run it & fix it:**
+[RUNBOOK.md](RUNBOOK.md) (includes `tools/seafile_doctor.py` for diagnosing desktop-synced repos) · [SECURITY.md](SECURITY.md)
 
-**Run it and fix it**
+**Design & specs:**
+[DESIGN.md](DESIGN.md) · [SNAPSHOT.md](SNAPSHOT.md) · [PAYLOAD.md](PAYLOAD.md) · [ALTERNATIVES.md](ALTERNATIVES.md) · [ROADMAP.md](ROADMAP.md)
 
-- [Operations Runbook (RUNBOOK.md)](RUNBOOK.md): Recovery procedures — stray or conflicting files, an interrupted upgrade, half-uploaded packfiles, and what to capture before opening an issue.
-- [Security Policy (SECURITY.md)](SECURITY.md): Credential handling and precedence, the threat model, TLS/private-CA and proxy configuration, and how to report a vulnerability.
+**Contribute:**
+[CONTRIBUTING.md](CONTRIBUTING.md) · [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 
-**Understand it**
-
-- [Alternatives and Comparison (ALTERNATIVES.md)](ALTERNATIVES.md): How this compares with a git forge, and why each workaround for keeping a repository in a synced folder fails.
-- [Snapshot Tool Design (SNAPSHOT.md)](SNAPSHOT.md): The design of the whole-tree snapshot tool — the vault, byte-exactness, multi-machine semantics, and the measured cost model.
-- [Architecture & Design Spec (DESIGN.md)](DESIGN.md): Technical protocol specifications and upstream RFC for Seafile maintainers.
-- [Payload Mode Specification (PAYLOAD.md)](PAYLOAD.md): Large files stored by hash instead of through git — requirements, decisions, failure model and the adversarial review.
-- [Engineering Roadmap (ROADMAP.md)](ROADMAP.md): Prioritized features, architectural backlog, and version milestones.
-
-**Contribute**
-
-- [Contributing Guidelines (CONTRIBUTING.md)](CONTRIBUTING.md): How to contribute, run tests, and adhere to development standards.
-- [Code of Conduct (CODE_OF_CONDUCT.md)](CODE_OF_CONDUCT.md): The standard this project adopts, and how to report a problem.
-
-### Command names
-
-The documentation spells commands out (`git seafile-snapshot`, `git-remote-seafile`) so they can be searched for; every long name has short forms that are the same program. Scripts, cron jobs and CI should use the long form.
-
-| Long form | Short forms |
-| :--- | :--- |
-| `git-remote-seafile` (the helper; git requires this name) | none: `git-remote-seafile login`, `git-remote-seafile doctor` |
-| `git seafile-snapshot` | `sfsnap`, `git sfsnap` |
-| `seafile-blob` | `sfblob`, `git-seafile-blob` |
-
-### Whole-tree snapshots: `git seafile-snapshot`
-
-A `.gitignore`d file never enters a commit, so **no remote helper can carry it** — `.env`, a local database, build output. `git seafile-snapshot` (also `sfsnap` or `git sfsnap`) closes that gap: it captures the working tree **as it lies on disk**, ignored files and all, into versioned, byte-exact snapshots in a Seafile library, over the same transport the helper uses.
-
-> [!NOTE]
-> **Installed with the package.** `pip install git-remote-seafile` provides the helper (`git-remote-seafile`) *and* the snapshot tool as `git-seafile-snapshot` — so `git seafile-snapshot` works anywhere git finds it on `PATH` — and as `git-remote-seafile snapshot`. From a source checkout, `git seafile-snapshot` runs the same program (the file is a thin wrapper around the `git_remote_seafile/snapshot/` package, so existing commands and scheduled jobs keep working). (`git seafile-snapshot --help` is intercepted by git, which looks for a man page: ask with `-h`, or run `git-seafile-snapshot --help`.) The diagnostics script `tools/seafile_doctor.py` below still ships with the source and the sdist only.
-
-> [!WARNING]
-> **A snapshot copies the whole tree, so it holds what you would never commit.** The vault will contain `.env`, keys and local databases — that is the point — so push it to a library whose access matches the secrets it carries.
->
-> **It does not hold the project's own `.git`**: commits, branches, tags and stashes are not in a snapshot, so push the repository as well (`git push`; unpushed branches and stashes need a push of their own). The same goes for Git repositories nested in the tree: their files are captured, their `.git` is not.
->
-> Symlinks are stored faithfully (a `120000` entry holding the target path), but a restore onto Windows without Developer Mode turns each one back into a text file containing that path. The restore names each such link in a `Warning:` and carries on (exit `3` under `--exit-warnings`) — the vault is intact, so re-running with `core.symlinks` enabled reproduces the links.
-
-Every option has a default, so the first run is the only one that needs an argument — and later runs can be a bare command:
-
-```bash
-cd C:/code/myproject
-
-# Snapshot into C:/code/myproject-vault and push it to Seafile, inferring the
-# destination from the source repo's own seafile:// remote
-git seafile-snapshot
-
-# Preview it: the vault is initialised if missing and the snapshot staged into
-# its index, so the diff you see is real -- nothing is pushed and no setting changes
-git seafile-snapshot --dry-run
-
-# Restore into a fresh directory, verifying byte-exactness on the way
-git seafile-snapshot restore --remote seafile://code/myproject-vault \
-    --into C:/restore/myproject
-```
-
-**Scripting and trust:** `--json` writes one JSON document to stdout (the text goes to stderr) and `--exit-warnings` exits 3 for a run that completed with a warning, so a scheduled job can alert on anything unusual; `drill` restores the newest snapshot into a temporary directory, checks it byte-for-byte and `git fsck`, samples the payload by SHA-256 and deletes it, so the first restore is not the day you need one.
-
-**Large trees:** payload mode (on by default; `--no-payload` turns it off) stores big, already-compressed files on the server by hash instead of through git — no second local copy, no staging pass, and a snapshot that costs nothing to keep; each run says where its files went. A 131 GiB tree took 38 minutes and restored byte-exact. See [SNAPSHOT_GUIDE.md §9](SNAPSHOT_GUIDE.md#9-large-payloads-payload-mode) and [PAYLOAD.md](PAYLOAD.md).
-
-The destination, branch and exclusions (or the choice of `--default-excludes`, which leaves `build`, `dist` and `venv` out only where git ignores everything in them) are **remembered in the vault** after the first run, so a scheduled job can be nothing more than `git seafile-snapshot` (cron, systemd and Task Scheduler recipes: [SNAPSHOT_GUIDE.md section 10](SNAPSHOT_GUIDE.md#10-running-it-on-a-schedule)). It maintains a **separate vault repository** whose `--work-tree` is the source, so the source stays read-only and untouched. Byte-exactness is enforced with `core.autocrlf=false` plus `* -text -filter -ident -working-tree-encoding` in the vault's own `info/attributes` — a plain `git clone` of the vault silently loses that, which is why `restore` exists. Recommended junk exclusions are **never applied silently**: an unattended run captures everything and tells you what it noticed, and a first run at a terminal lists the reproducible directories it found (`node_modules`, virtualenvs, `dist`) with their sizes and asks, because a backup that quietly omits a file is worse than a large one. See [SNAPSHOT_GUIDE.md](SNAPSHOT_GUIDE.md) for the walkthrough and [SNAPSHOT.md](SNAPSHOT.md) for the full design.
-
-### Files by name, with undo: `sfblob` (0.12)
-
-Keep your own files (photos, datasets, documents, backups) on a Seafile library, find them by the name you gave them, and get them back **verified byte for byte**. Nothing is changed in place, so a mistake is a command away from being undone.
-
-```bash
-sfblob init seafile://data/blobs        # once: name a store (a folder nothing else uses)
-sfblob put photos/ notes.txt            # stores what is new; says "already there" when nothing changed
-sfblob ls photos                        # what is stored
-sfblob get photos/2019 -o restore/      # restored, each file checked against its hash
-sfblob delete photos/2019               # hidden now; `sfblob undo` takes it back for a while
-sfblob free                             # the only command that frees space, once a delete's wait is over
-sfblob status                           # is it all right, and what to type next
-```
-
-0.11's commands are gone; `sfblob upgrade` brings a store made by 0.11 up to date, and a reference `sha256:...` of 0.11 still fetches its bytes (`sfblob get sha256:... -o PATH`). It is meant for large, rarely-read data that a team already keeps on Seafile, not as a general object store: read [the sfblob Guide](SFBLOB_GUIDE.md), including [what to know before you rely on it](SFBLOB_GUIDE.md#9-what-to-know-before-you-rely-on-it).
-
-### Diagnostics for the Seafile desktop client
-
-> Not to be confused with `git-remote-seafile doctor <url>`, which checks a *destination* (login, URL interpretation, write access). `tools/seafile_doctor.py` below is about the Seafile desktop **sync client**.
-
-`tools/seafile_doctor.py` is a read-only diagnostic for the Seafile **sync
-client**. It is for the case the [Critical Rule](#critical-rule-working-repository-placement)
-above is about: a repository that has been living inside a synced library, where
-you need to see what the client did. It answers questions `git status` cannot,
-because the evidence lives in the client's own databases rather than in the
-working tree.
-
-```bash
-python tools/seafile_doctor.py report    # everything below, in one pass
-python tools/seafile_doctor.py libs      # which libraries are synced, and where
-python tools/seafile_doctor.py where ~/Documents/code/app   # is this inside a synced library? (exit 1 = no, exit 2 = could not check)
-python tools/seafile_doctor.py errors    # the client's sync-error table, decoded
-python tools/seafile_doctor.py conflicts # the *SFConflict* residue, by month
-python tools/seafile_doctor.py churn     # re-commit / upload cycles per day
-python tools/seafile_doctor.py identity  # machine-identity history
-```
-
-`report` runs libs, identity, errors, conflicts and churn (not `where`,
-which needs a path argument).
-
-It copies the client's databases to a temporary directory before opening them,
-so a running client is never blocked or torn, and it never writes anything back.
-Unlike the snapshot tool above, which the wheel installs as `git-seafile-snapshot`,
-it ships only with the source checkout and the sdist.
+> **Maintenance mode (soft):** Fixes require a failing test first; structural or behavioral changes require a written design and maintainer approval ([CONTRIBUTING.md](CONTRIBUTING.md#maintenance-mode-soft)). Only the current release is supported.
 
 ---
 
-## Acknowledgments & Inspirations
+## Acknowledgments & Authorship
 
-`git-remote-seafile` builds upon pioneering work in the Git remote helper and cloud storage ecosystem:
-- [git-remote-dropbox](https://github.com/anishathalye/git-remote-dropbox) by Anish Athalye: The landmark implementation that demonstrated transparent Git packfile transport and distributed locking over cloud storage APIs.
-- [git-remote-gcrypt](https://spwhitton.name/tech/code/git-remote-gcrypt/) by Joey Hess: Pioneered decentralized, encrypted Git remotes.
-- [git-remote-s3](https://github.com/jason-riddle/git-remote-s3): Git remote helper for Amazon S3 object stores.
-- [Git Remote Helpers Protocol Specification](https://git-scm.com/docs/git-remote-helpers): Official Git documentation on building custom remote helpers.
-- [Git LFS Custom Transfer Agent Protocol](https://github.com/git-lfs/git-lfs/blob/main/docs/custom-transfers.md): Specification for custom large-object transport agents.
-- [Seafile Web API v2](https://manual.seafile.com/develop/web_api_v2/): The underlying REST API provided by Seafile Ltd.
+Built upon ideas from [git-remote-dropbox](https://github.com/anishathalye/git-remote-dropbox), [git-remote-gcrypt](https://spwhitton.name/tech/code/git-remote-gcrypt/), [git-remote-s3](https://github.com/jason-riddle/git-remote-s3), the [Git Remote Helpers](https://git-scm.com/docs/git-remote-helpers) and [Git LFS Custom Transfer](https://github.com/git-lfs/git-lfs/blob/main/docs/custom-transfers.md) specs, and [Seafile Web API v2](https://manual.seafile.com/develop/web_api_v2/).
 
----
-
-## AI Disclosure & Authorship
-
-This project—including its source code, test suites, architecture design, and documentation—was authored primarily with generative AI assistance from multiple AI systems, in collaboration with human architectural design, real-world forensic diagnostics, and verification by [@tkittich](https://github.com/tkittich). All code and protocol implementations are fully open source, tested on Windows (with GitHub Actions CI configured for cross-platform runs), and licensed under the Apache License 2.0.
-
----
-
-## License
-
-Licensed under the [Apache License, Version 2.0](LICENSE).
+Authored primarily with generative AI assistance alongside human architectural design, forensic diagnostics, and verification by [@tkittich](https://github.com/tkittich), tested across Ubuntu, Windows, and macOS plus live Seafile CE and Pro containers. Licensed under the [Apache License, Version 2.0](LICENSE).

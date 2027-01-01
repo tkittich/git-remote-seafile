@@ -141,7 +141,6 @@ CANNOT_RUN: "dict[tuple[str, str], str]" = {
 }
 #: (guide, command) -> (the status it ends with, why that is right)
 EXPECTED_EXIT = {
-    ("README.md", "python tools/seafile_doctor.py where ~/Documents/code/app"): (1, "the guide says it: 1 means the folder is not inside a synced library"),
     ("RUNBOOK.md", "git config --global --get seafile.gittimeout"): (1, "the guide says it: exits 1 when unset"),
 }
 #: commands a guide has wrong: they must go on failing until the guide is fixed, and then leave this list
@@ -156,7 +155,6 @@ SETUPS = {
     ("SECURITY.md", "chmod 600 ~/.git-seafile.json"): "login-file",
     ("USER_GUIDE.md", "git remote add github git@github.com:username/myproject.git"): "github",
     ("USER_GUIDE.md", "git remote set-url --add --push origin git@github.com:username/myproject.git"): "github",
-    ("README.md", "python tools/seafile_doctor.py report"): "desktop",
     ("USER_GUIDE.md", "mv ~/Seafile/code/myproject ~/code/myproject"): "synced",
     ("USER_GUIDE.md", "git remote add origin seafile://Documents/seafile-git/myproject"): "new",
     ("USER_GUIDE.md", "export SEAFILE_SERVER=\"https://corp.example.com/seafile\""): "new",
