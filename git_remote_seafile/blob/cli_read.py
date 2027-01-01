@@ -487,6 +487,11 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 failed += 1
                 results.append({"path": stored, "to": None, "status": "failed"})
                 continue
+            if names.fold(tpath.name) == names.MARKER:
+                problems.append(f"{stored}: refused, would write a {names.MARKER} root marker into {shown.parent}")
+                failed += 1
+                results.append({"path": stored, "to": str(tpath), "status": "failed"})
+                continue
             line = f"restoring {stored} -> {shown}"
             key = str(tpath).casefold()                                               # the volume is asked only when two stored names differ in nothing but case
             clash = next((name for name, other in folded.get(key, []) if name != stored and (other == str(tpath) or _one_file(other, tpath))), "")

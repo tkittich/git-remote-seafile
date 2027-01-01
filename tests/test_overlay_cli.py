@@ -921,6 +921,42 @@ class TheRoots(_Cli):
         self.assertIn("inner is its own root +inner: put it separately", err)
         self.assertEqual(sorted(self.writer.read_store().view_entries()), ["+work/a.txt"])
 
+    def test_get_refuses_to_write_a_stored_root_marker(self):
+        """Backlog C4: a .sfblob file stored by an older client or another account must not turn a folder into a root."""
+        marker = self.write("marker-copy", names.marker_text("evil").encode("utf-8"), base=self.elsewhere)
+        self.writer.put([overlay_put.FileSpec(f"docs/{names.MARKER}", marker, 0)])
+        out = self.elsewhere / "restored"
+        code, _out, err = self.sf("get", "docs", "-o", str(out))
+        self.assertNotEqual(code, 0)
+        self.assertIn(names.MARKER, err)
+        self.assertFalse((out / "docs" / names.MARKER).exists())
+        self.assertFalse((out / names.MARKER).exists())
+
+    def test_root_dry_run_refuses_invalid_targets_without_writing(self):
+        """Backlog C5: sfblob root --dry-run must run the same checks as the real command."""
+        missing = self.elsewhere / "does-not-exist"
+        code, _out, err = self.sf("root", "new", str(missing), "--dry-run")
+        self.assertEqual(code, 1)
+        self.assertIn("is not a folder", err)
+
+        afile = self.write("plain.txt", b"hi", base=self.elsewhere)
+        code, _out, err = self.sf("root", "new", str(afile), "--dry-run")
+        self.assertEqual(code, 1)
+        self.assertIn("is not a folder", err)
+
+        self.cwd = str(self.folder)
+        self.ok("root", "work")
+        other = self.elsewhere / "other"
+        other.mkdir()
+        code, _out, err = self.sf("root", "work", str(other), "--dry-run")
+        self.assertEqual(code, 1)
+        self.assertIn("already the root", err)
+        self.assertFalse((other / names.MARKER).exists())
+
+        code, _out, err = self.sf("root", "other", str(self.folder), "--dry-run")
+        self.assertEqual(code, 1)
+        self.assertIn("already", err)
+
     def test_a_built_in_root_name_and_a_taken_one_are_refused_with_a_hint(self):
         self.cwd = str(self.folder)
         code, _out, err = self.sf("root", "abs")

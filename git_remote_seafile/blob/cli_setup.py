@@ -548,6 +548,7 @@ def cmd_root(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     try:
         names.check_root_name(args.name)
         if args.dry_run:
+            names.check_make_root(folder, args.name, m.roots)
             p.line(f"would make {folder} the root +{args.name}")
         else:
             names.make_root(folder, args.name, m.roots)

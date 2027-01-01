@@ -250,15 +250,38 @@ def reject(server_url: str, username: str, timeout: float = TIMEOUT) -> bool:
     return not answer.get("password")
 
 
+def _is_cache_helper(value: str) -> bool:
+    """Whether a ``credential.*.helper`` value names Git's in-memory cache helper."""
+    words = value.strip().split()
+    if not words:
+        return False
+    first = words[0]
+    if first == "cache":
+        return True
+    if first.startswith("!"):
+        cmd = [w.replace("\\", "/").rsplit("/", 1)[-1].lower() for w in [first[1:], *words[1:]] if w]
+        if any(tok in ("git-credential-cache", "git-credential-cache.exe") for tok in cmd):
+            return True
+        return any(cmd[i] in ("git", "git.exe") and cmd[i + 1] == "credential-cache" for i in range(len(cmd) - 1))
+    base = first.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return base in ("git-credential-cache", "git-credential-cache.exe")
+
+
 def forgets_by_itself() -> bool:
     """True when git's credential helper keeps a token only in memory (``cache``: 15 minutes by default)."""
     try:
-        proc = subprocess.run(["git", "config", "--get-all", "credential.helper"], capture_output=True, encoding="utf-8", errors="surrogateescape",
-                              timeout=TIMEOUT, env=_env())
+        proc = subprocess.run(
+            ["git", "config", "--get-regexp", r"^credential(\..+)?\.helper$"],
+            capture_output=True, encoding="utf-8", errors="surrogateescape",
+            timeout=TIMEOUT, env=_env(),
+        )
     except (OSError, subprocess.SubprocessError):
         return False
-    helpers = [line.split() for line in proc.stdout.splitlines()]
-    return any(words and words[0] == "cache" for words in helpers)
+    for line in proc.stdout.splitlines():
+        parts = line.split(None, 1)
+        if len(parts) == 2 and _is_cache_helper(parts[1]):
+            return True
+    return False
 
 
 def have_git() -> bool:

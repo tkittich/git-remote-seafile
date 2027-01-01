@@ -187,14 +187,17 @@ class Roots:
             raise NamesError(f"the list of roots {self.path} holds no roots", "repair it, or remove it and set the roots again: sfblob root NAME FOLDER")
         return {str(k): str(v) for k, v in roots.items()}
 
-    def add(self, name: str, folder: str) -> None:
+    def check_add(self, name: str, folder: str) -> "dict[str, str]":
         check_root_name(name)
         roots = {other: held for other, held in self.load().items() if other == name or not one_path(os.path.realpath(held), os.path.realpath(folder))}          # one folder, one name (W793)
         old = roots.get(name)
         if old is not None and os.path.isdir(old) and marked_as(old) in ("", name) and not one_path(os.path.realpath(old), os.path.realpath(folder)):
             raise NamesError(f'"{name}" is already the root of {old} on this machine', f"choose another name: sfblob root {name}2 {shell_quote(folder)}   or, to give this folder the name, delete {os.path.join(old, MARKER)} and then: sfblob root {name} --remove")
         roots[name] = os.path.realpath(folder)
-        self._save(roots)
+        return roots
+
+    def add(self, name: str, folder: str) -> None:
+        self._save(self.check_add(name, folder))
 
     def remove(self, name: str) -> bool:
         """Forget a root; ``False`` when this machine has none of that name."""
@@ -230,12 +233,18 @@ def default_registry_path() -> Path:
     return appdirs.config_dir() / "roots.json"
 
 
-def make_root(folder: str, name: str, registry: "Roots") -> Path:
-    """``sfblob root NAME FOLDER``: refuse a name that is built in or already another folder's here, then write the marker and record the folder."""
+def check_make_root(folder: str, name: str, registry: "Roots") -> None:
+    """Validate ``sfblob root NAME FOLDER`` without writing the marker or updating the registry."""
     check_root_name(name)
     if not os.path.isdir(folder):
         raise NamesError(f"{folder} is not a folder", f"create it first, or: sfblob root {name} an-existing-folder")
     _marker_here(folder, name)                                       # the folder's own marker first: a refused command leaves the registry as it was
+    registry.check_add(name, folder)
+
+
+def make_root(folder: str, name: str, registry: "Roots") -> Path:
+    """``sfblob root NAME FOLDER``: refuse a name that is built in or already another folder's here, then write the marker and record the folder."""
+    check_make_root(folder, name, registry)
     registry.add(name, folder)
     return write_marker(folder, name)
 

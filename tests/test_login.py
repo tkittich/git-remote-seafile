@@ -450,6 +450,19 @@ class TestLoginStoreCredential(_Fixture):
         self.assertEqual(json.loads(self.config.read_text(encoding="utf-8"))["token"], "tok123")
         self.assertIn("`cache`, which forgets the token after a while", err)
 
+    def test_forgets_by_itself_recognizes_scoped_path_and_bang_cache_helpers(self):
+        home = self._git_home("helper = store")
+        for cfg, expected in (
+            ("[credential]\n\thelper = cache\n", True),
+            ('[credential "https://example.invalid"]\n\thelper = cache --timeout=300\n', True),
+            ("[credential]\n\thelper = /usr/lib/git-core/git-credential-cache\n", True),
+            ("[credential]\n\thelper = !git credential-cache --timeout=300\n", True),
+            ("[credential]\n\thelper = store\n", False),
+        ):
+            with self.subTest(cfg=cfg.strip()):
+                (home / "gitconfig").write_text(cfg, encoding="utf-8", newline="\n")
+                self.assertEqual(gitcred.forgets_by_itself(), expected)
+
     def test_the_other_values_of_store_are_a_usage_error(self):
         with patch("sys.stderr", io.StringIO()) as err:
             rc = run_login(["--store", "keyring"], interactive=True, config_path=self.config)
