@@ -79,7 +79,7 @@ git clone seafile://code/myproject
 
 ### Whole-tree snapshots (`git seafile-snapshot` / `sfsnap`)
 
-`.gitignore`d files (`.env`, local databases, build artefacts) never enter Git commits. `git seafile-snapshot` captures the entire working tree byte-exact into a separate vault repository and pushes it to Seafile — without touching your source directory.
+`.gitignore`d files (`.env`, local databases, build artefacts) never enter Git commits. `git seafile-snapshot` captures the entire working tree byte-exact into a separate vault repository and pushes it to Seafile — without touching your source directory (the project's own `.git` folder is not captured, so keep pushing your commits as usual).
 
 ```bash
 cd C:/code/myproject
