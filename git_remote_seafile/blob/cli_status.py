@@ -12,7 +12,7 @@ from typing import Any
 
 
 from ..client import ListedButUnreadableError, SeafileAPIError
-from ..listing import file_of
+from ..listing import Absent, Present, probe_file, Unknown
 from . import batch_put
 from . import cache as cache_mod
 from . import pins as pins_mod
@@ -188,10 +188,12 @@ def _delete_by_name(writer: OverlayWriter, path: str) -> bool:
     """Delete one file by its exact name; True when the server still has it afterwards (a 200 is not a deletion: a proxy's page answers 200, so the file is asked for again - round 12, F7)."""
     folder = writer._folder(path)
     writer.client.delete_file_checked(writer.repo, folder)
-    try:
-        return file_of(writer.client, writer.repo, folder, max_bytes=fmt.MAX_COMPRESSED) is not None
-    except ListedButUnreadableError:          # it is listed: it is still there
-        return True
+    ans = probe_file(writer.client, writer.repo, folder, max_bytes=fmt.MAX_COMPRESSED)
+    if isinstance(ans, Unknown):
+        if isinstance(ans.error, ListedButUnreadableError):          # it is listed: it is still there
+            return True
+        raise ans.error or SeafileAPIError(ans.reason)
+    return isinstance(ans, Present)
 
 
 def _not_of_a_running_put(p: Printer, store: Store, st: Any, ours: "list[dict[str, Any]]") -> "list[dict[str, Any]]":
@@ -369,9 +371,13 @@ def _dismiss_late(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_
 
 def _still_unreadable(writer: OverlayWriter, found: "dict[str, Any]") -> str:
     """Why a file reported unreadable is **not** to be deleted, or ``""``: a second download of the whole listed size that still does not decode."""
-    data = file_of(writer.client, writer.repo, writer._folder(found["path"]), max_bytes=fmt.MAX_COMPRESSED)
-    if data is None:
+    ans = probe_file(writer.client, writer.repo, writer._folder(found["path"]), max_bytes=fmt.MAX_COMPRESSED)
+    if isinstance(ans, Unknown):
+        raise ans.error or SeafileAPIError(ans.reason)
+    if isinstance(ans, Absent):
         return "it is gone"
+    assert isinstance(ans, Present)
+    data = ans.value
     if len(data) != found["size"]:
         return f"it downloads as {len(data)} bytes where {found['size']} are listed"
     try:

@@ -21,7 +21,7 @@ from typing import Any, Callable, Iterable
 from . import backup, fence2, freshcopy, git_util, lists2, payload2, repolog, still
 from .client import MAX_TEXT_FILE_BYTES, HiddenFromMember, ListedButUnreadableError, SeafileAPIError, SeafileClient, read_listed_text
 from .diagnose import find_conflict_copies
-from .listing import agreed_entries, entries_of, file_of, file_sizes, folder_is_there, holds_the_object, judged, listed_size, same_file
+from .listing import Absent, agreed_entries, entries_of, file_sizes, folder_is_there, holds_the_object, judged, listed_size, probe_file, same_file, Unknown
 from .scratch import fetch_and_verify_pack_pair, init_scratch, scratch_needed, scratch_shortfall
 from .git_util import HEX_SHA_RE, clean_git_env, lines as git_lines, remove_tree, run_git_checked
 from .packs import is_valid_pack_name
@@ -1030,7 +1030,10 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         short = scratch_shortfall(scratch_needed(sum(packs.values()) + sum(idx.values())))
         if short:
             raise UpgradeError(f"not started: {short}")
-    raw_head = file_of(client, repo_id, f"{base}/HEAD", max_bytes=MAX_TEXT_FILE_BYTES)
+    head_ans = probe_file(client, repo_id, f"{base}/HEAD", max_bytes=MAX_TEXT_FILE_BYTES)
+    if isinstance(head_ans, Unknown):
+        raise head_ans.error or SeafileAPIError(head_ans.reason)
+    raw_head = None if isinstance(head_ans, Absent) else head_ans.value
     head_text = raw_head.decode("utf-8", errors="replace").strip(" \t\r\n") if raw_head else None
     tmp = git_util.new_scratch("git-seaf-upgrade-")
     moved_before = [n for n in pre2 if seen_before[n]]          # an empty folder is no sign that the branches are aside

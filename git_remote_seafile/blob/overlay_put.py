@@ -41,7 +41,7 @@ from typing import Any, Callable, Iterable
 from ..client import ListedButUnreadableError, SeafileAPIError, _server_reads, TransferAborted
 from ..numbering import copy_pattern
 from .. import climb
-from ..listing import file_of, GONE_FOR_GOOD, if_gone_for_good, Listing, make_again
+from ..listing import Absent, GONE_FOR_GOOD, if_gone_for_good, Listing, make_again, probe_file, Unknown
 from . import format_v1 as fmt, proof
 from . import freshness
 from . import overlay as ov
@@ -430,14 +430,16 @@ class OverlayWriter:
         if data is None and self.cache is not None:
             data = self.cache.body(entry.get("id"), size)    # the same file id and size are the same bytes (F8); it was admitted only after it decoded as a record
         if data is None:
-            try:
-                data = file_of(self.client, self.repo, self._folder(rel), max_bytes=fmt.MAX_COMPRESSED)
-            except ListedButUnreadableError as exc:          # one "not found": a pending file read as gone would leave its objects unprotected
-                raise freshness.NotFresh(f"{exc}") from None
-            if data is None:
+            ans = probe_file(self.client, self.repo, self._folder(rel), max_bytes=fmt.MAX_COMPRESSED)
+            if isinstance(ans, Unknown):
+                if isinstance(ans.error, ListedButUnreadableError):          # one "not found": a pending file read as gone would leave its objects unprotected
+                    raise freshness.NotFresh(f"{ans.reason}") from None
+                raise ans.error or SeafileAPIError(ans.reason)
+            if isinstance(ans, Absent):
                 if rel.startswith("pending/"):
                     return None
                 raise freshness.NotFresh(f"{rel} is listed and cannot be read: nothing is decided from a read with a record missing (run it again; if it stays, `status` and the server's logs say why)")
+            data = ans.value
             if isinstance(size, int) and len(data) != size:     # a cut or stale transfer is not the file's content: never judged, never repaired away
                 raise freshness.NotFresh(f"{rel} came back as {len(data)} bytes where {size} are listed: the transfer was cut or the listing is old; run it again")
             if isinstance(size, int):
@@ -1169,7 +1171,10 @@ class OverlayWriter:
                 got = self._read(name, entry)                       # through the body memo: a name read here is not read again by the held restart
                 data = got[2] if got is not None else None
             else:
-                data = file_of(self.client, self.repo, self._folder(name), max_bytes=fmt.MAX_COMPRESSED)
+                ans = probe_file(self.client, self.repo, self._folder(name), max_bytes=fmt.MAX_COMPRESSED)
+                if isinstance(ans, Unknown):
+                    return True
+                data = None if isinstance(ans, Absent) else ans.value
         except SeafileAPIError:
             return True
         if data is None:

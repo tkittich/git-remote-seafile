@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 from .. import later
 from .. import git_util
 from ..client import MAX_TEXT_FILE_BYTES
-from ..listing import file_of
+from ..listing import Absent, probe_file, Unknown
 from .. import quota
 from . import common
 from . import gitrun
@@ -179,8 +179,10 @@ def restore_space_problem(
 def _read_json_marker(client: SeafileClient, rid: str, base: str, name: str) -> "dict[str, Any] | None":
     """The marker; ``{}`` when there is none, ``None`` when it could not be read."""
     try:
-        raw = file_of(client, rid, f"{base}/{name}", max_bytes=MAX_TEXT_FILE_BYTES)
-        data = json.loads(raw) if raw else {}
+        ans = probe_file(client, rid, f"{base}/{name}", max_bytes=MAX_TEXT_FILE_BYTES)
+        if isinstance(ans, Unknown):
+            return None
+        data = json.loads(ans.value) if not isinstance(ans, Absent) and ans.value else {}
     except Exception:          # noqa: BLE001 - said by the caller: read as none it printed "never verified" (W396)
         return None
     return data if isinstance(data, dict) else None

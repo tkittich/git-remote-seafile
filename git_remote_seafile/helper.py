@@ -20,7 +20,7 @@ from .client import (
     SeafilePermanentError,
     MAX_TEXT_FILE_BYTES,
 )
-from .listing import Absent, file_of, folder_is_there_in_parent, probe_folder, Unknown
+from .listing import Absent, folder_is_there_in_parent, probe_file, probe_folder, Unknown
 from .packs import (
     check_remote_has_packs,
     fetch_and_install_pack,
@@ -533,8 +533,13 @@ class RemoteHelper:
         # sees a helper that failed, not one that answered wrongly.
         # A file read under a folder that does not exist is a 403 or a 500 page on Seafile Professional (issue 6), and a path another
         # first pusher is making right now looks like that: the folder is asked for first, and only its absence ("not found") is "no HEAD".
-        raw_head = (file_of(self.client, self.repo_id, self._full_path("HEAD"), max_bytes=MAX_TEXT_FILE_BYTES)          # no bytes at all is "no HEAD", as it was
-                    if self.client.dir_exists(self.repo_id, self._full_path("")) or folder_is_there_in_parent(self.client, self.repo_id, self._full_path("")) else None)
+        if self.client.dir_exists(self.repo_id, self._full_path("")) or folder_is_there_in_parent(self.client, self.repo_id, self._full_path("")):
+            head_ans = probe_file(self.client, self.repo_id, self._full_path("HEAD"), max_bytes=MAX_TEXT_FILE_BYTES)          # no bytes at all is "no HEAD", as it was
+            if isinstance(head_ans, Unknown):
+                raise head_ans.error or SeafileAPIError(head_ans.reason)
+            raw_head = None if isinstance(head_ans, Absent) else head_ans.value
+        else:
+            raw_head = None
         head_content = raw_head.decode("utf-8", errors="replace").strip(" \t\r\n") if raw_head else None
         self._advertised = dict(self._refs_cache)
         # An upgrade that moved ``refs`` away between two of the listings left the later ones empty: ``fetch --prune`` deleted every tag of a mirror (W725).  With a log now, or an upgrade
