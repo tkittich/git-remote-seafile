@@ -679,7 +679,7 @@ def payload_gc(
     if missing:
         print(f"Warning: {len(missing)} object(s) named by a manifest are NOT on the server"
               + (f", or are there with another size, which is damage (such files: {len(short)}, first: {short[0][:20]}...)" if short else "") + "; "
-              "the snapshots that need them cannot be restored, unless 'git seafile-snapshot payload verify all' names a copy out of use that is still whole. A snapshot of a folder that holds those files as they were uploads them again, whatever its branch, if they count as large files there (--payload-min-size)"
+              "the snapshots that need them cannot be restored, unless 'git seafile-snapshot payload verify all' names a copy out of use that is still whole. A snapshot of a folder that holds those files as they were uploads them again, whatever its branch, if they count as large files there (snapshot.payload)"
               # Only for one an index still lists: another is an upload nobody knows, which `gc` sweeps.
               + (f". The library's history or trash may still hold {len(listed)} of them, under {repo_path}/{payload2.FOLDER}: put back there under the same name, they are found again" if listed else ""))
     newest = _hashes_in_history(None if from_vault else remote, vault, keep=1, want_lost=False, newest=True, wanted=state.refs, say_where=True) if missing else None

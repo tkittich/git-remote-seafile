@@ -125,7 +125,7 @@ def placement_lines(
         return lines
     extra = sum(size * (1 - r) for size, r, _rel in moved)
     lines.append(
-        f"Hint: --payload-auto-ratio {_WHATIF_RATIO:g} would move {len(moved)} file(s) "
+        f"Hint: snapshot.payloadratio={_WHATIF_RATIO:g} would move {len(moved)} file(s) "
         f"({remote_ops.human_bytes(moved_b)}) from git to payload: about {seconds / 60:.0f} min faster "
         f"here ({deflate:.0f} MiB/s deflate, {upload:.0f} MiB/s upload"
         f"{', assumed' if assumed else ''}), for about {remote_ops.human_bytes(int(extra))} more on the "
@@ -291,11 +291,11 @@ def tune_payload_ratio(
     probe = probe_link(remote, force=forced)
     if probe is None:
         return {"message": "could not measure the link (payload cut-off stays "
-                           f"{payload_upload._AUTO_INCOMPRESSIBLE:g}); --payload-auto-ratio measure tries again"}
+                           f"{payload_upload._AUTO_INCOMPRESSIBLE:g}); set snapshot.payloadratio in the vault config to change it"}
     if probe.get("in_use") and "single" not in probe:
         return {"message": "this remote already holds payload objects, so its cut-off "
                            f"({payload_upload._AUTO_INCOMPRESSIBLE:g} unless set) is kept: machines must agree. "
-                           "--payload-auto-ratio measure chooses one for this vault"}
+                           "Set snapshot.payloadratio in the vault config to differ"}
     ratio = tuned_ratio(deflate, probe["upload"], probe["single"])
     verdict = (f"the default cut-off {ratio:.2f} stands" if ratio >= payload_upload._AUTO_INCOMPRESSIBLE
                else f"cut-off {ratio:.2f}")
@@ -306,7 +306,7 @@ def tune_payload_ratio(
             f"to payload (deflate {deflate:.0f} MiB/s here; "
             f"uploads {probe['upload']:.0f} MiB/s with {_PROBE_STREAMS} at once, "
             f"{probe['single']:.0f} MiB/s with one). Remembered for this vault; "
-            "--payload-auto-ratio R sets it, --payload-auto-ratio measure measures again"
+            "set snapshot.payloadratio in the vault config to change it"
         ),
     }
 

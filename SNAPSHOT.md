@@ -118,10 +118,9 @@ git seafile-snapshot C:/code/myproject
 # Preview: nothing is pushed, the branch does not move, no setting changes
 git seafile-snapshot C:/code/myproject --dry-run
 
-# Snapshot + push, and push the code repo first in the same command
-git seafile-snapshot --source C:/code/myproject \
+# Snapshot + push (push the code repo first with `git push origin`)
+git seafile-snapshot C:/code/myproject \
     --vault C:/code/myproject-vault \
-    --code-remote origin \
     --remote seafile://code/myproject-vault \
     --default-excludes
 ```
@@ -288,7 +287,7 @@ silent it refuses instead:
 
 The tool has commands, named by the first word: `git seafile-snapshot` (a bare run is `snapshot`),
 `restore`, `drill`, `status`, `maintain` and `payload gc|verify`. The mode flags of 0.10 (`--restore` for `restore`, and so on)
-are refused, naming the command to type (UPGRADING). A directory named like a command is given as `--source restore` or
+are refused, naming the command to type (UPGRADING). A directory named like a command is given as
 `snapshot ./restore`.
 
 A snapshot run reads every option except the ones that belong to another command. The other commands read a subset, and
@@ -301,11 +300,11 @@ to 0.10.4 warned about them); since 0.11 they are refused too.
 | Command | Reads (beyond `--json`, `--exit-warnings`) | Refused since 0.11 (warned in 0.10.x) |
 | :--- | :--- | :--- |
 | `restore` | `--remote`, `--into`, `--branch`, `--ref`, `--only`, `--verify`, `--allow-synced`, `--allow-low-disk` | (none of the options that still exist) |
-| `drill [N]` | `--remote`, `--branch`, `--ref`, `--allow-synced`, `--allow-low-disk` | `--no-payload`, `--payload-auto-ratio`, `--payload-skip-changing` |
-| `status` | `--source`, `--vault`, `--branch`, `--remote`, `--code-remote`, `--exclude`, `--default-excludes`, `--payload-min-size`, `--no-payload`, `--payload-auto-ratio`, `--allow-synced` | `--message`, `--allow-low-disk` |
-| `maintain` | `--source`, `--vault`, `--allow-synced`, `--no-object-compression`, `--full-repack` | `--remote`, `--branch`, `--allow-low-disk` |
-| `payload gc`, `payload verify [N\|all]` | `--remote`, `--vault`, `--allow-low-disk`, and the options of the command itself | `--source`, `--branch`, `--code-remote`, `--default-excludes`, `--message`, `--no-object-compression`, `--rebuild-index` |
-| `snapshot --no-push` | everything else | `--payload-auto-ratio`, `--payload-skip-changing`, `--payload-rehash` |
+| `drill [N]` | `--remote`, `--branch`, `--ref`, `--allow-synced`, `--allow-low-disk` | `--no-payload`, `--payload-skip-changing` |
+| `status` | `SOURCE`, `--vault`, `--branch`, `--remote`, `--exclude`, `--default-excludes`, `--no-payload`, `--allow-synced` | `--message`, `--allow-low-disk` |
+| `maintain` | `SOURCE`, `--vault`, `--allow-synced`, `--full-repack` | `--remote`, `--branch`, `--allow-low-disk` |
+| `payload gc`, `payload verify [N\|all]` | `--remote`, `--vault`, `--allow-low-disk`, and the options of the command itself | `--branch`, `--default-excludes`, `--message` |
+| `snapshot --no-push` | everything else | `--payload-skip-changing` |
 
 Each of them ends the run before it starts with `Error: the arguments do not make sense together: --x does not apply
 to <command>` and exit 2 (`tests/test_snapshot_unused_options.py`). Drop the option; the run it was passed to never read

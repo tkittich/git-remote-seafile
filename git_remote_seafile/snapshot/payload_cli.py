@@ -210,15 +210,14 @@ def plan_payload(
         # The vault remembers a size rule and this run typed only the ratio: the
         # flag would do nothing, and a flag that does nothing should say so.
         raise common.SnapshotError(
-            "--payload-auto-ratio tunes the auto rule, but this vault uses "
-            f"--payload-min-size {value}. Pass --payload-min-size auto to switch deliberately"
+            "snapshot.payloadratio tunes the auto rule, but this vault uses "
+            f"size threshold {value}. Set snapshot.payload=auto in the vault config to switch deliberately"
         )
     # Only a size typed on this command line can have swallowed the SOURCE; ``--no-payload`` (``0``) and a
     # remembered value are not a request, and a folder called ``0`` must not break them (gemini-S3-2).
     if size_typed and value is not None and not auto and value.strip().isdigit() and Path(value).is_dir():
         raise common.SnapshotError(
-            f"--payload-min-size took {value!r} as its size, but that is also a directory: "
-            "put SOURCE before the flag, or write --payload-min-size=auto"
+            f"payload size {value!r} is also a directory: check snapshot.payload in the vault config"
         )
     min_size = payload_upload._AUTO_UPPER if auto else (payload_upload.parse_size(value) if value is not None else None)
     rule = "auto" if auto else "size"
@@ -236,8 +235,8 @@ def plan_payload(
 def _payload_mode_was_used(previous: "dict[str, Any]") -> str:
     return ("this vault's last snapshot used payload mode, so its large files are not in git, and this run would stage them into git instead. Large files can be stored only on a remote "
             "of the form seafile://LIBRARY/PATH: if you gave --remote, check it. "
-            f"If you gave no --remote, repeat the flag (--payload-min-size {'auto' if previous.get('rule') == 'auto' else previous.get('min_size', 'SIZE')}), or leave payload mode on "
-            "purpose with --no-payload (--payload-min-size 0). A --no-push snapshot has no server to store them on: for a local-only snapshot use --no-payload (the large files then go into git history, and a "
+            "If you gave no --remote, pass --remote seafile://LIBRARY/PATH, or leave payload mode on "
+            "purpose with --no-payload. A --no-push snapshot has no server to store them on: for a local-only snapshot use --no-payload (the large files then go into git history, and a "
             "later push publishes them; the vault keeps its payload setting)")
 
 
@@ -486,10 +485,9 @@ def run_payload_step(
         # Two machines on different thresholds would move files between git and
         # the payload on every alternate run: the default must not choose one.
         raise common.SnapshotError(
-            "this remote's snapshots use payload rule --payload-min-size "
+            "this remote's snapshots use payload size threshold "
             f"{previous.get('min_size', 'SIZE')}, but this vault has no setting yet and the "
-            "default is auto. Repeat the flag the remote uses, or pass --payload-min-size "
-            "auto to switch deliberately"
+            "default is auto. Set snapshot.payload in the vault config to match or switch deliberately"
         )
     if from_default and previous is not None and previous.get("rule") == "auto" \
             and not ratio_remembered and not ratio_typed:
@@ -505,11 +503,10 @@ def run_payload_step(
                 and 0 < theirs <= 1 and abs(ratio - float(theirs)) > 1e-9:
             raise common.SnapshotError(
                 "this remote's snapshots were written with the auto cut-off "
-                f"--payload-auto-ratio {float(theirs):g}, but this vault has no ratio of "
+                f"{float(theirs):g}, but this vault has no ratio of "
                 "its own and the default is "
                 f"{ratio:g}: the two would move files in the 4-64 MiB band between git "
-                "and the payload on alternate runs. Repeat the flag the remote uses, or "
-                "pass --payload-auto-ratio <yours> to differ deliberately"
+                "and the payload on alternate runs. Set snapshot.payloadratio in the vault config to match or differ deliberately"
             )
     if not from_default and previous is not None and payload_guards._rule_differs(previous, rule, min_size, ratio):
         # The guards above see only a vault with no setting; two established vaults on
@@ -520,7 +517,7 @@ def run_payload_step(
             f"({payload_guards._rule_text(previous.get('rule'), previous.get('min_size'), previous.get('ratio'))}) "
             f"than this run ({payload_guards._rule_text(rule, min_size, ratio)}); files between the two "
             "thresholds move between git and the payload. If another machine shares this "
-            "remote, give both the same --payload-min-size and --payload-auto-ratio",
+            "remote, give both the same snapshot.payload and snapshot.payloadratio in the vault config",
             file=sys.stderr, flush=True,
         )
     if not candidates and previous is None:

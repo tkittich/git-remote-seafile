@@ -424,8 +424,8 @@ class PayloadBasicsTests(_PayloadFixture):
         rc, out, err = self.run_tool(
             self.src, "--vault", self.vault, "--remote", self.remote)
         self.assertEqual(rc, 0, out + err)
-        self.assertIn("used a different payload rule (--payload-min-size 1000)", err)
-        self.assertIn("than this run (--payload-min-size 6000)", err)
+        self.assertIn("used a different payload rule (size 1000)", err)
+        self.assertIn("than this run (size 6000)", err)
         rc, out, err = self.run_tool(
             self.src, "--vault", self.vault, "--remote", self.remote)
         self.assertEqual(rc, 0, out + err)
@@ -1511,7 +1511,7 @@ class PayloadManifestAndSelectionTests(_PayloadFixture):
         with unittest.mock.patch.object(snap.placement, "measure_deflate_mibs", return_value=40.0):
             lines = snap.placement_lines(survey, payload, 0.9, self.src, {})
             self.assertEqual(len(lines), 2, lines)
-            self.assertIn("--payload-auto-ratio 0.5", lines[1])
+            self.assertIn("snapshot.payloadratio=0.5", lines[1])
             self.assertIn("assumed", lines[1])  # no measured link yet
             self.assertIn("Not applied", lines[1])
             # measured rates are used, and said to be
@@ -1553,7 +1553,7 @@ class PayloadManifestAndSelectionTests(_PayloadFixture):
     def test_a_typed_ratio_with_a_remembered_size_rule_says_so(self):
         with self.assertRaises(snap.SnapshotError) as caught:
             snap.plan_payload("64M", self.remote, self.src, [], ratio=0.5, ratio_typed=True)
-        self.assertIn("--payload-auto-ratio", str(caught.exception))
+        self.assertIn("snapshot.payloadratio", str(caught.exception))
         snap.plan_payload("64M", self.remote, self.src, [], ratio=0.5)  # remembered alone: quiet
 
 
@@ -5010,7 +5010,7 @@ class KeptBranchTests(_PayloadFixture):
         self.assertEqual(rc, 0, out + err)
         said = self.report(3)
         self.assertIn(f"{kept} (big3.bin). ", said)
-        self.assertIn("if they count as large files there (--payload-min-size)", said)
+        self.assertIn("if they count as large files there (snapshot.payload)", said)
 
     def test_a_file_put_back_on_the_server_counts_and_that_is_said_only_while_it_is_listed(self):
         self.assertEqual(self.snapshot()[0], 0)

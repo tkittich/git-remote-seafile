@@ -123,9 +123,7 @@ def parse_size(text: str) -> int:
     match = _SIZE_RE.match(text)
     if not match:
         raise common.SnapshotError(
-            f"not a size: {text!r} (examples: 64M, 1G, 500k, 1048576, or auto). A bare "
-            "--payload-min-size takes the next argument as its value: put SOURCE first, "
-            "or write --payload-min-size=auto"
+            f"not a size: {text!r} (examples: 64M, 1G, 500k, 1048576, or auto)"
         )
     return int(match.group(1)) * _SIZE_UNITS[match.group(2).lower()]
 

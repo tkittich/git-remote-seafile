@@ -384,7 +384,7 @@ def _require_whole_history(client: SeafileClient, rid: str, delete: bool, *, che
 def _rule_text(rule: Any, min_size: Any, ratio: Any) -> str:
     if rule == "auto":
         return "auto" + (f", ratio {float(ratio):g}" if isinstance(ratio, (int, float)) else "")
-    return f"--payload-min-size {min_size}"
+    return f"size {min_size}"
 
 
 def _rule_differs(previous: dict[str, Any], rule: str, min_size: Any, ratio: Any) -> bool:

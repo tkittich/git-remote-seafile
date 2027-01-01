@@ -435,7 +435,7 @@ snapshot/payload_restore.py:mark_restore_pending | Warning | stdout | could not 
 snapshot/payload_restore.py:portable_name_warning | Warning | value | {} payload path(s) cannot be
 snapshot/payload_upload.py:find_payload_files | Note | stderr | {} large file(s) have a
 snapshot/payload_upload.py:list_repaired_copies | Warning | stderr | a repaired copy of a
-snapshot/placement.py:placement_lines | Hint | lines.append | --payload-auto-ratio {} would move {}
+snapshot/placement.py:placement_lines | Hint | lines.append | snapshot.payloadratio={} would move {} file(s)
 snapshot/profile.py:auto_incremental_repack | Note | stderr | incremental repack failed ({}); the
 snapshot/profile.py:maintain_vault | Note | stdout | {} leftover temporary file(s) from
 snapshot/profile.py:sweep_temp_packs | Warning | stdout | could not remove leftover temporary

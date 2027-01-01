@@ -305,14 +305,16 @@ A browsable copy of a snapshot made on the server (`payload view`). `restore --o
 
 ### D11. Flags — **decided**
 
-`--payload-min-size [SIZE|auto]` (`0` = off; a bare flag means `auto`), `--no-payload`
-(off, remembered), `--payload-auto-ratio R|measure` (the `auto` sample cut-off, default 0.9,
-remembered; measured once for a new vault), `payload gc`, `--payload-delete`. The number of uploads at once is not an
+Large-file (payload) mode is automatic on a push to a `seafile://` remote (`snapshot.payload=auto`, cut-off `0.9`,
+remembered and measured once for a new vault; configurable via `snapshot.payload` and `snapshot.payloadratio` in the
+vault's git config). The CLI flags are `--no-payload` (off, remembered), `--rehash`, `--payload-skip-changing`,
+`payload gc`, `--payload-delete`, and `payload verify`. The nine legacy tuning flags deprecated in 0.12.1
+(`--payload-min-size`, `--payload-auto-ratio`, `--payload-rehash`, `--rebuild-index`, `--no-object-compression`,
+`--record-mtimes`, `--no-record-mtimes`, `--source`, `--code-remote`) were removed in 0.13. The number of uploads at once is not an
 option: it is found by measuring -- starts at 3, climbs while the aggregate rate grows, up to 16, backs off on a
 429/502/503/504, and a pushed-back object is queued again, at most twice (measured on the test server: 1 upload
 27 MiB/s, 2 about 40, 4 about 45, 8 about 62, 12 about 65).
-Combinations that would be silently ignored are refused. **A vault with nothing typed and nothing remembered uses `auto`, unless the remote's manifest records another rule or auto cut-off: then the fresh vault adopts the remote's rule/cut-off automatically with a `Note:` and remembers it (v0.12.1)** (review 9fe723f, fable-D3). An explicit
-`--payload-min-size` is incompatible with `--no-push`. **A `--no-push` run on a vault whose
+Combinations that would be silently ignored are refused. **A vault with nothing typed and nothing remembered uses `auto`, unless the remote's manifest records another rule or auto cut-off: then the fresh vault adopts the remote's rule/cut-off automatically with a `Note:` and remembers it (v0.12.1)** (review 9fe723f, fable-D3). **A `--no-push` run on a vault whose
 last snapshot used payload mode is refused** (R10 wins over "a default is not a request": a
 local-only run cannot upload, and quietly staging the large files into git is the worse
 outcome), and the message names the ways out. `--no-payload --no-push` takes a local-only
@@ -328,14 +330,14 @@ scheduled bare command keeps its behaviour even if the default later changes. A 
 vault on another machine therefore adopts `auto`, not the threshold the remote's last
 snapshot happened to use. A run that ends up with payload mode off in a vault whose
 last snapshot has a manifest (R10) is refused, naming the value, so large files are
-never staged into git by accident; `--no-payload` / `--payload-min-size 0` is the
+never staged into git by accident; `--no-payload` is the
 deliberate way out. A tree with nothing at or above the threshold writes no manifest
 and makes no payload call, so the default costs a small tree nothing. The first run
 that takes the default says so, an existing vault's conversion is announced with a
 `NOTICE` before anything is hashed or uploaded, and a run that uploaded objects prints the size of
 the store (nothing deletes an object until `payload gc`). The vault's tree carries
 `.seafile-payload/README.txt` beside the manifest, so a plain `git clone` explains
-itself. `--rehash` (deprecated `--payload-rehash`) ignores the hash cache for one run. The `.seafile-payload` directory of a source is never staged.
+itself. `--rehash` ignores the hash cache for one run. The `.seafile-payload` directory of a source is never staged.
 
 ### D13. Safeguards — **decided** (v0.9.0)
 
