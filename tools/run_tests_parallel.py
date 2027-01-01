@@ -156,17 +156,27 @@ def _iter_tests(suite):
             yield item
 
 
-def _discover_tests(pattern_filter: "str | list[str] | None" = None) -> dict[str, list[str]]:
+def _discover_tests(pattern_filter: "str | list[str] | None" = None,
+                    exact_targets: "list[str] | None" = None) -> dict[str, list[str]]:
     """``{class target: [its test ids]}`` for the whole suite, as discovery finds it."""
     suite = unittest.TestLoader().discover(str(_TESTS), pattern=_PATTERN)
     by_class: dict[str, list[str]] = {}
     for test in _iter_tests(suite):
         test_id = test.id()
         by_class.setdefault(test_id.rsplit(".", 1)[0], []).append(test_id)
-    if pattern_filter:
-        needles = [pattern_filter] if isinstance(pattern_filter, str) else list(pattern_filter)
-        by_class = {k: v for k, v in by_class.items()
-                    if any(n.lower() in k.lower() for n in needles)}
+    if pattern_filter or exact_targets:
+        needles = ([pattern_filter] if isinstance(pattern_filter, str) else list(pattern_filter)) if pattern_filter else []
+        prefixes = [t.removeprefix("tests.").lower() for t in (exact_targets or ())]
+
+        def _matches(name: str) -> bool:
+            low = name.lower()
+            if needles and any(n.lower() in low for n in needles):
+                return True
+            if prefixes and any(low == p or low.startswith(p + ".") for p in prefixes):
+                return True
+            return False
+
+        by_class = {k: v for k, v in by_class.items() if _matches(k)}
     return by_class
 
 
@@ -470,6 +480,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="workers to run (0 = one per CPU, at most 8, default)")
     parser.add_argument("-k", dest="filter", action="append", default=None,
                         help="only run targets whose name contains this substring")
+    parser.add_argument("targets", nargs="*",
+                        help="optional module/class targets to run (e.g. tests.test_cli)")
     parser.add_argument("--granularity", choices=("auto", "class", "test"), default="auto",
                         help="unit of work: auto (default: a class, but one test at a time "
                              "for a class that took over two minutes last run, longest "
@@ -497,7 +509,7 @@ def main(argv: list[str] | None = None) -> int:
 
     first, step = args.share
     # The shares must be of one and the same list on every machine, so they are planned without the record of past times.
-    plan = _plan(_discover_tests(args.filter), args.granularity, {} if step > 1 else _load_timings())[first::step]
+    plan = _plan(_discover_tests(args.filter, args.targets), args.granularity, {} if step > 1 else _load_timings())[first::step]
     targets = [target for target, _split in plan]
     split_targets = {target for target, split in plan if split}
     if not targets:

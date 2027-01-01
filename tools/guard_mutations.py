@@ -13,9 +13,12 @@ unreviewed error.  The working tree
 is restored after every row, also on Ctrl-C; do not edit files while it runs.
 """
 import compileall
+import concurrent.futures
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 
 T = "tests.test_blob_round6b."
 B = "git_remote_seafile/blob/"
@@ -1756,63 +1759,124 @@ M = [
     ('git_remote_seafile/listing.py', '    if data is None:\n        return Absent()', '    if data is None:\n        return Present(b"")', 'tests.test_listing_answer.ListingAnswerTests.test_probe_file_present_absent_unknown'),
 ]
 
+def _classify(r: "subprocess.CompletedProcess[str]", flags: "list[str]") -> "tuple[str, str | None, list[str]]":
+    tail = [line for line in (r.stderr or "").splitlines() if line.startswith(("OK", "FAILED"))]
+    red = r.returncode != 0
+    errored = red and bool(tail) and "errors=" in tail[0] and "failures=" not in tail[0]
+    other_platform = ("posix" in flags and os.name == "nt") or ("nt" in flags and os.name != "nt")
+    if red and not errored:
+        return "RED", None, tail[:1]
+    if red:
+        if "error_ok" in flags:
+            return "RED (error, reviewed)", None, tail[:1]
+        return "ERROR: the guard may not be what failed", "error", tail[:1]
+    if other_platform or ("skipped" in (tail[0] if tail else "")):
+        return ("SKIPPED (another platform)" if other_platform else "SKIPPED"), None, tail[:1]
+    return "GREEN <-- survived", "survived", tail[:1]
+
+
+def _resolve_row(path: str, old: str) -> "tuple[str, str, str] | tuple[None, str, str]":
+    if not os.path.exists(path):
+        return None, "STALE: the file is gone (remove the row)", "stale"
+    src = open(path, encoding="utf-8", newline="").read()
+    raw = src.replace("\r\n", "\n")
+    if raw.count(old) == 0 and os.path.basename(path) == "client.py":          # client.py was split into parts (client_credentials, client_files, ...): follow the guard
+        moved = [os.path.join(os.path.dirname(path), f) for f in sorted(os.listdir(os.path.dirname(path))) if f.startswith("client_") and f.endswith(".py")]
+        homes = [m for m in moved if open(m, encoding="utf-8", newline="").read().replace("\r\n", "\n").count(old) == 1]
+        if len(homes) == 1:
+            path = homes[0]
+            src = open(path, encoding="utf-8", newline="").read()
+            raw = src.replace("\r\n", "\n")
+    if raw.count(old) != 1:
+        return None, f"STALE: the pattern matches {raw.count(old)} times, need 1: {old[:60]}", "stale"
+    return path, src, raw
+
+
+def _run_isolated(n: int, path: str, old: str, new: str, test: str, flags: "list[str]") -> "tuple[int, str, str | None]":
+    resolved, src, raw = _resolve_row(path, old)
+    if resolved is None:
+        return n, f"{n} {src}", f"{n} {raw}"
+    norm_path = resolved.replace("\\", "/")
+    with tempfile.TemporaryDirectory(prefix=f"grs-gm-{n}-", ignore_cleanup_errors=True) as tmp:
+        pkg_copy = os.path.join(tmp, "git_remote_seafile")
+        shutil.copytree("git_remote_seafile", pkg_copy, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        target = os.path.join(tmp, norm_path)
+        open(target, "w", encoding="utf-8", newline="").write(raw.replace(old, new))
+        env = dict(os.environ)
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env["PYTHONPATH"] = tmp + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+        try:
+            boot = "import sys, unittest; sys.path.insert(0, sys.argv[1]); unittest.main(module=None, argv=['unittest', sys.argv[2]])"
+            r = subprocess.run([sys.executable, "-c", boot, tmp, test], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60 if "hangs" in flags else 300)
+        except subprocess.TimeoutExpired:
+            msg = f"{n} {'RED (hang, reviewed)' if 'hangs' in flags else 'TIMEOUT: the guard may not be what failed'} {test.split('.')[-1][:70]}"
+            return n, msg, (None if "hangs" in flags else f"{n} timeout")
+    label, problem, tail = _classify(r, flags)
+    return n, f"{n} {label} {test.split('.')[-1][:70]} {tail}", (f"{n} {problem}" if problem else None)
+
+
 def main() -> None:
-    only = sys.argv[1:]
+    raw_args = sys.argv[1:]
+    jobs = 1
+    only: list[str] = []
+    i = 0
+    while i < len(raw_args):
+        arg = raw_args[i]
+        if arg in ("-j", "--jobs") and i + 1 < len(raw_args):
+            jobs = max(1, int(raw_args[i + 1]))
+            i += 2
+        elif arg.startswith("--jobs="):
+            jobs = max(1, int(arg.split("=", 1)[1]))
+            i += 1
+        elif arg.startswith("-j") and arg[2:].isdigit():
+            jobs = max(1, int(arg[2:]))
+            i += 1
+        else:
+            only.append(arg)
+            i += 1
     problems: list[str] = []
-    # Python takes a compiled copy for current by the second and the size of its source: that of the row before was used for the next, which then tested nothing (W623).
-    # So no compiled copy of a mutation is written, and a mutated file has a time of its own.
-    for folder in ("git_remote_seafile", "tests"):
-        compileall.compile_dir(folder, quiet=2)
-    os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
-    for n, (path, old, new, test, *flags) in enumerate(M):
-        if only and str(n) not in only:
+    selected = [(n, row) for n, row in enumerate(M) if not only or str(n) in only]
+    if jobs > 1 and len(selected) > 1:
+        parallel_rows = [(n, row) for n, row in selected if row[0].replace("\\", "/").startswith("git_remote_seafile/")]
+        in_place_rows = [(n, row) for n, row in selected if not row[0].replace("\\", "/").startswith("git_remote_seafile/")]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(jobs, max(1, len(parallel_rows)))) as pool:
+            futures = [pool.submit(_run_isolated, n, path, old, new, test, list(flags)) for n, (path, old, new, test, *flags) in parallel_rows]
+            for fut in concurrent.futures.as_completed(futures):
+                _n, line, problem = fut.result()
+                print(line, flush=True)
+                if problem:
+                    problems.append(problem)
+        selected = in_place_rows
+    if selected:
+        # Python takes a compiled copy for current by the second and the size of its source: that of the row before was used for the next, which then tested nothing (W623).
+        # So no compiled copy of a mutation is written, and a mutated file has a time of its own.
+        for folder in ("git_remote_seafile", "tests"):
+            compileall.compile_dir(folder, quiet=2)
+        os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+    for n, (path, old, new, test, *flags) in selected:
+        resolved, src, raw = _resolve_row(path, old)
+        if resolved is None:
+            print(n, src)
+            problems.append(f"{n} {raw}")
             continue
-        if not os.path.exists(path):
-            print(n, "STALE: the file is gone (remove the row)", path)
-            problems.append(f"{n} stale")
-            continue
-        src = open(path, encoding="utf-8", newline="").read()
-        raw = src.replace("\r\n", "\n")
-        if raw.count(old) == 0 and os.path.basename(path) == "client.py":          # client.py was split into parts (client_credentials, client_files, ...): follow the guard
-            moved = [os.path.join(os.path.dirname(path), f) for f in sorted(os.listdir(os.path.dirname(path))) if f.startswith("client_") and f.endswith(".py")]
-            homes = [m for m in moved if open(m, encoding="utf-8", newline="").read().replace("\r\n", "\n").count(old) == 1]
-            if len(homes) == 1:
-                path = homes[0]
-                src = open(path, encoding="utf-8", newline="").read()
-                raw = src.replace("\r\n", "\n")
-                print(n, "moved to", path)
-        if raw.count(old) != 1:
-            print(n, "STALE: the pattern matches", raw.count(old), "times, need 1:", old[:60])
-            problems.append(f"{n} stale")
-            continue
+        if resolved != path:
+            print(n, "moved to", resolved)
+        path = resolved
         written = os.stat(path)
         try:
             open(path, "w", encoding="utf-8", newline="").write(raw.replace(old, new))
             os.utime(path, (written.st_mtime + 100, written.st_mtime + 100))          # never the second of the compiled copy, whatever the size
             try:
-                r = subprocess.run([sys.executable, "-m", "unittest", test], capture_output=True, text=True, timeout=60 if "hangs" in flags else 300)
+                r = subprocess.run([sys.executable, "-m", "unittest", test], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60 if "hangs" in flags else 300)
             except subprocess.TimeoutExpired:          # without the guard the code loops for ever (a row that says so), or something else is stuck
                 print(n, "RED (hang, reviewed)" if "hangs" in flags else "TIMEOUT: the guard may not be what failed", test.split(".")[-1][:70])
                 if "hangs" not in flags:
                     problems.append(f"{n} timeout")
                 continue
-            tail = [l for l in (r.stderr or "").splitlines() if l.startswith(("OK", "FAILED"))]
-            red = r.returncode != 0
-            errored = red and bool(tail) and "errors=" in tail[0] and "failures=" not in tail[0]
-            other_platform = ("posix" in flags and os.name == "nt") or ("nt" in flags and os.name != "nt")
-            if red and not errored:
-                label = "RED"
-            elif red:
-                # The mutation made the code raise where the test is not looking: only a row that says so (error_ok) counts.
-                label = "RED (error, reviewed)" if "error_ok" in flags else "ERROR: the guard may not be what failed"
-                if "error_ok" not in flags:
-                    problems.append(f"{n} error")
-            elif other_platform or ("skipped" in (tail[0] if tail else "")):
-                label = "SKIPPED (another platform)" if other_platform else "SKIPPED"
-            else:
-                label = "GREEN <-- survived"
-                problems.append(f"{n} survived")
-            print(n, label, test.split(".")[-1][:70], tail[:1])
+            label, problem, tail = _classify(r, list(flags))
+            if problem:
+                problems.append(f"{n} {problem}")
+            print(n, label, test.split(".")[-1][:70], tail)
         finally:
             open(path, "w", encoding="utf-8", newline="").write(src)
             os.utime(path, ns=(written.st_atime_ns, written.st_mtime_ns))          # so that its compiled copy is still good

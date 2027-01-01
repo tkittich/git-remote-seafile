@@ -293,6 +293,20 @@ class PlanTests(unittest.TestCase):
                 self.assertEqual(runner._load_timings(path), {})
             self.assertEqual(runner._load_timings(pathlib.Path(tmp) / "missing.json"), {})
 
+    def test_positional_targets_match_module_and_class_without_substring_leak(self):
+        runner = _load_runner()
+        fake = {
+            "test_cli.TestA": ["test_cli.TestA.test_one"],
+            "test_client.TestB": ["test_client.TestB.test_two"],
+            "test_lfs_setup.TestC": ["test_lfs_setup.TestC.test_three"],
+        }
+        all_suite = unittest.TestSuite(unittest.FunctionTestCase(lambda: None) for _ in ())
+        with mock.patch.object(unittest.TestLoader, "discover", return_value=all_suite), mock.patch.object(runner, "_iter_tests", return_value=[
+            mock.Mock(id=lambda i=tid: i) for tids in fake.values() for tid in tids
+        ]):
+            got = runner._discover_tests(exact_targets=["tests.test_cli", "test_lfs_setup.TestC"])
+        self.assertEqual(sorted(got), ["test_cli.TestA", "test_lfs_setup.TestC"])
+
 
 if __name__ == "__main__":
     unittest.main()

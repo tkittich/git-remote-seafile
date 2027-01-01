@@ -58,6 +58,24 @@ class ARowIsJudgedByItsOwnMutation(unittest.TestCase):
             done = subprocess.run([sys.executable, "tools/g.py"], cwd=root, env=env, capture_output=True, text=True, check=False)
         self.assertEqual((done.returncode, done.stdout.count(" RED ")), (0, 8), done.stdout + done.stderr)
 
+    def test_parallel_jobs_run_isolated_without_modifying_source(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = pathlib.Path(raw)
+            for folder in ("tools", "tests", "git_remote_seafile"):
+                (root / folder).mkdir()
+            rows = [("git_remote_seafile/m.py", f"g{i} = 1", f"g{i} = 0", f"tests.test_m.T.test_{i}") for i in range(4)]
+            original = "".join(f"g{i} = 1\n" for i in range(4))
+            (root / "git_remote_seafile" / "m.py").write_text(original, encoding="utf-8")
+            (root / "tests" / "test_m.py").write_text("import unittest\nfrom git_remote_seafile import m\nclass T(unittest.TestCase):\n"
+                                                      + "".join(f"    def test_{i}(self): self.assertEqual(m.g{i}, 1)\n" for i in range(4)), encoding="utf-8")
+            text = (ROOT / "tools" / "guard_mutations.py").read_text(encoding="utf-8")
+            (root / "tools" / "g.py").write_text(text.replace("\ndef main() -> None:\n", f"\nM = {rows!r}\n\n\ndef main() -> None:\n", 1), encoding="utf-8")
+            env = {k: v for k, v in os.environ.items() if k not in ("PYTHONDONTWRITEBYTECODE", "PYTHONPATH")}
+            done = subprocess.run([sys.executable, "tools/g.py", "-j", "2"], cwd=root, env=env, capture_output=True, text=True, check=False)
+            after = (root / "git_remote_seafile" / "m.py").read_text(encoding="utf-8")
+        self.assertEqual((done.returncode, done.stdout.count(" RED ")), (0, 4), done.stdout + done.stderr)
+        self.assertEqual(after, original)
+
 
 class TheRowsStillMatch(unittest.TestCase):
     def test_importing_the_tool_changes_no_file(self):
