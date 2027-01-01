@@ -71,8 +71,8 @@ git seafile-snapshot C:/code/myproject
 # What that would do: pushes nothing (it creates the vault if there is none yet)
 git seafile-snapshot C:/code/myproject --dry-run
 
-# The same, said explicitly
-git seafile-snapshot --source C:/code/myproject \
+# The same, said explicitly (SOURCE is positional)
+git seafile-snapshot C:/code/myproject \
     --vault C:/code/myproject-vault \
     --remote seafile://code/myproject-vault
 ```
@@ -199,7 +199,7 @@ git seafile-snapshot restore \
 ```
 
 `restore` takes `--remote` (the vault to restore from; in the source folder the one
-its vault remembers is the default) and `--into` (a new, empty directory); `--source` and `--vault` do not apply — the tree comes from
+its vault remembers is the default) and `--into` (a new, empty directory); positional `SOURCE` and `--vault` do not apply — the tree comes from
 the remote, and the guard refuses flags that would be ignored. `restore`
 clones `--no-checkout`, re-applies the settings above, then checks out — a run that stops before
 it wrote a file (nothing at that address, a mistyped `--ref` or `--only`) leaves no folder behind — and
@@ -232,7 +232,6 @@ which hashes the bytes as they lie on disk. That is the only one of Git's three 
 - **A vault belongs to one source tree.** The vault records the source directory it first saw and refuses a run that points a *different* tree at it — mixing two trees into one linear chain of snapshots is not something a later reader could undo. Give each tree its own vault.
 - **Neither the source nor the vault may live in a Seafile-synced folder.** Checked at startup, before anything is written. The sync client rewrites files underneath whatever lives in a synced folder and competes with Git for every path — the exact problem this tool exists to avoid.
 - **A snapshot run will not take a repository of your own for its vault.** The default name is `<source>-vault`. If a git repository of that name is there and no snapshot run made it, the run stops before it writes anything: name another folder with `--vault`. A clone of a vault is a vault.
-- **`--code-remote <name>` must name a real remote** of the source. Without this check a typo would fail *after* the snapshot was built, leaving a commit for a run the user reads as failed.
 - **It will not take another repository for a vault.** With no `--branch` and no `--ref`, `restore` and `drill` take the branch `snapshot`, or a vault's only branch when it has another name. A repository with no branch `snapshot` and no commit made by a snapshot run (your code repository, say) is refused: restoring it would prove nothing about your backup. `--ref main` restores a branch of it when that is what you want.
 - **Flags that would otherwise be ignored are errors.** `--ref` without `restore` is the sharp one: a run meant to restore an *old* snapshot would quietly take a *new* one instead. `--no-push` together with `--remote` is contradictory and also refused.
 
@@ -268,8 +267,7 @@ Every snapshot commit writes new objects into the vault's local object store, an
 Before the first staging the tool samples the tree (a few chunks from each of up to 32 of the largest files — about 24 MiB of reads however large the tree is). When the tree is at least 2 GiB, big files (≥ 1 MiB) hold at least half of it, and the sample keeps ≥ 50 % of its size under a fast deflate (compressing on one core costs more time than the bytes it saves cost on the wire, so only data that shrinks to under half is left on the slow path), the vault is switched to the **raw profile**: `core.compression=0` and `core.bigFileThreshold=50m` in the vault's own config, with one line saying so and how to undo it. Nothing about the *content* changes — only storage encoding and packing strategy, which are safe to flip at any time.
 
 - The decision is remembered (`snapshot.profile`) and not repeated. A vault that began small and grew past 2 GiB is sampled again once per doubling of the tree, before the run stages (so the run that grew the tree already uses the verdict).
-- A vault where you have set `core.compression` yourself is never second-guessed.
-- `--no-object-compression` applies the raw profile unconditionally. It is the vault's setting for every later run, so a `--no-push` run refuses it (that run remembers nothing); a `--no-push` run that would pick a profile uses it for that run only.
+- A vault where you have set `core.compression` yourself is never second-guessed (set `git -C <vault> config core.compression 0` if you want the raw profile unconditionally).
 - `--dry-run` takes the sample and reports what a real run would do, without writing it.
 
 **Long steps show a heartbeat and are killed only when nothing is happening.** (At a terminal, whatever else waits for the server or for git for more than 5 seconds says `Note: still working: ...`.) Staging, repacking, cloning, joining a vault's history (the fetch) and capturing an embedded repository print "still staging the tree ... 4m12s (9.0 GiB written to objects; up to about 28.6 GiB expected, at most 9m30s left)" once a minute (the expectation is an upper bound from the free-space estimate, and is left out when there is none or the step has passed it). A step is killed only if its object directory stops growing for 30 minutes (`SEAFILE_SNAPSHOT_STALL_LIMIT` raises that, in seconds) — a *sliding* limit, so a slow-but-real run survives and a dead disk does not. The push step is never killed for silence (its upload is silent by construction, and a dead link fails on the helper's own HTTP timeout), and children inherit `SEAFILE_GIT_TIMEOUT` = the same horizon unless you set one. A git call that carries no progress to measure (`ls-files`, `update-index`, `write-tree`) is bounded by the clock instead, ten minutes by default (about 1.3 million files at the measured 0.5 ms a file on NVMe; more on a slow disk); `SEAFILE_SNAPSHOT_GIT_TIMEOUT` raises it, in seconds, and the error that kills a child names it. Both variables take a finite number of seconds above zero; `inf`, `nan`, `0` or a negative number is warned about and ignored (the default applies), and a value above 10,000,000 seconds is capped at it. While payload objects upload, a `progress:` line once a minute says how much is done, the average rate and about how long is left (`progress: 41.2 GiB of 292.0 GiB uploaded (14%), 52 MiB/s, about 1h20m left`).
@@ -296,8 +294,7 @@ byte-exact.
 
 ```bash
 # Take a snapshot. Payload mode is on by default ('auto'): files of 64 MiB or more,
-# plus files of 4 MiB or more that do not compress, go to the server by hash. A size
-# works too (--payload-min-size=100M); put the source first, or use the = form.
+# plus files of 4 MiB or more that do not compress, go to the server by hash.
 git seafile-snapshot C:/code/flood --default-excludes
 
 # The vault remembers the setting; a bare run keeps using it.
@@ -316,19 +313,18 @@ What to know:
   rule, files of 4 MiB or more are decided by a sample of how well they deflate, and the
   run prints a `placement:` line (files and bytes to payload and in git) and, when a
   lower cut-off would plainly be faster on your machine and link, a `Hint:` line. The
-  default cut-off is `0.9` (only data that barely compresses leaves git);
-  `--payload-auto-ratio R` changes it, and is remembered. A **new** vault with a
+  default cut-off is `0.9` (only data that barely compresses leaves git). A **new** vault with a
   gigabyte or more of compressible 4--64 MiB files measures your deflate speed and
   link once on its first real run (four 16 MiB probe files, uploaded and deleted;
   a crash can leave one, named `probe-*` directly under `payload2/`, which the next
   probe or `--payload-delete` run removes once it is a day old) and remembers a cut-off between `0.5` and `0.9`. An existing vault is
-  never re-tuned on its own; `--payload-auto-ratio measure` measures again.
+  never re-tuned on its own (set `snapshot.payloadratio` in the vault config to change it).
 - **It is on by default, and remembered.** With a `seafile://` remote and a push, a
   run uses `auto` unless the vault remembered something else. A tree with no file
   that big is snapshotted exactly as before: no manifest, no server directory. A run
   that cannot use it (no remote, a remote that is not `seafile://`, `--no-push`)
   simply does not. A complete real run stores the setting in the vault
-  (`--no-payload`, or `--payload-min-size 0`, turns it off and is remembered too); a
+  (`--no-payload` turns it off and is remembered too); a
   preview never writes it. A vault whose last snapshot used payload mode refuses a
   run that would put its large files back into git by accident. When the default is
   about to move an *existing* vault's large files out of git, the run prints a
@@ -391,9 +387,8 @@ What to know:
   than 1 GiB free before the clone (the check asks the nearest existing folder, as the
   destination usually does not exist yet; `--allow-low-disk` overrides both); an upload larger
   than your remaining quota, or into a library this machine syncs, is warned about
-  first; a fresh vault is refused when the remote's snapshots use another threshold
-  than the default, or a different auto cut-off (repeat that flag, or pass
-  `--payload-min-size auto` / `--payload-auto-ratio <theirs>` to switch).
+  first; a fresh vault joining a remote whose snapshots use another threshold
+  than the default, or a different auto cut-off, adopts the remote's setting automatically.
   Every snapshot commit records the tool's version in a `Git-Remote-Seafile:`
   trailer, and a run warns when it builds on a snapshot written by a newer tool.
   The store line and the gc report say when `payload verify` last ran.
@@ -437,7 +432,7 @@ Four things to settle first:
   `git-remote-seafile`, which git needs to reach Seafile, the tool gives its git commands the one it was
   installed with.
 - **Git on the scheduler's `PATH`**, and `git-lfs` beside it when the job also pushes a repository that uses
-  Git LFS (`--code-remote`). A git or git-lfs from Homebrew is in `/opt/homebrew/bin` (`/usr/local/bin` on
+  Git LFS. A git or git-lfs from Homebrew is in `/opt/homebrew/bin` (`/usr/local/bin` on
   an Intel Mac), which cron and launchd do not search: put `PATH=/opt/homebrew/bin:/usr/bin:/bin` on a line
   of its own at the top of the crontab, or under `EnvironmentVariables` in a launchd job.
 
