@@ -395,7 +395,7 @@ class NotTextNameTests(_Fixture):
         self.write("a\ud800.txt")
         self.write("b\ud800.bin", b"x" * 5000)
         self.write("d\ud800/inside.txt")
-        rc, out, err = self.snapshot("--payload-min-size", "1000")
+        rc, out, err = self.snapshot()
         self.assertEqual(rc, 0, out + err)
         for name in ("a\\ud800.txt", "b\\ud800.bin", "d\\ud800/"):
             self.assertIn(name, out + err)

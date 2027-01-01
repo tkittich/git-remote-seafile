@@ -353,7 +353,7 @@ class ARunThatFails(_PayloadFixture):
 
     def test_a_command_line_that_is_refused_is_remembered_in_nothing(self):
         self.assertEqual(self.snapshot("--exclude", "tmp")[0], 0)
-        for wrong in (("--branch", "HEAD"), ("--payload-min-size", "banana")):
+        for wrong in (("--branch", "HEAD"), ("--no-push", "--remote", self.remote)):
             rc, _out, err = self.run_tool(self.src, "--vault", self.vault, "--exclude", "small.txt", *wrong)
             self.assertNotEqual(rc, 0, err)
             self.assertEqual(self._excludes(), ["tmp"], wrong)

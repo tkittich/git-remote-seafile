@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-from test_snapshot_payload import _PayloadFixture  # noqa: E402
+from test_snapshot_payload import _PayloadFixture, _git  # noqa: E402
 
 from git_remote_seafile.snapshot import cli_checks, common, embedded, first_run, gitrun, payload_cli, payload_manifest, payload_restore, payload_upload, prewrite, run_settings, stage, vault_store  # noqa: E402
 
@@ -497,9 +497,10 @@ class AListingThatIsWrongForAMoment(_PayloadFixture):
             (self.src / "rep" / "film.dat").unlink(missing_ok=True)
             self.vault, self.remote = saved_vault, saved_remote
         self.assertEqual(self.snapshot()[0], 0)
-        for rule in ((), ("--payload-min-size", "auto")):
+        for rule in ("1000", "auto"):
+            _git(self.vault, "config", "snapshot.payload", rule)
             for path in ("film.dat", "rep/film.dat"):
-                size = 70 << 20 if rule else 5000
+                size = 70 << 20 if rule == "auto" else 5000
 
                 def step(*args, path=path, size=size, **kwargs):
                     done = real(*args, **kwargs)
@@ -507,7 +508,7 @@ class AListingThatIsWrongForAMoment(_PayloadFixture):
                         film.truncate(size)
                     return done
                 with self.subTest(path=path, rule=rule), patch.object(payload_cli, "run_payload_step", step):
-                    rc, out, err = self.snapshot(*rule)
+                    rc, out, err = self.run_tool(self.src, "--vault", self.vault, "--remote", self.remote)
                     self.assertEqual(rc, 0, out + err)
                     self.assertIn(f"are stored in the vault's git history, not as large files: {path}", err)
                     self.assertIn(path, self.stored())

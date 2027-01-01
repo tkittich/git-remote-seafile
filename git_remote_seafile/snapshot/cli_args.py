@@ -199,8 +199,6 @@ def add_options(out: Declared) -> None:
         "so every file is read and hashed again. An edit that left size and timestamp "
         "untouched is invisible to the stat cache, and this is the audit that re-reads the bytes",
     )
-    for flag, (kwargs, _note) in DEPRECATED_OPTIONS.items():
-        out.add_argument(flag, help=argparse.SUPPRESS, **kwargs)
 
 
 #: What each command takes as its operand, besides SOURCE: ``(dest, metavar, default, help)``.
@@ -271,15 +269,6 @@ def command_list() -> str:
     return "\n".join(lines)
 
 
-#: Options that were deprecated in 0.12.1 and will be removed in 0.13: flag -> (argparse kwargs, replacement advice).
-#: Hidden from ``--help`` and accepted with a ``Note:`` so scheduled jobs keep working.
-DEPRECATED_OPTIONS: dict[str, tuple[dict[str, Any], str]] = {
-    "--payload-min-size": (
-        {"metavar": "SIZE|auto", "nargs": "?", "const": "auto", "default": None},
-        "large-file mode is automatic; pass --no-payload to disable it",
-    ),
-}
-
 #: Options deprecated in 0.12.1 and removed in 0.13: flag -> replacement advice.
 REMOVED_OPTIONS_013: dict[str, str] = {
     "--no-object-compression": "auto-detected from the tree; set with 'git -C <vault> config core.compression 0' if needed",
@@ -290,6 +279,7 @@ REMOVED_OPTIONS_013: dict[str, str] = {
     "--source": "pass SOURCE as a positional argument instead",
     "--code-remote": "run 'git push <remote>' before 'git seafile-snapshot' instead",
     "--payload-auto-ratio": "large-file mode is automatic and adopts the remote's setting",
+    "--payload-min-size": "large-file mode is automatic; pass --no-payload to disable it",
 }
 
 

@@ -241,7 +241,14 @@ def cli(name: str, *args: str, who: str = "m") -> Command:
 
 
 def _snapshot(who: str) -> Command:
-    return Command(lambda w: w.snapshot_tool(str(w.work / who / "tree"), "--vault", str(w.work / who / "vault.git"), "--remote", URL, "--payload-min-size", "100K", who=who), (), who)
+    def _run(w: World) -> Any:
+        vault = w.work / who / "vault.git"
+        if not (vault / ".git").exists() and not (vault / "HEAD").exists():
+            run_git(["init", "-q", str(vault)], w.work, w.env)
+            run_git(["symbolic-ref", "HEAD", "refs/heads/snapshot"], vault, w.env)
+            run_git(["config", "snapshot.payload", "100K"], vault, w.env)
+        return w.snapshot_tool(str(w.work / who / "tree"), "--vault", str(vault), "--remote", URL, who=who)
+    return Command(_run, (), who)
 
 
 def then(*commands: Command) -> Command:

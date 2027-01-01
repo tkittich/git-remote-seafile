@@ -97,14 +97,6 @@ def run_command(args: argparse.Namespace) -> int:
 
     for flag in args.retired:          # said, never refused: a scheduled backup that still passes one must go on (a Note, so no exit 3 either)
         print(f"Note: {flag} was removed in 0.12 and does nothing: {cli_args.RETIRED_OPTIONS[flag][1]}. Take it out of the command line.", file=sys.stderr, flush=True)
-    table = cli_args.option_table()
-    for dest in sorted(args.given):
-        flag = table.get(dest)
-        if flag in cli_args.DEPRECATED_OPTIONS:
-            print(
-                f"Note: {flag} is deprecated and will be removed in 0.13: {cli_args.DEPRECATED_OPTIONS[flag][1]}.",
-                file=sys.stderr, flush=True,
-            )
 
     try:
         cli_checks.take_remembered_remote(args)
@@ -195,18 +187,17 @@ def run_command(args: argparse.Namespace) -> int:
             cli_checks.add_default_excludes(args, source, exclude)
 
         branches.refuse_a_confusing_name(vault / ".git", branch)
-        size_typed = args.payload_min_size is not None and not args.no_payload
-        args.payload_min_size, payload_default = payload_cli.resolve_payload_value(
-            args.payload_min_size, vault, remote=remote, no_push=args.no_push,
+        payload_value, payload_default = payload_cli.resolve_payload_value(
+            None, vault, remote=remote, no_push=args.no_push,
             no_payload=args.no_payload,
         )
         adopted_ratio: float | str | None = None
         payload_ratio = payload_cli.resolve_payload_ratio(None, vault)
         payload_survey = payload_upload.new_survey()
         payload_min, payload_candidates, payload_rule = payload_cli.plan_payload(
-            args.payload_min_size, remote, source, exclude,
+            payload_value, remote, source, exclude,
             ratio=payload_ratio, ratio_typed=False,
-            survey=payload_survey, size_typed=size_typed, before_walk=before_walk,
+            survey=payload_survey, size_typed=False, before_walk=before_walk,
         )
         tuning_kind = placement.tuning_mode(
             None, vault, dry_run=args.dry_run,
@@ -225,9 +216,9 @@ def run_command(args: argparse.Namespace) -> int:
                 band = {rel: seen for _size, seen, rel in payload_survey["mid"]}
                 payload_survey = payload_upload.new_survey()
                 payload_min, payload_candidates, payload_rule = payload_cli.plan_payload(
-                    args.payload_min_size, remote, source, exclude,
+                    payload_value, remote, source, exclude,
                     ratio=payload_ratio, ratio_typed=False,
-                    survey=payload_survey, sampled=band, size_typed=size_typed,
+                    survey=payload_survey, sampled=band, size_typed=False,
                 )
         before_walk()          # without large-file mode nothing has walked yet
         payload_cli.warn_payload_options_without_payload(args, payload_min)
@@ -359,12 +350,12 @@ def run_command(args: argparse.Namespace) -> int:
                     payload_ratio=payload_ratio, payload_candidates=payload_candidates,
                     ratio_remembered=payload_cli.vault_remembers_ratio(vault),
                     ratio_typed=False,
-                    size_typed=size_typed,
-                    payload_min_size=args.payload_min_size,
+                    size_typed=False,
+                    payload_min_size=payload_value,
                 )
                 if adopted is not None:
                     (payload_min, payload_candidates, payload_rule, payload_ratio,
-                     args.payload_min_size, adopted_ratio, payload_default) = adopted
+                     payload_value, adopted_ratio, payload_default) = adopted
                     payload_skip = frozenset(payload_candidates)
 
             # A dry run stops one step before the branch move, so it does not
@@ -584,7 +575,7 @@ def run_command(args: argparse.Namespace) -> int:
         frozen = args.dry_run or args.no_push
         if not args.dry_run:          # changes no setting a later run acts on, so a --no-push run writes it too
             stage.note_unmatched(vault, getattr(args, "typed_excludes", []))
-        payload_cli.remember_payload_value(vault, args.payload_min_size, dry_run=frozen)
+        payload_cli.remember_payload_value(vault, payload_value, dry_run=frozen)
         payload_cli.remember_payload_ratio(vault, adopted_ratio, dry_run=frozen)
         placement.remember_tuning(vault, payload_tuning, dry_run=frozen)
         if not args.no_push:

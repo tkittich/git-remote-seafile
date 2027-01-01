@@ -86,13 +86,14 @@ class PayloadRoundTrip(payload._PayloadFixture):
         (self.plain / "sub").mkdir()
         (self.plain / "seed.txt").write_bytes(b"seed" + bytes([10]))
         vault = self.case / f"vault-{seed}"
+        snap.ensure_vault(vault, "snapshot")
+        payload._git(vault, "config", "snapshot.payload", THRESHOLD)
         for step in range(STEPS):
             for _ in range(rng.randint(1, 3)):
                 self._mutate(rng)
             where = f"seed {seed}, step {step}"
             rc, out, err = self.run_tool(
-                self.plain, "--vault", vault, "--remote", self.remote,
-                "--payload-min-size", THRESHOLD)
+                self.plain, "--vault", vault, "--remote", self.remote)
             self.assertEqual(rc, 0, f"{where}: the snapshot failed\n{out[-300:]}\n{err[-300:]}")
             into = self.case / f"restored-{seed}-{step}"
             rc, out, err = self.run_tool("restore", "--remote", self.remote, "--into", into)

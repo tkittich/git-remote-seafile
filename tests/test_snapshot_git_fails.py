@@ -75,15 +75,21 @@ class EveryGitCommandFailingInTurn(_OnlyFixture):
 
     def test_of_a_snapshot(self):
         n = 0
-        while True:
-            (self.src / "small.txt").write_bytes(b"edit %d\n" % n)
-            command, rc, said = self.fail_the(n, self.src, "--vault", self.vault, "--remote", self.remote, "--payload-min-size", "1000")
-            if command is None:
-                self.assertEqual(rc, 0, said)
-                break
-            with self.subTest(n=n, command=command):
-                self.judge(command, rc, said)
-            n += 1
+        real = snap.payload_cli.resolve_payload_value
+
+        def _sized(value, vault, **kw):
+            return real("1000" if value is None else value, vault, **kw)
+
+        with patch.object(snap.payload_cli, "resolve_payload_value", _sized):
+            while True:
+                (self.src / "small.txt").write_bytes(b"edit %d\n" % n)
+                command, rc, said = self.fail_the(n, self.src, "--vault", self.vault, "--remote", self.remote)
+                if command is None:
+                    self.assertEqual(rc, 0, said)
+                    break
+                with self.subTest(n=n, command=command):
+                    self.judge(command, rc, said)
+                n += 1
         self.assertGreater(n, 40)
 
     def test_of_a_whole_restore(self):

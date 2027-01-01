@@ -443,7 +443,11 @@ def _a_snapshot(world: World) -> "tuple[list[str], pathlib.Path]":
     source.mkdir()
     (source / "note.txt").write_text("a small file\n", encoding="utf-8")
     (source / "big.bin").write_bytes(b"first " * 60_000)
-    args = [str(source), "--vault", str(world.work / "vault.git"), "--remote", URL, "--payload-min-size", "100K"]
+    vault = world.work / "vault.git"
+    run_git(["init", "-q", str(vault)], world.work, world.env)
+    run_git(["symbolic-ref", "HEAD", "refs/heads/snapshot"], vault, world.env)
+    run_git(["config", "snapshot.payload", "100K"], vault, world.env)
+    args = [str(source), "--vault", str(vault), "--remote", URL]
     assert _snapshot_tool(world, *args) == 0, "the first snapshot failed"
     return args, source
 

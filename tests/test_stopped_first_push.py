@@ -38,7 +38,12 @@ class AStoppedFirstSnapshot(unittest.TestCase):
             del self.w.files[name]
 
     def snapshot(self, who="a"):
-        return self.w.snapshot_tool(str(self.w.work / "a" / "tree"), "--vault", str(self.w.work / who / "vault.git"), "--remote", sweep.URL, "--payload-min-size", "100K", who="a")
+        vault = self.w.work / who / "vault.git"
+        if not (vault / ".git").exists() and not (vault / "HEAD").exists():
+            run_git(["init", "-q", str(vault)], self.w.work, self.w.env)
+            run_git(["symbolic-ref", "HEAD", "refs/heads/snapshot"], vault, self.w.env)
+            run_git(["config", "snapshot.payload", "100K"], vault, self.w.env)
+        return self.w.snapshot_tool(str(self.w.work / "a" / "tree"), "--vault", str(vault), "--remote", sweep.URL, who="a")
 
     def forget_what_this_vault_saw(self):
         """The process died before the entry: the vault never saw one."""

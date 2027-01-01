@@ -672,7 +672,10 @@ class RealServerTests(unittest.TestCase):
         """
         src = self._payload_source("payload_src")
         vault, remote = self.tmp / "payload_vault", self._url("pvault")
-        args = (src, "--vault", vault, "--remote", remote, "--payload-min-size", "1000000")
+        self._git(["init", "-q", str(vault)], self.tmp)
+        self._git(["symbolic-ref", "HEAD", "refs/heads/snapshot"], vault)
+        self._git(["config", "snapshot.payload", "1000000"], vault)
+        args = (src, "--vault", vault, "--remote", remote)
         self.assertEqual(self._snap(*args), 0)
         stored = self._objects("pvault")
         self.assertEqual(len(stored), 2, stored)
@@ -702,8 +705,11 @@ class RealServerTests(unittest.TestCase):
 
         src = self._payload_source("gc_src")
         vault, remote = self.tmp / "gc_vault", self._url("gcvault")
+        self._git(["init", "-q", str(vault)], self.tmp)
+        self._git(["symbolic-ref", "HEAD", "refs/heads/snapshot"], vault)
+        self._git(["config", "snapshot.payload", "1000000"], vault)
         self.assertEqual(self._snap(
-            src, "--vault", vault, "--remote", remote, "--payload-min-size", "1000000"), 0)
+            src, "--vault", vault, "--remote", remote), 0)
         kept = self._objects("gcvault")
         self.assertEqual(len(kept), 2)
 

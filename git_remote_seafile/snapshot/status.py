@@ -193,7 +193,7 @@ def status_command(
     """Print the status report; never stage, hash or upload anything."""
     from . import runreport
     payload_value, payload_from_default = payload_cli.resolve_payload_value(
-        args.payload_min_size, vault, remote=remote, no_push=False,
+        None, vault, remote=remote, no_push=False,
         no_payload=args.no_payload,
     )
     if payload_value is None:

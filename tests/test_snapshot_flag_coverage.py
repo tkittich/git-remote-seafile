@@ -58,7 +58,7 @@ ACCEPTED = {
     "restore": {"--branch", "--ref", "--only", "--allow-synced", "--allow-low-disk", "--verify", "--json", "--exit-warnings"},
     "drill": {"--branch", "--ref", "--allow-synced", "--allow-low-disk", "--json", "--exit-warnings"},
     "status": {"--vault", "--branch", "--remote", "--exclude", "--default-excludes",
-               "--allow-synced", "--payload-min-size", "--no-payload", "--json",
+               "--allow-synced", "--no-payload", "--json",
                "--exit-warnings"},
     "maintain": {"--vault", "--allow-synced", "--json", "--exit-warnings", "--full-repack"},
     "gc": {"--allow-low-disk", "--allow-synced", "--exit-warnings", "--json",
@@ -122,8 +122,8 @@ class TestEveryModeDecidesEveryOption(unittest.TestCase):
                 except (SystemExit, snap.SnapshotError):
                     continue
                 accepted.add(option)
-        self.assertGreaterEqual(len(accepted), 2)
-        said = set(snap.payload_cli.NEEDS_PAYLOAD.values()) | {"--payload-min-size"}          # the size turns the mode on and off
+        self.assertGreaterEqual(len(accepted), 1)
+        said = set(snap.payload_cli.NEEDS_PAYLOAD.values())
         self.assertEqual(sorted(accepted - said), [], "add it to payload_cli.NEEDS_PAYLOAD")
 
 

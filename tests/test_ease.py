@@ -40,8 +40,8 @@ def counts() -> "dict[str, object]":
     common = {"--help", "--store", "--json", "--dry-run"}
     store = {name: sum(1 for a in p._actions if a.option_strings and not common & set(a.option_strings))
              for name, p in _store_parsers().items()}
-    every = frozenset(snap.cli_args.option_table().values()) - frozenset(snap.cli_args.DEPRECATED_OPTIONS)
-    reads = {c.mode: len([f for f in snap.subcommands.allowed(c.mode, every) - frozenset(snap.cli_args.DEPRECATED_OPTIONS) if f.startswith("--")])
+    every = frozenset(snap.cli_args.option_table().values())
+    reads = {c.mode: len([f for f in snap.subcommands.allowed(c.mode, every) if f.startswith("--")])
              for c in snap.subcommands.COMMANDS}
     text = snap.cli_args.build_parser("snapshot").format_help()
     first = text[text.index("everyday options:"):text.index("for scheduled runs:")]

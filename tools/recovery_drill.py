@@ -224,12 +224,15 @@ class Run:
             self.want = [_tree(src)]
         elif self.case.kind == "vault":
             self.vault = self.work / "vault.git"
+            p.git(self.work, "init", "-q", str(self.vault))
+            p.git(self.vault, "symbolic-ref", "HEAD", "refs/heads/snapshot")
+            p.git(self.vault, "config", "snapshot.payload", MIN_LARGE)
             self.want = []
             for n in range(2):
                 (src / "note.txt").write_bytes(f"small {n}\n".encode())
                 (src / f"large{n}.bin").write_bytes(rng.randbytes(300_000))
                 time.sleep(1.1)
-                p.snapshot(src, "--vault", str(self.vault), "--remote", self.url, "--payload-min-size", MIN_LARGE, "--source", str(src))
+                p.snapshot(src, "--vault", str(self.vault), "--remote", self.url, str(src))
                 self.want.append(_tree(src))
         else:
             self.sf("init", self.url)
@@ -358,7 +361,7 @@ class Run:
                 self.tips = self.here.git(self.src, "ls-remote", self.url).stdout
                 self.want = [_tree(self.src)]
         elif self.case.kind == "vault":
-            done = self.here.snapshot(self.src, "--vault", str(self.vault), "--remote", self.url, "--payload-min-size", MIN_LARGE, "--source", str(self.src), check=False)
+            done = self.here.snapshot(self.src, "--vault", str(self.vault), "--remote", self.url, str(self.src), check=False)
             if done.returncode == 0:
                 self.want.append(_tree(self.src))
                 back = self.other.snapshot(self.work, "restore", "--remote", self.url, "--into", str(self.work / "meanwhile"), check=False)
@@ -385,7 +388,7 @@ class Run:
         elif self.case.kind == "vault":
             self.check("the newest snapshot is what it was", _tree(self.work / f"back{n}") == self.want[-1])
             (self.src / "large9.bin").write_bytes(random.Random(9).randbytes(300_000))
-            again = self.here.snapshot(self.src, "--vault", str(self.vault), "--remote", self.url, "--payload-min-size", MIN_LARGE, "--source", str(self.src), check=False)
+            again = self.here.snapshot(self.src, "--vault", str(self.vault), "--remote", self.url, str(self.src), check=False)
             self.check("a snapshot goes through afterwards", again.returncode == 0, again.stdout + again.stderr)
         else:
             self.check("the stored files are what they were", _tree(self.work / f"got{n}") == self.want[0], str(sorted(_tree(self.work / f"got{n}"))))

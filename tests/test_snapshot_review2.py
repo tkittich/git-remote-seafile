@@ -327,7 +327,7 @@ class WhatTheCleanupReportCounts(_PayloadFixture):
         rc, out, err = self.snapshot()
         self.assertEqual(rc, 0, err)
         self.assertIn("unused : 0 object(s)", out, "this vault has every branch")
-        self.assertEqual(self.run_tool(other, "--vault", self.case / "ov", "--remote", self.remote, "--payload-min-size", "1000", "--branch", "other")[0], 0)
+        self.assertEqual(self.run_tool(other, "--vault", self.case / "ov", "--remote", self.remote, "--branch", "other")[0], 0)
         _git(self.vault, "config", "snapshot.payloadgcreport", "1")
         (self.src / "small.txt").write_bytes(b"newer\n")
         rc, out, err = self.snapshot()
@@ -346,7 +346,7 @@ class StatusOfABranchSetAside(_PayloadFixture):
         _git(other, "config", "user.name", "Other")
         _git(other, "config", "user.email", "other@example.com")
         (other / "small.txt").write_bytes(b"theirs\n")
-        self.assertEqual(self.run_tool(other, "--vault", self.case / "ov", "--remote", self.remote, "--payload-min-size", "1000")[0], 0)
+        self.assertEqual(self.run_tool(other, "--vault", self.case / "ov", "--remote", self.remote)[0], 0)
         (self.src / "small.txt").write_bytes(b"offline\n")
         self.assertEqual(self.run_tool(self.src, "--vault", self.vault, "--no-push", "--no-payload")[0], 0)
         real = gitrun.git

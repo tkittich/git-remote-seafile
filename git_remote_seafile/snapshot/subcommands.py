@@ -62,7 +62,7 @@ ALLOWED: dict[str, frozenset[str]] = {
     "drill": EVERY_COMMAND | {"--remote", "--branch", "--ref", "--allow-synced", "--allow-low-disk"},
     "status": EVERY_COMMAND | {
         "SOURCE", "--vault", "--branch", "--remote", "--exclude",
-        "--default-excludes", "--allow-synced", "--payload-min-size", "--no-payload",
+        "--default-excludes", "--allow-synced", "--no-payload",
     },
     "maintain": EVERY_COMMAND | {
         "SOURCE", "--vault", "--allow-synced", "--full-repack",

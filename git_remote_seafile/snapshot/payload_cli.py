@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import os
 import subprocess
 import sys
@@ -84,21 +83,6 @@ def add_payload_tuning_arguments(parser: Any) -> None:
         "newest earlier snapshot that has it, until --payload-keep ages that snapshot out "
         "(default: such a file is an error)",
     )
-
-
-def payload_conflicts(args: argparse.Namespace) -> list[str]:
-    problems: list[str] = []
-    if args.no_payload and args.payload_min_size is not None:
-        problems.append("--no-payload and --payload-min-size contradict each other")
-    # Only a flag typed on this command line is checked here: a default or a
-    # remembered setting must never turn a run that worked into an error.
-    if args.payload_min_size is not None and args.no_push:
-        problems.append(
-            "--payload-min-size cannot be combined with --no-push: payload files exist "
-            "only on the server, so a snapshot that is not pushed would reference files "
-            "that were never uploaded"
-        )
-    return problems
 
 
 def payload_by_default_possible(remote: str | None, no_push: bool) -> bool:

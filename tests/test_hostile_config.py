@@ -125,8 +125,11 @@ class UnderAHostileGlobalConfig(unittest.TestCase):
         (src / "big.bin").write_bytes(os.urandom(200_000))
         (src / "crlf.txt").write_bytes(b"one\r\ntwo\r\n")
         vault, out = self.work / "vault", self.work / "restored"
+        run_git(["init", "-q", str(vault)], self.work, self.env)
+        run_git(["symbolic-ref", "HEAD", "refs/heads/snapshot"], vault, self.env)
+        run_git(["config", "snapshot.payload", "100000"], vault, self.env)
         tool = [sys.executable, "-c", f"import sys; sys.path.insert(0, {str(REPO_ROOT)!r}); from git_remote_seafile.cli import main; sys.exit(main())", "snapshot"]
-        for args in ([str(src), "--vault", str(vault), "--remote", URL, "--payload-min-size", "100000"],
+        for args in ([str(src), "--vault", str(vault), "--remote", URL],
                      ["payload", "verify", "all", "--remote", URL, "--vault", str(vault)],
                      ["restore", "--remote", URL, "--into", str(out)]):
             done = subprocess.run([*tool, *args], env=self.env, cwd=str(self.work), capture_output=True, text=True, timeout=300)

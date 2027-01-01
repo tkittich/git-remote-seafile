@@ -50,7 +50,9 @@ class _Installed(_PayloadFixture):
 
 class AJobWithAShortPath(_Installed):
     def test_a_snapshot_a_restore_and_the_retention_report_find_the_helper(self):
-        done = self.job("--vault", self.vault, "--remote", self.remote, "--payload-min-size", "1000")
+        snap.ensure_vault(self.vault, "snapshot")
+        _git(self.vault, "config", "snapshot.payload", "1000")
+        done = self.job("--vault", self.vault, "--remote", self.remote)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         done = self.job("restore", "--remote", self.remote, "--into", self.case / "back")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)

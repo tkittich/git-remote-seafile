@@ -15,7 +15,6 @@ from . import common
 from . import vault_store
 from . import stage
 from . import payload_gc_run
-from . import payload_cli
 from . import remote_ops
 from . import subcommands
 from . import restore_run
@@ -126,7 +125,7 @@ def validate_args(args: argparse.Namespace) -> None:
     """
     problems: list[str] = (
         options_for_other_commands(args)
-        + payload_gc_run.payload_gc_conflicts(args) + payload_cli.payload_conflicts(args)
+        + payload_gc_run.payload_gc_conflicts(args)
         + local_snapshot_problems(args) + requires_remote(args)
     )
     # Missing operands are a wrong command line too: exit 2, not the 1 of a failed run (fable-E3).

@@ -220,7 +220,12 @@ def _push(*args: str) -> Typed:
 
 
 def _snapshot(w: World) -> Typed:
-    return Typed("a", "git-seafile-snapshot", (str(w.work / "a" / "tree"), "--vault", str(w.work / "a" / "vault.git"), "--remote", URL, "--payload-min-size", "100K"))
+    vault = w.work / "a" / "vault.git"
+    if not (vault / ".git").exists() and not (vault / "HEAD").exists():
+        run_git(["init", "-q", str(vault)], w.work, w.env)
+        run_git(["symbolic-ref", "HEAD", "refs/heads/snapshot"], vault, w.env)
+        run_git(["config", "snapshot.payload", "100K"], vault, w.env)
+    return Typed("a", "git-seafile-snapshot", (str(w.work / "a" / "tree"), "--vault", str(vault), "--remote", URL))
 
 
 def _payload_gc(w: World) -> Typed:

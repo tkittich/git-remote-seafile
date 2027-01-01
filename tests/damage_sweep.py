@@ -110,7 +110,7 @@ GIT = {
 # --- vault
 
 def _vault_args(world: World) -> "list[str]":
-    return [str(world.work / "tree"), "--vault", str(world.work / "vault.git"), "--remote", URL, "--payload-min-size", "100K"]
+    return [str(world.work / "tree"), "--vault", str(world.work / "vault.git"), "--remote", URL]
 
 
 def _vault_build(world: World) -> None:

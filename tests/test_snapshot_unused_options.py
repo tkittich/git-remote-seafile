@@ -76,7 +76,7 @@ class UnusedOptionTests(unittest.TestCase):
     def test_options_a_mode_does_read_are_not_refused(self):
         for argv in (
             [*DRILL, "--branch", "b", "--ref", "x", "--allow-low-disk", "--allow-synced"],
-            ["status", "--remote", "r", "--exclude", "x", "--payload-min-size", "1M"],
+            ["status", "--remote", "r", "--exclude", "x"],
             ["maintain", "--full-repack", "--allow-synced"],
             [*GC, "--vault", "v", "--allow-low-disk", "--payload-keep", "2"],
             [*RESTORE, "--ref", "x", "--allow-low-disk"],
@@ -106,6 +106,22 @@ class RemovedOptionTests(unittest.TestCase):
                 self.assertEqual(caught.exception.code, snap.EXIT_USAGE)
                 self.assertIn(f"{flag} was removed in 0.13", err.getvalue())
 
+    def test_rehash_works_with_no_push_and_remembered_mtimes_zero_prints_note(self):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            src = pathlib.Path(tmp) / "src"
+            vault = pathlib.Path(tmp) / "vault"
+            src.mkdir()
+            (src / "a.txt").write_text("hello\n", encoding="utf-8")
+            subprocess.run(["git", "init", "-q", str(vault)], check=True)
+            subprocess.run(["git", "-C", str(vault), "config", "user.name", "t"], check=True)
+            subprocess.run(["git", "-C", str(vault), "config", "user.email", "t@t.invalid"], check=True)
+            subprocess.run(["git", "-C", str(vault), "config", "snapshot.mtimes", "0"], check=True)
+            rc, text = _main(str(src), "--vault", str(vault), "--no-push", "--rehash", "--exit-warnings")
+            self.assertEqual(rc, 0, text)
+            self.assertIn("Note: this vault remembers snapshot.mtimes=0", text)
+
 class RetiredOptionTests(unittest.TestCase):
     """The options that only tuned a run are accepted by every command and said, so that a scheduled task that passes one goes on."""
 
@@ -133,55 +149,6 @@ class RetiredOptionTests(unittest.TestCase):
         self.assertIn("--remote", out.getvalue())
         for flag in snap.cli_args.RETIRED_OPTIONS:
             self.assertNotIn(flag, out.getvalue())
-
-
-class DeprecatedOptionTests(unittest.TestCase):
-    """The 0.12.1 deprecated options are hidden from --help, emit a Note: (not Warning:), and keep working."""
-
-    def test_help_hides_all_deprecated_options(self):
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
-            snap.parse_args(["--help"])
-        help_text = out.getvalue()
-        self.assertIn("--rehash", help_text)
-        for flag in snap.cli_args.DEPRECATED_OPTIONS:
-            self.assertNotIn(flag, help_text)
-
-    def test_each_deprecated_option_prints_a_note_and_does_not_trigger_exit_warnings(self):
-        import subprocess
-        import tempfile
-        with tempfile.TemporaryDirectory() as tmp:
-            src = pathlib.Path(tmp) / "src"
-            vault = pathlib.Path(tmp) / "vault"
-            src.mkdir()
-            (src / "a.txt").write_text("hello\n", encoding="utf-8")
-            subprocess.run(["git", "init", "-q", str(vault)], check=True)
-            subprocess.run(["git", "-C", str(vault), "config", "user.name", "t"], check=True)
-            subprocess.run(["git", "-C", str(vault), "config", "user.email", "t@t.invalid"], check=True)
-            for flag, value in (
-                ("--payload-min-size", ["1M"]),
-            ):
-                with self.subTest(flag=flag):
-                    cmd = ["status", flag, *value, "--vault", str(vault), "--exit-warnings", str(src)]
-                    rc, text = _main(*cmd)
-                    self.assertEqual(rc, 0, text)
-                    self.assertIn(f"Note: {flag} is deprecated and will be removed in 0.13:", text)
-
-    def test_rehash_works_with_no_push_and_remembered_mtimes_zero_prints_note(self):
-        import subprocess
-        import tempfile
-        with tempfile.TemporaryDirectory() as tmp:
-            src = pathlib.Path(tmp) / "src"
-            vault = pathlib.Path(tmp) / "vault"
-            src.mkdir()
-            (src / "a.txt").write_text("hello\n", encoding="utf-8")
-            subprocess.run(["git", "init", "-q", str(vault)], check=True)
-            subprocess.run(["git", "-C", str(vault), "config", "user.name", "t"], check=True)
-            subprocess.run(["git", "-C", str(vault), "config", "user.email", "t@t.invalid"], check=True)
-            subprocess.run(["git", "-C", str(vault), "config", "snapshot.mtimes", "0"], check=True)
-            rc, text = _main(str(src), "--vault", str(vault), "--no-push", "--rehash", "--exit-warnings")
-            self.assertEqual(rc, 0, text)
-            self.assertIn("Note: this vault remembers snapshot.mtimes=0", text)
 
 
 if __name__ == "__main__":

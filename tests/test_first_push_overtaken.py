@@ -55,8 +55,12 @@ class ARepositoryInsideAnother(unittest.TestCase):
         data = w.work / "data"
         data.mkdir()
         (data / "big.bin").write_bytes(b"x" * 300_000)
+        vault = w.work / "data-vault"
+        run_git(["init", "-q", str(vault)], w.work, w.env)
+        run_git(["symbolic-ref", "HEAD", "refs/heads/snapshot"], vault, w.env)
+        run_git(["config", "snapshot.payload", "100000"], vault, w.env)
         for args in ((), ("--dry-run",)):
-            snapped = w.snapshot_tool(str(data), "--remote", f"{sweep.URL}/refs/vault", "--payload-min-size", "100000", *args, who="src")
+            snapped = w.snapshot_tool(str(data), "--vault", str(vault), "--remote", f"{sweep.URL}/refs/vault", *args, who="src")
             self.assertNotEqual(snapped.returncode, 0)
             self.assertIn("is inside the repository at", snapped.stdout + snapped.stderr)
         agent, said = LFSTransferAgent(w.client, w.rid, f"{sweep.REPO}/refs/inner"), []

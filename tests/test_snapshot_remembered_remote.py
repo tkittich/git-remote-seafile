@@ -36,7 +36,7 @@ class WithoutARemote(_PayloadFixture):
     def test_the_branch_of_the_vault_is_taken_where_the_remote_has_several(self):
         self.assertEqual(self.snapshot("--branch", "nightly")[0], 0)
         (self.src / "small.txt").write_bytes(b"another\n")
-        self.assertEqual(self.run_tool(self.src, "--vault", self.case / "v2", "--remote", self.remote, "--payload-min-size", "1000", "--branch", "snapshot")[0], 0)
+        self.assertEqual(self.run_tool(self.src, "--vault", self.case / "v2", "--remote", self.remote, "--branch", "snapshot")[0], 0)
         into = self.case / "back"
         rc, out, err = self.run_tool("restore", "--into", into)
         self.assertEqual(rc, 0, out + err)

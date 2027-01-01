@@ -159,10 +159,15 @@ class _PayloadFixture(unittest.TestCase):
         return rc, out.getvalue(), err.getvalue()
 
     def snapshot(self, *extra: object) -> tuple[int, str, str]:
-        return self.run_tool(
-            self.src, "--vault", self.vault, "--remote", self.remote,
-            "--payload-min-size", "1000", *extra,
-        )
+        real = snap.payload_cli.resolve_payload_value
+
+        def _sized(value, vault, **kw):
+            return real("1000" if value is None else value, vault, **kw)
+
+        with unittest.mock.patch.object(snap.payload_cli, "resolve_payload_value", _sized):
+            return self.run_tool(
+                self.src, "--vault", self.vault, "--remote", self.remote, *extra,
+            )
 
     def restore(self, name: str, *extra: object) -> tuple[int, str, str, pathlib.Path]:
         into = self.case / name
@@ -301,9 +306,9 @@ class _PayloadFixture(unittest.TestCase):
             self.assertEqual(
                 self.run_tool(self.src, "--vault", other, "--no-push")[0], 0)
             (self.src / "small.txt").write_bytes(b"other\n")
+            _git(other, "config", "snapshot.payload", "auto")
             rc, out, err = self.run_tool(
-                self.src, "--vault", other, "--remote", "seafile://testlib/pvault2",
-                "--payload-min-size", "auto")
+                self.src, "--vault", other, "--remote", "seafile://testlib/pvault2")
         self.assertEqual(rc, 0, out + err)
         self.assertNotIn("Notice: payload mode", out)    # the user asked for it
 
@@ -415,13 +420,14 @@ class PayloadBasicsTests(_PayloadFixture):
         only a vault with no setting was refused.  A run whose rule differs from the
         last snapshot's says so; the next run on the same rule is quiet."""
         self.assertEqual(self.snapshot()[0], 0)                      # 1000 bytes
+        _git(self.vault, "config", "snapshot.payload", "6000")
         rc, out, err = self.run_tool(
-            self.src, "--vault", self.vault, "--remote", self.remote, "--payload-min-size", "6000")
+            self.src, "--vault", self.vault, "--remote", self.remote)
         self.assertEqual(rc, 0, out + err)
         self.assertIn("used a different payload rule (--payload-min-size 1000)", err)
         self.assertIn("than this run (--payload-min-size 6000)", err)
         rc, out, err = self.run_tool(
-            self.src, "--vault", self.vault, "--remote", self.remote, "--payload-min-size", "6000")
+            self.src, "--vault", self.vault, "--remote", self.remote)
         self.assertEqual(rc, 0, out + err)
         self.assertNotIn("different payload rule", err)
 
@@ -1431,7 +1437,7 @@ class PayloadManifestAndSelectionTests(_PayloadFixture):
         with unittest.mock.patch.object(snap.payload_upload, "_AUTO_UPPER", 8000), \
                 unittest.mock.patch.object(snap.payload_upload, "_AUTO_LOWER", 2000):
             rc, out, err = self.run_tool(
-                self.src, "--vault", self.vault, "--remote", self.remote, "--payload-min-size", "auto",
+                self.src, "--vault", self.vault, "--remote", self.remote,
             )
         self.assertEqual(rc, 0, out + err)
         manifest = json.loads(_git(self.vault, "show", "snapshot:.seafile-payload/manifest.json"))
@@ -1456,7 +1462,7 @@ class PayloadManifestAndSelectionTests(_PayloadFixture):
         with unittest.mock.patch.object(snap.payload_upload, "_AUTO_UPPER", 8000), \
                 unittest.mock.patch.object(snap.payload_upload, "_AUTO_LOWER", 2000):
             rc, out, err = self.run_tool(
-                self.src, "--vault", self.vault, "--remote", self.remote, "--payload-min-size", "auto",
+                self.src, "--vault", self.vault, "--remote", self.remote,
             )
             self.assertEqual(rc, 0, out + err)
             self.assertEqual(paid(), {"noise.bin"})  # unchanged default
@@ -1465,7 +1471,6 @@ class PayloadManifestAndSelectionTests(_PayloadFixture):
             _git(self.vault, "config", "snapshot.payloadratio", "0.3")
             rc, out, err = self.run_tool(
                 self.src, "--vault", self.vault, "--remote", self.remote,
-                "--payload-min-size", "auto",
             )
             self.assertEqual(rc, 0, out + err)
             self.assertEqual(paid(), {"noise.bin", "half.bin"})
@@ -1528,7 +1533,7 @@ class PayloadManifestAndSelectionTests(_PayloadFixture):
         with unittest.mock.patch.object(snap.payload_upload, "_AUTO_UPPER", 8000), \
                 unittest.mock.patch.object(snap.payload_upload, "_AUTO_LOWER", 2000):
             rc, out, err = self.run_tool(
-                self.src, "--vault", self.vault, "--remote", self.remote, "--payload-min-size", "auto",
+                self.src, "--vault", self.vault, "--remote", self.remote,
             )
         self.assertEqual(rc, 0, out + err)
         self.assertRegex(out, r"placement: 1 file\(s\) \(.*\) go to payload; \d+ \(.*\) stay in git")
@@ -1550,13 +1555,6 @@ class PayloadManifestAndSelectionTests(_PayloadFixture):
             snap.plan_payload("64M", self.remote, self.src, [], ratio=0.5, ratio_typed=True)
         self.assertIn("--payload-auto-ratio", str(caught.exception))
         snap.plan_payload("64M", self.remote, self.src, [], ratio=0.5)  # remembered alone: quiet
-
-    def test_a_bare_flag_means_auto(self):
-        rc, out, err = self.run_tool(
-            self.src, "--vault", self.vault, "--remote", self.remote, "--payload-min-size"
-        )
-        self.assertEqual(rc, 0, out + err)
-        self.assertNotIn("payload:", out)
 
 
 class PayloadDefaultAndSafeguardTests(_PayloadFixture):
@@ -1921,18 +1919,6 @@ class PayloadDefaultAndSafeguardTests(_PayloadFixture):
             with self.subTest(text=bad), self.assertRaises(snap.SnapshotError):
                 snap.parse_size(bad)
 
-    def test_a_size_that_is_also_a_directory_is_questioned(self):
-        (self.src / "2024").mkdir()
-        cwd = os.getcwd()
-        os.chdir(self.src)  # the default SOURCE is the working directory
-        try:
-            rc, out, err = self.run_tool("--vault", self.vault, "--remote", self.remote,
-                                         "--payload-min-size", "2024")
-        finally:
-            os.chdir(cwd)
-        self.assertNotEqual(rc, 0)
-        self.assertIn("also a directory", out + err)
-
     def test_no_payload_is_not_questioned_by_a_folder_called_0(self):
         # gemini-S3-2: --no-payload is the size "0", and a remembered value is not typed either; neither
         # can have swallowed the SOURCE, so a folder of that name must not break the run.
@@ -1949,13 +1935,9 @@ class PayloadDefaultAndSafeguardTests(_PayloadFixture):
 
     def test_flag_combinations_that_would_be_ignored_are_refused(self):
         cases = (
-            (("--vault", self.vault, "--payload-min-size", "1000", "--no-push"), "--no-push"),
-            (("--vault", self.vault, "--no-payload", "--payload-min-size", "1000"),
-             "contradict each other"),
             (("restore", "--remote", self.remote, "--into", self.case / "x", "--no-payload"), "does not apply"),
             (("--vault", self.vault, "--payload-delete"), "--payload-delete does not apply to snapshot"),
             (("payload", "gc",), "requires --remote"),
-            (("restore", "--remote", self.remote, "--into", self.case / "x", "--payload-min-size", "1000"), "does not apply"),
         )
         for argv, needle in cases:
             with self.subTest(argv=argv), unittest.mock.patch.object(snap.run_settings, "remote_of_the_vault_here", return_value=None):
@@ -3862,7 +3844,7 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
     def test_leaving_payload_mode_deliberately_is_remembered_too(self):
         self.assertEqual(self.snapshot()[0], 0)
         base = (self.src, "--vault", self.vault, "--remote", self.remote)
-        rc, out, err = self.run_tool(*base, "--payload-min-size", "0")
+        rc, out, err = self.run_tool(*base, "--no-payload")
         self.assertEqual(rc, 0, out + err)
         tree = _git(self.vault, "ls-tree", "-r", "--name-only", "snapshot")
         self.assertIn("big1.bin", tree)            # now an ordinary file in git
@@ -4894,7 +4876,9 @@ class KeptBranchTests(_PayloadFixture):
         shutil.copytree(self.src, src_b)
         big3 = os.urandom(6000)
         (src_b / "big3.bin").write_bytes(big3)
-        args = ("--vault", self.vault_b, "--remote", self.remote, "--payload-min-size", "1000")
+        snap.ensure_vault(self.vault_b, "snapshot")
+        _git(self.vault_b, "config", "snapshot.payload", "1000")
+        args = ("--vault", self.vault_b, "--remote", self.remote)
         self.stub.faults["upload_fail_path"] = "/pvault/log/"
         rc, out, err = self.run_tool(src_b, *args)
         self.assertNotEqual(rc, 0, "the push fails after the upload")
@@ -4957,7 +4941,7 @@ class KeptBranchTests(_PayloadFixture):
 
         (self.case / "src-b" / "b4.txt").write_bytes(b"b4\n")
         with unittest.mock.patch.object(snap.payload_upload, "verify_payload_before_push", fails):
-            rc, out, err = self.run_tool(self.case / "src-b", "--vault", self.vault_b, "--remote", self.remote, "--payload-min-size", "1000", "--exclude", "*.none")
+            rc, out, err = self.run_tool(self.case / "src-b", "--vault", self.vault_b, "--remote", self.remote, "--exclude", "*.none")
         self.assertEqual(rc, 1, out + err)
         self.assertIn(f"Warning: the set-aside branch {kept} was not sent", err)
         self.assertIn("the snapshot was taken, but something else in this run failed", err)
@@ -5021,7 +5005,8 @@ class KeptBranchTests(_PayloadFixture):
         big3, kept = self.diverge(source_still_has_it=False)
         self.lose(big3)
         (self.src / "back.bin").write_bytes(big3)
-        rc, out, err = self.run_tool(self.src, "--vault", self.vault, "--remote", self.remote, "--payload-min-size", "50000")
+        _git(self.vault, "config", "snapshot.payload", "50000")
+        rc, out, err = self.run_tool(self.src, "--vault", self.vault, "--remote", self.remote)
         self.assertEqual(rc, 0, out + err)
         said = self.report(3)
         self.assertIn(f"{kept} (big3.bin). ", said)
