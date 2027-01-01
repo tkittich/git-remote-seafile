@@ -151,6 +151,13 @@ class AServerThatOverwrites(unittest.TestCase):
             self.assertIn("did not round-trip cleanly in /repo", servertest.store_problem(server, "rid", "/repo"))
         self.assertEqual(server.files, {})
 
+    def test_store_problem_cleans_up_probe_when_read_fails(self):
+        server = self._Overwriting()
+        server.delete_entry = lambda rid, path: server.files.pop(path, None)          # type: ignore[attr-defined]
+        with patch.object(server, "get_file_bytes", side_effect=OSError("read failed")), self.assertRaises(OSError):
+            servertest.store_problem(server, "rid", "/repo")
+        self.assertEqual(server.files, {})
+
     def test_a_link_that_drops_in_the_second_probe_is_an_error_and_not_a_verdict(self):
         with patch.object(servertest, "_write_once_probe", side_effect=["bad", OSError("down")]), self.assertRaises(OSError):
             servertest.write_once_problem(None, "rid", "/repo")          # type: ignore[arg-type]

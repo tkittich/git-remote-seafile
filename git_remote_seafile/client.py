@@ -6,6 +6,7 @@ from collections import Counter
 import difflib
 import hashlib
 import io
+import math
 import os
 import secrets
 from pathlib import Path
@@ -20,6 +21,7 @@ from urllib.parse import quote, urlparse, urlunparse
 
 import requests
 from requests.adapters import HTTPAdapter
+from urllib3.exceptions import InvalidHeader
 from urllib3.util.retry import Retry
 
 from . import still
@@ -632,6 +634,18 @@ class _CappedRetry(Retry):
         if status_code == 429:
             _THROTTLE_ANSWERS += 1   # a GIL-atomic enough counter: only its rise is read
         return super().is_retry(method, status_code, has_retry_after)
+
+    def parse_retry_after(self, retry_after: str) -> float:
+        try:
+            return float(super().parse_retry_after(retry_after))
+        except (ValueError, InvalidHeader):
+            try:
+                seconds = float(retry_after.strip())
+            except ValueError:
+                raise InvalidHeader(f"Invalid Retry-After header: {retry_after}") from None
+            if not math.isfinite(seconds) or seconds < 0:
+                raise InvalidHeader(f"Invalid Retry-After header: {retry_after}") from None
+            return seconds
 
     def get_retry_after(self, response: Any) -> float | None:
         global _RETRY_AFTER_NOTED

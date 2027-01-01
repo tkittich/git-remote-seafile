@@ -76,8 +76,19 @@ def _store_probe(client: SeafileClient, repo_id: str, folder: str) -> "str | Non
     name = f".git-seafile-doctor-{uuid.uuid4().hex[:8]}"
     path = f"{folder.rstrip('/')}/{name}"
     client.upload_file(repo_id, folder, name, body, replace=True)
-    landed = client.get_file_bytes(repo_id, path)
-    client.delete_entry(repo_id, path)
+    landed = None
+    read_err: SeafileAPIError | OSError | None = None
+    try:
+        landed = client.get_file_bytes(repo_id, path)
+    except (SeafileAPIError, OSError) as exc:
+        read_err = exc
+    try:
+        client.delete_entry(repo_id, path)
+    except SeafileAPIError:
+        if read_err is None:
+            raise
+    if read_err is not None:
+        raise read_err
     if any(entry.get("name") == name for entry in client.list_dir(repo_id, folder, fresh=True)):
         return f"the server answered that it deleted a file in {folder}, and the file is still there"
     return None if landed == body else f"write probe did not round-trip cleanly in {folder}, twice: what is written there does not read back as it was written"

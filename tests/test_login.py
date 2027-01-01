@@ -296,6 +296,24 @@ class TestLogin(_Fixture):
         save_credentials(self.config, "https://s.example", "t", "u")
         self.assertEqual(sorted(p.name for p in self.config.parent.iterdir()), [self.config.name, "gitconfig"])
 
+    def test_save_retries_permission_error_on_windows(self):
+        from git_remote_seafile import login as login_mod
+
+        real_replace = login_mod.os.replace
+        calls = [0]
+
+        def flaky_replace(src, dst):
+            calls[0] += 1
+            if calls[0] == 1:
+                raise PermissionError("locked")
+            return real_replace(src, dst)
+
+        with patch.object(login_mod.os, "name", "nt"), patch.object(login_mod.os, "replace", flaky_replace), \
+                patch.object(login_mod.time, "sleep"):
+            save_credentials(self.config, "https://s.example", "t", "u")
+        self.assertEqual(calls[0], 2)
+        self.assertEqual(json.loads(self.config.read_text(encoding="utf-8"))["token"], "t")
+
     def test_it_is_a_listed_subcommand(self):
         out = io.StringIO()
         with patch("sys.argv", ["git-remote-seafile", "login", "--bogus"]), \

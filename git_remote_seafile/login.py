@@ -15,6 +15,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse, urlsplit
@@ -226,7 +227,14 @@ def _write_settings(config_path: Path, settings: "dict[str, Any]") -> None:
             handle.write("\n")
         if os.name != "nt":
             os.chmod(tmp_name, 0o600)
-        os.replace(tmp_name, config_path)
+        for attempt in range(5 if os.name == "nt" else 1):
+            try:
+                os.replace(tmp_name, config_path)
+                break
+            except PermissionError:
+                if attempt == 4 or os.name != "nt":
+                    raise
+                time.sleep(0.05)
     except BaseException:
         try:
             os.unlink(tmp_name)

@@ -1209,6 +1209,18 @@ class TestClientAPI(unittest.TestCase):
         c = SeafileClient(server_url="https://seafile.example.com", token="tok", username="dev@example.com")
         self.assertEqual(c.username, "dev@example.com")
 
+    def test_retry_after_accepts_fractional_seconds(self):
+        from urllib3.exceptions import InvalidHeader
+        from git_remote_seafile.client import _CappedRetry
+
+        retry = _CappedRetry(total=1)
+        self.assertEqual(retry.parse_retry_after("1.5"), 1.5)
+        resp = MagicMock(headers={"Retry-After": "1.5"})
+        self.assertEqual(retry.get_retry_after(resp), 1.5)
+        for bad in ("-1", "nan", "inf", "bogus"):
+            with self.subTest(bad=bad), self.assertRaises((ValueError, InvalidHeader)):
+                retry.parse_retry_after(bad)
+
 
 class TestStreamingTransfers(unittest.TestCase):
     """Large payloads must stream, not be materialised in RAM (#4).

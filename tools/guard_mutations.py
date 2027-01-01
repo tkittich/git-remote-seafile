@@ -1737,6 +1737,9 @@ M = [
     ('git_remote_seafile/doctor2.py', ' or "log" in names and bool(names & {"objects", "lists2", "payload2", "grs-tmp"})', '', 'tests.test_first_push_overtaken.ARepositoryInsideAnother.test_format2_without_refs_blocks_taken_here_and_refuse_another'),
     ('git_remote_seafile/fence2.py', ' or kinds.get("log") == "dir"', '', 'tests.test_first_push_overtaken.ARepositoryInsideAnother.test_format2_without_refs_blocks_taken_here_and_refuse_another'),
     ('git_remote_seafile/cli.py', '        report.no()\n        return False          # exit 0 reads as verified to a script (W391)', '        return False          # exit 0 reads as verified to a script (W391)', 'tests.test_swallowed_errors.AnUpgradeNobodyVerified.test_a_check_that_could_not_run_or_found_no_log_is_not_success'),
+    ('git_remote_seafile/client.py', '        except (ValueError, InvalidHeader):\n            try:\n                seconds = float(retry_after.strip())', '        except (ValueError, InvalidHeader):\n            if True: raise\n            try:\n                seconds = float(retry_after.strip())', 'tests.test_client.TestClientAPI.test_retry_after_accepts_fractional_seconds', 'error_ok'),
+    ('git_remote_seafile/servertest.py', '    try:\n        client.delete_entry(repo_id, path)\n    except SeafileAPIError:\n        if read_err is None:\n            raise\n    if read_err is not None:\n        raise read_err', '    if read_err is not None:\n        raise read_err\n    client.delete_entry(repo_id, path)', 'tests.test_servertest.AServerThatOverwrites.test_store_problem_cleans_up_probe_when_read_fails'),
+    ('git_remote_seafile/login.py', '            except PermissionError:\n                if attempt == 4 or os.name != "nt":\n                    raise\n                time.sleep(0.05)', '            except PermissionError:\n                raise', 'tests.test_login.TestLogin.test_save_retries_permission_error_on_windows', 'error_ok'),
 ]
 
 def main() -> None:
