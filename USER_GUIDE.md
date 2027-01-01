@@ -276,7 +276,7 @@ Ensure `~/.local/bin` (or your Python bin path) is in your `$PATH`.
 
 ### Upgrading & Version Compatibility
 
-Upgrade by reinstalling (no state is stored outside your libraries); a repository made by an earlier version then needs `git-remote-seafile upgrade <url>` once (UPGRADING.md):
+Upgrade by reinstalling (no state is stored outside your libraries); a repository made by an earlier version then needs `git-remote-seafile upgrade <url>` once ([UPGRADING.md](UPGRADING.md)):
 
 ```bash
 # installed with uv or pipx: repeat the install command with --force

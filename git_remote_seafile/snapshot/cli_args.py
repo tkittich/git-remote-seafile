@@ -9,7 +9,6 @@ from typing import Any
 
 from ..url import AddressParser, refuse_address, typed_address
 from . import common
-from . import mtimes
 from . import payload_cli
 from . import subcommands
 
@@ -58,14 +57,8 @@ def add_options(out: Declared) -> None:
         type=Path,
         default=None,
         metavar="SOURCE",
-        help="directory to snapshot (same as --source, so "
+        help="directory to snapshot (default: the current directory, so "
         "'git seafile-snapshot C:/code/app' works)",
-    )
-    out.add_argument(
-        "--source",
-        type=Path,
-        default=None,
-        help="directory to snapshot (default: the current directory)",
     )
     out.add_argument(
         "--vault",
@@ -88,12 +81,6 @@ def add_options(out: Declared) -> None:
         "(snapshot: where to push; default: remembered, else derived from the source's own seafile:// "
         "remote; pass --no-push to snapshot locally instead; the commands that read a remote: the one the vault "
         "of the current folder remembers)",
-    )
-    out.add_argument(
-        "--code-remote",
-        default=None,
-        help="also run a normal 'git push <name>' in the source repo first "
-        "(default: remembered, else the code repo is not pushed)",
     )
     out.add_argument(
         "--exclude",
@@ -173,7 +160,6 @@ def add_options(out: Declared) -> None:
         "For a restore: download a payload that does not appear to fit",
     )
     payload_cli.add_payload_groups(out)
-    mtimes.add_mtimes_arguments(out)
     out.add_argument(
         "--verify",
         action="store_true",
@@ -192,16 +178,6 @@ def add_options(out: Declared) -> None:
         help="exit 3 instead of 0 when the run completed but printed a Warning:",
     )
     out.add_argument(
-        "--no-object-compression",
-        action="store_true",
-        help=        "disable deflation for newly written vault objects "
-        "(repo-local core.compression=0, stored at full size). For trees "
-        "dominated by already-"
-        "compressed payloads -- zip/SAFE archives, images, video -- deflation "
-        "saves nothing and costs 2-3x the staging time; this flag removes it. "
-        "For compressible text-heavy trees it trades some vault size for speed",
-    )
-    out.add_argument(
         "--full-repack",
         action="store_true",
         help="run a one-shot full repack + prune of the entire "
@@ -217,13 +193,14 @@ def add_options(out: Declared) -> None:
         "path out with --exclude to go on",
     )
     out.add_argument(
-        "--rebuild-index",
+        "--rehash",
         action="store_true",
-        help="drop the vault's index before staging, so every git-stored file is read and "
-        "hashed again. The git-side counterpart of --payload-rehash: an edit that left size "
-        "and timestamp untouched (a memory-mapped writer on Windows, a volume with no change "
-        "time) is invisible to the stat cache, and this is the audit that re-reads the bytes",
+        help="drop the vault's index and ignore the payload hash cache for this run, "
+        "so every file is read and hashed again. An edit that left size and timestamp "
+        "untouched is invisible to the stat cache, and this is the audit that re-reads the bytes",
     )
+    for flag, (kwargs, _note) in DEPRECATED_OPTIONS.items():
+        out.add_argument(flag, help=argparse.SUPPRESS, **kwargs)
 
 
 #: What each command takes as its operand, besides SOURCE: ``(dest, metavar, default, help)``.
@@ -242,7 +219,7 @@ _DESCRIPTION = (
     "Snapshot a working tree (gitignored files included) into a separate "
     "vault repository and push it to Seafile. The source directory is "
     "never modified. Its own .git (commits, branches, stashes) is not in the "
-    "snapshot: push the repository too, or have --code-remote do it.\n\n"
+    "snapshot: push the repository too.\n\n"
     "Every option has a default, so a bare run works: the source is the "
     "current directory, the vault is '<source>-vault' beside it, and the "
     "remote, branch and exclusions are remembered in the vault after the "
@@ -256,9 +233,9 @@ _EPILOG = (
     "  2. what the vault remembered from its last run\n"
     "  3. the source repository (a seafile:// remote names the vault's\n"
     "     destination: seafile://code/app -> seafile://code/app-vault)\n"
-    "  4. the current directory (--source) / '<source>-vault' (--vault)\n"
+    "  4. the current directory (SOURCE) / '<source>-vault' (--vault)\n"
     "     (inside a git repository, the repository root: a snapshot is of the\n"
-    "     whole repository, and --source naming a subfolder is refused)\n"
+    "     whole repository, and SOURCE naming a subfolder is refused)\n"
     "\nrecommended exclusions (never applied silently -- this is what\n"
     "--default-excludes adds):\n  "
     + " ".join(f"--exclude '{p}'" for p in common.RECOMMENDED_EXCLUDES)
@@ -292,6 +269,30 @@ def command_list() -> str:
         lines.append(f"  {subcommands.name(command.mode):<{width}}  {first}")
     lines.append("run 'git seafile-snapshot <command> --help' for the options of one command.")
     return "\n".join(lines)
+
+
+#: Options that were deprecated in 0.12.1 and will be removed in 0.13: flag -> (argparse kwargs, replacement advice).
+#: Hidden from ``--help`` and accepted with a ``Note:`` so scheduled jobs keep working.
+DEPRECATED_OPTIONS: dict[str, tuple[dict[str, Any], str]] = {
+    "--no-object-compression": (
+        {"action": "store_true"},
+        "auto-detected from the tree; set with 'git -C <vault> config core.compression 0' if needed",
+    ),
+    "--record-mtimes": ({"action": "store_true"}, "modification times are recorded by default"),
+    "--no-record-mtimes": ({"action": "store_true"}, "modification times are recorded by default"),
+    "--rebuild-index": ({"action": "store_true"}, "use --rehash instead"),
+    "--payload-rehash": ({"action": "store_true"}, "use --rehash instead"),
+    "--source": ({"type": Path, "default": None}, "pass SOURCE as a positional argument instead"),
+    "--code-remote": ({"default": None}, "run 'git push <remote>' before 'git seafile-snapshot' instead"),
+    "--payload-min-size": (
+        {"metavar": "SIZE|auto", "nargs": "?", "const": "auto", "default": None},
+        "large-file mode is automatic; pass --no-payload to disable it",
+    ),
+    "--payload-auto-ratio": (
+        {"type": payload_cli.parse_ratio_argument, "default": None, "metavar": "R|measure"},
+        "large-file mode is automatic and adopts the remote's setting",
+    ),
+}
 
 
 #: Options that only tuned how a run went and were taken away: flag -> (takes a value, what happens now).  Unlike :data:`REMOVED_OPTIONS` they are

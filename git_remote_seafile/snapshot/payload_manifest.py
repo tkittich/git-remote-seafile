@@ -709,7 +709,7 @@ def fs_clock_probe(
     if stamp is None:
         note("Note: the source is on a network share and its clock could not be measured "
              "(no write access); a file is trusted from the hash cache only when it is more "
-             "than an hour older than its hash, and --payload-rehash re-checks everything")
+             "than an hour older than its hash, and --rehash re-checks everything")
         return 0, True
     offset = int(stamp) - before
     return (0 if -_CLOCK_BEHIND_NOISE_NS < offset < _CLOCK_SKEW_NOISE_NS else offset), False
@@ -920,7 +920,7 @@ def build_manifest(
         print(
             f"Note: {len(coarse)} file(s) are on a filesystem with no change time of its own "
             "(FAT/exFAT, or a volume that answers with the modification time); a cached hash "
-            "for them is trusted only after an hour, and --payload-rehash re-checks everything",
+            "for them is trusted only after an hour, and --rehash re-checks everything",
             flush=True,
         )
     if stale and not quiet:

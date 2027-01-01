@@ -97,6 +97,14 @@ def run_command(args: argparse.Namespace) -> int:
 
     for flag in args.retired:          # said, never refused: a scheduled backup that still passes one must go on (a Note, so no exit 3 either)
         print(f"Note: {flag} was removed in 0.12 and does nothing: {cli_args.RETIRED_OPTIONS[flag][1]}. Take it out of the command line.", file=sys.stderr, flush=True)
+    table = cli_args.option_table()
+    for dest in sorted(args.given):
+        flag = table.get(dest)
+        if flag in cli_args.DEPRECATED_OPTIONS:
+            print(
+                f"Note: {flag} is deprecated and will be removed in 0.13: {cli_args.DEPRECATED_OPTIONS[flag][1]}.",
+                file=sys.stderr, flush=True,
+            )
 
     try:
         cli_checks.take_remembered_remote(args)
@@ -238,6 +246,7 @@ def run_command(args: argparse.Namespace) -> int:
                 payload_survey, payload_candidates, payload_ratio, source, vault_config
             ):
                 print(line, flush=True)
+        rebuild_index = bool(args.rebuild_index or args.rehash)
         if not args.dry_run:
             # A preview writes nothing -- not even the byte-exactness config
             # and the inherited identity.  Those writes were safe-looking but
@@ -246,7 +255,7 @@ def run_command(args: argparse.Namespace) -> int:
             # Reads are harmless and still happen, so a dry run reports the
             # same settings a real run would apply.
             vault_store.ensure_identity(vault, source, vault_config=vault_config)
-            if args.rebuild_index:
+            if rebuild_index:
                 with lock.VaultLock(git_dir):
                     vault_store.drop_index(git_dir)
             vault_store.ensure_byte_exact(vault, git_dir, vault_config=vault_config)
@@ -274,7 +283,7 @@ def run_command(args: argparse.Namespace) -> int:
         if not args.dry_run:
             with lock.VaultLock(git_dir):
                 profile.sweep_temp_packs(git_dir)
-                vault_store.rebuild_index_if_asked_or_due(vault, git_dir, source, vault_config, asked=args.rebuild_index)
+                vault_store.rebuild_index_if_asked_or_due(vault, git_dir, source, vault_config, asked=rebuild_index)
         # Before a byte is staged: a tree the volume cannot hold must be refused
         # now, not discovered when the disk fills (a dry run stages too).
         staging_expect = profile.check_free_space(
@@ -346,6 +355,21 @@ def run_command(args: argparse.Namespace) -> int:
             else:
                 base = branches.current_tip(git_dir, source, branch)
 
+            if payload_default and base:
+                adopted = payload_cli.adopt_remote_rule(
+                    git_dir, source, base, remote, exclude,
+                    payload_min=payload_min, payload_rule=payload_rule,
+                    payload_ratio=payload_ratio, payload_candidates=payload_candidates,
+                    ratio_remembered=payload_cli.vault_remembers_ratio(vault),
+                    ratio_typed=args.payload_auto_ratio is not None,
+                    size_typed=size_typed,
+                    payload_min_size=args.payload_min_size,
+                )
+                if adopted is not None:
+                    (payload_min, payload_candidates, payload_rule, payload_ratio,
+                     args.payload_min_size, args.payload_auto_ratio, payload_default) = adopted
+                    payload_skip = frozenset(payload_candidates)
+
             # A dry run stops one step before the branch move, so it does not
             # need the commit either -- and building one would need an
             # identity the preview has deliberately not written (the dry run
@@ -359,7 +383,7 @@ def run_command(args: argparse.Namespace) -> int:
                 ratio=payload_ratio,
                 ratio_remembered=payload_cli.vault_remembers_ratio(vault),
                 ratio_typed=args.payload_auto_ratio is not None,
-                rehash=args.payload_rehash, from_default=payload_default,
+                rehash=bool(args.payload_rehash or args.rehash), from_default=payload_default,
                 skip_changing=args.payload_skip_changing,
             )
             embedded_report: list[tuple[str, int]] = []

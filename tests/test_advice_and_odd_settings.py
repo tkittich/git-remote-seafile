@@ -313,8 +313,8 @@ class AVault(_Fixture):
         index.write_bytes(b"DIRC")
         rc, out, err = self.snapshot()
         self.assertNotEqual(rc, 0)
-        self.assertIn("Run the command again with --rebuild-index", out + err)
-        rc, out, err = self.snapshot("--rebuild-index")
+        self.assertIn("Run the command again with --rehash", out + err)
+        rc, out, err = self.snapshot("--rehash")
         self.assertEqual(rc, 0, out + err)
         self.assertIn("no changes since the last snapshot", out)
 

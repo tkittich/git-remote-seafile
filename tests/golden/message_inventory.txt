@@ -349,6 +349,7 @@ snapshot/branches.py:warn_if_foreign_chain | Warning | stdout | this vault is ne
 snapshot/cli.py:_failed | Error | stderr | {}{}
 snapshot/cli.py:run_command | Error | stderr | the snapshot was taken, but
 snapshot/cli.py:run_command | Error | stderr | {}
+snapshot/cli.py:run_command | Note | stderr | {} is deprecated and will
 snapshot/cli.py:run_command | Note | stderr | {} was removed in 0.12
 snapshot/cli.py:run_command | Note | stdout | {} link(s) point at a
 snapshot/cli.py:run_command | Warning | stderr | 
@@ -387,6 +388,9 @@ snapshot/mtimes.py:_looks_of_what_was_staged | Note | stderr | {} file(s) change
 snapshot/mtimes.py:apply_recorded_mtimes | Warning | stderr | the record of file times
 snapshot/mtimes.py:record_mtimes_in_index | Note | stderr | {} file(s) have a time
 snapshot/mtimes.py:record_mtimes_in_index | Warning | stderr | the time of {} file(s)
+snapshot/mtimes.py:resolve_record_mtimes | Note | stderr | this vault remembers snapshot.mtimes=0 (--no-record-mtimes
+snapshot/payload_cli.py:adopt_remote_rule | Note | stderr | adopting this remote's payload auto
+snapshot/payload_cli.py:adopt_remote_rule | Note | stderr | adopting this remote's payload rule
 snapshot/payload_cli.py:conversion_warning | Notice | value | payload mode is on by
 snapshot/payload_cli.py:publish_payload | Warning | stdout | {} payload file(s) changed while
 snapshot/payload_cli.py:run_payload_step | Note | stdout | the payload hash cache was

@@ -35,22 +35,6 @@ def mtimes_path() -> str:
     return f"{payload_upload.PAYLOAD_RESERVED_DIR}/{_MTIMES_NAME}"
 
 
-def add_mtimes_arguments(parser: Any) -> None:
-    parser.add_argument(
-        "--record-mtimes",
-        action="store_true",
-        help="record the modification time of every git-stored file in "
-        ".seafile-payload/mtimes.json so a restore can put them back (default for a run "
-        "that pushes to a seafile:// remote; remembered by the vault)",
-    )
-    parser.add_argument(
-        "--no-record-mtimes",
-        action="store_true",
-        help="do not record modification times (the vault remembers this; a restore then "
-        "gives git-stored files the time of the checkout, as before 0.9.2)",
-    )
-
-
 def mtimes_conflicts(args: argparse.Namespace) -> list[str]:
     problems: list[str] = []
     if args.record_mtimes and args.no_record_mtimes:
@@ -86,6 +70,12 @@ def resolve_record_mtimes(
     if (vault / ".git").exists():
         remembered = vault_store._config(vault, "snapshot.mtimes")
         if remembered in ("0", "1"):
+            if remembered == "0":
+                print(
+                    "Note: this vault remembers snapshot.mtimes=0 (--no-record-mtimes is deprecated and will be removed in 0.13); "
+                    f"run 'git -C {vault} config --unset snapshot.mtimes' to record modification times again.",
+                    file=sys.stderr, flush=True,
+                )
             return remembered == "1"
     return parent_has_record or payload_cli.payload_by_default_possible(remote, no_push)
 

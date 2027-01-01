@@ -66,50 +66,15 @@ def add_payload_groups(parser: Any) -> None:
 
 def add_payload_arguments(parser: Any) -> None:
     parser.add_argument(
-        "--payload-min-size",
-        metavar="SIZE|auto",
-        nargs="?",
-        const="auto",
-        default=None,
-        help="payload mode: files bypass git; they are hashed (SHA-256) and uploaded to "
-        "Seafile by hash, and the snapshot records a manifest "
-        "instead. With no value, or 'auto': files of 64 MiB or more, plus files of 4 MiB or "
-        "more that do not compress. With SIZE (e.g. 64M, 1G): files of at least SIZE. "
-        "Needs a seafile:// remote; a restore downloads and verifies them. Default: what "
-        "the vault remembered, else auto; 0 (or --no-payload) turns it off",
-    )
-    parser.add_argument(
         "--no-payload",
         action="store_true",
-        help="payload mode: off for this run, and remembered (the same as "
-        "--payload-min-size 0, without its argument parsing); a vault whose last "
+        help="payload mode: off for this run, and remembered (a vault whose last "
         "snapshot used payload mode keeps its large files out of git until it is "
-        "turned back on, so this stages them into git instead",
-    )
-    parser.add_argument(
-        "--payload-auto-ratio",
-        type=parse_ratio_argument,
-        default=None,
-        metavar="R|measure",
-        help="payload mode, auto rule: a file of 4-64 MiB goes to payload when a sample of it "
-        "keeps at least R of its size under a fast deflate (default 0.9, i.e. only data that "
-        "barely compresses). Lower it (e.g. 0.5) to send moderately compressible data to "
-        "payload instead of deflating it through git: that is faster when deflate is slow "
-        "next to the link, and gives up git's delta compression between snapshots. "
-        "0 < R <= 1; remembered by a complete real run like --payload-min-size. A new vault "
-        "with a gigabyte or more of such data measures this machine and its link once and "
-        "remembers the result; 'measure' does that again on demand",
+        "turned back on, so this stages them into git instead)",
     )
 
 
 def add_payload_tuning_arguments(parser: Any) -> None:
-    parser.add_argument(
-        "--payload-rehash",
-        action="store_true",
-        help="payload mode: ignore the hash cache for this run and hash every payload file "
-        "again (default: use the cache), e.g. for a tree whose timestamps were restored by a "
-        "copy tool, or as a periodic audit",
-    )
     parser.add_argument(
         "--payload-skip-changing",
         action="store_true",
@@ -474,6 +439,55 @@ def publish_payload(
             f"first: {by_sha[wrong[0]]['path']}"
         )
     return len(todo), todo_bytes
+
+
+def adopt_remote_rule(
+    git_dir: Path,
+    source: Path,
+    base: str,
+    remote: str | None,
+    exclude: list[str],
+    *,
+    payload_min: int | None,
+    payload_rule: str,
+    payload_ratio: float,
+    payload_candidates: dict[str, payload_upload.Candidate],
+    ratio_remembered: bool,
+    ratio_typed: bool,
+    size_typed: bool,
+    payload_min_size: str | None,
+) -> tuple[int | None, dict[str, payload_upload.Candidate], str, float, str | None, float | str | None, bool] | None:
+    """Adopt an existing remote's payload rule or auto cut-off on a fresh vault instead of refusing."""
+    previous = payload_manifest.load_manifest(git_dir, source, base)
+    if previous is None:
+        return None
+    if previous.get("rule") != "auto":
+        theirs_size = previous.get("min_size")
+        if isinstance(theirs_size, int) and not isinstance(theirs_size, bool) and theirs_size > 0:
+            new_min, new_candidates, new_rule = plan_payload(
+                str(theirs_size), remote, source, exclude,
+                ratio=payload_ratio, ratio_typed=False, size_typed=False,
+            )
+            print(
+                f"Note: adopting this remote's payload rule (files of at least {theirs_size} bytes).",
+                file=sys.stderr, flush=True,
+            )
+            return new_min, new_candidates, new_rule, payload_ratio, str(theirs_size), None, False
+    elif not ratio_remembered and not ratio_typed:
+        theirs = previous.get("ratio")
+        if isinstance(theirs, (int, float)) and not isinstance(theirs, bool) \
+                and 0 < theirs <= 1 and abs(payload_ratio - float(theirs)) > 1e-9:
+            adopted_ratio = float(theirs)
+            new_min, new_candidates, new_rule = plan_payload(
+                payload_min_size, remote, source, exclude,
+                ratio=adopted_ratio, ratio_typed=False, size_typed=size_typed,
+            )
+            print(
+                f"Note: adopting this remote's payload auto cut-off ({adopted_ratio:g}).",
+                file=sys.stderr, flush=True,
+            )
+            return new_min, new_candidates, new_rule, adopted_ratio, payload_min_size, adopted_ratio, True
+    return None
 
 
 def run_payload_step(

@@ -2,7 +2,7 @@
 
 Keep files on a Seafile library and get them back, with the names you gave them. Put a folder today, put it again after you changed it, restore any of it, delete it, and take the delete back for a while. Nothing is ever changed in place, so a mistake is a command away from being undone.
 
-> This guide is for 0.12. 0.11's commands are gone; `sfblob upgrade` brings a store made by 0.11 up to date ([section 7](#7-coming-from-011-upgrade)).
+> This guide is for 0.12. 0.11's commands are gone; `sfblob upgrade` brings a store made by 0.11 up to date ([section 7](#7-coming-from-011-upgrade), [UPGRADING.md](UPGRADING.md)).
 
 It is for people who keep **their own files** (photos, datasets, documents, backups) on a Seafile library and want them stored and found by name. A reference of 0.11 (`sha256:...`) still fetches its bytes: `sfblob get sha256:... -o PATH`.
 

@@ -129,5 +129,81 @@ class RetiredOptionTests(unittest.TestCase):
             self.assertNotIn(flag, out.getvalue())
 
 
+class DeprecatedOptionTests(unittest.TestCase):
+    """The 0.12.1 deprecated options are hidden from --help, emit a Note: (not Warning:), and keep working."""
+
+    def test_help_hides_all_deprecated_options(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            snap.parse_args(["--help"])
+        help_text = out.getvalue()
+        self.assertIn("--rehash", help_text)
+        for flag in snap.cli_args.DEPRECATED_OPTIONS:
+            self.assertNotIn(flag, help_text)
+
+    def test_each_deprecated_option_prints_a_note_and_does_not_trigger_exit_warnings(self):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            src = pathlib.Path(tmp) / "src"
+            vault = pathlib.Path(tmp) / "vault"
+            src.mkdir()
+            (src / "a.txt").write_text("hello\n", encoding="utf-8")
+            subprocess.run(["git", "init", "-q", str(vault)], check=True)
+            subprocess.run(["git", "-C", str(vault), "config", "user.name", "t"], check=True)
+            subprocess.run(["git", "-C", str(vault), "config", "user.email", "t@t.invalid"], check=True)
+            for flag, value in (
+                ("--no-object-compression", []),
+                ("--record-mtimes", []),
+                ("--no-record-mtimes", []),
+                ("--rebuild-index", []),
+                ("--payload-rehash", []),
+                ("--source", [str(src)]),
+                ("--code-remote", ["origin"]),
+                ("--payload-min-size", ["1M"]),
+                ("--payload-auto-ratio", ["0.5"]),
+            ):
+                with self.subTest(flag=flag):
+                    # Use --no-push (or dry-run / status) so it exercises run_command's Note loop without needing a server.
+                    if flag in ("--code-remote", "--payload-min-size", "--payload-auto-ratio", "--payload-rehash", "--no-object-compression"):
+                        if flag == "--code-remote":
+                            subprocess.run(["git", "-C", str(src), "init", "-q"], check=True)
+                            subprocess.run(["git", "-C", str(src), "remote", "add", "origin", str(pathlib.Path(tmp) / "origin.git")], check=True)
+                        cmd = ["status", flag, *value, "--vault", str(vault), "--exit-warnings"]
+                        if flag != "--source":
+                            cmd.append(str(src))
+                    else:
+                        cmd = ["--no-push", flag, *value, "--vault", str(vault), "--exit-warnings"]
+                        if flag != "--source":
+                            cmd.append(str(src))
+                    if flag in ("--payload-rehash", "--no-object-compression"):
+                        # status does not read --payload-rehash/--no-object-compression, so test via validate_args/run_command up to Note
+                        rc, text = _main(*cmd)
+                        self.assertEqual(rc, snap.EXIT_USAGE)
+                    else:
+                        rc, text = _main(*cmd)
+                        self.assertEqual(rc, 0, text)
+                    self.assertIn(f"Note: {flag} is deprecated and will be removed in 0.13:", text)
+
+    def test_rehash_works_with_no_push_and_remembered_mtimes_zero_prints_note(self):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            src = pathlib.Path(tmp) / "src"
+            vault = pathlib.Path(tmp) / "vault"
+            src.mkdir()
+            (src / "a.txt").write_text("hello\n", encoding="utf-8")
+            subprocess.run(["git", "init", "-q", str(vault)], check=True)
+            subprocess.run(["git", "-C", str(vault), "config", "user.name", "t"], check=True)
+            subprocess.run(["git", "-C", str(vault), "config", "user.email", "t@t.invalid"], check=True)
+            rc, text = _main(str(src), "--vault", str(vault), "--no-push", "--no-record-mtimes", "--exit-warnings")
+            self.assertEqual(rc, 0, text)
+            self.assertIn("Note: --no-record-mtimes is deprecated", text)
+            subprocess.run(["git", "-C", str(vault), "config", "snapshot.mtimes", "0"], check=True)
+            rc, text = _main(str(src), "--vault", str(vault), "--no-push", "--rehash", "--exit-warnings")
+            self.assertEqual(rc, 0, text)
+            self.assertIn("Note: this vault remembers snapshot.mtimes=0", text)
+
+
 if __name__ == "__main__":
     unittest.main()

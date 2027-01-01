@@ -10,7 +10,10 @@ Three tools, one login: the Git remote helper itself, `git seafile-snapshot` (wh
 
 `git-remote-seafile` allows you to use your private Seafile server (Community or Professional Edition; both editions of 13.0 are tested: CE 13.0.29 and Pro 13.0.29) as an authentic, secure (HTTPS/TLS), access-controlled Git remote backend using native Git commands (`git clone`, `git push`, `git pull`).
 
-> **Status: soft maintenance mode (v0.10.0 onwards).** Fixes, each with a test that fails without it, and important changes (a feature, a restructure, a redesign) with a written reason and the maintainer's yes. See [CONTRIBUTING](CONTRIBUTING.md#maintenance-mode-soft). **Supported versions:** the current release only. 0.12 changes the repository format: run `git-remote-seafile upgrade <url>` once per repository ([what and why](UPGRADING.md)); the last 0.10 release gets no backports.
+> **Status: soft maintenance mode (v0.10.0 onwards).** Fixes, each with a test that fails without it, and important changes (a feature, a restructure, a redesign) with a written reason and the maintainer's yes. See [CONTRIBUTING](CONTRIBUTING.md#maintenance-mode-soft). **Supported versions:** the current release only; the last 0.10 release gets no backports.
+
+> [!IMPORTANT]
+> **Existing users upgrading to 0.12:** 0.12 changes the repository format. Update every machine that uses a repository first, read **[UPGRADING.md](UPGRADING.md)** (*Coming from 0.10*, *Coming from 0.11*, or *Upgrading a whole library*), then run `git-remote-seafile upgrade <url>` (or `git-remote-seafile upgrade seafile://<library> --all`) once. For 0.11 `sfblob` stores, run `sfblob upgrade`.
 
 ---
 
@@ -184,7 +187,7 @@ A `.gitignore`d file never enters a commit, so **no remote helper can carry it**
 > [!WARNING]
 > **A snapshot copies the whole tree, so it holds what you would never commit.** The vault will contain `.env`, keys and local databases — that is the point — so push it to a library whose access matches the secrets it carries.
 >
-> **It does not hold the project's own `.git`**: commits, branches, tags and stashes are not in a snapshot, so push the repository as well (`git push`, or `--code-remote origin` to have each snapshot run do it; unpushed branches and stashes need a push of their own). The same goes for Git repositories nested in the tree: their files are captured, their `.git` is not.
+> **It does not hold the project's own `.git`**: commits, branches, tags and stashes are not in a snapshot, so push the repository as well (`git push`; unpushed branches and stashes need a push of their own). The same goes for Git repositories nested in the tree: their files are captured, their `.git` is not.
 >
 > Symlinks are stored faithfully (a `120000` entry holding the target path), but a restore onto Windows without Developer Mode turns each one back into a text file containing that path. The restore names each such link in a `Warning:` and carries on (exit `3` under `--exit-warnings`) — the vault is intact, so re-running with `core.symlinks` enabled reproduces the links.
 
@@ -208,7 +211,7 @@ git seafile-snapshot restore --remote seafile://code/myproject-vault \
 
 **Scripting and trust:** `--json` writes one JSON document to stdout (the text goes to stderr) and `--exit-warnings` exits 3 for a run that completed with a warning, so a scheduled job can alert on anything unusual; `drill` restores the newest snapshot into a temporary directory, checks it byte-for-byte and `git fsck`, samples the payload by SHA-256 and deletes it, so the first restore is not the day you need one.
 
-**Large trees:** payload mode (on by default; `--no-payload` turns it off) stores big, already-compressed files on the server by hash instead of through git — no second local copy, no staging pass, and a snapshot that costs nothing to keep; each run says where its files went, and the cut-off for compressible files is tunable (`--payload-auto-ratio`). A 131 GiB tree took 38 minutes and restored byte-exact. See [SNAPSHOT_GUIDE.md §9](SNAPSHOT_GUIDE.md#9-large-payloads-payload-mode) and [PAYLOAD.md](PAYLOAD.md).
+**Large trees:** payload mode (on by default; `--no-payload` turns it off) stores big, already-compressed files on the server by hash instead of through git — no second local copy, no staging pass, and a snapshot that costs nothing to keep; each run says where its files went. A 131 GiB tree took 38 minutes and restored byte-exact. See [SNAPSHOT_GUIDE.md §9](SNAPSHOT_GUIDE.md#9-large-payloads-payload-mode) and [PAYLOAD.md](PAYLOAD.md).
 
 The destination, branch and exclusions (or the choice of `--default-excludes`, which leaves `build`, `dist` and `venv` out only where git ignores everything in them) are **remembered in the vault** after the first run, so a scheduled job can be nothing more than `git seafile-snapshot` (cron, systemd and Task Scheduler recipes: [SNAPSHOT_GUIDE.md section 10](SNAPSHOT_GUIDE.md#10-running-it-on-a-schedule)). It maintains a **separate vault repository** whose `--work-tree` is the source, so the source stays read-only and untouched. Byte-exactness is enforced with `core.autocrlf=false` plus `* -text -filter -ident -working-tree-encoding` in the vault's own `info/attributes` — a plain `git clone` of the vault silently loses that, which is why `restore` exists. Recommended junk exclusions are **never applied silently**: an unattended run captures everything and tells you what it noticed, and a first run at a terminal lists the reproducible directories it found (`node_modules`, virtualenvs, `dist`) with their sizes and asks, because a backup that quietly omits a file is worse than a large one. See [SNAPSHOT_GUIDE.md](SNAPSHOT_GUIDE.md) for the walkthrough and [SNAPSHOT.md](SNAPSHOT.md) for the full design.
 

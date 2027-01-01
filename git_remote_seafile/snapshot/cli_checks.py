@@ -369,7 +369,7 @@ def check_code_remote_is_git_remote(source: Path, name: str) -> None:
 #: than lost.
 HELP_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("everyday options", (
-        "--source", "--vault", "--remote", "--branch", "--exclude",
+        "--vault", "--remote", "--branch", "--exclude",
         "--default-excludes", "--no-push", "--dry-run", "--message",
     )),
     ("restore and verify", (

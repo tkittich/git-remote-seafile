@@ -763,9 +763,9 @@ def git(
         detail = (proc.stderr or proc.stdout).strip()
         hint = lock_hint(detail)
         if re.search(r"index file (smaller than expected|corrupt)|bad (index file sha1 signature|signature 0x)|unknown index entry format", detail):
-            hint = "\nThe vault's index is damaged; the snapshots are not. Run the command again with --rebuild-index: it makes a new one and reads every git-stored file again."
+            hint = "\nThe vault's index is damaged; the snapshots are not. Run the command again with --rehash: it makes a new one and reads every git-stored file again."
         if args[:1] == ["write-tree"] and "invalid object" in detail:          # every later run failed the same way, and no word said what helps (W756)
-            hint = "\nThe vault has lost an object that its index names. Run the command again with --rebuild-index: it makes a new index and reads every git-stored file again."
+            hint = "\nThe vault has lost an object that its index names. Run the command again with --rehash: it makes a new index and reads every git-stored file again."
         if "unstable object source data" in detail:
             hint = (
                 "\nA file was rewritten while git was reading it (git does not say which). "

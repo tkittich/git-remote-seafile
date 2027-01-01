@@ -2015,8 +2015,8 @@ class WarningAndTipTests(_SnapshotFixture):
             self.assertIn(flag, everyday)
         # a flag named in no section is still listed, in the last one
         advanced = text[order[-1]:text.index("payload mode")]
-        self.assertIn("--rebuild-index", advanced)
-        self.assertNotIn("--rebuild-index", everyday)
+        self.assertIn("--rehash", advanced)
+        self.assertNotIn("--rehash", everyday)
 
     def test_a_folder_restored_by_an_older_version_is_recognised_by_its_content(self):
         self.assertFalse(snap.is_restored_snapshot(self.code))
@@ -4042,8 +4042,8 @@ class AutoRepackTests(_SnapshotFixture):
         (self.code / "another.txt").write_text("another", encoding="utf-8")
         rc, out, err = self.snapshot()
         self.assertNotEqual(rc, 0)
-        self.assertIn("--rebuild-index", out + err)
-        rc, out, err = self.snapshot("--rebuild-index")
+        self.assertIn("--rehash", out + err)
+        rc, out, err = self.snapshot("--rehash")
         self.assertEqual(rc, 0, out + err)
 
     def test_skips_below_the_gate(self):

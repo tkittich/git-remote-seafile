@@ -24,9 +24,9 @@ STORE_COMMANDS = 12
 STORE_OPTIONS = {"cat": 1, "config": 0, "delete": 2, "free": 0, "get": 3, "init": 1, "ls": 3, "put": 2,
                  "root": 1, "status": 6, "undo": 1, "upgrade": 5}
 #: git seafile-snapshot: what each command reads.
-SNAPSHOT_OPTIONS = {"drill": 7, "gc": 10, "maintain": 6, "restore": 10, "snapshot": 24, "status": 13, "verify": 6}
+SNAPSHOT_OPTIONS = {"drill": 7, "gc": 10, "maintain": 5, "restore": 10, "snapshot": 16, "status": 9, "verify": 6}
 #: The options in the first group of the snapshot tool's help: what a new user reads first.
-EVERYDAY = 9
+EVERYDAY = 8
 
 
 def _store_parsers() -> "dict[str, argparse.ArgumentParser]":
@@ -40,8 +40,8 @@ def counts() -> "dict[str, object]":
     common = {"--help", "--store", "--json", "--dry-run"}
     store = {name: sum(1 for a in p._actions if a.option_strings and not common & set(a.option_strings))
              for name, p in _store_parsers().items()}
-    every = frozenset(snap.cli_args.option_table().values())
-    reads = {c.mode: len([f for f in snap.subcommands.allowed(c.mode, every) if f.startswith("--")])
+    every = frozenset(snap.cli_args.option_table().values()) - frozenset(snap.cli_args.DEPRECATED_OPTIONS)
+    reads = {c.mode: len([f for f in snap.subcommands.allowed(c.mode, every) - frozenset(snap.cli_args.DEPRECATED_OPTIONS) if f.startswith("--")])
              for c in snap.subcommands.COMMANDS}
     text = snap.cli_args.build_parser("snapshot").format_help()
     first = text[text.index("everyday options:"):text.index("for scheduled runs:")]

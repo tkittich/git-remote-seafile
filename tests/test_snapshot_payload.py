@@ -1691,10 +1691,14 @@ class PayloadDefaultAndSafeguardTests(_PayloadFixture):
     # -- safeguards (PAYLOAD.md D13) ----------------------------------------------
     def test_a_fresh_vault_is_refused_when_the_remote_used_another_rule(self):
         self.assertEqual(self.snapshot()[0], 0)               # explicit size 1000
-        rc, out, err = self.bare(vault=self.case / "fresh-vault")
-        self.assertNotEqual(rc, 0)
-        self.assertIn("--payload-min-size 1000", out + err)
-        self.assertIn("auto", out + err)
+        fresh_vault = self.case / "fresh-vault"
+        rc, out, err = self.bare(vault=fresh_vault)
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("Note: adopting this remote's payload rule (files of at least 1000 bytes).", out + err)
+        manifest = json.loads(_git(fresh_vault, "show", "snapshot:.seafile-payload/manifest.json"))
+        self.assertEqual(manifest["rule"], "size")
+        self.assertEqual(manifest["min_size"], 1000)
+        self.assertEqual(_git(fresh_vault, "config", "--get", "snapshot.payload").strip(), "1000")
 
     def test_every_snapshot_carries_the_tool_version_as_a_trailer(self):
         self.assertEqual(self.snapshot()[0], 0)
@@ -2662,25 +2666,20 @@ class PayloadRetentionTests(_PayloadFixture):
         snap.check_manifest_shape({"format": 2, "files": [], "ratio": 0.5})
 
     def test_a_fresh_vault_is_refused_when_the_remote_used_another_ratio(self):
-        """The ratio guard beside the rule guard: a default is not a request.
-
-        Two machines whose cut-offs differ move files in the 4-64 MiB band
-        between git and the payload on alternate runs (PAYLOAD D13's own row).
-        The remote's manifest now carries the ratio, so the guard can see it.
-        """
+        """A fresh vault adopts the remote's auto cut-off instead of moving files between git and payload."""
         self.assertEqual(self.bare("--payload-auto-ratio", "0.5")[0], 0)
         manifest = json.loads(_git(self.vault, "show", "snapshot:.seafile-payload/manifest.json"))
         self.assertEqual(manifest["ratio"], 0.5)
-        rc, out, err = self.bare(vault=self.case / "fresh-ratio")
-        self.assertNotEqual(rc, 0, out + err)
-        self.assertIn("--payload-auto-ratio 0.5", out + err)
-        # A vault that remembers its own ratio is not refused: it chose.
+        fresh_vault = self.case / "fresh-ratio"
+        rc, out, err = self.bare(vault=fresh_vault)
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("Note: adopting this remote's payload auto cut-off (0.5).", out + err)
+        adopted = json.loads(_git(fresh_vault, "show", "snapshot:.seafile-payload/manifest.json"))
+        self.assertEqual(adopted["ratio"], 0.5)
+        self.assertEqual(_git(fresh_vault, "config", "--get", "snapshot.payloadratio").strip(), "0.5")
+        # A vault that remembers its own ratio keeps its choice.
         other = self.case / "chose-ratio"
         rc, out, err = self.bare("--payload-auto-ratio", "0.9", vault=other)
-        self.assertEqual(rc, 0, out + err)
-        # And a fresh vault matching the remote's ratio goes through.
-        rc, out, err = self.bare("--payload-auto-ratio", "0.5",
-                                 vault=self.case / "matching-ratio")
         self.assertEqual(rc, 0, out + err)
 
     def test_a_cache_written_by_another_machine_is_not_trusted(self):

@@ -311,7 +311,7 @@ remembered; measured once for a new vault), `payload gc`, `--payload-delete`. Th
 option: it is found by measuring -- starts at 3, climbs while the aggregate rate grows, up to 16, backs off on a
 429/502/503/504, and a pushed-back object is queued again, at most twice (measured on the test server: 1 upload
 27 MiB/s, 2 about 40, 4 about 45, 8 about 62, 12 about 65).
-Combinations that would be silently ignored are refused. **A vault with nothing typed and nothing remembered uses `auto`, unless the remote's manifest records another rule: then it is refused and told to name the flag (D13)** (review 9fe723f, fable-D3: the two read as a contradiction). An explicit
+Combinations that would be silently ignored are refused. **A vault with nothing typed and nothing remembered uses `auto`, unless the remote's manifest records another rule or auto cut-off: then the fresh vault adopts the remote's rule/cut-off automatically with a `Note:` and remembers it (v0.12.1)** (review 9fe723f, fable-D3). An explicit
 `--payload-min-size` is incompatible with `--no-push`. **A `--no-push` run on a vault whose
 last snapshot used payload mode is refused** (R10 wins over "a default is not a request": a
 local-only run cannot upload, and quietly staging the large files into git is the worse
@@ -335,7 +335,7 @@ that takes the default says so, an existing vault's conversion is announced with
 `NOTICE` before anything is hashed or uploaded, and a run that uploaded objects prints the size of
 the store (nothing deletes an object until `payload gc`). The vault's tree carries
 `.seafile-payload/README.txt` beside the manifest, so a plain `git clone` explains
-itself. `--payload-rehash` ignores the hash cache for one run. The `.seafile-payload` directory of a source is never staged.
+itself. `--rehash` (deprecated `--payload-rehash`) ignores the hash cache for one run. The `.seafile-payload` directory of a source is never staged.
 
 ### D13. Safeguards — **decided** (v0.9.0)
 

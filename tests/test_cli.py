@@ -261,7 +261,7 @@ class TestCLICommandHelp(unittest.TestCase):
                 self.assertEqual(code, 0)
                 if name == "snapshot":
                     # The snapshot tool renders its own (much longer) help.
-                    self.assertIn("--payload-min-size", output)
+                    self.assertIn("--no-payload", output)
                     continue
                 self.assertTrue(
                     output.startswith(f"Usage: {usage}\n"),
