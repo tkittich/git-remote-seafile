@@ -243,7 +243,8 @@ def make_root(folder: str, name: str, registry: "Roots") -> Path:
 def fold(name: str) -> str:
     """The key under which two names are one on a volume that ignores case: NFC, lower case.  Not ``str.casefold``, which also makes the sharp s ``ss``: Windows keeps
     ``stra\u00dfe`` and ``strasse`` apart, and a folder holding both could not be stored (W581; ROADMAP Y1 is the same mistake in the snapshot tool)."""
-    return "".join(c.lower() for c in unicodedata.normalize("NFC", name))          # letter by letter: lower() of a whole word turns a last capital sigma into another letter
+    from ..winpaths import fold_key
+    return fold_key(name).raw
 
 
 def one_on_windows(a: str, b: str) -> bool:
@@ -397,8 +398,8 @@ def long_path(path: str) -> str:
     """*path* in Windows' extended-length form when it is near the 260-character limit (a machine that has not opted in to long paths fails on it otherwise); unchanged elsewhere."""
     if os.name != "nt" or len(path) < 248:
         return path
-    from ..winpaths import extended_path
-    return str(extended_path(Path(path)))
+    from ..winpaths import OsPath, to_extended
+    return str(to_extended(OsPath(path)))
 
 
 def file_by_a_short_name(path: str) -> "str | None":

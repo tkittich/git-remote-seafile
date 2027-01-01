@@ -19,7 +19,7 @@ import sys
 from dataclasses import dataclass, replace
 from typing import Any, Iterable, Iterator
 
-from . import freshcopy, later, lists2, repolog
+from . import freshcopy, later, lists2, repolog, winpaths
 from .client import _server_reads, SeafileAPIError, SeafileClient
 from .listing import agreed_entries, entries_of, file_sizes, folder_is_there, GONE_FOR_GOOD, holds_the_object, if_gone_for_good, make_again, same_file
 from .report import shown
@@ -69,7 +69,7 @@ def parse_name(name: str) -> "tuple[str, int] | None":
 
 
 def object_path(repo_path: str, name: str) -> str:
-    return f"{repo_path.rstrip('/')}/{FOLDER}/{name[:2]}/{name}"
+    return f"{repo_path.rstrip('/')}/{winpaths.repo_rel_path(f'{FOLDER}/{name[:2]}/{name}').raw}"
 
 
 def handoff_from_options(options: "list[str]") -> "tuple[repolog.Listed, ...]":

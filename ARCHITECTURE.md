@@ -183,7 +183,7 @@ A fetched file gets its name in one act that refuses a name that is taken. Looki
 
 A path below a folder the person chose can be longer. It is opened through the long form, or the file is taken for missing.
 
-- **Asked through:** `winpaths.extended_path`, `snapshot.payload_restore.extended_path`, `blob.names.long_path`
+- **Asked through:** `winpaths.extended_path`, `winpaths.to_extended`, `snapshot.payload_restore.extended_path`, `blob.names.long_path`
 - **Used by:** `blob.cli_put`, `blob.cli_read`, `blob.hashcache`, `blob.names`, `git_util`, `snapshot.cli_checks`, `snapshot.embedded`, `snapshot.first_run`, `snapshot.mtimes`, `snapshot.payload_cli`, `snapshot.payload_guards`, `snapshot.payload_manifest`, `snapshot.payload_repair`, `snapshot.payload_restore`, `snapshot.payload_upload`, `snapshot.placement`, `snapshot.prewrite`, `snapshot.profile`, `snapshot.restore_names`, `snapshot.restore_run`, `snapshot.stage`, `snapshot.status`, `snapshot.vault_store`
 - **Held by:** `tests/test_snapshot_walk_long.py`, `tests/test_sfblob_paths.py`
 
@@ -231,7 +231,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `login` | `git-remote-seafile login`: trade a password for an API token and keep the token | git_util, gitcred, report, url |
 | `numbering` | How Seafile numbers a name that is taken: the number goes before the last dot of the leaf, `a.txt` -> `a (1).txt`, `.seafile-store` -> ` (1).seafile-store`, `a` -> `a (1)`, and again while that name is taken too | - |
 | `packs` | Packfile transfer, verification and staging for git-remote-seafile | client, fence2, git_util |
-| `payload2` | Large files (snapshot payload) in repository format 2 | client, freshcopy, later, listing, lists2, repolog, report |
+| `payload2` | Large files (snapshot payload) in repository format 2 | client, freshcopy, later, listing, lists2, repolog, report, winpaths |
 | `push2` | A push to a repository in format 2: the pack goes up under a name used once, and one log entry moves the refs | client, config, diagnose, doctor2, fence2, git_util, listing, payload2, refs, remote2, repolog, servertest, units |
 | `quota` | Account storage quota lookup shared across commands | - |
 | `refs` | Recursive discovery of the remote ref namespace on Seafile | client, fence2 |
@@ -251,7 +251,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `upgrade_all` | `upgrade seafile://<library> --all`: every repository of a library, found, shown and converted one at a time | backup, client, doctor2, repolog, upgrade2, url |
 | `url` | Seafile URL parsing and normalization for git-remote-seafile | - |
 | `utf8_mode` | Every command that hands names to git or to the disk runs in Python's UTF-8 mode (POSIX): :func:`restart_if_needed`, the first thing each entry point does | - |
-| `winpaths` | Windows extended-length (`\\?\`) path helpers so paths past 260 characters work everywhere | - |
+| `winpaths` | Windows extended-length (`\\?\`) and typed path helpers so paths past 260 characters and distinct path shapes stay separate | - |
 
 ### The snapshot tool (`git_remote_seafile/snapshot/`)
 
