@@ -173,22 +173,46 @@ def _not_bytecode(folder: Path) -> "str | None":
     return None
 
 
+def scan_first_run_candidates(
+    source: Path,
+    tracked: "list[str] | None" = None,
+    excludes: "list[str] | None" = None,
+    folder_pattern: "str | None" = None,
+) -> "tuple[list[tuple[str, str | None]], str | None]":
+    """Single ``walk_long`` pass collecting ``default_exclude_candidates`` and, when *folder_pattern* is set, the first folder matching it."""
+    import fnmatch
+
+    if tracked is None:
+        tracked = stage.source_tracked_paths(source)
+    found: list[tuple[str, str | None]] = []
+    candidate_prefixes: list[str] = []
+    matched_folder: str | None = None
+    pat_low = folder_pattern.lower() if folder_pattern is not None else None
+    root = str(source)
+    for dirpath, dirnames, filenames in payload_restore.walk_long(root, onerror=(lambda _exc: None) if excludes is None else prewrite.stop_if_unlisted(source, excludes)):
+        rel = payload_restore.below(dirpath, root).replace(os.sep, "/")
+        if pat_low is not None and matched_folder is None:
+            for d in dirnames:
+                if fnmatch.fnmatchcase(d.lower(), pat_low):
+                    matched_folder = d if rel == "." else f"{rel}/{d}"
+                    break
+        in_candidate = any(rel == p or rel.startswith(p + "/") for p in candidate_prefixes)
+        if not in_candidate and rel != "." and ("pyvenv.cfg" in filenames or os.path.basename(dirpath).lower() in _DEFAULT_NAMES):
+            found.append((rel, why_kept(source, rel, tracked)))
+            candidate_prefixes.append(rel)
+            if pat_low is None or matched_folder is not None:
+                dirnames[:] = []
+                continue
+        dirnames[:] = [d for d in dirnames if d != ".git"]
+    return sorted(found), matched_folder
+
+
 def default_exclude_candidates(source: Path, tracked: "list[str] | None" = None, excludes: "list[str] | None" = None) -> "list[tuple[str, str | None]]":
     """``(folder, why it is kept or None)`` for every folder under *source* a default exclude would leave out: one named like the recommended ones, or holding a ``pyvenv.cfg`` (any name).
     The walk does not enter a candidate, ``.git`` or a link to a folder.  With *excludes*, a run's, a folder that cannot be listed stops it; without, for a question or advice, nothing in
     it is a candidate."""
-    if tracked is None:
-        tracked = stage.source_tracked_paths(source)
-    found: list[tuple[str, str | None]] = []
-    root = str(source)
-    for dirpath, dirnames, filenames in payload_restore.walk_long(root, onerror=(lambda _exc: None) if excludes is None else prewrite.stop_if_unlisted(source, excludes)):
-        rel = payload_restore.below(dirpath, root).replace(os.sep, "/")
-        if rel != "." and ("pyvenv.cfg" in filenames or os.path.basename(dirpath).lower() in _DEFAULT_NAMES):
-            found.append((rel, why_kept(source, rel, tracked)))
-            dirnames[:] = []
-            continue
-        dirnames[:] = [d for d in dirnames if d != ".git"]
-    return sorted(found)
+    found, _folder = scan_first_run_candidates(source, tracked, excludes)
+    return found
 
 
 def folders_named_like(source: Path, pattern: str, excludes: "list[str] | None" = None) -> "str | None":

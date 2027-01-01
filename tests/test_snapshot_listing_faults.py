@@ -597,7 +597,7 @@ class AListingThatIsWrongForAMoment(_PayloadFixture):
         """W800: a typed exclude that equalled one found by ``--default-excludes`` was not taken for typed, and the run said that another one had stored it."""
         args = types.SimpleNamespace(default_excludes_on=True)
         exclude = ["env "]
-        with patch.object(first_run, "default_exclude_candidates", return_value=[("env ", ""), ("dist", "")]), patch.object(stage, "is_left_out", return_value=False):
+        with patch.object(first_run, "scan_first_run_candidates", return_value=([("env ", ""), ("dist", "")], None)), patch.object(stage, "is_left_out", return_value=False):
             cli_checks.add_default_excludes(args, self.src, exclude)
         self.assertEqual(run_settings._typed_excludes(exclude, args.derived_excludes), ["env "])
         self.assertIn("dist", exclude)
@@ -770,6 +770,39 @@ class AListingThatIsWrongForAMoment(_PayloadFixture):
         self.assertIn("caf\u00e9/x.txt", listed)
         if sys.platform != "darwin":
             self.assertIn("\u0e44\u0e17\u0e22.txt", listed)
+
+
+class SingleFirstRunWalkTests(unittest.TestCase):
+    """P2.2: ``scan_first_run_candidates`` matches both separate walks in one ``walk_long`` pass."""
+
+    def test_matches_separate_walks_in_a_single_pass(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "node_modules" / "data.pyc").mkdir(parents=True)
+            (root / "node_modules" / "data.pyc" / "x.txt").write_bytes(b"x")
+            (root / "myenv").mkdir()
+            (root / "myenv" / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
+            (root / "keep.txt").write_bytes(b"ok")
+
+            sep_candidates = first_run.default_exclude_candidates(root, tracked=[])
+            sep_folder = first_run.folders_named_like(root, "*.pyc")
+
+            calls = 0
+            real_walk = payload_restore.walk_long
+
+            def counted_walk(*args, **kwargs):
+                nonlocal calls
+                calls += 1
+                return real_walk(*args, **kwargs)
+
+            with patch.object(payload_restore, "walk_long", counted_walk):
+                combined_candidates, combined_folder = first_run.scan_first_run_candidates(root, tracked=[], folder_pattern="*.pyc")
+
+        self.assertEqual(calls, 1)
+        self.assertEqual(combined_candidates, sep_candidates)
+        self.assertEqual(combined_folder, sep_folder)
+        self.assertEqual(combined_folder, "node_modules/data.pyc")
 
 
 if __name__ == "__main__":

@@ -321,17 +321,19 @@ def add_default_excludes(args: argparse.Namespace, source: Path, exclude: "list[
     args.derived_excludes = derived
     if not args.default_excludes_on:
         return
+    check_pyc = "*.pyc" not in exclude
     tracked = stage.source_tracked_paths(source, decides)          # the one question for every default: does the source's own repository track what it would drop, or can that not be told?
-    for rel, why in first_run.default_exclude_candidates(source, tracked, decides):
+    candidates, pyc_folder = first_run.scan_first_run_candidates(source, tracked, decides, "*.pyc" if check_pyc else None)
+    for rel, why in candidates:
         if stage.is_left_out(rel, [*exclude, *derived]):
             continue
         if why:
             print(f"Note: --default-excludes keeps '{rel}' for this run: {why}. Pass --exclude '{rel}' to leave it out anyway.", flush=True)
             continue
         derived.append(prewrite.literal_exclude(rel))          # that folder only: a bare name would also drop a file of that name, and every other folder of it
-    if "*.pyc" not in exclude:
+    if check_pyc:
         held = first_run.tracked_why(tracked, "*.pyc") or (
-            f"'{folder}' is a folder, and the glob would leave out what is in it" if (folder := first_run.folders_named_like(source, "*.pyc", decides)) else None)
+            f"'{pyc_folder}' is a folder, and the glob would leave out what is in it" if pyc_folder else None)
         if held:
             print(f"Note: --default-excludes keeps '*.pyc' for this run: {held}. Pass --exclude '*.pyc' to leave it out anyway.", flush=True)
         else:

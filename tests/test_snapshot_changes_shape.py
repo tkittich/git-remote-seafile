@@ -364,7 +364,7 @@ class ARunThatFails(_PayloadFixture):
             self.snapshot("--exclude", "tmp")
         self.assertEqual(self._excludes(), ["tmp"])
         self.assertEqual(self.snapshot("--default-excludes")[0], 0)
-        with unittest.mock.patch.object(first_run, "default_exclude_candidates", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+        with unittest.mock.patch.object(first_run, "scan_first_run_candidates", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             self.snapshot("--exclude", "tmp", "--exclude", "private")
         self.assertEqual(self._excludes(), ["tmp", "private"])
         with unittest.mock.patch.object(stage, "source_tracked_paths", side_effect=common.SnapshotError("git could not read the repository")):
