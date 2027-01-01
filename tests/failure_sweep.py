@@ -443,7 +443,7 @@ def _a_snapshot(world: World) -> "tuple[list[str], pathlib.Path]":
     source.mkdir()
     (source / "note.txt").write_text("a small file\n", encoding="utf-8")
     (source / "big.bin").write_bytes(b"first " * 60_000)
-    args = ["--source", str(source), "--vault", str(world.work / "vault.git"), "--remote", URL, "--payload-min-size", "100K"]
+    args = [str(source), "--vault", str(world.work / "vault.git"), "--remote", URL, "--payload-min-size", "100K"]
     assert _snapshot_tool(world, *args) == 0, "the first snapshot failed"
     return args, source
 

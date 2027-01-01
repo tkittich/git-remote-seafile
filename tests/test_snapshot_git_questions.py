@@ -84,7 +84,7 @@ class ARepositoryGitRefusesToRead(Folders):
         with self.config.open("a", encoding="utf-8") as fh:
             fh.write(f"[safe]\n\tdirectory = {vault.as_posix()}\n\tdirectory = {code.as_posix()}\n")
         with self.refused():
-            done = subprocess.run([sys.executable, str(ROOT / "tools" / "seafile_snapshot.py"), "--source", str(src), "--vault", str(vault), "--remote", code.as_posix()],
+            done = subprocess.run([sys.executable, str(ROOT / "tools" / "seafile_snapshot.py"), str(src), "--vault", str(vault), "--remote", code.as_posix()],
                                   capture_output=True, text=True, timeout=300)
         self.assertNotEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("git could not read the repository", done.stderr)
@@ -221,7 +221,7 @@ class WhatGitReadsButHasNoWorkTreeOrIsNoRepositoryStillBacksUp(Folders):
 
     def runs(self, source: pathlib.Path, *holds: str) -> None:
         vault = self.root / f"{source.name}-v.git"
-        done = subprocess.run([sys.executable, str(ROOT / "tools" / "seafile_snapshot.py"), "--source", str(source), "--vault", str(vault),
+        done = subprocess.run([sys.executable, str(ROOT / "tools" / "seafile_snapshot.py"), str(source), "--vault", str(vault),
                                "--no-push", "--default-excludes"], capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         stored = subprocess.run(["git", "-C", str(vault), "ls-tree", "-r", "--name-only", "snapshot"], capture_output=True, text=True, check=True).stdout.splitlines()

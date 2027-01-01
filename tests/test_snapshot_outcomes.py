@@ -128,11 +128,11 @@ class SnapshotOutcomes(_ReportFixture):
 
     def test_status_after_a_snapshot(self):
         self.snapshot()
-        self.check(self.run_tool("status", "--source", self.src, "--vault", self.vault, "--remote", self.remote))
+        self.check(self.run_tool("status", self.src, "--vault", self.vault, "--remote", self.remote))
 
     def test_status_json_after_a_snapshot(self):
         self.snapshot()
-        self.check(self.run_tool("status", "--source", self.src, "--vault", self.vault, "--remote", self.remote, "--json"))
+        self.check(self.run_tool("status", self.src, "--vault", self.vault, "--remote", self.remote, "--json"))
 
     def test_payload_verify_after_a_snapshot(self):
         self.snapshot()
@@ -171,14 +171,14 @@ class MaintainAndDispatchOutcomeTests(_ReportFixture):
 
     def test_maintain_json_after_a_snapshot(self):
         self.assertEqual(self.snapshot()[0], 0)
-        rc, out, err = self.run_tool("maintain", "--source", self.src, "--vault", self.vault, "--json")
+        rc, out, err = self.run_tool("maintain", self.src, "--vault", self.vault, "--json")
         self.assertEqual(rc, 0, out + err)
         doc = json.loads(out)
         self.assertEqual((doc["schema"], doc["status"], doc["exit_code"], doc["mode"]), (1, "ok", 0, "maintain"))
 
     def test_maintain_full_repack_json_after_a_snapshot(self):
         self.assertEqual(self.snapshot()[0], 0)
-        rc, out, err = self.run_tool("maintain", "--source", self.src, "--vault", self.vault, "--full-repack", "--json")
+        rc, out, err = self.run_tool("maintain", self.src, "--vault", self.vault, "--full-repack", "--json")
         self.assertEqual(rc, 0, out + err)
         doc = json.loads(out)
         self.assertEqual((doc["schema"], doc["status"], doc["exit_code"], doc["mode"]), (1, "ok", 0, "maintain"))
@@ -194,7 +194,7 @@ class MaintainAndDispatchOutcomeTests(_ReportFixture):
         self.assertIn("drill", help_run.stdout)
         self.assertEqual(self.snapshot()[0], 0)
         status_run = subprocess.run(
-            [sys.executable, "-m", "git_remote_seafile", "snapshot", "status", "--source", str(self.src), "--vault", str(self.vault), "--remote", self.remote, "--json"],
+            [sys.executable, "-m", "git_remote_seafile", "snapshot", "status", str(self.src), "--vault", str(self.vault), "--remote", self.remote, "--json"],
             cwd=str(self.case), env=env, capture_output=True, text=True, timeout=60, check=False,
         )
         self.assertEqual(status_run.returncode, 0, status_run.stdout + status_run.stderr)

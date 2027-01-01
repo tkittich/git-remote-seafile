@@ -220,7 +220,7 @@ def _push(*args: str) -> Typed:
 
 
 def _snapshot(w: World) -> Typed:
-    return Typed("a", "git-seafile-snapshot", ("--source", str(w.work / "a" / "tree"), "--vault", str(w.work / "a" / "vault.git"), "--remote", URL, "--payload-min-size", "100K"))
+    return Typed("a", "git-seafile-snapshot", (str(w.work / "a" / "tree"), "--vault", str(w.work / "a" / "vault.git"), "--remote", URL, "--payload-min-size", "100K"))
 
 
 def _payload_gc(w: World) -> Typed:

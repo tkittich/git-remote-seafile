@@ -65,7 +65,7 @@ class RestoreMatchesTheSnapshot(base._IncrementalFixture):
         out, err = io.StringIO(), io.StringIO()
         vault = self.tmp / "vault"
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            rc = snap.main(["--source", str(self.src), "--vault", str(vault), "--remote", str(remote), *flags])
+            rc = snap.main([str(self.src), "--vault", str(vault), "--remote", str(remote), *flags])
         said = (err.getvalue() or out.getvalue()).strip()[-1500:]    # a long path pushed the reason out of 300
         if rc != 0:
             self.fail(f"{where}: the snapshot failed: {said}")

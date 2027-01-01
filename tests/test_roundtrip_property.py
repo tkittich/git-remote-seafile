@@ -130,7 +130,7 @@ class TestARandomTreeComesBackUnchanged(_SnapshotFixture):
                 wanted = self._files(src)
                 from test_snapshot_tool import _git  # noqa: E402
                 _git(self.tmp, "init", "-q", "--bare", str(remote))
-                rc, out, err = self.run_tool("--source", src, "--vault", vault, "--remote", remote)
+                rc, out, err = self.run_tool(src, "--vault", vault, "--remote", remote)
                 self.assertEqual(rc, 0, f"seed {seed}: snapshot failed\n{out}\n{err}")
                 rc, out, err = self.run_tool("restore", "--remote", remote, "--into", restored)
                 self.assertEqual(rc, 0, f"seed {seed}: restore failed\n{out}\n{err}")

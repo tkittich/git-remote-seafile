@@ -172,7 +172,7 @@ class _SnapshotFixture(unittest.TestCase):
 
     def snapshot(self, *extra: object) -> tuple[int, str, str]:
         return self.run_tool(
-            "--source", self.code, "--vault", self.vault, *extra
+            self.code, "--vault", self.vault, *extra
         )
 
     def restore_to(self, into: pathlib.Path, *extra: object):
@@ -268,7 +268,7 @@ class BasicSnapshotTests(_SnapshotFixture):
         prefixed = pathlib.Path("\\\\?\\" + str(self.code))
         self.assertEqual(snap.expand_path(prefixed), snap.expand_path(self.code))
         self.assertFalse(str(snap.expand_path(prefixed)).startswith("\\\\?\\"))
-        rc, _, err = self.run_tool("--source", prefixed, "--vault", self.vault)
+        rc, _, err = self.run_tool(prefixed, "--vault", self.vault)
         self.assertEqual(rc, 0, err)
         self.assertIn("README.md", self.tree())
 
@@ -360,14 +360,14 @@ class SnapshotGuardTests(_SnapshotFixture):
 
     def test_vault_inside_the_source_is_refused(self):
         rc, _, err = self.run_tool(
-            "--source", self.code, "--vault", self.code / "inner", "--dry-run"
+            self.code, "--vault", self.code / "inner", "--dry-run"
         )
         self.assertEqual(rc, 1)
         self.assertIn("outside the source directory", err)
 
     def test_source_inside_the_vault_is_refused(self):
         rc, _, err = self.run_tool(
-            "--source", self.code,
+            self.code,
             "--vault", self.code.parent,  # contains the source
             "--dry-run",
         )
@@ -1083,7 +1083,7 @@ class MultiMachineTests(_SnapshotFixture):
         code_b, vault_b = self._second_machine()
         (code_b / "b-only.txt").write_bytes(b"from b\n")
         rc, out, err = self.run_tool(
-            "--source", code_b, "--vault", vault_b, "--remote", str(self.remote)
+            code_b, "--vault", vault_b, "--remote", str(self.remote)
         )
         self.assertEqual(rc, 0, err)
         self.assertIn("push complete", out)
@@ -1119,7 +1119,7 @@ class MultiMachineTests(_SnapshotFixture):
         # machine B snapshots: it must extend A's newest commit, not its stale one
         (self.code / "b.txt").write_bytes(b"b\n")
         rc, out, _ = self.run_tool(
-            "--source", self.code, "--vault", vault_b, "--remote", str(self.remote)
+            self.code, "--vault", vault_b, "--remote", str(self.remote)
         )
         self.assertEqual(rc, 0)
         self.assertIn(a_tip[:12], out)
@@ -1143,11 +1143,11 @@ class MultiMachineTests(_SnapshotFixture):
         # divergent, so the refusal this test exists for cannot happen.
         (code_b / "b-only.txt").write_bytes(b"from b\n")
         # B snapshots while offline, so it never sees the remote's commit
-        self.run_tool("--source", code_b, "--vault", vault_b)
+        self.run_tool(code_b, "--vault", vault_b)
         b_before = _git(vault_b, "rev-parse", BRANCH).stdout.strip()
 
         rc, _, err = self.run_tool(
-            "--source", code_b, "--vault", vault_b, "--remote", str(self.remote)
+            code_b, "--vault", vault_b, "--remote", str(self.remote)
         )
         self.assertEqual(rc, 1)
         self.assertIn("share no snapshot at all", err)
@@ -1163,21 +1163,21 @@ class MultiMachineTests(_SnapshotFixture):
         proc = _git(self.tmp, "clone", "-q", "-b", BRANCH, str(self.remote), str(vault_b))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         (self.code / "b-offline.txt").write_bytes(b"b\n")
-        rc, out, err = self.run_tool("--source", self.code, "--vault", vault_b)
+        rc, out, err = self.run_tool(self.code, "--vault", vault_b)
         self.assertEqual(rc, 0, out + err)
         offline = _git(vault_b, "rev-parse", BRANCH).stdout.strip()
         (self.code / "a2.txt").write_bytes(b"a2\n")
         self.snapshot("--remote", str(self.remote))
         a_tip = _git(self.remote, "rev-parse", BRANCH).stdout.strip()
 
-        rc, out, err = self.run_tool("--source", self.code, "--vault", vault_b, "--remote", str(self.remote),
+        rc, out, err = self.run_tool(self.code, "--vault", vault_b, "--remote", str(self.remote),
                                      "--dry-run")
         self.assertEqual(rc, 0, out + err)
         self.assertIn("would be kept in the vault as branch", out)
         self.assertEqual(_git(vault_b, "rev-parse", BRANCH).stdout.strip(), offline)
 
         (self.code / "b-again.txt").write_bytes(b"again\n")
-        rc, out, err = self.run_tool("--source", self.code, "--vault", vault_b, "--remote", str(self.remote))
+        rc, out, err = self.run_tool(self.code, "--vault", vault_b, "--remote", str(self.remote))
         self.assertEqual(rc, 0, out + err)
         kept = f"{BRANCH}-kept-{offline[:12]}"
         self.assertIn(f"are kept in the vault as branch '{kept}'", out)
@@ -1200,7 +1200,7 @@ class ForeignChainTests(_SnapshotFixture):
         self.assertEqual(self.snapshot("--remote", str(self.remote))[0], 0)
         code_b, vault_b = self._second_machine()
         rc, out, err = self.run_tool(
-            "--source", code_b, "--vault", vault_b, "--remote", str(self.remote)
+            code_b, "--vault", vault_b, "--remote", str(self.remote)
         )
         self.assertEqual(rc, 0, out + err)
         self.assertIn("Note: this vault is new, so it continues the snapshot chain", out)
@@ -1221,7 +1221,7 @@ class ForeignChainTests(_SnapshotFixture):
         _git(other, "config", "user.email", "dev@example.com")
         _git(other, "config", "user.name", "Dev")
         rc, out, err = self.run_tool(
-            "--source", other, "--vault", self.tmp / "vault-other", "--remote", str(self.remote)
+            other, "--vault", self.tmp / "vault-other", "--remote", str(self.remote)
         )
         self.assertEqual(rc, 0, out + err)
         self.assertIn("Warning: this vault is new, so it will continue the snapshot chain", out)
@@ -1737,7 +1737,7 @@ class CodeRemoteRefusalTests(_SnapshotFixture):
         patcher = unittest.mock.patch.dict(os.environ, GIT_CONFIG_GLOBAL=str(config))
         patcher.start()
         self.addCleanup(patcher.stop)
-        again = ("--source", into, "--vault", self.tmp / "vault-after", "--remote", self.remote)
+        again = (into, "--vault", self.tmp / "vault-after", "--remote", self.remote)
         rc, _, err = self.run_tool(*again)
         self.assertEqual(rc, 1)
         self.assertIn("is a restored snapshot", err)
@@ -1764,7 +1764,7 @@ class CodeRemoteRefusalTests(_SnapshotFixture):
         _git(self.code, "remote", "add", "origin", str(self.remote))
         for mode in ("maintain", "status"):
             with self.subTest(mode=mode):
-                rc, out, err = self.run_tool(mode, "--source", self.code, "--vault", self.vault)
+                rc, out, err = self.run_tool(mode, self.code, "--vault", self.vault)
                 self.assertEqual(rc, 0, out + err)
         rc, _, err = self.snapshot()                          # a snapshot run that pushes still refuses
         self.assertEqual(rc, 1)
@@ -2054,7 +2054,7 @@ class FirstRunExcludePromptTests(_SnapshotFixture):
     def offer(self, *flags, answer="", interactive=True, remembered=None):
         words = [f for f in flags if f == "status"]           # a command word comes first
         rest = [f for f in flags if f != "status"]
-        args = snap.parse_args([*words, "--source", str(self.code), "--vault", str(self.vault), *rest])
+        args = snap.parse_args([*words, str(self.code), "--vault", str(self.vault), *rest])
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             snap.offer_default_excludes(
@@ -2134,7 +2134,7 @@ class FirstRunExcludePromptTests(_SnapshotFixture):
         )
         many = [f"d{i}/f" for i in range(34)]
         self.assertTrue(snap.excluded_summary(many, []).endswith("  ... and 4 more"))
-        rc, out, err = self.run_tool("--source", self.code, "--vault", self.vault, "--no-push",
+        rc, out, err = self.run_tool(self.code, "--vault", self.vault, "--no-push",
                                      "--default-excludes")
         self.assertEqual(rc, 0, err)
         self.assertRegex(out, r"excluded: \d+ path\(s\) left out:")
@@ -2144,7 +2144,7 @@ class FirstRunExcludePromptTests(_SnapshotFixture):
         """The review's case: a ``src/build`` nobody has committed is the work a snapshot is for."""
         (self.code / "src" / "build").mkdir(parents=True)
         (self.code / "src" / "build" / "make.py").write_bytes(b"print(1)" + bytes([10]))
-        rc, out, err = self.run_tool("--source", self.code, "--vault", self.vault, "--no-push",
+        rc, out, err = self.run_tool(self.code, "--vault", self.vault, "--no-push",
                                      "--default-excludes")
         self.assertEqual(rc, 0, err)
         self.assertIn("src/build/make.py", self.tree())
@@ -2160,7 +2160,7 @@ class FirstRunExcludePromptTests(_SnapshotFixture):
         _git(sub, "init", "-q")
         _git(sub, "add", "build/make.py")
         _git(sub, "commit", "-qm", "build script")
-        rc, out, err = self.run_tool("--source", self.code, "--vault", self.vault, "--no-push",
+        rc, out, err = self.run_tool(self.code, "--vault", self.vault, "--no-push",
                                      "--default-excludes")
         self.assertEqual(rc, 0, err)
         self.assertIn("sub/build/make.py", self.tree())
@@ -2179,7 +2179,7 @@ class FirstRunExcludePromptTests(_SnapshotFixture):
         _git(sub, "init", "-q")
         _git(sub, "add", "node_modules/pkg.js")
         _git(sub, "commit", "-qm", "vendored")
-        rc, out, err = self.run_tool("--source", self.code, "--vault", self.vault, "--no-push",
+        rc, out, err = self.run_tool(self.code, "--vault", self.vault, "--no-push",
                                      "--default-excludes")
         self.assertEqual(rc, 0, err)
         self.assertIn("sub/node_modules/pkg.js", self.tree())
@@ -2202,7 +2202,7 @@ class FirstRunExcludePromptTests(_SnapshotFixture):
         identity = self.tmp / "identity.gitconfig"
         identity.write_bytes(b"[user]" + bytes([10]) + b"	name = T" + bytes([10]) + b"	email = t@example.com" + bytes([10]))
         with unittest.mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(identity)}):
-            rc, out, err = self.run_tool("--source", plain, "--vault", self.vault, "--no-push",
+            rc, out, err = self.run_tool(plain, "--vault", self.vault, "--no-push",
                                          "--default-excludes")
         self.assertEqual(rc, 0, err)
         self.assertIn("sub/node_modules/pkg.js", self.tree())
@@ -2212,7 +2212,7 @@ class FirstRunExcludePromptTests(_SnapshotFixture):
         (self.code / ".gitignore").write_bytes(b"node_modules/" + bytes([10]) + b"dist/" + bytes([10]) + b"build/" + bytes([10]))
         (self.code / "build").mkdir()
         (self.code / "build" / "out.bin").write_bytes(b"x")
-        rc, out, err = self.run_tool("--source", self.code, "--vault", self.vault, "--no-push",
+        rc, out, err = self.run_tool(self.code, "--vault", self.vault, "--no-push",
                                      "--default-excludes")
         self.assertEqual(rc, 0, err)
         self.assertNotIn("build/out.bin", self.tree())
@@ -2226,7 +2226,7 @@ class FirstRunExcludePromptTests(_SnapshotFixture):
         identity = self.tmp / "identity.gitconfig"        # CI has none, and a plain directory brings none
         identity.write_bytes(b"[user]" + bytes([10]) + b"	name = t" + bytes([10]) + b"	email = t@example.com" + bytes([10]))
         with unittest.mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(identity)}):
-            rc, out, err = self.run_tool("--source", plain, "--vault", self.tmp / "pv", "--no-push",
+            rc, out, err = self.run_tool(plain, "--vault", self.tmp / "pv", "--no-push",
                                          "--default-excludes")
         self.assertEqual(rc, 0, err)
         tree = {n for n in _git(self.tmp / "pv", "ls-tree", "-r", "--name-only", BRANCH).stdout.split()}
@@ -2235,7 +2235,7 @@ class FirstRunExcludePromptTests(_SnapshotFixture):
         self.assertIn("keeps 'a/build' for this run", out)
 
     def test_the_choice_is_remembered_and_what_it_expanded_to_is_not(self):
-        args = ("--source", self.code, "--vault", self.vault, "--remote", self.remote)
+        args = (self.code, "--vault", self.vault, "--remote", self.remote)
         self.assertEqual(self.run_tool(*args, "--default-excludes")[0], 0)
         self.assertEqual(_git(self.vault, "config", "snapshot.defaultexcludes").stdout.strip(), "true")
         self.assertNotEqual(_git(self.vault, "config", "--get-all", "snapshot.exclude").returncode, 0)
@@ -2266,7 +2266,7 @@ class FirstRunExcludePromptTests(_SnapshotFixture):
         self.assertEqual(found["env-audit"], len(b"home = x\n") + len(b"x = 1\n"))
 
     def test_an_eof_at_the_prompt_is_a_no(self):
-        args = snap.parse_args(["--source", str(self.code), "--vault", str(self.vault)])
+        args = snap.parse_args([str(self.code), "--vault", str(self.vault)])
 
         def eof(prompt):
             raise EOFError
@@ -2276,7 +2276,7 @@ class FirstRunExcludePromptTests(_SnapshotFixture):
         self.assertIsNone(args.default_excludes)
 
     def test_a_yes_at_a_terminal_leaves_the_directories_out_of_the_resolved_settings(self):
-        args = snap.parse_args(["--source", str(self.code), "--vault", str(self.vault)])
+        args = snap.parse_args([str(self.code), "--vault", str(self.vault)])
         # The real input(), reading a "y" from a stdin that claims to be a terminal.
         with unittest.mock.patch("sys.stdin", _Tty("y\n")), unittest.mock.patch("sys.stdout", _Tty()):
             settings = snap.resolve_snapshot_settings(args)
@@ -3332,7 +3332,7 @@ class AnExcludeThatDidNothingTests(_SnapshotFixture):
         _git(self.vault, "config", "snapshot.mtimes", "0")
         rc, out, err = self.snapshot("--no-push")          # no change records: status compares nothing, and still says it
         self.assertEqual(rc, 0, out + err)
-        rc, out, err = self.run_tool("status", "--source", self.code, "--vault", self.vault, "--exclude", "privte", "--exit-warnings")
+        rc, out, err = self.run_tool("status", self.code, "--vault", self.vault, "--exclude", "privte", "--exit-warnings")
         self.assertIn("--exclude 'privte' matched nothing", out + err)
 
 
@@ -3419,15 +3419,6 @@ class DefaultsTests(_SnapshotFixture):
         # Same canonicalization as above: resolve() on both sides.
         self.assertIn(f"source : {self.code.resolve()}", out)
 
-    def test_two_different_sources_are_refused(self):
-        other = self.tmp / "other"
-        other.mkdir()
-        rc, _, err = self.run_tool(
-            str(other), "--source", self.code, "--vault", self.vault
-        )
-        self.assertEqual(rc, snap.EXIT_USAGE)
-        self.assertIn("two different sources", err)
-
     def test_the_vault_defaults_to_a_sibling_of_the_source(self):
         self.assertEqual(
             snap.default_vault_for(pathlib.Path("/code/myproject")),
@@ -3445,14 +3436,14 @@ class DefaultsTests(_SnapshotFixture):
         # tests against a local remote.
         with unittest.mock.patch.object(snap.branches, "fetch_remote_tip", return_value=None):
             rc, out, err = self.run_tool(
-                "--source", self.code, "--vault", self.vault, "--dry-run"
+                self.code, "--vault", self.vault, "--dry-run"
             )
         self.assertEqual(rc, 0, err)
         self.assertIn("seafile://code/myproject.git-vault", out)
 
     def test_a_derived_destination_is_announced_as_the_code_library(self):
         _git(self.code, "remote", "add", "origin", "seafile://team/app")
-        args = snap.parse_args(["--source", str(self.code), "--vault", str(self.vault)])
+        args = snap.parse_args([str(self.code), "--vault", str(self.vault)])
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             _src, _vault, remote, *_rest = snap.resolve_snapshot_settings(args)
@@ -3460,7 +3451,7 @@ class DefaultsTests(_SnapshotFixture):
         self.assertIn("same library as your code", out.getvalue())
         self.assertIn("--remote", out.getvalue())
         # an explicit --remote is not second-guessed
-        args = snap.parse_args(["--source", str(self.code), "--vault", str(self.vault),
+        args = snap.parse_args([str(self.code), "--vault", str(self.vault),
                                 "--remote", "seafile://private/mine"])
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -3517,7 +3508,7 @@ class SubfolderSourceTests(_SnapshotFixture):
         self.assertIn("snapshotting the whole repository", out.getvalue())
 
     def test_an_explicit_subfolder_source_is_refused(self):
-        rc, _out, err = self.run_tool("--source", self.sub, "--vault", self.vault)
+        rc, _out, err = self.run_tool(self.sub, "--vault", self.vault)
         self.assertEqual(rc, 1)
         self.assertIn("subfolder of the repository", err)
         self.assertIn(str(self.code.resolve()), err)
@@ -3527,7 +3518,7 @@ class SubfolderSourceTests(_SnapshotFixture):
         # that worked, so it is honoured rather than turned into an error.
         _git(self.vault.parent, "init", "-q", str(self.vault))
         _git(self.vault, "config", "--local", "snapshot.source", str(self.sub.resolve()))
-        args = snap.parse_args(["--source", str(self.sub), "--vault", str(self.vault)])
+        args = snap.parse_args([str(self.sub), "--vault", str(self.vault)])
         source, _vault, *_rest = snap.resolve_snapshot_settings(args)
         self.assertEqual(source, self.sub.resolve())
 
@@ -3539,7 +3530,7 @@ class VaultMemoryTests(_SnapshotFixture):
         self.snapshot("--remote", self.remote, "--exclude", "dist")
         # A second run with no remote and no excludes at all: both come back
         # from the vault's own config.
-        rc, out, err = self.run_tool("--source", self.code, "--vault", self.vault)
+        rc, out, err = self.run_tool(self.code, "--vault", self.vault)
         self.assertEqual(rc, 0, err)
         self.assertIn("push", out.lower())
         self.assertNotIn("dist/bundle.js", self.tree())
@@ -3548,7 +3539,7 @@ class VaultMemoryTests(_SnapshotFixture):
         self.snapshot("--remote", self.remote, "--exclude", "dist")
         # --no-push wins over the remembered remote for THIS run...
         rc, out, err = self.run_tool(
-            "--source", self.code, "--vault", self.vault, "--no-push"
+            self.code, "--vault", self.vault, "--no-push"
         )
         self.assertEqual(rc, 0, err)
         self.assertIn("kept locally", out)
@@ -3560,7 +3551,7 @@ class VaultMemoryTests(_SnapshotFixture):
             snap._read_config_key(self.vault / ".git", "snapshot.remote"),
             str(self.remote),
         )
-        rc, out, err = self.run_tool("--source", self.code, "--vault", self.vault)
+        rc, out, err = self.run_tool(self.code, "--vault", self.vault)
         self.assertEqual(rc, 0, err)
         self.assertIn("push", out.lower())
 
@@ -3580,7 +3571,7 @@ class VaultMemoryTests(_SnapshotFixture):
             "origin",
         )
         rc, out, err = self.run_tool(
-            "--source", self.code, "--vault", self.vault, "--no-push"
+            self.code, "--vault", self.vault, "--no-push"
         )
         self.assertEqual(rc, 0, err)
         self.assertNotIn("pushing source repo", out)
@@ -3646,14 +3637,14 @@ class VaultSourceGuardTests(_SnapshotFixture):
         self.snapshot()  # records this source in the vault
         other = self.tmp / "elsewhere"
         shutil.copytree(self.code, other)
-        rc, _, err = self.run_tool("--source", other, "--vault", self.vault)
+        rc, _, err = self.run_tool(other, "--vault", self.vault)
         self.assertEqual(rc, 1)
         self.assertIn("belongs to a different source", err)
 
     def test_a_vault_that_only_ever_ran_with_no_push_refuses_a_different_source_too(self):
         """fable-E4 (review 134c8af): ``--no-push`` recorded nothing, so the second tree went onto
         the same chain as a snapshot that deleted every file of the first."""
-        rc, out, err = self.run_tool("--source", self.code, "--vault", self.vault, "--no-push")
+        rc, out, err = self.run_tool(self.code, "--vault", self.vault, "--no-push")
         self.assertEqual(rc, 0, err)
         self.assertIn("--no-push: snapshot kept locally", out)      # fable-G4.1
         self.assertNotIn("pass --remote", out)
@@ -3662,7 +3653,7 @@ class VaultSourceGuardTests(_SnapshotFixture):
         self.assertEqual(pathlib.Path(recorded).resolve(), self.code.resolve())
         other = self.tmp / "elsewhere-nopush"
         shutil.copytree(self.code, other)
-        rc, _, err = self.run_tool("--source", other, "--vault", self.vault, "--no-push")
+        rc, _, err = self.run_tool(other, "--vault", self.vault, "--no-push")
         self.assertEqual(rc, 1)
         self.assertIn("belongs to a different source", err)
 
@@ -3672,7 +3663,7 @@ class BareRunTests(_SnapshotFixture):
 
     def test_default_excludes_can_be_opted_into(self):
         rc, out, err = self.run_tool(
-            "--source", self.code, "--vault", self.vault, "--default-excludes"
+            self.code, "--vault", self.vault, "--default-excludes"
         )
         self.assertEqual(rc, 0, err)
         tree = self.tree()
@@ -3689,7 +3680,7 @@ class BareRunTests(_SnapshotFixture):
         _git(self.code, "add", "tools/build/make.py")
         _git(self.code, "commit", "-qm", "tracked build dir")
         rc, out, err = self.run_tool(
-            "--source", self.code, "--vault", self.vault, "--default-excludes"
+            self.code, "--vault", self.vault, "--default-excludes"
         )
         self.assertEqual(rc, 0, err)
         tree = self.tree()
@@ -3707,7 +3698,7 @@ class BareRunTests(_SnapshotFixture):
             (project / lib / "site-packages").mkdir(parents=True)
             (project / "pyvenv.cfg").write_bytes(b"home = x\n")
             (project / lib / "mycode.py").write_bytes(b"x = 1\n")
-        rc, out, err = self.run_tool("--source", self.code, "--vault", self.vault, "--default-excludes")
+        rc, out, err = self.run_tool(self.code, "--vault", self.vault, "--default-excludes")
         self.assertEqual(rc, 0, err)
         self.assertEqual(len([path for path in self.tree() if path.endswith("mycode.py")]), 2)
         self.assertIn("also lib/mycode.py, which no virtualenv makes", out)
@@ -3720,7 +3711,7 @@ class BareRunTests(_SnapshotFixture):
         (fixture / "fixture.py").write_bytes(b"x = 1\n")
         _git(self.code, "add", "tests/fixture_env")
         _git(self.code, "commit", "-qm", "a fixture that looks like a virtualenv")
-        rc, out, err = self.run_tool("--source", self.code, "--vault", self.vault, "--default-excludes")
+        rc, out, err = self.run_tool(self.code, "--vault", self.vault, "--default-excludes")
         self.assertEqual(rc, 0, err)
         tree = self.tree()
         self.assertIn("tests/fixture_env/pyvenv.cfg", tree)
@@ -3738,7 +3729,7 @@ class BareRunTests(_SnapshotFixture):
         (inner / "deploy.sh").write_bytes(b"echo deploy\n")
         _git(inner, "add", "deploy.sh")
         _git(inner, "commit", "-qm", "deploy")
-        rc, out, err = self.run_tool("--source", self.code, "--vault", self.vault, "--default-excludes")
+        rc, out, err = self.run_tool(self.code, "--vault", self.vault, "--default-excludes")
         self.assertEqual(rc, 0, err)
         self.assertIn("build/deploy.sh", self.tree())
         self.assertIn("keeps 'build' for this run", out)
@@ -3758,7 +3749,7 @@ class BareRunTests(_SnapshotFixture):
         made = subprocess.run(["cmd", "/c", "mklink", "/J", str(inner / "data"), str(elsewhere)], capture_output=True, text=True)
         if made.returncode != 0:
             self.skipTest("no junction could be made here")
-        rc, out, err = self.run_tool("--source", self.code, "--vault", self.vault)
+        rc, out, err = self.run_tool(self.code, "--vault", self.vault)
         self.assertEqual(rc, 0, err)
         self.assertIn("sub/s.txt", self.tree())
         self.assertNotIn("sub/data/precious.txt", self.tree())
@@ -3780,7 +3771,7 @@ class BareRunTests(_SnapshotFixture):
         from unittest import mock
         from git_remote_seafile.snapshot import embedded
         with mock.patch.object(embedded, "embedded_tracked_paths_walk", return_value=[embedded.CANNOT_TELL]):
-            rc, out, err = self.run_tool("--source", self.code, "--vault", self.vault, "--default-excludes", "--no-push")
+            rc, out, err = self.run_tool(self.code, "--vault", self.vault, "--default-excludes", "--no-push")
         self.assertIn("Note: --default-excludes keeps 'node_modules' for this run: the repositories inside the source could not all be looked through (the walk ran out of time, or git would not read one: a Warning above says which), so it cannot be told what they track", out + err)
         self.assertIn("node_modules/pkg/a.js", self.tree())
 
@@ -3789,7 +3780,7 @@ class BareRunTests(_SnapshotFixture):
         self._repo_with(self.code / "proj" / "vendor" / "sub", node_modules__keep_js="x\n", build__app_py="y\n")
         self._repo_with(self.code / "proj", readme_txt="r\n")
         (self.code / "proj" / ".gitignore").write_bytes(b"vendor/\n")
-        rc, out, err = self.run_tool("--source", self.code, "--vault", self.vault, "--default-excludes")
+        rc, out, err = self.run_tool(self.code, "--vault", self.vault, "--default-excludes")
         self.assertEqual(rc, 0, err)
         tree = self.tree()
         self.assertIn("proj/vendor/sub/node_modules/keep_js", tree)
@@ -3802,7 +3793,7 @@ class BareRunTests(_SnapshotFixture):
         # forgets its files. Check the paths Git actually gave the walk.
         from git_remote_seafile.snapshot import embedded
         self.assertIn("node_modules/my-pkg/index_js", embedded.embedded_tracked_paths_walk(self.code))
-        rc, out, err = self.run_tool("--source", self.code, "--vault", self.vault, "--default-excludes")
+        rc, out, err = self.run_tool(self.code, "--vault", self.vault, "--default-excludes")
         self.assertEqual(rc, 0, err)
         self.assertIn("node_modules/my-pkg/index_js", self.tree())
         self.assertIn("keeps 'node_modules' for this run", out)
@@ -3830,7 +3821,7 @@ class BareRunTests(_SnapshotFixture):
         (inner / "lib.c").write_bytes(b"int x;\n")
         _git(inner, "add", "lib.c")
         _git(inner, "commit", "-qm", "lib")
-        rc, out, err = self.run_tool("--source", self.code, "--vault", self.vault, "--exclude", "vendor")
+        rc, out, err = self.run_tool(self.code, "--vault", self.vault, "--exclude", "vendor")
         self.assertEqual(rc, 0, err)
         self.assertNotIn("vendor/lib.c", self.tree())
         self.assertIn("1 nested repository left out by an exclude, files and all: vendor", out)
@@ -3841,7 +3832,7 @@ class BareRunTests(_SnapshotFixture):
         _git(self.code, "add", "tools/build/make.py")
         _git(self.code, "commit", "-qm", "tracked build dir")
         rc, out, err = self.run_tool(
-            "--source", self.code, "--vault", self.vault, "--default-excludes",
+            self.code, "--vault", self.vault, "--default-excludes",
             "--exclude", "build",
         )
         self.assertEqual(rc, 0, err)
@@ -3850,7 +3841,7 @@ class BareRunTests(_SnapshotFixture):
     def test_verbose_output_is_not_a_requirement(self):
         # A bare run must be quiet enough for cron: one summary, and no traceback.
         rc, out, err = self.run_tool(
-            "--source", self.code, "--vault", self.vault, "--dry-run"
+            self.code, "--vault", self.vault, "--dry-run"
         )
         self.assertEqual(rc, 0, err)
         self.assertNotIn("Traceback", out + err)
@@ -3934,13 +3925,6 @@ class ArgumentValidationTests(unittest.TestCase):
         )
         self.assertEqual(rc, snap.EXIT_USAGE)
         self.assertIn("SOURCE (positional) does not apply to restore", err)
-
-    def test_source_flag_with_restore_is_refused(self):
-        rc, _, err = self.run_tool(
-            "restore", "--remote", "seafile://code/x", "--into", "C:/tmp/x", "--source", "C:/somewhere",
-        )
-        self.assertEqual(rc, snap.EXIT_USAGE)
-        self.assertIn("--source does not apply to restore", err)
 
     def test_maintain_rejects_snapshot_only_flags(self):
         # Housekeeping works on the object store alone; a snapshot flag here
@@ -4255,7 +4239,7 @@ class ParallelStagingTests(_SnapshotFixture):
 
     def _run_in(self, vault: pathlib.Path, workers: str, *extra: object):
         with unittest.mock.patch.dict(os.environ, {"SEAFILE_SNAPSHOT_STAGE_WORKERS": workers}):
-            return self.run_tool("--source", self.code, "--vault", vault, *extra)
+            return self.run_tool(self.code, "--vault", vault, *extra)
 
     def _tree_id(self, vault: pathlib.Path) -> str:
         return _git(vault, "rev-parse", f"{BRANCH}^{{tree}}").stdout.strip()
@@ -4375,7 +4359,7 @@ class ParallelStagingTests(_SnapshotFixture):
         with unittest.mock.patch.object(snap.prewrite, "_PREWRITE_BATCH_FILES", 2):
             with unittest.mock.patch.object(snap.climb, "_RAMP_GAIN", 1000.0):
                 with unittest.mock.patch.dict(os.environ, env):
-                    rc, _, err = self.run_tool("--source", self.code, "--vault", self.tmp / "v-auto")
+                    rc, _, err = self.run_tool(self.code, "--vault", self.tmp / "v-auto")
         self.assertEqual(rc, 0, err)
         self.assertIn("did not help", err)
         self.assertEqual(self._tree_id(self.tmp / "v-auto"), self._tree_id(self.tmp / "v-serial"))
@@ -4560,7 +4544,7 @@ class IncrementalStagingTests(_SnapshotFixture):
         rc, err, _ = self._adds("--exclude", "dist")
         self.assertEqual(rc, 0, err)
         fresh = self.tmp / "fresh"
-        rc, _, err = self.run_tool("--source", self.code, "--vault", fresh,
+        rc, _, err = self.run_tool(self.code, "--vault", fresh,
                                    *self.EXCLUDE, "--exclude", "dist")
         self.assertEqual(rc, 0, err)
         tree = lambda v: _git(v, "rev-parse", f"{BRANCH}^{{tree}}").stdout.strip()  # noqa: E731
@@ -4788,11 +4772,11 @@ class IncrementalStagingTests(_SnapshotFixture):
                 _git(vault, "config", "user.email", "dev@example.com")
                 _git(vault, "config", "user.name", "Dev")
                 with unittest.mock.patch.object(snap.prewrite, "_INDEX_ROUTE_MIN_PATHS", threshold):
-                    rc, _, err = self.run_tool("--source", source, "--vault", vault)
+                    rc, _, err = self.run_tool(source, "--vault", vault)
                     self.assertEqual(rc, 0, err)
                     self.assertEqual(_git(vault, "config", "core.ignorecase").stdout.strip(), "false")
                     (source / "d" / "y.txt").write_bytes(b"y\n")
-                    rc, _, err = self.run_tool("--source", source, "--vault", vault)
+                    rc, _, err = self.run_tool(source, "--vault", vault)
                     self.assertEqual(rc, 0, err)
                     (source / "d" / "y.txt").unlink()
                 recorded = set(_git(vault, "ls-tree", "-r", "--name-only", BRANCH).stdout.split())
@@ -5185,7 +5169,7 @@ class LongListStagingTests(_SnapshotFixture):
 
         with unittest.mock.patch.object(snap.prewrite, "_INDEX_ROUTE_MIN_PATHS", threshold):
             with unittest.mock.patch.object(snap.gitrun, "git", spy):
-                rc, _, err = self.run_tool("--source", self.code, "--vault", vault,
+                rc, _, err = self.run_tool(self.code, "--vault", vault,
                                            *self.EXCLUDE, *extra)
         return rc, err, verbs
 
@@ -5408,7 +5392,7 @@ class LongListStagingTests(_SnapshotFixture):
         with unittest.mock.patch.object(snap.prewrite, "_READ_RETRY_PAUSE_SECONDS", 0.0):
             with unittest.mock.patch.object(snap.prewrite, "_INDEX_ROUTE_MIN_PATHS", 3):
                 with unittest.mock.patch.object(snap.gitrun, "git", spy):
-                    rc, _, err = self.run_tool("--source", self.code, "--vault", self.vault,
+                    rc, _, err = self.run_tool(self.code, "--vault", self.vault,
                                                *self.EXCLUDE)
         self.assertEqual(rc, 0, err)
         self.assertEqual(len(seen), 2)
@@ -5517,10 +5501,10 @@ class _RouteComparison(_SnapshotFixture):
         (self.code / "d" / "e" / "y.txt").write_bytes(b"y\n")
         setup(self.code)
         with unittest.mock.patch.object(snap.prewrite, "_INDEX_ROUTE_MIN_PATHS", threshold):
-            rc0, _, err0 = self.run_tool("--source", self.code, "--vault", vault,
+            rc0, _, err0 = self.run_tool(self.code, "--vault", vault,
                                          *self.EXCLUDE, "--no-push")
             mutate(self.code)
-            rc1, _, err1 = self.run_tool("--source", self.code, "--vault", vault,
+            rc1, _, err1 = self.run_tool(self.code, "--vault", vault,
                                          *self.EXCLUDE, "--no-push")
         # The text of a failure names the command that failed, which differs by route.
         listing = _git(vault, "ls-tree", "-r", BRANCH).stdout if rc1 == 0 else "<failed>"
@@ -6886,8 +6870,8 @@ class AStandingJobIsQuietTheSecondTime(_SnapshotFixture):
         for options in self.OPTION_SETS:
             with self.subTest(options=options):
                 vault = self.tmp / ("vault-" + "-".join(o.strip("-*./") or "x" for o in options)[:60])
-                self.run_tool("--source", self.code, "--vault", vault, *options, "--exit-warnings")
-                rc, out, err = self.run_tool("--source", self.code, "--vault", vault, *options, "--exit-warnings")
+                self.run_tool(self.code, "--vault", vault, *options, "--exit-warnings")
+                rc, out, err = self.run_tool(self.code, "--vault", vault, *options, "--exit-warnings")
                 self.assertEqual(rc, 0, out + err)
                 self.assertNotIn("Warning:", out + err)
 
@@ -6985,7 +6969,7 @@ class DefaultExcludesNeverDropWhatGitHolds(_SnapshotFixture):
                     _git(vault, "init", "-q", "-b", BRANCH, ".")
                     _git(vault, "config", "user.name", "t")
                     _git(vault, "config", "user.email", "t@example.invalid")
-                rc, out, err = self.run_tool("--source", root, "--vault", vault, "--default-excludes", "--no-push")
+                rc, out, err = self.run_tool(root, "--vault", vault, "--default-excludes", "--no-push")
                 tree = set(_git(vault, "ls-tree", "-r", "--name-only", BRANCH).stdout.split()) if (vault / ".git").exists() else set()
                 missing = sorted(held - tree)
                 self.assertEqual(rc, 0, out + err)
@@ -7000,7 +6984,7 @@ class AStatusOfADamagedBranch(_SnapshotFixture):
         (self.vault / ".git" / "refs" / "heads" / BRANCH).write_bytes(b"")          # a ref file cut to nothing by a crash or a sync client
         from git_remote_seafile.snapshot import gitrun
         gitrun._TIP_READS.clear()          # what an earlier run in this process saw: a new process reads the ref again
-        rc, out, err = self.run_tool("status", "--source", self.code, "--vault", self.vault)
+        rc, out, err = self.run_tool("status", self.code, "--vault", self.vault)
         self.assertNotIn("has no commits yet", out)
         self.assertIn("Warning: the branch of this vault is damaged, so it cannot be said what was last snapshotted", out + err)
 
@@ -7302,7 +7286,7 @@ class StatusTests(_SnapshotFixture):
 
     def status(self, *extra: object) -> tuple[int, str, str]:
         return self.run_tool(
-            "status", "--source", self.code, "--vault", self.vault, *extra
+            "status", self.code, "--vault", self.vault, *extra
         )
 
     def test_a_source_with_no_vault_reports_that_and_the_settings(self):
@@ -7336,7 +7320,7 @@ class StatusTests(_SnapshotFixture):
         rc, out, err = self.status()
         self.assertEqual(rc, 0, out + err)
         self.assertIn("1 new", out)
-        rc, out, err = self.run_tool("maintain", "--source", self.code, "--vault", self.vault)
+        rc, out, err = self.run_tool("maintain", self.code, "--vault", self.vault)
         self.assertEqual(rc, 0, out + err)
         after = self._fingerprint()
         changed = sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))

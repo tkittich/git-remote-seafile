@@ -30,9 +30,9 @@ REFUSED = (
     (["status"], "status", [("--message", "hi"), ("--allow-low-disk",)]),
     (["maintain"], "maintain", [("--remote", "r"), ("--branch", "b"), ("--allow-low-disk",),
                                     ("--rehash",)]),
-    (GC, "payload gc", [("--source", "s"), ("--branch", "b"), ("--default-excludes",),
+    (GC, "payload gc", [("--branch", "b"), ("--default-excludes",),
                           ("--message", "m"), ("--rehash",)]),
-    (VERIFY, "payload verify", [("--source", "s"), ("--branch", "b"),
+    (VERIFY, "payload verify", [("--branch", "b"),
                                   ("--default-excludes",), ("--message", "m"),
                                   ("--rehash",)]),
     (["--no-push"], "--no-push", [("--payload-skip-changing",)]),
@@ -159,14 +159,10 @@ class DeprecatedOptionTests(unittest.TestCase):
             subprocess.run(["git", "-C", str(vault), "config", "user.name", "t"], check=True)
             subprocess.run(["git", "-C", str(vault), "config", "user.email", "t@t.invalid"], check=True)
             for flag, value in (
-                ("--source", [str(src)]),
                 ("--payload-min-size", ["1M"]),
             ):
                 with self.subTest(flag=flag):
-                    if flag == "--payload-min-size":
-                        cmd = ["status", flag, *value, "--vault", str(vault), "--exit-warnings", str(src)]
-                    else:
-                        cmd = ["--no-push", flag, *value, "--vault", str(vault), "--exit-warnings"]
+                    cmd = ["status", flag, *value, "--vault", str(vault), "--exit-warnings", str(src)]
                     rc, text = _main(*cmd)
                     self.assertEqual(rc, 0, text)
                     self.assertIn(f"Note: {flag} is deprecated and will be removed in 0.13:", text)

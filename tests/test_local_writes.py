@@ -35,7 +35,7 @@ WRITES = {
     "blob/cache.py:fetch_lock": "an empty file that is only locked",
     "blob/hashcache.py:_save": "a temporary file, then os.replace",
     "blob/names.py:_save": "mkstemp, then os.replace",
-    "blob/store.py:place_new": "a volume that has neither a no-replace rename nor hard links; a failed copy is said",
+    "fileplace.py:place_new": "a volume that has neither a no-replace rename nor hard links; a failed copy is said",
     "blob/store.py:one_folder": "a part file, admitted whole or deleted",
     "blob/store.py:get_to": "a stage file beside the destination, hashed, then placed",
     "blob/transfer.py:*": "a part file, hashed before it is used",
@@ -165,7 +165,7 @@ class AFailureOfThisComputerIsToldInWords(unittest.TestCase):
         """Also before the run begins: the folder for git's settings is the first thing it makes."""
         for where, what in (("pinned_git_environment", gitrun), ("run_command", snapshot_cli)):
             with self.subTest(where), mock.patch.object(what, where, side_effect=OSError(errno.ENOSPC, "No space left on device")):
-                done = _captured(["--json", "--source", str(ROOT), "--no-push"])
+                done = _captured(["--json", str(ROOT), "--no-push"])
             self.assertEqual(done[0], 1)
             document = json.loads(done[1])
             self.assertEqual((document["status"], document["exit_code"]), ("failed", 1))

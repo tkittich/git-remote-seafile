@@ -33,7 +33,7 @@ class TestASnapshotPushThatFailsOnceLosesNothing(E2ETestCase):
 
     def _snapshot(self, src, vault, name):
         return subprocess.run(
-            [sys.executable, str(_ROOT / "tools" / "seafile_snapshot.py"), "--source", str(src),
+            [sys.executable, str(_ROOT / "tools" / "seafile_snapshot.py"), str(src),
              "--vault", str(vault), "--remote", self.url(name), "--no-payload"],
             env={**os.environ, **self.env, "GIT_CONFIG_GLOBAL": self.identity}, capture_output=True, text=True, encoding="utf-8",
             errors="replace", timeout=300,

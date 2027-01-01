@@ -143,16 +143,6 @@ def validate_args(args: argparse.Namespace) -> None:
     if args.mode == "snapshot" and args.no_push:
         if args.remote:
             problems.append("--no-push and --remote contradict each other")
-    if (
-        args.source is not None
-        and args.source_positional is not None
-        and vault_store.expand_path(args.source)
-        != vault_store.expand_path(Path(args.source_positional))
-    ):
-        problems.append(
-            f"two different sources were given: '{args.source_positional}' "
-            f"(positional) and '{args.source}' (--source)"
-        )
 
     if problems:
         raise common.SnapshotError(
@@ -197,7 +187,7 @@ def resolve_snapshot_settings(
     adds that itself (:func:`add_default_excludes`), once the vault knows what was typed (W718).
     """
     from . import run_settings
-    explicit = args.source or args.source_positional
+    explicit = args.source_positional
     source = vault_store.expand_path(explicit or Path.cwd())
     vault = vault_store.expand_path(args.vault or guards.default_vault_for(source))
     source, vault = vault_store.resolve_paths(source, vault)

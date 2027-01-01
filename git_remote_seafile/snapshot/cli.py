@@ -148,7 +148,7 @@ def run_command(args: argparse.Namespace) -> int:
             runreport.RUN_FACTS.update(into=str(into), ref=args.ref or args.branch or args.remembered_branch or common.DEFAULT_BRANCH)
             return runreport.EXIT_WARNINGS if runreport.RUN_FACTS.get("left_out") else 0          # something was left out: not a success, and not a failed restore
 
-        if args.maintain and args.vault and not (args.source or args.source_positional):
+        if args.maintain and args.vault and not args.source_positional:
             # Housekeeping works on the vault alone ("never touches the source tree"), so naming the vault is
             # enough: resolving a source from the current directory refused it from anywhere but the vault's
             # own source (review c305b0a gemini-S4-6).

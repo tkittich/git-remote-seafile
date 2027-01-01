@@ -274,7 +274,6 @@ def command_list() -> str:
 #: Options that were deprecated in 0.12.1 and will be removed in 0.13: flag -> (argparse kwargs, replacement advice).
 #: Hidden from ``--help`` and accepted with a ``Note:`` so scheduled jobs keep working.
 DEPRECATED_OPTIONS: dict[str, tuple[dict[str, Any], str]] = {
-    "--source": ({"type": Path, "default": None}, "pass SOURCE as a positional argument instead"),
     "--payload-min-size": (
         {"metavar": "SIZE|auto", "nargs": "?", "const": "auto", "default": None},
         "large-file mode is automatic; pass --no-payload to disable it",
@@ -288,6 +287,7 @@ REMOVED_OPTIONS_013: dict[str, str] = {
     "--no-record-mtimes": "modification times are recorded by default",
     "--rebuild-index": "use --rehash instead",
     "--payload-rehash": "use --rehash instead",
+    "--source": "pass SOURCE as a positional argument instead",
     "--code-remote": "run 'git push <remote>' before 'git seafile-snapshot' instead",
     "--payload-auto-ratio": "large-file mode is automatic and adopts the remote's setting",
 }

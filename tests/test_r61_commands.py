@@ -17,7 +17,7 @@ class TestWhatTheCommandsSay(_SnapshotFixture):
         self.snapshot("--remote", self.remote)
         (self.code / "new.txt").write_text("n", encoding="utf-8")
         self.snapshot("--no-push")
-        rc, out, err = self.run_tool("status", "--source", self.code, "--vault", self.vault, "--exit-warnings")
+        rc, out, err = self.run_tool("status", self.code, "--vault", self.vault, "--exit-warnings")
         self.assertEqual(rc, 3, out + err)
         self.assertIn("the newest snapshot is not on the remote", err)
 

@@ -91,7 +91,7 @@ class PayloadRoundTrip(payload._PayloadFixture):
                 self._mutate(rng)
             where = f"seed {seed}, step {step}"
             rc, out, err = self.run_tool(
-                "--source", self.plain, "--vault", vault, "--remote", self.remote,
+                self.plain, "--vault", vault, "--remote", self.remote,
                 "--payload-min-size", THRESHOLD)
             self.assertEqual(rc, 0, f"{where}: the snapshot failed\n{out[-300:]}\n{err[-300:]}")
             into = self.case / f"restored-{seed}-{step}"

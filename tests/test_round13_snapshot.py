@@ -37,7 +37,7 @@ class SnapshotIdentityTests(_PayloadFixture):
             with self.subTest(threshold=threshold), patch.object(snap.prewrite, "_INDEX_ROUTE_MIN_PATHS", threshold):
                 for path in expected:
                     (source / path).write_bytes(content)
-                rc, out, err = self.run_tool("--source", source, "--vault", self.vault, "--no-push", "--default-excludes")
+                rc, out, err = self.run_tool(source, "--vault", self.vault, "--no-push", "--default-excludes")
                 self.assertEqual(rc, 0, out + err)
                 names = _git(self.vault, "ls-tree", "-rz", "--name-only", "snapshot").decode().split("\0")
                 self.assertEqual(set(filter(None, names)), expected)

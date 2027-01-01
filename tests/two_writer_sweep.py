@@ -241,7 +241,7 @@ def cli(name: str, *args: str, who: str = "m") -> Command:
 
 
 def _snapshot(who: str) -> Command:
-    return Command(lambda w: w.snapshot_tool("--source", str(w.work / who / "tree"), "--vault", str(w.work / who / "vault.git"), "--remote", URL, "--payload-min-size", "100K", who=who), (), who)
+    return Command(lambda w: w.snapshot_tool(str(w.work / who / "tree"), "--vault", str(w.work / who / "vault.git"), "--remote", URL, "--payload-min-size", "100K", who=who), (), who)
 
 
 def then(*commands: Command) -> Command:

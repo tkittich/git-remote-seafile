@@ -70,7 +70,7 @@ class TestStatusCountsWhatTheNextSnapshotChanges(_SnapshotFixture):
                 generate(src, seed)
                 subprocess.run(["git", "init", "-q", str(vault)], check=True)
                 subprocess.run(["git", "-C", str(vault), "config", "snapshot.mtimes", "1"], check=True)
-                rc, out, err = self.run_tool("--source", src, "--vault", vault, "--no-push")
+                rc, out, err = self.run_tool(src, "--vault", vault, "--no-push")
                 self.assertEqual(rc, 0, f"seed {seed}: snapshot failed\n{out}\n{err}")
                 before = {
                     path: data for path, data in _files(src).items()
@@ -84,7 +84,7 @@ class TestStatusCountsWhatTheNextSnapshotChanges(_SnapshotFixture):
                     "deleted": len(recorded - set(now)),
                     "changed": len([p for p in recorded & set(now) if now[p] != before.get(p)]),
                 }
-                rc, out, err = self.run_tool("status", "--source", src, "--vault", vault, "--json")
+                rc, out, err = self.run_tool("status", src, "--vault", vault, "--json")
                 self.assertEqual(rc, 0, f"seed {seed}: status failed\n{out}\n{err}")
                 status = json.loads(out)["result"]["status"]
                 got = {key: status[key] for key in expect}

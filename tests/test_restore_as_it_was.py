@@ -149,7 +149,7 @@ class SnapshotRestore(_SnapshotFixture, _Compare):
         wanted = make_tree(source)
         remote = self.tmp / "tree.git"
         _git(self.tmp, "init", "-q", "--bare", str(remote))
-        rc, out, err = self.run_tool("--source", source, "--vault", self.tmp / "tree-vault", "--remote", remote)
+        rc, out, err = self.run_tool(source, "--vault", self.tmp / "tree-vault", "--remote", remote)
         self.assertEqual(rc, 0, out + err)
         rc, out, err = self.run_tool("restore", "--remote", remote, "--into", self.restored)
         self.assertEqual(rc, 0, out + err)

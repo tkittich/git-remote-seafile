@@ -57,10 +57,10 @@ class TestTheTableAndTheParserAgree(unittest.TestCase):
 ACCEPTED = {
     "restore": {"--branch", "--ref", "--only", "--allow-synced", "--allow-low-disk", "--verify", "--json", "--exit-warnings"},
     "drill": {"--branch", "--ref", "--allow-synced", "--allow-low-disk", "--json", "--exit-warnings"},
-    "status": {"--source", "--vault", "--branch", "--remote", "--exclude", "--default-excludes",
+    "status": {"--vault", "--branch", "--remote", "--exclude", "--default-excludes",
                "--allow-synced", "--payload-min-size", "--no-payload", "--json",
                "--exit-warnings"},
-    "maintain": {"--source", "--vault", "--allow-synced", "--json", "--exit-warnings", "--full-repack"},
+    "maintain": {"--vault", "--allow-synced", "--json", "--exit-warnings", "--full-repack"},
     "gc": {"--allow-low-disk", "--allow-synced", "--exit-warnings", "--json",
            "--payload-keep", "--vault"},
     "verify": {"--allow-low-disk", "--allow-synced", "--exit-warnings", "--json", "--vault"},

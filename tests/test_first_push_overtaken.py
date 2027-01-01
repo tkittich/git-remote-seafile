@@ -56,7 +56,7 @@ class ARepositoryInsideAnother(unittest.TestCase):
         data.mkdir()
         (data / "big.bin").write_bytes(b"x" * 300_000)
         for args in ((), ("--dry-run",)):
-            snapped = w.snapshot_tool("--source", str(data), "--remote", f"{sweep.URL}/refs/vault", "--payload-min-size", "100000", *args, who="src")
+            snapped = w.snapshot_tool(str(data), "--remote", f"{sweep.URL}/refs/vault", "--payload-min-size", "100000", *args, who="src")
             self.assertNotEqual(snapped.returncode, 0)
             self.assertIn("is inside the repository at", snapped.stdout + snapped.stderr)
         agent, said = LFSTransferAgent(w.client, w.rid, f"{sweep.REPO}/refs/inner"), []

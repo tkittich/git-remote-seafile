@@ -113,7 +113,7 @@ class NothingAtTheAddress(_PayloadFixture):
 
     def test_the_command_it_advises_shows_the_right_address(self):
         self.assertEqual(self.snapshot()[0], 0)
-        rc, out, err = self.run_tool("status", "--source", self.src, "--vault", self.vault)
+        rc, out, err = self.run_tool("status", self.src, "--vault", self.vault)
         self.assertEqual(rc, 0, out + err)
         self.assertIn(self.remote, out)
 

@@ -61,11 +61,11 @@ ALLOWED: dict[str, frozenset[str]] = {
     },
     "drill": EVERY_COMMAND | {"--remote", "--branch", "--ref", "--allow-synced", "--allow-low-disk"},
     "status": EVERY_COMMAND | {
-        "SOURCE", "--source", "--vault", "--branch", "--remote", "--exclude",
+        "SOURCE", "--vault", "--branch", "--remote", "--exclude",
         "--default-excludes", "--allow-synced", "--payload-min-size", "--no-payload",
     },
     "maintain": EVERY_COMMAND | {
-        "SOURCE", "--source", "--vault", "--allow-synced", "--full-repack",
+        "SOURCE", "--vault", "--allow-synced", "--full-repack",
     },
     "gc": EVERY_COMMAND | {
         "--remote", "--vault", "--allow-low-disk", "--allow-synced",
