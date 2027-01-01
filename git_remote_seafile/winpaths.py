@@ -60,12 +60,15 @@ def to_extended(path: "str | os.PathLike[str] | OsPath") -> ExtendedPath:
     if os.name != "nt":
         return ExtendedPath(text)
     bs = chr(92)
+    text = text.replace("/", bs)
     prefix = bs * 2 + "?" + bs
-    if text.startswith(prefix) or not os.path.isabs(text):
+    if text.startswith(prefix):
         return ExtendedPath(text)
     if text.startswith(bs * 2):
         return ExtendedPath(prefix + "UNC" + bs + text[2:])
-    return ExtendedPath(prefix + text)
+    if len(text) >= 3 and text[1] == ":" and text[2] == bs:
+        return ExtendedPath(prefix + text)
+    return ExtendedPath(text)
 
 
 def fold_key(name: str) -> FoldedKey:

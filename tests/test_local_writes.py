@@ -53,7 +53,7 @@ WRITES = {
     "snapshot/payload_gc_run.py:*": "a scratch repository",
     "snapshot/payload_manifest.py:add_manifest_to_index": "a temporary file git reads once",
     "snapshot/payload_manifest.py:_probe_fs_clock": "an empty file whose time is read",
-    "snapshot/payload_repair.py:*": "a temporary folder, hashed before it is sent",
+    "object_repair.py:*": "a temporary folder, hashed before it is sent",
     "snapshot/restore_names.py:_volume_keeps_name": "an empty file whose name is tried out",
     "sqlite_read.py:_copy_with_sidecars": "a scratch folder",
 }

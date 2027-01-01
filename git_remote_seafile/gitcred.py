@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -250,21 +251,41 @@ def reject(server_url: str, username: str, timeout: float = TIMEOUT) -> bool:
     return not answer.get("password")
 
 
+def _strip_outer_quotes(token: str) -> str:
+    if len(token) >= 2 and token[0] == token[-1] and token[0] in ("'", '"'):
+        return token[1:-1]
+    return token
+
+
+def _split_helper_tokens(value: str) -> "list[str]":
+    try:
+        tokens = shlex.split(value, posix=False)
+    except ValueError:
+        tokens = value.strip().split()
+    return [_strip_outer_quotes(t) for t in tokens if t]
+
+
 def _is_cache_helper(value: str) -> bool:
     """Whether a ``credential.*.helper`` value names Git's in-memory cache helper."""
-    words = value.strip().split()
+    words = _split_helper_tokens(value)
     if not words:
         return False
     first = words[0]
     if first == "cache":
         return True
     if first.startswith("!"):
-        cmd = [w.replace("\\", "/").rsplit("/", 1)[-1].lower() for w in [first[1:], *words[1:]] if w]
+        first_cmd = _strip_outer_quotes(first[1:])
+        cmd = [w.replace("\\", "/").rsplit("/", 1)[-1].lower() for w in [first_cmd, *words[1:]] if w]
         if any(tok in ("git-credential-cache", "git-credential-cache.exe") for tok in cmd):
             return True
         return any(cmd[i] in ("git", "git.exe") and cmd[i + 1] == "credential-cache" for i in range(len(cmd) - 1))
     base = first.replace("\\", "/").rsplit("/", 1)[-1].lower()
-    return base in ("git-credential-cache", "git-credential-cache.exe")
+    if base in ("git-credential-cache", "git-credential-cache.exe"):
+        return True
+    # `git config --get-regexp` strips outer quotes from a single-path value containing spaces
+    # (e.g. `"C:/Program Files/.../git-credential-cache.exe"` -> `C:/Program Files/...`).
+    whole_base = _strip_outer_quotes(value.strip()).replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return whole_base in ("git-credential-cache", "git-credential-cache.exe")
 
 
 def forgets_by_itself() -> bool:
@@ -277,11 +298,18 @@ def forgets_by_itself() -> bool:
         )
     except (OSError, subprocess.SubprocessError):
         return False
+    active: dict[str, list[str]] = {}
     for line in proc.stdout.splitlines():
         parts = line.split(None, 1)
-        if len(parts) == 2 and _is_cache_helper(parts[1]):
-            return True
-    return False
+        if not parts:
+            continue
+        key = parts[0].lower()
+        val = parts[1].strip() if len(parts) == 2 else ""
+        if not val:
+            active[key] = []
+        else:
+            active.setdefault(key, []).append(val)
+    return any(_is_cache_helper(v) for vals in active.values() for v in vals)
 
 
 def have_git() -> bool:

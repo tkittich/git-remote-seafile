@@ -276,7 +276,7 @@ def status_command(
     if manifest is None and not has_record:
         print(
             "  the last snapshot carries no change records (a snapshot taken by an "
-            "older tool, or with --no-record-mtimes and no payload), so what changed "
+            "older tool, or locally with snapshot.mtimes=0 and no payload), so what changed "
             "since it cannot be compared; the next snapshot re-establishes them"
         )
         runreport.RUN_FACTS.update(status=_status_unknown(tip, kept_unpushed=kept))
@@ -337,7 +337,7 @@ def status_command(
     if uncompared:
         print(
             f"  {uncompared:,} git-stored file(s) could not be compared: the last "
-            "snapshot has a payload manifest but no mtimes record (--no-record-mtimes); "
+            "snapshot has a payload manifest but no mtimes record (snapshot.mtimes=0); "
             "the next snapshot re-establishes it"
         )
     print(f"  changed since: {len(changed)} file(s), {len(new)} new, {len(deleted)} deleted")

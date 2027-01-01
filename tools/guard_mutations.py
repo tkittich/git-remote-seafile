@@ -177,7 +177,7 @@ M = [
     ('git_remote_seafile/git_util.py', '        path = Path(os.path.abspath(path))\n', '', 'tests.test_snapshot_git_questions.LookingForARepository.test_a_relative_path_inside_a_repo_subdir_finds_the_repo'),
     ('git_remote_seafile/git_util.py', 'if target and stat.S_ISREG', 'if stat.S_ISREG', 'tests.test_snapshot_git_questions.LookingForARepository.test_an_empty_gitdir_pointer_beside_a_head_file_is_not_a_repo'),
     ('git_remote_seafile/snapshot/stage.py', 'if not gitrun.repository_at(source):', 'if not (source / ".git").exists():', 'tests.test_snapshot_git_questions.ARepositoryGitRefusesToRead.test_a_subdir_of_a_git_repo_protects_its_committed_files'),
-    ('git_remote_seafile/snapshot/mtimes.py', 'raise TypeError("files is not a mapping")', 'return 0, 0', 'tests.test_left_out.ABrokenRecordOfFileTimesIsSaid.test_non_mapping_files_in_mtimes_warns'),
+    ('git_remote_seafile/snapshot/mtimes.py', 'raise TypeError("files is not a mapping")', 'return 0, 0', 'tests.test_left_out.ABrokenRecordOfFileTimesIsSaid.test_non_mapping_files_in_mtimes_warns_and_unwritable_mtimes_setting_raises'),
     ('git_remote_seafile/helper.py', 'if discovered_refs and not for_push and not any(', 'if False and not any(', 'tests.test_left_out.AVanishedHeadsFolderWithTagsFailsBeforeWritingStdout'),
     ('git_remote_seafile/client_files.py', 'resp if resp_dir.status_code == 404 and resp.status_code != 404 else resp_dir)', 'resp_dir)', 'tests.test_client_contract.ADeleteTheServerDidNotMake.test_of_a_name_raises_with_the_status'),
     ('git_remote_seafile/snapshot/stage.py', ' + embedded.embedded_tracked_paths_walk(source, excludes=excludes)))', '))', 'tests.test_snapshot_git_questions.ARepositoryGitRefusesToRead.test_a_subfolder_source_protects_what_a_repository_deeper_inside_committed'),
@@ -1757,9 +1757,10 @@ M = [
     ('git_remote_seafile/lfs_setup.py', 'ours_list = sorted({n for n, _u in remotes if _is_seafile_remote(n, remotes)})', 'ours_list = sorted({n for n, u in remotes if u.lower().startswith("seafile://")})', 'tests.test_lfs_setup.TestLfsSetup.test_seafile_colon_colon_remote_beside_github_is_scoped'),
     ('git_remote_seafile/listing.py', '    if entries is None:\n        return Absent()', '    if entries is None:\n        return Present([])', 'tests.test_listing_answer.ListingAnswerTests.test_probe_folder_present_absent_unknown'),
     ('git_remote_seafile/listing.py', '    if data is None:\n        return Absent()', '    if data is None:\n        return Present(b"")', 'tests.test_listing_answer.ListingAnswerTests.test_probe_file_present_absent_unknown'),
-    ('git_remote_seafile/blob/cli_read.py', '            if names.fold(tpath.name) == names.MARKER:', '            if False:', 'tests.test_overlay_cli.TheRoots.test_get_refuses_to_write_a_stored_root_marker'),
+    ('git_remote_seafile/blob/cli_read.py', '            if names.fold(tpath.name) == names.MARKER:\n                problems.append(', '            if False:\n                problems.append(', 'tests.test_overlay_cli.TheRoots.test_get_refuses_to_write_a_stored_root_marker'),
+    ('git_remote_seafile/blob/cli_read.py', '                if names.fold(tpath.name) == names.MARKER:\n                    raise OSError(', '                if False:\n                    raise OSError(', 'tests.test_overlay_cli.TheRoots.test_get_refuses_to_write_a_stored_root_marker'),
     ('git_remote_seafile/blob/cli_setup.py', '            names.check_make_root(folder, args.name, m.roots)', '            pass', 'tests.test_overlay_cli.TheRoots.test_root_dry_run_refuses_invalid_targets_without_writing'),
-    ('git_remote_seafile/gitcred.py', '        if len(parts) == 2 and _is_cache_helper(parts[1]):', '        if len(parts) == 2 and parts[1].strip().split()[0] == "cache":', 'tests.test_login.TestLoginStoreCredential.test_forgets_by_itself_recognizes_scoped_path_and_bang_cache_helpers'),
+    ('git_remote_seafile/gitcred.py', '    return any(_is_cache_helper(v) for vals in active.values() for v in vals)', '    return any(v.strip().split()[0] == "cache" for vals in active.values() for v in vals)', 'tests.test_login.TestLoginStoreCredential.test_forgets_by_itself_recognizes_scoped_path_and_bang_cache_helpers'),
 ]
 
 def _classify(r: "subprocess.CompletedProcess[str]", flags: "list[str]") -> "tuple[str, str | None, list[str]]":

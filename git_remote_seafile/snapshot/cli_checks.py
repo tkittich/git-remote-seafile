@@ -201,9 +201,8 @@ def resolve_snapshot_settings(
         if explicit:
             raise common.SnapshotError(
                 f"{source} is a subfolder of the repository at {root}.\n"
-                f"A snapshot is of the whole repository: give the repository root "
-                f"(--source {root}) or run it without --source from inside the "
-                f"repository."
+                f"A snapshot is of the whole repository: pass {root} as SOURCE "
+                f"or run without SOURCE from inside the repository."
             )
         print(f"Note: {source} is inside the repository at {root}; snapshotting "
               f"the whole repository.", flush=True)
@@ -323,15 +322,15 @@ def check_code_remote_is_git_remote(source: Path, name: str) -> None:
     """
     if not source.is_dir() or not (source / ".git").exists():
         raise common.SnapshotError(
-            f"--code-remote '{name}' was given, but {source} is not a git "
-            f"repository, so there is no '{name}' to push to"
+            f"remembered snapshot.coderemote '{name}' cannot be pushed: {source} is not a git "
+            f"repository (unset with 'git -C <vault> config --unset snapshot.coderemote')"
         )
     names = {remote_name for remote_name, _url in remote_ops.source_remote_urls(source)}
     if name not in names:
         listing = ", ".join(sorted(names)) or "none"
         raise common.SnapshotError(
-            f"--code-remote '{name}' is not a remote of {source} "
-            f"(it has: {listing})"
+            f"remembered snapshot.coderemote '{name}' is not a remote of {source} "
+            f"(it has: {listing}; unset with 'git -C <vault> config --unset snapshot.coderemote')"
         )
 
 

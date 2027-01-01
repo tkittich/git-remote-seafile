@@ -932,6 +932,13 @@ class TheRoots(_Cli):
         self.assertFalse((out / "docs" / names.MARKER).exists())
         self.assertFalse((out / names.MARKER).exists())
 
+        empty_marker_dir = self.elsewhere / "empty-dir-marker"
+        self.writer.put([], folders={f"docs/{names.MARKER}": 0})
+        code2, _out2, err2 = self.sf("get", "docs", "-o", str(empty_marker_dir))
+        self.assertNotEqual(code2, 0)
+        self.assertIn(names.MARKER, err2)
+        self.assertFalse((empty_marker_dir / "docs" / names.MARKER).exists())
+
     def test_root_dry_run_refuses_invalid_targets_without_writing(self):
         """Backlog C5: sfblob root --dry-run must run the same checks as the real command."""
         missing = self.elsewhere / "does-not-exist"

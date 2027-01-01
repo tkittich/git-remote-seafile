@@ -456,7 +456,10 @@ class TestLoginStoreCredential(_Fixture):
             ("[credential]\n\thelper = cache\n", True),
             ('[credential "https://example.invalid"]\n\thelper = cache --timeout=300\n', True),
             ("[credential]\n\thelper = /usr/lib/git-core/git-credential-cache\n", True),
+            ('[credential]\n\thelper = "C:/Program Files/Git/mingw64/libexec/git-core/git-credential-cache.exe"\n', True),
+            ('[credential]\n\thelper = !"C:/Program Files/Git/cmd/git.exe" credential-cache\n', True),
             ("[credential]\n\thelper = !git credential-cache --timeout=300\n", True),
+            ("[credential]\n\thelper = cache\n\thelper =\n\thelper = store\n", False),
             ("[credential]\n\thelper = store\n", False),
         ):
             with self.subTest(cfg=cfg.strip()):

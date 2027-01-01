@@ -156,7 +156,6 @@ def options_to_repeat(vault: Path) -> str:
     flags = [f"--exclude {shell_quote(value)}" for value in config.get("snapshot.exclude", []) if value]
     flags += ["--default-excludes"] if config.get("snapshot.defaultexcludes") == ["true"] else []
     flags += ["--no-payload"] if config.get("snapshot.payload") == ["0"] else []
-    flags += [f"--code-remote {shell_quote(value)}" for value in config.get("snapshot.coderemote", []) if value]
     known = f" This one remembers: {' '.join(flags)}." if flags else ""
     return f"A new vault knows none of the settings: give every --exclude and other option again on its first run, or it uploads what they kept out.{known}"
 
@@ -196,7 +195,7 @@ def remembered_settings(vault: Path, source: Path) -> _Remembered:
                 f"  this run : {source.resolve()}\n"
                 f"A vault holds one linear chain of snapshots of one tree; "
                 f"snapshotting a second tree into it would mix the two.\n"
-                f"Point --source at the remembered directory, or give this tree "
+                f"Pass the remembered directory as SOURCE, or give this tree "
                 f"its own --vault."
             )
 

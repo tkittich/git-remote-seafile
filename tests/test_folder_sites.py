@@ -48,7 +48,7 @@ SITES: "dict[tuple[str, str], tuple[str, str]]" = {
     ("servertest.py", "_write_once_probe"): (GUARDED, "doctor gives the nearest folder that is there; a first push gives the folder it has just made"),
     ("servertest.py", "_store_probe"): (GUARDED, "doctor gives the nearest folder that is there; a first push gives the folder it has just made"),
     ("snapshot/payload_guards.py", "_write_json_marker"): (NOTHING, "payload/: notes about the last check; large files are in payload2/"),
-    ("snapshot/payload_repair.py", "repair_object"): (GUARDED, "writes over a damaged object it has just listed in that folder"),
+    ("object_repair.py", "repair_object"): (GUARDED, "writes over a damaged object it has just listed in that folder"),
     ("snapshot/payload_upload.py", "_upload_all"): (GUARDED, "payload2.deleted_folder is asked before the first upload"),
     ("snapshot/payload_upload.py", "one"): (GUARDED, "the same uploads, seen again as the inner function"),
     ("snapshot/placement.py", "probe_link"): (OWN, "a folder of its own for the speed test, removed afterwards"),

@@ -40,7 +40,6 @@ UNSET_MEANS: "dict[str, str]" = {
     "init.defaultbranch": "git's default; only written",
     "user.name": "unset: the snapshot gives its own author",
     "user.email": "unset: the snapshot gives its own author",
-    "credential.helper": "none: the login command adds one",
     "protocol.file.allow": "always, for the tool's own git commands; only written, for one run",
     "protocol.seafile.allow": "git's rule for an unknown protocol; the setup writes it",
     "lfs.standalonetransferagent": "none: lfs-setup writes it",

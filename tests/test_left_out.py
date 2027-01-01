@@ -126,7 +126,7 @@ class ABrokenRecordOfFileTimesIsSaid(unittest.TestCase):
                 snap.mtimes.apply_recorded_mtimes(into)
             self.assertIn("the record of file times cannot be read", err.getvalue())
 
-    def test_non_mapping_files_in_mtimes_warns(self):
+    def test_non_mapping_files_in_mtimes_warns_and_unwritable_mtimes_setting_raises(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             into = root / "into"

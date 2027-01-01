@@ -567,6 +567,8 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                     from ..winpaths import extended_path
                     dest_root, target = str(extended_path(Path(dest_root))), extended_path(Path(str(target)))
                 tpath = Path(str(target))
+                if names.fold(tpath.name) == names.MARKER:
+                    raise OSError(f"refused, would write a {names.MARKER} root marker into {tpath.parent}")
                 if listed := names.reached_by_a_short_name(str(dest_root), str(target)):
                     raise OSError(_short(listed))
                 if tpath.is_symlink() or (tpath.exists() and (not tpath.is_dir() or is_link_or_junction(tpath))):

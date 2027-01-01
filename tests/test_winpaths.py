@@ -45,9 +45,11 @@ class TypedPathTests(unittest.TestCase):
             bs = "\\"
             abs_win = f"C:{bs}dir{bs}file.txt"
             self.assertEqual(winpaths.to_extended(abs_win), winpaths.ExtendedPath(f"{bs}{bs}?{bs}{abs_win}"))
+            self.assertEqual(winpaths.to_extended("C:/dir/file.txt"), winpaths.ExtendedPath(f"{bs}{bs}?{bs}{abs_win}"))
             self.assertEqual(winpaths.to_extended(f"{bs}{bs}?{bs}{abs_win}"), winpaths.ExtendedPath(f"{bs}{bs}?{bs}{abs_win}"))
             self.assertEqual(winpaths.to_extended(f"{bs}{bs}server{bs}share{bs}f"), winpaths.ExtendedPath(f"{bs}{bs}?{bs}UNC{bs}server{bs}share{bs}f"))
             self.assertEqual(winpaths.to_extended(f"rel{bs}file"), winpaths.ExtendedPath(f"rel{bs}file"))
+            self.assertEqual(winpaths.to_extended(f"{bs}root_rel"), winpaths.ExtendedPath(f"{bs}root_rel"))
 
 
 if __name__ == "__main__":
