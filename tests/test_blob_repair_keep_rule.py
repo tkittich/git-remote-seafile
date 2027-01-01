@@ -53,8 +53,10 @@ class TheKeepRule(unittest.TestCase):
                 self.assertEqual(judged(body), "")
 
     def test_a_file_that_is_gone_or_came_short_is_left_alone(self):
+        from git_remote_seafile.listing import Absent, Present
         for data, size, why in ((None, 5, "it is gone"), (b"hal", 5, "it downloads as 3 bytes where 5 are listed"), (b"halfs", 5, "")):
-            with self.subTest(why=why), patch.object(cli_status, "file_of", return_value=data):
+            answer = Absent() if data is None else Present(data)
+            with self.subTest(why=why), patch.object(cli_status, "probe_file", return_value=answer):
                 self.assertEqual(cli_status._still_unreadable(_Writer(b""), {"path": f"settings/{'a' * 64}", "size": size}), why)
 
 

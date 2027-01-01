@@ -30,6 +30,7 @@ TABLE: "dict[tuple[str, str], tuple[str, str]]" = {
     ("_read_lock", "cannot be read as a lock ("): (f"before:{_BEFORE}.ACorruptOldTicket.test_a_lock_file_whose_lease_is_not_a_number_is_refused_before_the_ticket", "delete the lock file in the web interface"),
     ("_wait_for_old_clients", ", so it cannot be told whether an older "): ("concurrent", "the lock file was rewritten between the judgement and the write: delete it in the web interface"),
     ("_wait_for_old_clients", "UpgradeError(str(unread))"): ("concurrent", "a lock that was read before the ticket stopped downloading during the wait: run again"),
+    ("take_lock_file", "ans.error or SeafileAPIError(ans.reason)"): ("concurrent", "the lock file could not be read during the upgrade: run again"),
     ("_wait_for_old_clients", "an older version has held the repository"): ("concurrent", "an older client keeps its lock for longer than a lease: stop it, run again"),
     # a refusal the dry run and the real run make before the ticket, said again after it only if the repository changed meanwhile
     ("upgrade", "the repository has packfiles and no bran"): (f"before:{_BEFORE}.PacksAndNoRefs.test_it_is_refused_before_anything_is_written_by_the_dry_run_and_the_real_run+{_BEFORE}.AStoppedUpgradeSaysHowItsLockOutIsLifted.test_the_refusal_names_the_ticket", "the message names the ticket file to delete and the backup copy to restore from"),

@@ -766,11 +766,13 @@ class AnOvertakenPut(_WithAWriter):
 class ARecordTheReadMissed(_WithAWriter):
     def test_only_what_this_version_can_judge_is_let_pass(self):
         """``_too_new``: writing beside a record of a later format is writing blind."""
+        from git_remote_seafile.listing import Absent, Present, Unknown
         w = op.OverlayWriter(self.store, "m1", ttl=100, now=lambda: float(self.stub.clock or 0))
         layer, pending = "layers/00000001-x", "pending/x"
         for name, answer, decoded, want in ((layer, None, None, True), (pending, None, None, False), (layer, SeafileAPIError("503"), None, True), (pending, SeafileAPIError("503"), None, True),
                                             (layer, b"x", fmt.TooNew("later"), True), (pending, b"x", fmt.TooNew("later"), True), (layer, b"x", fmt.FormatError("torn"), False), (layer, b"x", None, False)):
-            with self.subTest(name=name, answer=answer, decoded=decoded), mock.patch.object(op, "file_of", side_effect=[answer]), mock.patch.object(fmt, "decode", side_effect=[decoded]), \
+            probed = Absent() if answer is None else (Unknown(str(answer), error=answer) if isinstance(answer, Exception) else Present(answer))
+            with self.subTest(name=name, answer=answer, decoded=decoded), mock.patch.object(op, "probe_file", side_effect=[probed]), mock.patch.object(fmt, "decode", side_effect=[decoded]), \
                     mock.patch.object(w, "_read", side_effect=[answer if not isinstance(answer, bytes) else (0, 0, answer)]):
                 self.assertEqual(w._too_new(name), want)
         with mock.patch.object(w, "_read", return_value=None):

@@ -69,6 +69,7 @@ include tools/dates_property.py
 include tools/simulate.py
 include tools/release_check.py
 include tools/mutate_check.py
+include tools/mutate_sweep.py
 include tools/guard_mutations.py
 include tools/mutations_overlay.py
 include tools/soak.py

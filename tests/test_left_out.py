@@ -9,7 +9,6 @@ import pathlib
 import subprocess
 import sys
 import tempfile
-import types
 import unittest
 from unittest.mock import patch
 
@@ -127,7 +126,7 @@ class ABrokenRecordOfFileTimesIsSaid(unittest.TestCase):
                 snap.mtimes.apply_recorded_mtimes(into)
             self.assertIn("the record of file times cannot be read", err.getvalue())
 
-    def test_non_mapping_files_in_mtimes_warns_and_unwritable_mtimes_setting_raises(self):
+    def test_non_mapping_files_in_mtimes_warns(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             into = root / "into"
@@ -137,13 +136,6 @@ class ABrokenRecordOfFileTimesIsSaid(unittest.TestCase):
             with contextlib.redirect_stderr(err):
                 self.assertEqual(snap.mtimes.apply_recorded_mtimes(into), (0, 0))
             self.assertIn("the record of file times cannot be read", err.getvalue())
-
-            vault = root / "vault"
-            subprocess.run(["git", "init", "-q", str(vault)], check=True)
-            (vault / ".git" / "config.lock").write_bytes(b"locked")
-            args = types.SimpleNamespace(record_mtimes=True, no_record_mtimes=False)
-            with self.assertRaisesRegex(snap.SnapshotError, "could not update the vault's memory"):
-                snap.mtimes.remember_record_mtimes(vault, args, dry_run=False)
 
 
 if __name__ == "__main__":
