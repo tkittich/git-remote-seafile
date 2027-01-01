@@ -174,8 +174,8 @@ A bug fix is aimed at what made the bug possible, not only at the reported input
 looked at; fix it there, so those are covered (a local patch needs a stated reason and a backlog entry); add a test on the real code path that has been **seen to fail** without the fix,
 over every member of the class where there is one (every command, every client method); and say why the tests and gates missed it, closing that gap too.
 
-Four rules from rounds 8 to 10, where **several finds were a mistake of the fix before it** (W148, W152, W191, W193, W194, R10-1 to R10-4):
-1. **A fix is for the family.** When a bug is in one of several sibling sites (three matchers, two `put_ticket` paths, two copy loops), the fix starts by listing the siblings in the commit message and ends with one shared helper or one test per sibling. W194 fixed `upgrade` and left `_take_in`; R5-4d fixed `find_virtualenvs` and left `ambiguous_directories` thirteen lines above.
+Four rules from rounds 8 to 10 (details in `EDGE_CASES.md`):
+1. **A fix is for the family.** When a bug is in one of several sibling sites, list all siblings in the commit message and finish with one shared helper or one test per sibling.
 2. **A mutation check names what it deletes.** "The test fails without the fix" means: remove the *new logic* (not an adjacent line) and watch the new test go red. Do it with a one-line mutation of the new code, and say which in the commit.
 3. **A message or decision that depends on several facts takes the facts, not a counter, and is tested over every combination.** `_lockout_note(own, refs_moved, backup)` replaced a three-valued `stage`, and `test_lockout_note.EveryCombinationOfWhatIsTrue` runs all eight.
 4. **Run it where the reviewer will.** CI runs Linux, macOS and the C locale on a `ci/` branch; read it before commissioning a review. A golden table is written on one platform and read on all.
@@ -224,13 +224,7 @@ whose answer was lost may commit later). A proof orders itself after what was *o
   whose `stop()` was skipped — or spent on the mock it returned — leaks into
   every later test and fails somewhere unrelated. Use `with patch(...)` or
   `addCleanup(patcher.stop)` so every exit path undoes it.
-- **Two routes that agree can both be wrong.** The route-comparison classes compare
-  `add` with `update-index`; a directory renamed by case, with a new file in it, was lost
-  by both and passed. Also compare an incremental history with a fresh run on the final
-  tree, and the tree with what is on disk.
-- **Heredocs through the Bash tool eat backslashes and apostrophes** (see the trap
-  above): write an edit script with the Write tool and run it, and read back any line that
-  holds a backslash escape (`\n`).
+- **Two routes that agree can both be wrong.** Compare against git and the disk too, and compare incremental history with a fresh run on the final tree.
 - **A guard test must go red when its guard is deleted.** More than one test
   named after a guard kept passing after the guard was removed: it asserted
   the guard was *called*, not that the run was *refused*. Assert on the
@@ -296,17 +290,11 @@ real data**, even to test. Read-only commands (`payload verify`, report-only
 ## Review rounds
 
 - **A triage that accepts a finding gives it a ROADMAP §1 row the same day**, or writes
-  down why it will not be done. The v0.9.12 round accepted "an LFS upload is never read
-  back"; it had no row, and it was found again five rounds later (ROADMAP Y3, Y21).
+  down why it will not be done (details in `EDGE_CASES.md`).
 - **A fix names its siblings.** Before committing a fix, list the other paths of the same
-  shape (the other `remember_*` calls, the other reads that answer "absent", the other
-  places that fold names) and say in the commit message which were checked. The 0.9.22
-  `--no-push` fix covered two of six settings, and the four it missed were the next
-  round's finding (Y2).
-- **A ROADMAP row for a fix names its sibling search before the row is closed.** Z39 moved the
-  restore probe to bytes and left the listing beside it in `str` (found a round later, AA2), and Z45
-  fixed the twin warning for one spelling of the pair. Write the `git grep` (or the test) that finds
-  the other sites in the row itself.
+  shape and say in the commit message which were checked.
+- **A ROADMAP row for a fix names its sibling search before the row is closed** (write the
+  `git grep` or guard test in the row itself).
 - **Delete a guard, watch its test with `python tools/mutate_check.py <file> --old ... --new ...
   <tests>`**: it rebuilds the snapshot tool for a part, restores the file byte for byte, and says
   KILLED or SURVIVED. A survivor is reported, never hidden. `tools/mutate_sweep.py <part> --tests ...`
