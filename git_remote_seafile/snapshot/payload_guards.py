@@ -57,7 +57,7 @@ def tool_of_commit(git_dir: Path, work_tree: Path, rev: str | None) -> str | Non
     if not rev:
         return None
     proc = gitrun.git(git_dir, work_tree, ["show", "-s", "--format=%B", rev], cwd=work_tree)          # a commit that cannot be read is not "written by an older tool"
-    for line in reversed(proc.stdout.splitlines()):
+    for line in reversed(git_util.lines(proc.stdout)):
         key, sep, value = line.partition(":")
         if sep and key.strip() == TOOL_TRAILER:
             return value.strip() or None
@@ -341,7 +341,7 @@ def require_complete_history(repo: Path, *, walk: bool) -> None:
     if walk and not problems:
         listing = gitrun.git(repo, None, ["rev-list", "--all", "--objects", "--missing=print"],
                       cwd=repo, check=False)
-        absent = sum(1 for line in listing.stdout.splitlines() if line.startswith("?"))
+        absent = sum(1 for line in git_util.lines(listing.stdout) if line.startswith("?"))
         if absent or listing.returncode != 0:
             problems.append(f"{absent or 'some'} object(s) it refers to are not in its object store")
     if problems:

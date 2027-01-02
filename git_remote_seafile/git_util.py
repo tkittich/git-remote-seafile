@@ -618,7 +618,7 @@ def filter_existing_objects(shas: list[str] | str | None) -> list[str]:
         return []
 
     existing = []
-    for line in out.decode("utf-8", errors="replace").splitlines():
+    for line in lines(out.decode("utf-8", errors="replace").replace("\r\n", "\n")):
         # "<sha> <type> <size>" when present, "<sha> missing" when absent.
         parts = line.split()
         if len(parts) >= 2 and parts[1] != "missing":
@@ -796,16 +796,16 @@ def read_advertised_refs(remote: str, url: str) -> list[str]:
     if path is None:
         return []
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        raw_lines = path.read_text(encoding="utf-8").replace("\r\n", "\n").split("\n")
     except FileNotFoundError:
         return []
     except (OSError, UnicodeError) as exc:          # a record that is there and cannot be read is not "nothing was advertised"
         raise GitError(f"the record of what '{remote}' advertised cannot be read ({path}: {exc}); it guards a `fetch --prune`, so delete it only if the remote's branches may go") from None
-    if not lines or not lines[0].startswith("url "):          # emptied by a power cut, say: nothing here writes such a file
+    if not raw_lines or not raw_lines[0].startswith("url "):          # emptied by a power cut, say: nothing here writes such a file
         raise GitError(f"the record of what '{remote}' advertised is damaged ({path}); it guards a `fetch --prune`, so delete it only if the remote's branches may go")
-    if lines[0] != f"url {_url_key(url)}":
+    if raw_lines[0] != f"url {_url_key(url)}":
         return []
-    return [line for line in lines[1:] if line.startswith("refs/")]
+    return [line for line in raw_lines[1:] if line.startswith("refs/")]
 
 
 def may_be_there(path: "Path | str") -> bool:

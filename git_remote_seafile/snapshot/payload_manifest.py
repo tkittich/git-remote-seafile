@@ -579,7 +579,7 @@ def _darwin_mount_is_network(resolved: str, mount_output: str | None = None) -> 
         except (OSError, subprocess.SubprocessError):
             return False
     best, kind = "", ""
-    for line in mount_output.splitlines():
+    for line in mount_output.split("\n"):
         m = _DARWIN_MOUNT_LINE.match(line)
         if not m:
             continue
@@ -613,7 +613,7 @@ def _is_network_fs(path: Path) -> bool:
     try:
         best, kind = "", ""
         resolved = os.path.realpath(text)
-        for line in Path("/proc/self/mountinfo").read_text(encoding="utf-8", errors="surrogateescape").splitlines():
+        for line in Path("/proc/self/mountinfo").read_text(encoding="utf-8", errors="surrogateescape").split("\n"):
             head, _sep, tail = line.partition(" - ")
             fields = head.split()
             if len(fields) < 5 or not tail:

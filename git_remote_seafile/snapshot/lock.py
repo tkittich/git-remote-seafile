@@ -118,7 +118,7 @@ def machine_token() -> str | None:
     if sys.platform == "darwin":
         # macOS: the platform UUID and the boot time stand for the machine id and the boot id; there is no pid namespace
         uuid = ""
-        for line in _run_text([_tool("ioreg"), "-rd1", "-c", "IOPlatformExpertDevice"]).splitlines():
+        for line in _run_text([_tool("ioreg"), "-rd1", "-c", "IOPlatformExpertDevice"]).split("\n"):
             if "IOPlatformUUID" in line:
                 uuid = line.split("=", 1)[-1].strip().strip('"')
         parts = [short(uuid), short(_run_text([_tool("sysctl"), "-n", "kern.boottime"])), short("")]

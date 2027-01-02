@@ -50,7 +50,7 @@ def repository_remotes() -> list[tuple[str, str]]:
     if code not in (0, 1):          # "no remotes" would select the agent for every remote, GitHub too
         raise RuntimeError("git could not read this repository's remotes; make `git remote -v` work, then run it again")
     found = []
-    for line in out.splitlines():
+    for line in out.replace("\r\n", "\n").split("\n"):
         key, _, value = line.partition(" ")
         match = _URL_KEY.match(key)
         if match and value:
@@ -210,7 +210,7 @@ def ours_on_another(cfg: "LfsConfig | None" = None) -> "list[str]":
 def _as_git_reads(name: str) -> "list[str]":
     """The addresses of the remote *name* after ``url.<base>.insteadOf``."""
     asked = (_git("remote", "get-url", *more, "--all", name) for more in ((), ("--push",)))
-    return [line for out, code in asked if code == 0 for line in out.splitlines()]
+    return [line for out, code in asked if code == 0 for line in out.replace("\r\n", "\n").split("\n") if line]
 
 
 def hook_without_lfs() -> "str | None":

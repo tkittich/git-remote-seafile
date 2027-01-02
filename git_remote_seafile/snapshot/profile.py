@@ -37,7 +37,7 @@ def _object_store_stats(git_dir: Path, work_tree: Path) -> dict[str, int]:
     """The numbers from ``git count-objects -v``, as ints."""
     proc = gitrun.git(git_dir, None, ["count-objects", "-v"], cwd=work_tree)
     stats: dict[str, int] = {}
-    for line in proc.stdout.splitlines():
+    for line in git_util.lines(proc.stdout):
         if ":" not in line:
             continue
         key, _, value = line.partition(":")
@@ -80,7 +80,8 @@ def auto_incremental_repack(git_dir: Path, work_tree: Path) -> None:
             status="packing the vault's loose objects", measure_dir=git_dir / "objects")
         gitrun.git(git_dir, None, ["prune"], cwd=work_tree)
     except common.SnapshotError as exc:
-        print(f"Note: incremental repack failed ({str(exc).splitlines()[0]}); "
+        first = str(exc).split("\n", 1)[0]
+        print(f"Note: incremental repack failed ({first}); "
               f"the snapshot itself succeeded", file=sys.stderr)
 
 

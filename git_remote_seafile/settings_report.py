@@ -137,7 +137,7 @@ def learned_pack_caps() -> list[tuple[str, str]]:
     if code != 0 or not out:
         return []
     found = []
-    for line in out.decode("utf-8", errors="replace").splitlines():
+    for line in out.decode("utf-8", errors="replace").replace("\r\n", "\n").split("\n"):
         key, _, value = line.partition(" ")
         name = key[len("remote."):-len(".seafilegcmaxpackmib")]
         if name and value.strip():

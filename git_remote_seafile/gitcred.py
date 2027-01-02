@@ -177,7 +177,7 @@ def _run(action: str, fields: dict[str, str], timeout: float) -> tuple[int | Non
 
 def _parse(out: str) -> dict[str, str]:
     fields: dict[str, str] = {}
-    for line in out.splitlines():
+    for line in out.replace("\r\n", "\n").split("\n"):
         key, sep, value = line.partition("=")
         if sep:
             fields[key] = value
@@ -299,7 +299,7 @@ def forgets_by_itself() -> bool:
     except (OSError, subprocess.SubprocessError):
         return False
     active: dict[str, list[str]] = {}
-    for line in proc.stdout.splitlines():
+    for line in proc.stdout.replace("\r\n", "\n").split("\n"):
         parts = line.split(None, 1)
         if not parts:
             continue

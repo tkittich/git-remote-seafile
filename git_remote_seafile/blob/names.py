@@ -111,7 +111,7 @@ def parse_marker(text: str, folder: object = "") -> str:
     path = os.path.join(str(folder), MARKER)
     place = shell_quote(str(folder) or "FOLDER")
     hint = f"remove it, then write it again: sfblob root NAME {place}"
-    lines = [ln.strip() for ln in text.removeprefix("\ufeff").splitlines() if ln.strip()]          # Windows editors write a mark first
+    lines = [ln.strip() for ln in text.removeprefix("\ufeff").replace("\r\n", "\n").split("\n") if ln.strip()]          # Windows editors write a mark first
     if not lines or lines[0] != MARKER_HEAD:
         raise NamesError(f"{path} is not an sfblob root marker (it must start with {MARKER_HEAD!r})", hint)
     names = [ln[5:].strip() for ln in lines[1:] if ln.startswith("root:")]
@@ -317,7 +317,7 @@ def root_of(path: str, *, flavor: Flavor, read_marker: "Callable[[PurePath], str
 def parse_wsl_mounts(proc_mounts: str) -> "dict[str, str]":
     """Mount point -> drive letter for the Windows drives WSL mounts (``drvfs``, or ``9p`` with a drive as its source), read once from ``/proc/mounts``."""
     out: "dict[str, str]" = {}
-    for line in proc_mounts.splitlines():
+    for line in proc_mounts.split("\n"):
         f = line.split()
         if len(f) < 4:
             continue

@@ -896,7 +896,7 @@ class RemoteHelper:
         try:
             self._preflight_safety(push_mode=True)
         except SafetyError as safe_err:
-            first_line = str(safe_err).splitlines()[0]
+            first_line = str(safe_err).split("\n", 1)[0]
             for spec in push_specs:
                 self._ref_error(self._spec_destination(spec), f"safety check failed: {first_line}")
             sys.stdout.write("\n")

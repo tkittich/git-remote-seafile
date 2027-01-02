@@ -172,7 +172,7 @@ def read_seafile_ignore_rules(worktree: Path) -> list[str]:
     if not ignore_file.is_file():
         return []
     try:
-        lines = ignore_file.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = ignore_file.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").split("\n")
         rules = []
         for line in lines:
             stripped = line.strip()

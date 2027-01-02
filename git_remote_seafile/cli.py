@@ -362,11 +362,11 @@ def _readable_refs(helper: Any) -> str:
     # cmd_list writes the wire protocol (and enforces the empty-repository guard): captured, then counted.
     with contextlib.redirect_stdout(protocol):
         helper.cmd_list()
-    names = [line.partition(" ")[2] for line in protocol.getvalue().splitlines()
+    names = [line.partition(" ")[2] for line in protocol.getvalue().split("\n")
              if line.strip() and not line.startswith((":", "@"))]
     branches = sum(1 for name in names if name.startswith("refs/heads/"))
     tags = sum(1 for name in names if name.startswith("refs/tags/"))
-    head = next((line[1:].split(" ", 1)[0] for line in protocol.getvalue().splitlines() if line.startswith("@")), "")
+    head = next((line[1:].split(" ", 1)[0] for line in protocol.getvalue().split("\n") if line.startswith("@")), "")
     return f"can read: {branches} branch(es), {tags} tag(s)" + (f"; default branch {head}" if head else "")
 
 

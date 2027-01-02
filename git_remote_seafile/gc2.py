@@ -734,7 +734,7 @@ def merge_small(client: SeafileClient, repo_id: str, repo_path: str, report: Rep
         counted = 0
         for pack_path in made:
             shown = run_git_checked([*git_util.inside(walk.bare), "show-index"], walk.env, input=pack_path.with_suffix(".idx").read_bytes(), capture_output=True)
-            counted += len(shown.stdout.splitlines())
+            counted += len(git_util.lines(shown.stdout.decode("utf-8", errors="replace")))
         if not made or counted != len(ids):
             report.note(f"the merged pack holds {counted} object(s) and the small packs {len(ids)}; not merged")
             return

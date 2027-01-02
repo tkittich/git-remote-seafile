@@ -24,7 +24,7 @@ def source_remote_urls(source: Path) -> list[tuple[str, str]]:
     """
     said = gitrun.ask_repository(source, ["config", "--local", "--includes", "--get-regexp", r"^remote\..*\.(url|pushurl)$"], no=(1,)) or ""
     found: list[tuple[str, str]] = []
-    for line in said.splitlines():
+    for line in said.replace("\r\n", "\n").split("\n"):
         key, _, value = line.partition(" ")
         value = value.strip()
         if not value or not key.startswith("remote."):

@@ -43,7 +43,7 @@ def remote_name_for_url(url: str) -> str | None:
         return None
     wanted = _compared(url)
     names: list[str] = []
-    for line in out.decode("utf-8", errors="replace").splitlines():
+    for line in out.decode("utf-8", errors="replace").replace("\r\n", "\n").split("\n"):
         key, _, value = line.partition(" ")
         if key.startswith("remote.") and key.endswith(".url"):
             name = key[len("remote."):-len(".url")]
