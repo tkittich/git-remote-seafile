@@ -212,7 +212,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `climb` | The search for how much to run at once: more workers while that pays, fewer when it does not or when the server pushes back | client_base, still |
 | `config` | Git and environment configuration resolution for git-remote-seafile | git_util, url |
 | `diagnose` | Server-side checks behind `git-remote-seafile doctor <url>`, and how a refused upload is read | client_base, listing, refs |
-| `doctor2` | `doctor` for a repository in format 2: read-only checks of the log and of what it names | client, client_base, fence2, leftovers, listing, lists2, payload2, remote2, repolog, report, upgrade2 |
+| `doctor2` | `doctor` for a repository in format 2: read-only checks of the log and of what it names | client, client_base, fence2, leftovers, listing, lists2, payload2, remote2, repolog, report |
 | `excludes` | Shared exclude-pattern types and matcher used by both the snapshot tool and `sfblob` | - |
 | `fence2` | What keeps older versions of this tool out of a repository in format 2 | client, client_base, listing, numbering, repolog |
 | `filelock` | Non-blocking exclusive file locks for cross-process coordination on the local machine | - |
