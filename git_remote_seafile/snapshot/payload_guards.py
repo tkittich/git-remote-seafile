@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .. import later
+from .. import winpaths
 from .. import git_util
 from ..client import MAX_TEXT_FILE_BYTES
 from ..listing import Absent, probe_file, Unknown
@@ -257,7 +258,6 @@ def change_time_ns(path: Path, st: os.stat_result) -> int:
     experiment.  Where it cannot be read on Windows the answer is 0, which the
     racy-clock guards take as "this volume's change time says nothing".
     """
-    from . import payload_restore
     if os.name != "nt":
         return st.st_ctime_ns
     try:
@@ -285,7 +285,7 @@ def change_time_ns(path: Path, st: os.stat_result) -> int:
         # FILE_READ_ATTRIBUTES, all sharing, OPEN_EXISTING, BACKUP_SEMANTICS |
         # OPEN_REPARSE_POINT (the file itself, as lstat saw it).
         handle = kernel32.CreateFileW(
-            str(payload_restore.extended_path(path)), 0x80, 7, None, 3, 0x02000000 | 0x00200000, None
+            str(winpaths.extended_path(path)), 0x80, 7, None, 3, 0x02000000 | 0x00200000, None
         )
         if handle is None or handle == wintypes.HANDLE(-1).value:
             return 0          # not the creation time: it never moves, and would vouch for a same-size rewrite; 0 makes the guards doubt it

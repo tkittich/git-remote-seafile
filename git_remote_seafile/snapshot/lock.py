@@ -276,9 +276,7 @@ class VaultLock:
 
     def _refuse_beside_a_deleter(self) -> None:
         """A killed run's ``git prune`` or ``repack`` goes on by itself and deletes what it saw no snapshot reach, which is what a new run has just written (W756)."""
-        from . import gitrun
-
-        record = self.path.parent / gitrun.DELETER
+        record = self.path.parent / common.DELETER
         try:
             pid, token, machine = record.read_text(encoding="ascii", errors="replace").split()
             alive = token != ENDED and pid_is_alive(int(pid)) and process_start_token(int(pid)) in (token, None)          # None: another account's, which cannot be asked

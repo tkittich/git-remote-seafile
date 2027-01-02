@@ -15,6 +15,7 @@ from typing import Any
 from . import gitrun
 from . import vault_store
 from .. import report
+from .. import winpaths
 
 
 # -- Modification times of the files git stores (see 70_stage.py) ------------------
@@ -204,12 +205,11 @@ def record_mtimes_in_index(git_dir: Path, work_tree: Path, parent: str | None) -
 
 def _looks_of_what_was_staged(git_dir: Path, work_tree: Path, wanted: "dict[str, str]") -> "tuple[dict[str, os.stat_result], list[str]]":
     """The ``lstat`` of each staged file that still is what was staged, and the files whose time could not be read."""
-    from . import payload_restore
     found: "dict[str, os.stat_result]" = {}
     unread: "list[str]" = []
     for path in wanted:
         try:
-            found[path] = os.lstat(payload_restore.extended_path(work_tree / path))
+            found[path] = os.lstat(winpaths.extended_path(work_tree / path))
         except (FileNotFoundError, NotADirectoryError):          # deleted since it was read
             continue
         except OSError as exc:
@@ -228,7 +228,7 @@ def _changed_since_staged(git_dir: Path, work_tree: Path, wanted: "dict[str, str
 
     The looks come first and git compares its index with the files after them, so a file git finds as it staged it was so at the look too.  The others are read: git also names a file whose
     attributes changed, or that was staged without a look."""
-    from . import payload_restore, restore_names
+    from . import restore_names
     fields = gitrun.git(git_dir, work_tree, ["diff-files", "--name-status", "--no-renames", "--ignore-submodules=all", "-z"], cwd=work_tree).stdout.split("\0")
     listed = dict(zip(fields[1::2], fields[::2], strict=False))
     moved = []
@@ -240,15 +240,15 @@ def _changed_since_staged(git_dir: Path, work_tree: Path, wanted: "dict[str, str
             continue
         try:
             if link:
-                target = os.readlink(payload_restore.extended_path(work_tree / path)).encode("utf-8", errors="surrogateescape")
+                target = os.readlink(winpaths.extended_path(work_tree / path)).encode("utf-8", errors="surrogateescape")
                 target = restore_names.portable_link_text(target) if os.name == "nt" else target
                 digest = hashlib.new("sha1" if len(blob) == 40 else "sha256", b"blob %d\0" % len(target) + target)
             else:
                 digest = hashlib.new("sha1" if len(blob) == 40 else "sha256", b"blob %d\0" % info.st_size)
-                with open(payload_restore.extended_path(work_tree / path), "rb") as handle:
+                with open(winpaths.extended_path(work_tree / path), "rb") as handle:
                     while block := handle.read(1 << 20):
                         digest.update(block)
-            after = os.lstat(payload_restore.extended_path(work_tree / path))
+            after = os.lstat(winpaths.extended_path(work_tree / path))
         except (OSError, UnicodeError):          # gone or held now, or a link's target that is no text: what was staged cannot be told from what is there
             moved.append(path)
             continue
@@ -286,7 +286,7 @@ def apply_recorded_mtimes(
     With *rev* the record is read from that revision of the clone (a partial restore never writes the
     reserved folder), and the paths in *skip* -- the ones not restored -- are neither set nor counted.
     """
-    from . import payload_manifest, payload_upload, payload_restore
+    from . import payload_manifest, payload_upload
     record = into / payload_upload.PAYLOAD_RESERVED_DIR / _MTIMES_NAME
     raw: "bytes | None" = None
     if rev is not None:
@@ -325,7 +325,7 @@ def apply_recorded_mtimes(
             skipped += 1
             continue
         plain = into / rel
-        target = payload_restore.extended_path(plain)  # past 260 characters on Windows too
+        target = winpaths.extended_path(plain)  # past 260 characters on Windows too
         try:
             if landing.problem(rel) is not None:          # a committed link must not carry an entry out of the tree or into the repository's own files
                 skipped += 1

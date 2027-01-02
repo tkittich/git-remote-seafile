@@ -4,6 +4,7 @@ from __future__ import annotations
 
 
 DEFAULT_BRANCH = "snapshot"
+DELETER = "seafile-snapshot.git"
 
 #: How old an unparseable lock file must be before it is reclaimed: a live run
 #: writes its identity immediately after creating the file, so a fresh one may

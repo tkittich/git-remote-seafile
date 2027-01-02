@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Callable, NamedTuple
 
 from .. import excludes, git_util
+from .. import winpaths
 from . import common
 from . import gitrun
 from . import branches
@@ -262,15 +263,14 @@ def _not_stored(work_tree: Path, kept: "set[str]", indexed: "list[str]", folded:
 
 def _store_what_was_missed(git_dir: Path, work_tree: Path, kept: "set[str]", indexed: "list[str]", folded: bool) -> "list[str]":
     """Give what :func:`_not_stored` finds a second try, for a lock file or a journal comes and goes.  Returns the paths that cannot be read; one that can and is not stored ends the run."""
-    from . import payload_restore
     missed, gone = _not_stored(work_tree, kept, indexed, folded)
     if gone:          # new in this run, so git's list of deleted files does not know it: it may have been renamed to where the listing had been (W801)
         _say_gone(gone)
-    files = [path for path in missed if os.path.isfile(payload_restore.extended_path(work_tree / path)) and not os.path.islink(payload_restore.extended_path(work_tree / path))]
+    files = [path for path in missed if os.path.isfile(winpaths.extended_path(work_tree / path)) and not os.path.islink(winpaths.extended_path(work_tree / path))]
     if files:
         gitrun.git(git_dir, work_tree, ["update-index", "--add", "--remove", "-z", "--stdin"], cwd=work_tree, stdin="\0".join(files) + "\0", check=False)
         missed, _gone = _not_stored(work_tree, set(missed), gitrun.git(git_dir, work_tree, ["ls-files", "-z"], cwd=work_tree).stdout.split("\0"), folded)
-    changed = [path for path in missed if prewrite.lstat_says(work_tree / path) == "there" and os.access(payload_restore.extended_path(work_tree / path), os.R_OK, **({"follow_symlinks": False} if os.access in os.supports_follow_symlinks else {}))]
+    changed = [path for path in missed if prewrite.lstat_says(work_tree / path) == "there" and os.access(winpaths.extended_path(work_tree / path), os.R_OK, **({"follow_symlinks": False} if os.access in os.supports_follow_symlinks else {}))]
     if changed:
         raise common.SnapshotError(f"{len(changed)} path(s) changed while the run was in progress (a file that became a folder or a link, or one that came and went), so they are not in the snapshot: "
                                    f"{', '.join(changed[:10])}. Run it again")
@@ -394,10 +394,9 @@ def build_snapshot(
             before = set(unreadable)
             candidates, nested = embedded.leave_out_unaddressable(candidates, nested, unreadable)
             unaddressable = before - set(unreadable)
-        from . import payload_restore
         # git refuses these names, and a ``.gitmodules`` that is a link: left in, ``git add`` stopped every run (W402)
         refused = [path for path in candidates if payload_manifest.looks_like_git(path)
-                   or path.rsplit("/", 1)[-1].lower() == ".gitmodules" and os.path.islink(payload_restore.extended_path(work_tree / path))]
+                   or path.rsplit("/", 1)[-1].lower() == ".gitmodules" and os.path.islink(winpaths.extended_path(work_tree / path))]
         if refused:
             payload_manifest.say_reserved_by_git(refused)
             candidates = [path for path in candidates if path not in set(refused)]

@@ -5,6 +5,7 @@ from __future__ import annotations
 from ..url import shell_quote
 from . import prewrite
 from .. import git_util
+from .. import winpaths
 
 import argparse
 import os
@@ -157,11 +158,10 @@ def exclude_relative_to(pattern: str, source: Path) -> str:
     those files were left out of the backup (W722).  A path that goes on below a link means what is there, so every link on the way is followed."""
     if not os.path.isabs(pattern):
         return pattern
-    from . import payload_restore
     path = Path(pattern)
     try:
         top, named = source.resolve(), path.parent.resolve() / path.name
-        if path.name != ".." and named != top and named.is_relative_to(top) and os.path.lexists(seen := payload_restore.extended_path(named)) and git_util.leads_elsewhere(os.lstat(seen)):
+        if path.name != ".." and named != top and named.is_relative_to(top) and os.path.lexists(seen := winpaths.extended_path(named)) and git_util.leads_elsewhere(os.lstat(seen)):
             return named.relative_to(top).as_posix()
         return path.resolve().relative_to(top).as_posix()
     except (OSError, ValueError):
@@ -335,41 +335,6 @@ def check_code_remote_is_git_remote(source: Path, name: str) -> None:
 
 
 #: The help sections of ``--help``, in the order they print, and which options
-#: open each.  Fifty flags in one alphabet-free list made the four a first run
-#: needs as hard to find as the one that rewrites a vault; an option named in
-#: no section lands in the last one, so a new flag is placed by default rather
-#: than lost.
-HELP_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("everyday options", (
-        "--vault", "--remote", "--branch", "--exclude",
-        "--default-excludes", "--no-push", "--dry-run", "--message",
-    )),
-    ("restore and verify", (
-        "--into", "--ref", "--verify",
-    )),
-    ("for scheduled runs", ("--json", "--exit-warnings")),
-    ("local vault housekeeping", ("--full-repack",)),
-    ("advanced options", ()),
-)
-
-
-class HelpSections:
-    """``add_argument`` for a parser whose options print in :data:`HELP_SECTIONS`."""
-
-    def __init__(self, parser: argparse.ArgumentParser) -> None:
-        self._parser = parser
-        self._groups = {title: parser.add_argument_group(title) for title, _ in HELP_SECTIONS}
-        self._home = {
-            flag: title for title, flags in HELP_SECTIONS for flag in flags
-        }
-
-    def add_argument(self, *names: str, **kwargs: Any) -> Any:
-        if not names[0].startswith("-"):
-            return self._parser.add_argument(*names, **kwargs)
-        title = self._home.get(names[0], HELP_SECTIONS[-1][0])
-        return self._groups[title].add_argument(*names, **kwargs)
-
-
 def help_word_to_flag(argv: list[str]) -> list[str]:
     """``help`` alone means ``--help`` -- unless a directory called ``help`` is being snapshotted.
 

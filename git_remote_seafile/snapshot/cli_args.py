@@ -299,11 +299,41 @@ class _Retired(argparse.Action):
         namespace.retired = [*getattr(namespace, "retired", []), self.option_strings[0]]
 
 
+HELP_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("everyday options", (
+        "--vault", "--remote", "--branch", "--exclude",
+        "--default-excludes", "--no-push", "--dry-run", "--message",
+    )),
+    ("restore and verify", (
+        "--into", "--ref", "--verify",
+    )),
+    ("for scheduled runs", ("--json", "--exit-warnings")),
+    ("local vault housekeeping", ("--full-repack",)),
+    ("advanced options", ()),
+)
+
+
+class HelpSections:
+    """``add_argument`` for a parser whose options print in :data:`HELP_SECTIONS`."""
+
+    def __init__(self, parser: argparse.ArgumentParser) -> None:
+        self._parser = parser
+        self._groups = {title: parser.add_argument_group(title) for title, _ in HELP_SECTIONS}
+        self._home = {
+            flag: title for title, flags in HELP_SECTIONS for flag in flags
+        }
+
+    def add_argument(self, *names: str, **kwargs: Any) -> Any:
+        if not names[0].startswith("-"):
+            return self._parser.add_argument(*names, **kwargs)
+        title = self._home.get(names[0], HELP_SECTIONS[-1][0])
+        return self._groups[title].add_argument(*names, **kwargs)
+
+
 def build_parser(
     mode: str, *, suppress: bool = False, dests: dict[str, str] | None = None
 ) -> argparse.ArgumentParser:
     """The parser of one command: all options defined, the ones it does not read hidden from ``--help``."""
-    from . import cli_checks
     command = subcommands.BY_MODE[mode]
     snapshot = mode == "snapshot"
     parser = AddressParser(
@@ -317,7 +347,7 @@ def build_parser(
     every = frozenset(option_table().values()) if dests is None else frozenset()
     shown = None if dests is not None else subcommands.allowed(mode, every)
     out = Declared(
-        parser, shown, table, suppress=suppress, sections=cli_checks.HelpSections(parser), operand=mode in OPERAND
+        parser, shown, table, suppress=suppress, sections=HelpSections(parser), operand=mode in OPERAND
     )
     add_options(out)
     # On the parser itself, not through ``out``: they are no command's options (not in the table, not in ``--help``, never "given").

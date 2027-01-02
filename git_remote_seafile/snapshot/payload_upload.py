@@ -24,6 +24,7 @@ from . import common
 from . import gitrun
 from . import profile
 from .. import climb
+from .. import winpaths
 from . import payload_guards
 from . import payload_manifest
 from . import prewrite
@@ -199,10 +200,9 @@ def hash_and_size(
     """SHA-256 of *path* and how many bytes that is of: what an earlier look at the file says may be of a copy that was still growing.  *meter* counts the bytes as they are read (the search for
     how many files to hash at once reads it); *cancel*, once set, stops the read
     between blocks so a run that has already failed does not finish a 100 GiB file."""
-    from . import payload_restore
     digest, size = hashlib.sha256(), 0
     try:
-        with open(payload_restore.extended_path(path), "rb") as fh:
+        with open(winpaths.extended_path(path), "rb") as fh:
             while True:
                 if cancel is not None and cancel.is_set():
                     raise common.SnapshotError(f"hashing of {path} was stopped")
@@ -237,10 +237,9 @@ def _sample_ratio(path: Path, size: int) -> float | None:
     ``None`` when it could not be read, 0 when nothing is in it any more.  Incompressible data comes out a little *above* 1 (stored
     blocks cost bytes), up to about 1.06.
     """
-    from . import payload_restore
     raw = comp = 0
     try:
-        with open(payload_restore.extended_path(path), "rb") as fh:
+        with open(winpaths.extended_path(path), "rb") as fh:
             for offset in sorted({0, max(0, size // 2 - _AUTO_SAMPLE_CHUNK // 2),
                                   max(0, size - _AUTO_SAMPLE_CHUNK)}):
                 fh.seek(offset)
@@ -279,11 +278,10 @@ def _refuse_placeholders(placeholders: "list[str]") -> None:
 
 def large_by_rule(source: Path, min_size: int, auto: bool, ratio: float) -> "Callable[[str], bool]":
     """The rule of :func:`find_payload_files` for one path as it is on the disk now, for whoever hands git a file after that look (W814)."""
-    from . import payload_restore
 
     def is_large(rel: str) -> bool:
         try:
-            st = os.lstat(payload_restore.extended_path(source / rel))
+            st = os.lstat(winpaths.extended_path(source / rel))
         except OSError:          # gone, or not to be read: whoever stores it finds that out
             return False
         if not stat.S_ISREG(st.st_mode) or st.st_size < (_AUTO_LOWER if auto else min_size):
@@ -314,7 +312,6 @@ def find_payload_files(
     4-64 MiB band, not only those it kept -- so the placement report and its
     what-if cost no second pass over the tree.
     """
-    from . import payload_restore
     found: dict[str, Candidate] = {}
     placeholders: list[str] = []
     reserved_by_git: list[str] = []
@@ -328,7 +325,7 @@ def find_payload_files(
             reserved_by_git.append(rel)
             continue
         try:
-            st = os.lstat(payload_restore.extended_path(source / rel))
+            st = os.lstat(winpaths.extended_path(source / rel))
         except OSError:
             unreadable += [rel] if prewrite.lstat_says(source / rel) != "gone" else []
             continue
@@ -386,9 +383,8 @@ def _remote_objects(client: SeafileClient, rid: str, base: str, shas: "set[str] 
 
 
 def _unchanged(source: Path, rel: str, size: int, mtime_ns: int) -> bool:
-    from . import payload_restore
     try:
-        st = os.lstat(payload_restore.extended_path(source / rel))
+        st = os.lstat(winpaths.extended_path(source / rel))
     except (FileNotFoundError, NotADirectoryError):
         return False
     except OSError as exc:          # cannot be looked at is not "gone": a file of a set-aside branch was recorded lost that way
@@ -463,7 +459,6 @@ def _upload_all(
     if todo:
         _require_writable(client, rid, base)
     from git_remote_seafile import payload2
-    from . import payload_restore
     from .. import units
     repo = repo_of(base)
     run = _session(client, rid, base)
@@ -510,7 +505,7 @@ def _upload_all(
             if worker is None:
                 worker = local.client = _open_client(server_url)
             try:
-                fh = open(payload_restore.extended_path(source / rel), "rb")  # noqa: SIM115 - closed via `with fh:` below
+                fh = open(winpaths.extended_path(source / rel), "rb")  # noqa: SIM115 - closed via `with fh:` below
             except OSError as exc:
                 changed.append(f"{rel}: cannot be read any more ({exc}); run again")
                 changed_paths.append(rel)
@@ -810,7 +805,7 @@ def _recover_retired(client: SeafileClient, rid: str, server_url: "str | None", 
             if isinstance(why, payload_restore.NotFetched):          # "lost" would be for good, and the copy a cleanup holds is deleted a month later
                 raise common.SnapshotError(f"a copy of a large file a snapshot needs could not be fetched ({why}); nothing was pushed or recorded as lost: run again")
             if why is None:
-                todo[sha] = {"path": sha, "size": size, "mtime_ns": payload_mtime(os.lstat(payload_restore.extended_path(dest)).st_mtime_ns), "sha256": sha}
+                todo[sha] = {"path": sha, "size": size, "mtime_ns": payload_mtime(os.lstat(winpaths.extended_path(dest)).st_mtime_ns), "sha256": sha}
         if not todo:
             return listed_in_place
         print(f"bringing back {len(todo)} payload object(s) that a cleanup took out of use but that are still on the server", flush=True)

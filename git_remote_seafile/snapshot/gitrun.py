@@ -249,8 +249,6 @@ def _owner_set_git_timeout() -> bool:
 
 #: The git commands that delete objects no snapshot reaches: they judged that before the next run wrote its own (W756).
 _DELETES_OBJECTS = frozenset({"repack", "prune", "gc", "maintenance"})
-#: In the vault's git folder: the process of the one that runs now.  A killed run's git goes on by itself, and :class:`lock.VaultLock` is not taken while it does.
-DELETER = "seafile-snapshot.git"
 
 
 @contextlib.contextmanager
@@ -692,7 +690,7 @@ def git(
         cmd,
         cwd=str(cwd),
         env=env,
-        deleter=git_dir / DELETER if args[:1] and args[0] in _DELETES_OBJECTS else None,
+        deleter=git_dir / common.DELETER if args[:1] and args[0] in _DELETES_OBJECTS else None,
         text=True,
         encoding="utf-8",
         # Not "replace": a file name that is not UTF-8 (legal on POSIX) came

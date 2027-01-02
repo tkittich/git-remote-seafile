@@ -12,6 +12,7 @@ import zlib
 from pathlib import Path
 
 from .. import git_util
+from .. import winpaths
 from ..url import shell_quote
 from . import common
 from . import gitrun
@@ -184,7 +185,7 @@ def _walk_sizes(
         if d == ".git":
             return False
         try:
-            return not git_util.leads_elsewhere(os.lstat(payload_restore.extended_path(Path(dirpath, d))))
+            return not git_util.leads_elsewhere(os.lstat(winpaths.extended_path(Path(dirpath, d))))
         except OSError:
             _missed(os.path.join(dirpath, d))
             return False
@@ -202,7 +203,7 @@ def _walk_sizes(
             if (skip and rel in skip) or payload_manifest.not_text(rel):
                 continue
             try:
-                st = os.lstat(payload_restore.extended_path(Path(full)))
+                st = os.lstat(winpaths.extended_path(Path(full)))
             except OSError:
                 _missed(full)
                 continue
@@ -223,7 +224,6 @@ def sample_payload(
     chunks of ``_PROFILE_SAMPLE_CHUNK`` each (start, middle, end), so the cost
     is bounded by ~24 MiB of reads however large the tree is.
     """
-    from . import payload_restore
     files = _walk_sizes(source, excludes, skip)
     total = sum(size for size, _ in files)
     big = sorted(((s_, r) for s_, r in files if s_ >= _PROFILE_BIG_FILE_BYTES), reverse=True)
@@ -231,7 +231,7 @@ def sample_payload(
     raw = comp = 0
     for size, rel in big[:_PROFILE_SAMPLE_FILES]:
         try:
-            with open(payload_restore.extended_path(source / rel), "rb") as fh:
+            with open(winpaths.extended_path(source / rel), "rb") as fh:
                 for offset in sorted({0, max(0, size // 2 - _PROFILE_SAMPLE_CHUNK // 2),
                                        max(0, size - _PROFILE_SAMPLE_CHUNK)}):
                     fh.seek(offset)

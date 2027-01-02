@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .. import git_util
+from .. import winpaths
 from . import common
 from . import gitrun
 from . import prewrite
@@ -79,8 +80,8 @@ def _files_of_repository(
             if excludes and stage.is_left_out(f"{prefix}/{payload_restore.below(full, root)}".replace(os.sep, "/"), excludes):
                 continue  # left out on purpose: do not open it, and do not fail on it (gemini-S1-2)
             try:
-                is_link = os.path.islink(payload_restore.extended_path(Path(full)))
-                is_reparse = git_util.leads_elsewhere(os.lstat(payload_restore.extended_path(Path(full))))
+                is_link = os.path.islink(winpaths.extended_path(Path(full)))
+                is_reparse = git_util.leads_elsewhere(os.lstat(winpaths.extended_path(Path(full))))
             except OSError:
                 # Not "vanished": a path the stat cannot reach (past 260 characters without
                 # long-path support) read so dropped the folder and everything under it with
@@ -107,9 +108,8 @@ def _files_of_repository(
 
 def _is_special_file(path: str) -> bool:
     """A FIFO, socket or device node: not something git records, so not something to hand ``update-index``."""
-    from . import payload_restore
     try:
-        mode = os.lstat(payload_restore.extended_path(Path(path))).st_mode
+        mode = os.lstat(winpaths.extended_path(Path(path))).st_mode
     except OSError:
         return False  # unreadable here is reported where it is read; do not hide it as "special"
     return stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode) or stat.S_ISCHR(mode) or stat.S_ISBLK(mode)
@@ -123,11 +123,10 @@ def _one_directory(work_tree: Path, a: str, b: str) -> bool:
     ``git add`` refused the alias.  Same folded key and ``samestat``, so two real directories on a case-sensitive
     disk are never merged.
     """
-    from . import payload_restore
     if _skip_key(a) != _skip_key(b):
         return False
     try:
-        return os.path.samestat(os.lstat(payload_restore.extended_path(work_tree / a)), os.lstat(payload_restore.extended_path(work_tree / b)))
+        return os.path.samestat(os.lstat(winpaths.extended_path(work_tree / a)), os.lstat(winpaths.extended_path(work_tree / b)))
     except OSError:
         return False
 
@@ -245,9 +244,8 @@ def nested_files(work_tree: Path, repositories: "list[str]", stored: "set[str]",
 def _folder_is_there(root: Path, link: str, unreadable: "list[str] | None") -> bool:
     """Whether the repository at *root* can be walked.  ``is_dir`` says no for a folder that cannot be looked at, and also past 260 characters without ``extended_path`` (fable-G0.1): the
     repository was left out with exit 0 (W783).  Only one that is gone holds nothing; one that cannot be looked at stops the run, and so does another thing in its place."""
-    from . import payload_restore
     try:
-        if stat.S_ISDIR(os.stat(payload_restore.extended_path(root)).st_mode):
+        if stat.S_ISDIR(os.stat(winpaths.extended_path(root)).st_mode):
             return True
     except OSError:
         said = prewrite.lstat_says(root)
@@ -262,11 +260,10 @@ def _folder_is_there(root: Path, link: str, unreadable: "list[str] | None") -> b
 def not_repositories(work_tree: Path, report: "list[tuple[str, int]]") -> list[tuple[str, int]]:
     """The entries of *report* whose ``.git`` is a folder that holds no ``HEAD``: somebody's own folder, not a repository (``notes/.git/todo.txt``).  Git never stores a path with a ``.git``
     component, so what is in it is **not in the snapshot**, and the note about a repository's history was not true of it (round 12, P3-8)."""
-    from . import payload_restore
     found = []
     for path, count in report:
-        dot_git = payload_restore.extended_path(work_tree / path / ".git")
-        if (os.path.isdir(dot_git) and not os.path.lexists(payload_restore.extended_path(work_tree / path / ".git" / "HEAD"))
+        dot_git = winpaths.extended_path(work_tree / path / ".git")
+        if (os.path.isdir(dot_git) and not os.path.lexists(winpaths.extended_path(work_tree / path / ".git" / "HEAD"))
                 or os.path.isfile(dot_git) and not _points_at_a_repository(str(dot_git))):          # a text file somebody named .git (W406)
             found.append((path, count))
     return found
@@ -310,13 +307,12 @@ def _junction_filter(work_tree: Path) -> Any:
     directory reparse point that is not a symlink is followed by git for
     Windows and by nothing else here.
     """
-    from . import payload_restore
     cache: dict[str, bool] = {}
 
     def is_junction(directory: str) -> bool:
         if directory not in cache:
             try:
-                st = os.lstat(payload_restore.extended_path(work_tree / directory))
+                st = os.lstat(winpaths.extended_path(work_tree / directory))
                 cache[directory] = git_util.leads_elsewhere(st) and not stat.S_ISLNK(st.st_mode)
             except OSError:
                 cache[directory] = False
@@ -380,7 +376,6 @@ def leave_out_unaddressable(
 
 def embedded_roots(paths: list[str], work_tree: Path) -> list[str]:
     """The directories (never the source root) that hold their own ``.git`` and contain *paths*."""
-    from . import payload_restore
     exists: dict[str, bool] = {}
     roots: set[str] = set()
     for path in paths:
@@ -388,7 +383,7 @@ def embedded_roots(paths: list[str], work_tree: Path) -> list[str]:
         for part in path.split("/")[:-1]:
             prefix = f"{prefix}/{part}" if prefix else part
             if prefix not in exists:
-                exists[prefix] = os.path.lexists(payload_restore.extended_path(work_tree / prefix / ".git"))
+                exists[prefix] = os.path.lexists(winpaths.extended_path(work_tree / prefix / ".git"))
             if exists[prefix]:
                 roots.add(prefix)
     return sorted(roots)
@@ -558,7 +553,6 @@ def old_spellings(work_tree: Path, paths: "list[str]") -> list[str]:
     git, so both were staged and neither was old (fuzz seed 2094 on macOS).  Only groups of two or more are looked
     at, so a tree without twins costs nothing.
     """
-    from . import payload_restore
     groups: dict[str, list[str]] = {}
     for path in paths:
         groups.setdefault(_skip_key(path), []).append(path)
@@ -572,7 +566,7 @@ def old_spellings(work_tree: Path, paths: "list[str]") -> list[str]:
         for part in path.split("/"):
             if folder not in listings:
                 try:
-                    listings[folder] = {unicodedata.normalize("NFC", n) for n in os.listdir(payload_restore.extended_path(work_tree / folder))}
+                    listings[folder] = {unicodedata.normalize("NFC", n) for n in os.listdir(winpaths.extended_path(work_tree / folder))}
                 except OSError:
                     return True    # cannot tell: keep
             if unicodedata.normalize("NFC", part) not in listings[folder]:
@@ -585,8 +579,8 @@ def old_spellings(work_tree: Path, paths: "list[str]") -> list[str]:
         live = [m for m in members if spelled_as_on_disk(m)]
         for path in (m for m in members if m not in live) if live else ():
             try:
-                here = os.lstat(payload_restore.extended_path(work_tree / path))
-                if any(os.path.samestat(here, os.lstat(payload_restore.extended_path(work_tree / new))) for new in live):
+                here = os.lstat(winpaths.extended_path(work_tree / path))
+                if any(os.path.samestat(here, os.lstat(winpaths.extended_path(work_tree / new))) for new in live):
                     old.append(path)
             except OSError:
                 continue
@@ -671,7 +665,6 @@ def payload_skip_matcher(work_tree: Path, skip_paths: Any) -> Any:
     The key folds ASCII case as git does; ``samestat`` still decides whether they are one file,
     so two files that differ only by case on a case-sensitive disk stay two.
     """
-    from . import payload_restore
     exact = set(skip_paths or ())
     by_form: dict[str, list[str]] = {}
     for path in exact:
@@ -686,8 +679,8 @@ def payload_skip_matcher(work_tree: Path, skip_paths: Any) -> Any:
         try:
             # The long-path form: a plain lstat past 260 characters fails on a Windows
             # without LongPathsEnabled and the file stayed in git too (AA17, Z13's sibling).
-            here = os.lstat(payload_restore.extended_path(work_tree / path))
-            return any(os.path.samestat(here, os.lstat(payload_restore.extended_path(work_tree / other)))
+            here = os.lstat(winpaths.extended_path(work_tree / path))
+            return any(os.path.samestat(here, os.lstat(winpaths.extended_path(work_tree / other)))
                        for other in others)
         except OSError:
             return False   # kept: at worst a file in git and the manifest, never in neither
@@ -820,7 +813,7 @@ def follow_the_disk(git_dir: Path, work_tree: Path) -> "list[str]":
     def listing(folder: str) -> "tuple[dict[str, int], dict[str, str]]":
         if folder not in listings:
             try:
-                names = {} if payload_restore.is_junction(work_tree / folder) else _names(str(payload_restore.extended_path(work_tree / folder)))
+                names = {} if payload_restore.is_junction(work_tree / folder) else _names(str(winpaths.extended_path(work_tree / folder)))
             except OSError:          # the listing of git says so too, and the run stops, unless it was for this moment only
                 names = {}
                 if prewrite.lstat_says(work_tree / folder) != "gone":
@@ -858,7 +851,7 @@ def follow_the_disk(git_dir: Path, work_tree: Path) -> "list[str]":
         # computer's may have been wrong then, or not be the one of the disk.
         if seen is None or changed == seen.get(path):
             continue
-        if what.startswith("120000") or _can_be_read(str(payload_restore.extended_path(work_tree / path))):
+        if what.startswith("120000") or _can_be_read(str(winpaths.extended_path(work_tree / path))):
             again.append((what, path))
         else:          # as git has it, as before this check; the next run looks again
             held.append(path)

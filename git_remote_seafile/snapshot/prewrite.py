@@ -17,6 +17,7 @@ from typing import Any, Callable
 from . import common
 from . import gitrun
 from .. import climb, excludes
+from .. import winpaths
 
 
 #: Fewer files than this and the serial ``git add`` is quick enough that the
@@ -184,7 +185,6 @@ def spell_like_index(paths: list[str], indexed: list[str], work_tree: Path) -> l
     spelling the filesystem does not resolve to the same file would name a path that
     does not exist, and staging drops a path that does not exist.
     """
-    from . import payload_restore
     files = {ignorecase_key(path): path for path in indexed}
     folders: dict[str, str] = {}
     for path in indexed:
@@ -195,7 +195,7 @@ def spell_like_index(paths: list[str], indexed: list[str], work_tree: Path) -> l
     def resolves(respelled: str) -> bool:
         # The extended-length form: a plain stat past 260 characters answers False
         # on a Windows without LongPathsEnabled (review 06cc623, glm G1.1).
-        return os.path.lexists(payload_restore.extended_path(work_tree / respelled))
+        return os.path.lexists(winpaths.extended_path(work_tree / respelled))
 
     spelled = []
     for path in paths:
@@ -251,7 +251,6 @@ def staging_commands(
     vanishes in the few milliseconds after this check is dropped the same way.
     No path left means no command: ``add`` stops on an empty list.
     """
-    from . import payload_restore
     use_index = (
         len(paths) >= _INDEX_ROUTE_MIN_PATHS
         or len(paths) * max(0, index_entries) >= _INDEX_ROUTE_MIN_WORK
@@ -261,7 +260,7 @@ def staging_commands(
     drop_first: list[str] = []
     for path in paths:
         try:
-            mode = os.lstat(payload_restore.extended_path(work_tree / path)).st_mode
+            mode = os.lstat(winpaths.extended_path(work_tree / path)).st_mode
         except (FileNotFoundError, NotADirectoryError):
             drop_first.append(path)
             continue
@@ -334,7 +333,6 @@ def _prewrite_candidates(
     text, and a FIFO would hang it.  A name ``--stdin-paths`` cannot carry (a
     newline, or a leading quote it would unquote) is left to ``add``.
     """
-    from . import payload_restore
     out: list[tuple[str, int]] = []
     for path in _listed_changes(git_dir, work_tree):
         if path.endswith("/"):
@@ -344,7 +342,7 @@ def _prewrite_candidates(
         if "\n" in path or "\r" in path or path.startswith('"'):
             continue
         try:
-            info = os.lstat(payload_restore.extended_path(work_tree / path))
+            info = os.lstat(winpaths.extended_path(work_tree / path))
         except OSError:
             continue  # vanished since the listing; add will say so if it matters
         if stat.S_ISREG(info.st_mode):
@@ -475,13 +473,12 @@ def prewrite_objects(
 def behind_a_link(work_tree: Path, listed: "list[str]") -> "set[str]":
     """The stored paths among *listed* whose folder is a link now, and listed itself: they are gone from the source, but where the link leads to a file of that name git says neither
     that they are deleted nor adds them ("beyond a symbolic link"), and every run stopped there (W680)."""
-    from . import payload_restore
     known = {ignorecase_key(path) for path in listed}          # only a first sieve, whatever the volume does with case: the disk is asked
     links: "dict[str, bool]" = {}
 
     def a_link(folder: str) -> bool:
         if folder not in links:
-            links[folder] = ignorecase_key(folder) in known and os.path.islink(payload_restore.extended_path(Path(work_tree) / folder))
+            links[folder] = ignorecase_key(folder) in known and os.path.islink(winpaths.extended_path(Path(work_tree) / folder))
         return links[folder]
     return {path for path in listed if any(a_link(path[:at]) for at, sign in enumerate(path) if sign == "/")}
 
@@ -496,12 +493,11 @@ def retyped_to_directory(git_dir: Path, work_tree: Path) -> tuple[list[str], lis
     folder's own files are listed by ``-o`` and the stale pass drops the old file, and a repository among them
     is left to the walk of embedded repositories.
     """
-    from . import payload_restore
     listed = gitrun.git(git_dir, work_tree, ["ls-files", "-z", "-m"], cwd=work_tree).stdout.split("\0")
     folders, repositories, unreadable = [], [], []
     for path in filter(None, listed):
         here = Path(work_tree) / path
-        if os.path.islink(payload_restore.extended_path(here)) or not os.path.isdir(payload_restore.extended_path(here)):
+        if os.path.islink(winpaths.extended_path(here)) or not os.path.isdir(winpaths.extended_path(here)):
             continue
         folders.append(path)
         said = lstat_says(here / ".git")
@@ -521,7 +517,6 @@ def release_links_that_became_files(git_dir: Path, work_tree: Path) -> list[str]
     fuzz, seed 11019).  The entry goes out of the index and ``add`` writes it again as the file it is.
     Returns the paths released.
     """
-    from . import payload_restore
     if gitrun.config_said(git_dir, work_tree, ["--bool", "core.symlinks"], cwd=work_tree).strip() != "false":
         return []
     listing = gitrun.git(git_dir, work_tree, ["ls-files", "-s", "-z"], cwd=work_tree).stdout
@@ -531,8 +526,8 @@ def release_links_that_became_files(git_dir: Path, work_tree: Path) -> list[str]
         if not meta.startswith("120000"):
             continue
         here = Path(work_tree) / path
-        if (os.path.lexists(payload_restore.extended_path(here)) and not os.path.islink(payload_restore.extended_path(here))
-                and not os.path.isdir(payload_restore.extended_path(here))):
+        if (os.path.lexists(winpaths.extended_path(here)) and not os.path.islink(winpaths.extended_path(here))
+                and not os.path.isdir(winpaths.extended_path(here))):
             released.append(path)
     if released:
         index_info = "".join(f"0 {'0' * 40}\t{path}\0" for path in released)
@@ -558,9 +553,8 @@ TypedAnchoredExclude = excludes.TypedAnchoredExclude
 
 def lstat_says(path: Path) -> str:
     """``"there"``, ``"gone"`` or ``"unreadable"``: only the file system saying so makes a file gone."""
-    from . import payload_restore
     try:
-        os.lstat(payload_restore.extended_path(path))
+        os.lstat(winpaths.extended_path(path))
     except (FileNotFoundError, NotADirectoryError) as exc:
         return "unreadable" if getattr(exc, "winerror", None) in (15, 53, 67) else "gone"
     except OSError as exc:
@@ -570,9 +564,8 @@ def lstat_says(path: Path) -> str:
 
 def is_no_folder(path: Path) -> bool:
     """Whether something is there that is not a folder."""
-    from . import payload_restore
     try:
-        return not stat.S_ISDIR(os.lstat(payload_restore.extended_path(path)).st_mode)
+        return not stat.S_ISDIR(os.lstat(winpaths.extended_path(path)).st_mode)
     except OSError:
         return False
 
@@ -595,13 +588,12 @@ def stop_if_unlisted(root: Path, excludes: "list[str] | tuple[str, ...]") -> "Ca
 def links_leaving_the_source(git_dir: Path, work_tree: Path) -> list[str]:
     """Captured symlinks to something outside the source, a folder or a file: the link is stored, nothing under it (a dotfile tree or a monorepo that links a shared file in from elsewhere
     is who this tells; round 12, P3-3: only folders were)."""
-    from . import payload_restore
     inside = os.path.join(os.path.realpath(work_tree), "")
     found: list[str] = []
     for entry in gitrun.git(git_dir, work_tree, ["ls-files", "-s", "-z"], cwd=work_tree).stdout.split("\0"):
         if entry.startswith("120000 "):
             path = entry.split("\t", 1)[1]
-            full = payload_restore.extended_path(work_tree / path)
+            full = winpaths.extended_path(work_tree / path)
             if os.path.exists(full) and not os.path.join(os.path.realpath(work_tree / path), "").startswith(inside):          # a dangling link holds no content: the link is all there is
                 found.append(path)
     return found

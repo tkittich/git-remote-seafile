@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from .. import git_util
+from .. import winpaths
 from . import common
 from . import embedded
 from . import gitrun
@@ -141,8 +142,8 @@ def why_kept(source: Path, rel: str, tracked: "list[str]") -> "str | None":
     if held:
         return held
     name = rel.rsplit("/", 1)[-1].lower()
-    if os.path.isfile(payload_restore.extended_path(source / rel / "pyvenv.cfg")):
-        foreign = virtualenv.foreign_entries(payload_restore.extended_path(source / rel))
+    if os.path.isfile(winpaths.extended_path(source / rel / "pyvenv.cfg")):
+        foreign = virtualenv.foreign_entries(winpaths.extended_path(source / rel))
         if foreign:
             return (f"it holds a pyvenv.cfg and also {', '.join(foreign[:3])}{' ...' if len(foreign) > 3 else ''}, which no virtualenv makes, so it may be a project folder")
         return None
@@ -162,7 +163,7 @@ def _not_bytecode(folder: Path) -> "str | None":
     while stack:
         here = stack.pop()
         try:
-            with os.scandir(payload_restore.extended_path(here)) as entries:
+            with os.scandir(winpaths.extended_path(here)) as entries:
                 for entry in entries:
                     if entry.is_dir(follow_symlinks=False):
                         stack.append(here / entry.name)

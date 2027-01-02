@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
 from ..url import with_url
+from .. import winpaths
 from . import common
 from . import gitrun
 from . import vault_store
@@ -538,7 +539,7 @@ def run_payload_step(
         _clock_offset_once_noted(git_dir, source) if candidates and not dry_run else (0, False)
     )
     try:
-        root_dev: int | None = os.stat(payload_restore.extended_path(source)).st_dev
+        root_dev: int | None = os.stat(winpaths.extended_path(source)).st_dev
     except OSError:
         root_dev = None
     entries, cache_machine = payload_manifest.load_machine_hash_cache(git_dir)

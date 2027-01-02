@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .. import git_util, payload2
+from .. import winpaths
 from ..client import SeafileAPIError
 from ..git_util import delete_scratch, write_atomic
 from . import prewrite
@@ -319,8 +320,8 @@ class Landing:
     is not asked: Windows follows a chain of links at a long path that does not exist yet only in part, and what came back looked harmless (W735)."""
 
     def __init__(self, into: Path) -> None:
-        from . import payload_restore, payload_upload
-        self.root = payload_restore.extended_path(into)
+        from . import payload_upload
+        self.root = winpaths.extended_path(into)
         self.guarded = (".git", payload_upload.PAYLOAD_RESERVED_DIR)
         self.known: "dict[tuple[str, ...], str]" = {(): ""}
 
@@ -418,11 +419,10 @@ def _meeting(staged: "dict[str, bool]", key: "Callable[[str], str]") -> "Callabl
 
 def _spelled_so(work_tree: Path, path: str) -> bool:
     """Whether the disk lists every part of *path* in this spelling: then it is no other name of a staged file, whatever the letters."""
-    from . import payload_restore
     here = work_tree
     try:
         for part in path.split("/"):
-            if unicodedata.normalize("NFC", part) not in {unicodedata.normalize("NFC", name) for name in os.listdir(payload_restore.extended_path(here))}:
+            if unicodedata.normalize("NFC", part) not in {unicodedata.normalize("NFC", name) for name in os.listdir(winpaths.extended_path(here))}:
                 return False
             here /= part
     except OSError:
@@ -437,7 +437,6 @@ def refuse_a_source_that_changed_shape(
 
     A folder replaced by a link in between gave a snapshot with the link *and* the large file behind it, which no restore could write; and a large file that was
     absent while the large ones were read and is back now is in neither list.  Both lists have the disk's spelling; *folded*: git ignores case here, and ``sub`` replaced by a link ``SUB`` is one name (W686); git folds A to Z alone, so for the other letters the disk is asked (W697)."""
-    from . import payload_restore
     listed = gitrun.git(git_dir, work_tree, ["ls-files", "-s", "-z"], cwd=work_tree).stdout.split("\0")
     staged = {path: meta.startswith("160000") for meta, _, path in (entry.partition("\t") for entry in listed if entry)}
     here = {item["path"] for item in manifest["files"]}
@@ -447,7 +446,7 @@ def refuse_a_source_that_changed_shape(
         nearly = _meeting(staged, prewrite.volume_key)
         moved += [path for path in sorted(here) if nearly(path) and not meets(path) and not _spelled_so(work_tree, path)]
     if not dropped_on_purpose:          # ``--payload-skip-changing`` has said which it left out
-        moved += [path for path in sorted(large - here) if not meets(path, below=False) and not os.path.isdir(payload_restore.extended_path(work_tree / path)) and prewrite.lstat_says(work_tree / path) != "gone"]
+        moved += [path for path in sorted(large - here) if not meets(path, below=False) and not os.path.isdir(winpaths.extended_path(work_tree / path)) and prewrite.lstat_says(work_tree / path) != "gone"]
     if moved:
         raise common.SnapshotError(f"{len(moved)} large file(s), or a folder they are in, were being replaced while the run read the tree (first: {moved[0]}); no snapshot was made: run again")
 
@@ -754,7 +753,6 @@ def build_manifest(
     inode change time, so an in-place edit that puts the old mtime back (which
     still moves ``ctime``) is a new file, not a trusted one.
     """
-    from . import payload_restore
     from . import payload_upload
     from .. import units
     entries: list[dict[str, Any]] = []
@@ -864,7 +862,7 @@ def build_manifest(
         try:
             # Looked at again, and the size is that of the bytes read: the walk may be hours old, and it saw a copy that was still growing.  Its size beside this hash was a
             # snapshot that no restore could complete (W672).
-            st = os.lstat(payload_restore.extended_path(source / rel))
+            st = os.lstat(winpaths.extended_path(source / rel))
             if not stat.S_ISREG(st.st_mode):
                 raise FileNotFoundError
             ctime_ns = payload_guards.change_time_ns(source / rel, st)          # before the read: Windows is asked again for it, and a change after the read must not stand beside this hash

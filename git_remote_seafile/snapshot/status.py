@@ -19,10 +19,10 @@ from . import embedded
 from . import mtimes
 from . import payload_manifest
 from . import payload_upload
-from . import payload_restore
 from . import payload_cli
 from . import remote_ops
 from .. import units
+from .. import winpaths
 
 
 # -- status: is my backup current? (read-only) ---------------------------------
@@ -291,7 +291,7 @@ def status_command(
     uncompared = 0
     for path in inventory:
         try:
-            st = os.lstat(payload_restore.extended_path(source / path))
+            st = os.lstat(winpaths.extended_path(source / path))
         except OSError:
             unreadable.append(path)
             continue

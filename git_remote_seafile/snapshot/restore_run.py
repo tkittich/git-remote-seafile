@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from .. import git_util
+from .. import winpaths
 from ..report import local_failure
 from . import common
 from . import gitrun
@@ -174,7 +175,7 @@ def _write_out(repo: Path, rev: str, only: "bytes | None") -> None:
     if len(over) < len(names):
         write(["-u"], [path for path in names if path not in over])
     if over:
-        above = {folder: payload_restore.extended_path(repo / folder) for path in sorted(over) for folder in _folders_above(path) if key(folder) not in files}
+        above = {folder: winpaths.extended_path(repo / folder) for path in sorted(over) for folder in _folders_above(path) if key(folder) not in files}
         stop_at([folder for folder, at in above.items() if os.path.lexists(at) and (os.path.islink(at) or not os.path.isdir(at))])          # with -f git puts its folder in their place
         write(["-u", "-f"], [path for path in names if path in over])
 
@@ -210,7 +211,7 @@ def links_written_as_text(repo: Path, rev: str, mismatched: list[str]) -> list[s
     )
     if setting.stdout.strip() != "false":
         return []
-    return [name for name, target in _links_among(repo, rev, mismatched) if not (on_disk := payload_restore.extended_path(repo / name)).is_symlink() and on_disk.is_file() and target == on_disk.read_bytes()]
+    return [name for name, target in _links_among(repo, rev, mismatched) if not (on_disk := winpaths.extended_path(repo / name)).is_symlink() and on_disk.is_file() and target == on_disk.read_bytes()]
 
 
 def _made_by_windows(repo: Path, links: "list[str]") -> "list[str]":
@@ -222,12 +223,12 @@ def _made_by_windows(repo: Path, links: "list[str]") -> "list[str]":
     try:
         return [link for link in links if _same_link(repo / trial / link, repo / link)]
     finally:
-        git_util.remove_tree(payload_restore.extended_path(repo / trial))
+        git_util.remove_tree(winpaths.extended_path(repo / trial))
 
 
 def _same_link(one: Path, two: Path) -> bool:
     try:
-        return bool(os.readlink(payload_restore.extended_path(one)) == os.readlink(payload_restore.extended_path(two)))
+        return bool(os.readlink(winpaths.extended_path(one)) == os.readlink(winpaths.extended_path(two)))
     except (OSError, ValueError):
         return False
 
@@ -236,7 +237,7 @@ def links_rewritten(repo: Path, rev: str, mismatched: "list[str]") -> "list[str]
     """The *mismatched* links whose target Windows cannot hold as it is: named, and the rest is restored (W803: the restore stopped there, before the first large file)."""
     if os.name != "nt" or not mismatched:
         return []
-    links = [name for name in _link_blobs(repo, rev).keys() & set(mismatched) if payload_restore.extended_path(repo / name).is_symlink()]
+    links = [name for name in _link_blobs(repo, rev).keys() & set(mismatched) if winpaths.extended_path(repo / name).is_symlink()]
     return _made_by_windows(repo, sorted(links)) if links else []
 
 
@@ -306,7 +307,7 @@ def _refuse_to_write_over(repo: Path, rev: str, selection: "restore_only.Selecti
         inside = os.path.relpath(folder, repo).replace(os.sep, "/")
         if inside == ".":
             inside, dirs[:] = "", [name for name in dirs if name != ".git"]
-        ends = [name for name in dirs if os.path.islink(payload_restore.extended_path(Path(folder) / name)) or payload_restore.is_junction(os.path.join(folder, name))]          # the checkout writes through one
+        ends = [name for name in dirs if os.path.islink(winpaths.extended_path(Path(folder) / name)) or payload_restore.is_junction(os.path.join(folder, name))]          # the checkout writes through one
         came += [f"{inside}/{name}" if inside else name for name in (*names, *ends) if name not in _NO_PERSONS_WORK]
     if not came:
         return
@@ -468,7 +469,7 @@ def verify_restore(repo: Path, rev: str, skip: "set[str] | None" = None) -> list
     for link in symlinks:
         link_path = repo / link
         try:
-            actual = os.readlink(payload_restore.extended_path(link_path)).encode("utf-8", errors="surrogateescape")
+            actual = os.readlink(winpaths.extended_path(link_path)).encode("utf-8", errors="surrogateescape")
         except (OSError, ValueError):
             # The entry did not come back as a link at all (the Windows
             # text-file case): that is a difference worth naming.
@@ -504,7 +505,7 @@ def verify_restore(repo: Path, rev: str, skip: "set[str] | None" = None) -> list
         # is reported as one and the rest is still verified; with every path present the
         # failure is real and raised below (review 9fe723f, gemini C1/E2).
         def a_file_there(path: bytes) -> bool:          # a folder under the name is not the file: a file ``BUILD`` beside ``build/`` on Windows stopped the restore (W401)
-            where = payload_restore.extended_path(repo / path.decode("utf-8", errors="surrogateescape"))
+            where = winpaths.extended_path(repo / path.decode("utf-8", errors="surrogateescape"))
             return os.path.lexists(where) and (os.path.islink(where) or not os.path.isdir(where))
 
         here = [(path, sha) for path, sha in zip(paths, expected, strict=True) if a_file_there(path)]
@@ -628,7 +629,7 @@ class _OwnClone:
     def __init__(self, into: Path) -> None:
         self.mark = secrets.token_hex(16)
         self.whole = False          # every file asked for is there and proved: only the last words are left
-        self._git = payload_restore.extended_path(into / ".git")
+        self._git = winpaths.extended_path(into / ".git")
         self._seen: "tuple[int, int] | None" = None
         self._held: "int | None" = None
 
@@ -1111,7 +1112,7 @@ def _remove_tree(path: Path) -> None:
     def writable(func: Any, name: str, _exc: Any) -> None:
         os.chmod(name, stat.S_IWRITE)
         func(name)
-    shutil.rmtree(payload_restore.extended_path(path), onerror=writable)
+    shutil.rmtree(winpaths.extended_path(path), onerror=writable)
 
 
 def restore_drill(

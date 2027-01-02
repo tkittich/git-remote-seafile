@@ -3961,7 +3961,7 @@ class AutoRepackTests(_SnapshotFixture):
         """W756: the prune of a killed run goes on by itself, and deleted what the next run had just written."""
         self.assertEqual(self.snapshot()[0], 0)
         git_dir = self.vault / ".git"
-        record = git_dir / snap.gitrun.DELETER
+        record = git_dir / snap.common.DELETER
         seen: "list[tuple[str, bool]]" = []
         real = snap.gitrun.children.Child.result
 
@@ -3974,7 +3974,7 @@ class AutoRepackTests(_SnapshotFixture):
         write = pathlib.Path.write_text
 
         def write_text(path, data, *args, **kwargs):
-            if path.name == snap.gitrun.DELETER:
+            if path.name == snap.common.DELETER:
                 written.append(data)
             return write(path, data, *args, **kwargs)
 
@@ -4891,7 +4891,8 @@ class IncrementalStagingTests(_SnapshotFixture):
             return real(path)
         (self.code / "d").mkdir()
         (self.code / "d" / "new.txt").write_bytes(b"n")
-        with unittest.mock.patch.object(snap.payload_restore, "extended_path", recording):
+        from git_remote_seafile import winpaths
+        with unittest.mock.patch.object(winpaths, "extended_path", recording):
             got = snap.spell_like_index(["D/new.txt"], ["d/x.txt"], self.code)
         self.assertEqual(got, ["d/new.txt"])
         self.assertTrue(any(str(p).endswith("new.txt") for p in seen), seen)
@@ -5060,7 +5061,8 @@ class IncrementalStagingTests(_SnapshotFixture):
         def recording(path):
             seen.append(path)
             return real(path)
-        with unittest.mock.patch.object(snap.payload_restore, "extended_path", recording):
+        from git_remote_seafile import winpaths
+        with unittest.mock.patch.object(winpaths, "extended_path", recording):
             skipped = snap.payload_skip_matcher(self.code, [nfd])
             self.assertTrue(skipped(nfd))          # exact: no stat needed
             skipped(nfc)

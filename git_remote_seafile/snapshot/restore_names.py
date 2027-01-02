@@ -11,6 +11,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any, Callable
 
+from .. import winpaths
 from . import common
 from . import gitrun
 from . import payload_manifest
@@ -208,7 +209,7 @@ def names_on_disk(repo: Path) -> "set[str] | None":
     def fail(error: OSError) -> None:
         raise error  # os.walk skips a folder it cannot read; here that would read as "every name is missing"
 
-    if not payload_restore.extended_path(repo).is_dir():      # past 260 characters a plain is_dir answers False
+    if not winpaths.extended_path(repo).is_dir():      # past 260 characters a plain is_dir answers False
         return None
     # In bytes off Windows, like the probe: a ``str`` walk of a folder holding ``café`` under an
     # ASCII filesystem encoding lists ``caf\udcc3\udca9`` while the snapshot's names are decoded
@@ -236,7 +237,7 @@ def names_on_disk(repo: Path) -> "set[str] | None":
 
 def _islink(path: Any) -> bool:
     """``os.path.islink`` that reaches past 260 characters on Windows (a ``str`` path only)."""
-    return os.path.islink(payload_restore.extended_path(Path(path)) if isinstance(path, str) else path)
+    return os.path.islink(winpaths.extended_path(Path(path)) if isinstance(path, str) else path)
 
 
 def classify_missing_names(

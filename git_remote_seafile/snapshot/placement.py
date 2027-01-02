@@ -12,8 +12,8 @@ from typing import TYPE_CHECKING, Any
 
 from . import vault_store
 from . import payload_upload
-from . import payload_restore
 from .. import units
+from .. import winpaths
 
 if TYPE_CHECKING:
     from ..client import SeafileClient
@@ -74,7 +74,7 @@ def measure_deflate_mibs(source: Path, band: list[tuple[int, float, str]]) -> fl
     spent = 0.0
     for _size, _ratio, rel in band[::step][:_DEFLATE_PROBE_FILES]:
         try:
-            with open(payload_restore.extended_path(source / rel), "rb") as fh:
+            with open(winpaths.extended_path(source / rel), "rb") as fh:
                 chunk = fh.read(payload_upload._AUTO_SAMPLE_CHUNK)
         except OSError:
             continue

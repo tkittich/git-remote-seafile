@@ -10,6 +10,7 @@ import unicodedata
 from pathlib import Path
 
 from .. import git_util
+from .. import winpaths
 from . import common
 from . import gitrun
 
@@ -331,7 +332,6 @@ def _stored_with_another_size(git_dir: Path, source: Path) -> "tuple[list[str], 
     """The staged files whose stored bytes are not as many as the file on the disk: a converted line ending, a git-lfs pointer, or simply a file that changed since (staging reads that one
     anyway).  Sizes only, so no file is opened: dropping the whole index instead made a large vault read for longer than the stall limit allows, and one locked file stop every run.
     The second answer is whether every file could be looked at."""
-    from . import payload_restore
 
     staged: "dict[str, str]" = {}
     for record in gitrun.git(git_dir, source, ["ls-files", "-s", "-z"], cwd=source).stdout.split("\0"):
@@ -349,7 +349,7 @@ def _stored_with_another_size(git_dir: Path, source: Path) -> "tuple[list[str], 
     found, all_seen = [], True
     for path, sha in staged.items():
         try:
-            size = os.lstat(payload_restore.extended_path(source / path)).st_size
+            size = os.lstat(winpaths.extended_path(source / path)).st_size
         except (FileNotFoundError, NotADirectoryError, ValueError):          # deleted meanwhile, or the tool's own record, which no file on the disk holds
             continue
         except OSError:          # a folder that cannot be entered now: nothing is known of this file, so the check is not done yet
@@ -418,7 +418,6 @@ def source_folds_case(source: Path, limit: int = 64, max_folders: int = 2000) ->
     nothing, the vault kept ``core.ignorecase=true`` and one file of every case pair was left
     out with exit 0 (review dfd2269, fable-G1.1).
     """
-    from . import payload_restore
     folders = [source]
     seen = 0
     listed = 0
@@ -446,11 +445,11 @@ def source_folds_case(source: Path, limit: int = 64, max_folders: int = 2000) ->
             # is tried; the old catch-all set ``core.ignorecase=false`` on a folding source and
             # flipped it back on the next quiet run (review 9fe723f, fable-G1.2).
             try:
-                mine = os.lstat(payload_restore.extended_path(Path(entry.path)))
+                mine = os.lstat(winpaths.extended_path(Path(entry.path)))
             except OSError:
                 continue
             try:
-                theirs = os.lstat(payload_restore.extended_path(folder / flipped))
+                theirs = os.lstat(winpaths.extended_path(folder / flipped))
             except FileNotFoundError:
                 return False
             except OSError:
@@ -491,7 +490,7 @@ def folder_with_case_pair(source: Path, excludes: "list[str] | tuple[str, ...]" 
                 return rel.rstrip("/") or ".", names[key], name
             if is_dir:
                 try:     # a junction is not followed, as git does not follow it
-                    if git_util.leads_elsewhere(os.lstat(payload_restore.extended_path(Path(dirpath, name)))):
+                    if git_util.leads_elsewhere(os.lstat(winpaths.extended_path(Path(dirpath, name)))):
                         continue
                 except OSError as exc:
                     unlisted(OSError(exc.errno, exc.strerror, os.path.join(dirpath, name)))
