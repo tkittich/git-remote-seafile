@@ -49,4 +49,4 @@ if os.name == "nt":
     os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
     os.environ["PATH"] = os.pathsep.join(entry for entry in os.environ.get("PATH", "").split(os.pathsep) if entry.strip(' "'))
 
-__version__ = "0.12.1"
+__version__ = "0.13.0"

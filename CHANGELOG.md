@@ -5,6 +5,17 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.0] - 2027-01-02
+
+### Breaking changes (`git seafile-snapshot`)
+- **Removed 9 deprecated options** (`--no-object-compression`, `--record-mtimes`, `--no-record-mtimes`, `--rebuild-index`, `--payload-rehash`, `--source`, `--code-remote`, `--payload-min-size`, `--payload-auto-ratio`): each now exits with code 2 naming its replacement (see [UPGRADING.md](UPGRADING.md#coming-from-012)). Existing vaults keep honoring remembered `snapshot.payload`, `snapshot.payloadratio`, `snapshot.mtimes=0`, and `snapshot.coderemote` settings, and a fresh vault joining an existing remote adopts its payload rule and auto cut-off automatically.
+- **No repository or `sfblob` format change:** installations on `0.12.x` need no `upgrade` step; just reinstall.
+
+### Fixed and changed
+- **Safety & reliability:** `sfblob get` refuses to write a stored `.sfblob` root marker (including inside named folders); `sfblob root --dry-run` validates paths and conflicts identically to a real run without writing; `login` (`gitcred.forgets_by_itself`) recognizes per-host `credential.*.helper` cache helpers, empty-reset lines, and full paths to `git-credential-cache`; `winpaths.to_extended` normalizes forward slashes before adding `\\?\`.
+- **Architecture & internal consolidation:** reduced cross-part imports (`CROSSINGS` 23 → 4) and import cycles (`GROUPS` `[35, 5, 4, 2]` → `[24, 5, 4, 4, 2, 2]`) via shared `climb`, `winpaths`, `filelock`, `fileplace`, `quota`, `excludes`, `object_repair`, and `payload2` wholeness helpers; introduced 3-valued `Answer` (`Present | Absent | Unknown` via `probe_folder` / `probe_file`), `TypedPath` value objects, single-pass `first_run` walk, and unified `LfsConfig`.
+- **Docs & tooling:** rewrote [README.md](README.md) and [LIMITATIONS.md](LIMITATIONS.md), and updated all user guides ([UPGRADING.md](UPGRADING.md), [USER_GUIDE.md](USER_GUIDE.md), [SNAPSHOT_GUIDE.md](SNAPSHOT_GUIDE.md), [SFBLOB_GUIDE.md](SFBLOB_GUIDE.md), [SECURITY.md](SECURITY.md), [AUTOMATION.md](AUTOMATION.md)) for `0.13` and ease of use; added `tools/mutate_sweep.py --changed`, concurrent 2-writer Docker CE/Pro probe, `random_machines.py` history reducer, and parallelized Docker drills (`tools/drills.py`, `tools/upgrade_matrix.py`).
+
 ## [0.12.1] - 2027-01-01
 
 ### Fixed and changed
@@ -2896,6 +2907,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
+[0.13.0]: https://github.com/tkittich/git-remote-seafile/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/tkittich/git-remote-seafile/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.25...v0.12.0
 [0.12.0rc12]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc11...0.12.0rc12
