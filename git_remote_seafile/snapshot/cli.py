@@ -24,7 +24,6 @@ from . import lock
 from . import branches
 from . import stage
 from . import embedded
-from . import payload_guards
 from . import mtimes
 from . import payload_upload
 from . import payload_cli
@@ -70,7 +69,7 @@ def main(argv: list[str] | None = None) -> int:
         # (gemini-4-hydrogen-E5: it was empty).
         if exc.code == 2 and any(a == "--json" or (len(a) > 3 and "--json".startswith(a)) for a in raw):
             print(json.dumps({
-                "schema": 1, "tool": "git-seafile-snapshot", "version": payload_guards.tool_version(), "mode": "snapshot",
+                "schema": 1, "tool": "git-seafile-snapshot", "version": common.tool_version(), "mode": "snapshot",
                 "status": "failed", "exit_code": runreport.EXIT_USAGE, "seconds": 0.0, "warnings": [],
                 "error": "the command line was wrong (see stderr)", "result": {},
             }, sort_keys=True), flush=True)

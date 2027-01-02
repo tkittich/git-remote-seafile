@@ -327,7 +327,7 @@ def payload_store_line(remote: str) -> str:
 
 def _refuse_an_old_format(client: "SeafileClient", rid: str, base: str, remote: str) -> None:
     from .. import doctor2, repolog, upgrade2
-    base = payload_upload.repo_of(base)          # what `payload_location` gave is its payload folder
+    base = common.repo_of(base)          # what `payload_location` gave is its payload folder
     try:
         begun = repolog.read_head(client, rid, base) is not None
         if not begun and (taken := doctor2.taken_here(client, rid, base)):

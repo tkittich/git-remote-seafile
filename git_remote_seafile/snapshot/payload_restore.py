@@ -111,7 +111,7 @@ def live_paths(client: SeafileClient, rid: str, base: str, sha: str) -> "list[st
     run = payload_upload._session(client, rid, base)
     if run.head is None:
         return [f"{base}/objects/{sha[:2]}/{sha}"]
-    return [payload2.object_path(payload_upload.repo_of(base), name) for name in run.names_for(sha)]
+    return [payload2.object_path(common.repo_of(base), name) for name in run.names_for(sha)]
 
 
 def unless_unread(client: SeafileClient, rid: str, base: str, why: "str | None") -> "str | None":
@@ -127,7 +127,7 @@ def candidate_paths(client: SeafileClient, rid: str, base: str, sha: str) -> "li
     """
     from git_remote_seafile import payload2
     run = payload_upload._session(client, rid, base)
-    repo = payload_upload.repo_of(base)
+    repo = common.repo_of(base)
     live = run.names_for(sha)
     paths = [payload2.object_path(repo, name) for name in live]
     # Then a copy a cleanup took out of use (kept a month), and the old layout's place: a restore takes whatever still holds the bytes.

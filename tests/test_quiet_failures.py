@@ -67,7 +67,7 @@ REVIEWED: dict[tuple[str, str], tuple[int, str]] = {
     ("snapshot/payload_guards.py", "_write_json_marker"): (1, REPORTED),
     ("snapshot/payload_guards.py", "change_time_ns"): (1, FALLBACK),
     ("snapshot/payload_guards.py", "quota_note"): (1, ADVICE),
-    ("snapshot/payload_guards.py", "tool_version"): (1, ADVICE),
+    ("snapshot/common.py", "tool_version"): (1, ADVICE),
     ("snapshot/payload_upload.py", "one"): (1, CLEANUP),
     ("snapshot/payload_cli.py", "payload_store_line"): (1, ADVICE),
     ("snapshot/remote_ops.py", "_place"): (1, FALLBACK),

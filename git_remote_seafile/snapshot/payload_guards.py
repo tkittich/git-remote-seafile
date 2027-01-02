@@ -40,17 +40,9 @@ PAYLOAD_MIN_TOOL = "0.9.0"
 _VERIFIED_NAME = "verified.json"
 
 
-def tool_version() -> str:
-    try:
-        from git_remote_seafile import __version__
-    except Exception:  # a copy of this file run on its own
-        return "unknown"
-    return str(__version__)
-
-
 def with_tool_trailer(message: str) -> str:
     """The snapshot message with the writing tool's version as a git trailer."""
-    return f"{message.rstrip()}\n\n{TOOL_TRAILER}: {tool_version()}\n"
+    return f"{message.rstrip()}\n\n{TOOL_TRAILER}: {common.tool_version()}\n"
 
 
 def tool_of_commit(git_dir: Path, work_tree: Path, rev: str | None) -> str | None:
@@ -67,7 +59,7 @@ def tool_of_commit(git_dir: Path, work_tree: Path, rev: str | None) -> str | Non
 
 def warn_if_newer_tool(git_dir: Path, work_tree: Path, rev: str | None) -> None:
     """Say so when the snapshot this run builds on was written by a newer tool."""
-    theirs, ours = tool_of_commit(git_dir, work_tree, rev), tool_version()
+    theirs, ours = tool_of_commit(git_dir, work_tree, rev), common.tool_version()
     a, b = later.version_tuple(theirs), later.version_tuple(ours)
     if a is not None and b is not None and a > b:
         print(
@@ -84,7 +76,7 @@ def check_min_tool(manifest: dict[str, Any], where: str) -> None:
     needed = manifest.get("min_git_remote_seafile")
     if later.asks_for_newer(needed):
         raise common.SnapshotError(
-            f"{where} needs git-remote-seafile {needed} or newer (this is {tool_version()}). "
+            f"{where} needs git-remote-seafile {needed} or newer (this is {common.tool_version()}). "
             "Upgrade it before restoring or running retention"
         )
 
@@ -237,8 +229,7 @@ def verification_note(client: SeafileClient, rid: str, base: str) -> str:
 def lost_note(client: SeafileClient, rid: str, base: str) -> str:
     """One line when the repository records large files as lost (3.4), else ``""``: the person must not learn it only from a failed restore."""
     from git_remote_seafile import payload2
-    from . import payload_upload
-    lost = payload2.session(client, rid, payload_upload.repo_of(base)).lost
+    lost = payload2.session(client, rid, common.repo_of(base)).lost
     if not lost:
         return ""
     return (f"Warning: the repository records {len(lost)} large file(s) as lost (no copy was left when a snapshot that names them was pushed; "

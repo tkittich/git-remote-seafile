@@ -36,3 +36,16 @@ def package_errors() -> "tuple[type[Exception], ...]":
 
     from .. import client_base, fence2, repolog, upgrade2
     return (SnapshotError, client_base.SeafileAPIError, client_base.SeafileAuthError, repolog.LogError, upgrade2.UpgradeError, fence2.WorkWaiting, requests.RequestException)
+
+
+def repo_of(base: str) -> str:
+    """The repository's path, from the payload folder's path that ``payload_location`` gives."""
+    return base[: -len("/payload")] if base.endswith("/payload") else base
+
+
+def tool_version() -> str:
+    try:
+        from git_remote_seafile import __version__
+    except Exception:  # a copy of this file run on its own
+        return "unknown"
+    return str(__version__)

@@ -10,7 +10,7 @@ from typing import Any, Callable
 
 from ..report import CommandReport
 from ..url import with_url
-from . import payload_guards
+from . import common
 
 
 # -- Run report: exit-code classes and --json (SNAPSHOT.md, "Exit codes and --json") ----
@@ -129,7 +129,7 @@ def run_reported(
             document = {
                 "schema": 1,
                 "tool": "git-seafile-snapshot",
-                "version": payload_guards.tool_version(),
+                "version": common.tool_version(),
                 "mode": run_mode(args),
                 "status": status,
                 "exit_code": rc,

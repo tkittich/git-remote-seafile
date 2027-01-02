@@ -140,11 +140,6 @@ def payload_location(remote: str) -> tuple[str, str, str | None]:
     return parsed.library_name, parsed.repo_path.rstrip("/") + "/payload", parsed.server_url
 
 
-def repo_of(base: str) -> str:
-    """The repository's path, from the payload folder's path that :func:`payload_location` gives."""
-    return base[: -len("/payload")] if base.endswith("/payload") else base
-
-
 class Repository(NamedTuple):
     """The repository a ``seafile://`` remote names, opened: the one place that turns an address into a client, a library and a folder."""
 
@@ -164,12 +159,12 @@ def open_repository(remote: str) -> Repository:
     library, payload, server_url = payload_location(remote)
     client = _api(lambda: _open_client(server_url), "opening the Seafile client")
     rid = _api(lambda: client.get_repo_id(library), f"finding library {library!r}")
-    return Repository(client, rid, repo_of(payload), payload, server_url)
+    return Repository(client, rid, common.repo_of(payload), payload, server_url)
 
 
 def _session(client: SeafileClient, rid: str, base: str) -> "payload2.Session":
     from git_remote_seafile import payload2
-    return _api(lambda: payload2.session(client, rid, repo_of(base)), "reading the repository's large-file index")
+    return _api(lambda: payload2.session(client, rid, common.repo_of(base)), "reading the repository's large-file index")
 
 
 def _open_client(server_url: str | None) -> SeafileClient:
@@ -379,7 +374,7 @@ def _remote_objects(client: SeafileClient, rid: str, base: str, shas: "set[str] 
     """
     wanted: dict[str, "int | None"] = {sha: (shas[sha] if isinstance(shas, dict) else None) for sha in shas}
     session = _session(client, rid, base)
-    return _api(lambda: session.held(wanted), f"listing {repo_of(base)}/payload2")
+    return _api(lambda: session.held(wanted), f"listing {common.repo_of(base)}/payload2")
 
 
 def _unchanged(source: Path, rel: str, size: int, mtime_ns: int) -> bool:
@@ -422,7 +417,7 @@ def _progress_line(done: int, total: int, elapsed: float, verb: str = "uploaded"
 def _require_writable(client: SeafileClient, rid: str, base: str) -> None:
     """A repository written by a newer version is only read: nothing is uploaded into it (the push that follows would be refused and the upload left behind)."""
     from git_remote_seafile import repolog
-    _api(lambda: repolog.writer_head(client, rid, repo_of(base)), "checking that the repository can be written")
+    _api(lambda: repolog.writer_head(client, rid, common.repo_of(base)), "checking that the repository can be written")
 
 
 def _upload_all(
@@ -460,7 +455,7 @@ def _upload_all(
         _require_writable(client, rid, base)
     from git_remote_seafile import payload2
     from .. import units
-    repo = repo_of(base)
+    repo = common.repo_of(base)
     run = _session(client, rid, base)
     if gone := _api(lambda: run.deleted_folder(set(todo)), "looking for the folders of the large files"):
         raise common.SnapshotError(f"{gone}, then run the same command again; nothing was uploaded")
@@ -734,7 +729,7 @@ def end_of_push(address: str = "") -> None:
 def _unlisted_paths(client: SeafileClient, rid: str, base: str, sha: str) -> "list[str]":
     """Uploads of this object that no index lists: what a push that failed, or a run that was killed, left behind.  Trusted, like any copy, only once its bytes hash right."""
     from git_remote_seafile import payload2
-    repo = repo_of(base)
+    repo = common.repo_of(base)
     entries = _api(lambda: client.list_dir(rid, f"{repo}/payload2/{sha[:2]}", fresh=True), "looking for an unlisted copy")
     names = sorted(str(e.get("name")) for e in entries if e.get("type") != "dir")
     return [payload2.object_path(repo, n) for n in names if (payload2.parse_name(n) or ("", 0))[0] == sha]
@@ -745,7 +740,7 @@ def _list_where_it_is(client: SeafileClient, rid: str, base: str, sha: str, size
     log's floor, which the sweep may be deleting."""
     from git_remote_seafile import payload2, repolog
     from . import payload_restore
-    repo = repo_of(base)
+    repo = common.repo_of(base)
     head = _api(lambda: repolog.writer_head(client, rid, repo), "reading the repository's log")
     floor = 0 if head is None else head.state.floor
     # never a name an index lists or a cleanup retired: a retired one is on its way to being deleted
