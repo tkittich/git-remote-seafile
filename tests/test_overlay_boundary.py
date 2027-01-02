@@ -3,6 +3,7 @@ again"), prints one JSON document when asked, and never a traceback."""
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import sys
 import unittest
@@ -125,13 +126,21 @@ class LostConnection(_Cli):
         self.write("docs/locked.txt", b"held by another program")
         real = pathlib.Path.open
         builtin = open
+        real_os_open = os.open
 
         def held(path, *a, **k):
             if str(path).endswith("locked.txt"):
                 raise PermissionError(13, "The process cannot access the file because it is being used by another process", str(path))
             return builtin(path, *a, **k)
 
-        with mock.patch("builtins.open", held), mock.patch.object(pathlib.Path, "open", lambda p, *a, **k: held(p) if str(p).endswith("locked.txt") else real(p, *a, **k)):
+        def held_os_open(path, *a, **k):
+            if str(path).endswith("locked.txt"):
+                raise PermissionError(13, "The process cannot access the file because it is being used by another process", str(path))
+            return real_os_open(path, *a, **k)
+
+        with mock.patch("builtins.open", held), \
+                mock.patch.object(os, "open", held_os_open), \
+                mock.patch.object(pathlib.Path, "open", lambda p, *a, **k: held(p) if str(p).endswith("locked.txt") else real(p, *a, **k)):
             code, out, _err = self.sf("put", "docs", "--json")
         document = json.loads(out)
         self.assertEqual((code, document["ok"]), (1, False), out)
