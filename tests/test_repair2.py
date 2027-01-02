@@ -999,6 +999,22 @@ class Repair2Tests(unittest.TestCase):
         self.assertEqual(done.returncode, 1, "a branch that still cannot be read is not a success")
         self.assertTrue(self.head().state.broken)
 
+    def test_r01_repair_uploads_pack_even_if_scandir_fails_on_staging(self):
+        self.lose_the_newest_pack()
+        real_glob = pathlib.Path.glob
+
+        def broken_glob(self_path, pattern):
+            if "grs-repair-" in str(self_path):
+                raise PermissionError(13, "denied")
+            return real_glob(self_path, pattern)
+
+        with patch.object(pathlib.Path, "glob", broken_glob):
+            self.in_the_clone()
+        self.assertEqual(self.head().state.broken, ())
+        dst = self.work / f"clone-r01-{self.tag}"
+        run_git(["clone", URL, str(dst)], self.work, self.env)
+        self.assertEqual(run_git(["rev-parse", "HEAD"], dst, self.env).stdout.strip(), run_git(["rev-parse", "main"], self.src, self.env).stdout.strip())
+
     def test_it_needs_a_repository_in_format_2(self):
         done = run_helper(["repair", "seafile://testlib/nothing-here"], self.src, self.env, check=False)
         self.assertNotEqual(done.returncode, 0)

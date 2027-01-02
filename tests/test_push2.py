@@ -647,6 +647,74 @@ class UnreliableServerTests(PushCase):
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("put back to an earlier state", done.stderr)
 
+    def test_r01_a_failed_scandir_on_staging_still_publishes_all_packs(self):
+        real_glob = pathlib.Path.glob
+
+        def broken_glob(self_path, pattern):
+            if "grs-push-" in str(self_path):
+                raise PermissionError(13, "denied")
+            return real_glob(self_path, pattern)
+
+        helper = type("H", (), {
+            "client": self.client,
+            "repo_id": self.rid,
+            "repo_path": REPO,
+            "atomic": False,
+            "cas_expect": {},
+            "push_options": [],
+            "_advertised": None,
+            "_log": None,
+            "_log_read": False,
+            "_full_path": lambda _self, p: f"{REPO}/{p}",
+            "_split_spec": lambda _self, s: (False, s.split(":")[0], s.split(":")[1]),
+            "_spec_destination": lambda _self, s: s.split(":")[1],
+        })()
+        reported: set[str] = set()
+        errors: list[tuple[str, object]] = []
+        os.chdir(self.src)
+        self.addCleanup(os.chdir, REPO_ROOT)
+        with patch.object(pathlib.Path, "glob", broken_glob):
+            push2.push(helper, ["refs/heads/main:refs/heads/main"], reported, lambda d, e: errors.append((d, e)))
+        self.assertEqual(errors, [])
+        self.assertTrue(self.head().state.packs, "pack must be uploaded without scanning staging")
+
+    def test_r02_a_retry_after_remote_change_keeps_the_initial_local_commit(self):
+        self.push("origin", "main:refs/heads/feature")
+        commit_file(self.src, "b.txt", "two\n", "commit B", self.env)
+        b_sha = self.sha("main")
+
+        def mutate_meanwhile():
+            commit_file(self.src, "c.txt", "three\n", "commit C", self.env)
+            repolog.commit(
+                self.client, self.rid, REPO,
+                lambda s: replace(s, refs={k: v for k, v in s.refs.items() if k != "refs/heads/feature"}),
+                started_from=repolog.start_of(self.head()),
+            )
+
+        self.during_pack_upload(mutate_meanwhile)
+        done = self.push("origin", "main:main", check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.head().state.refs["refs/heads/main"], b_sha)
+
+    def test_r03_a_retry_does_not_write_a_ref_already_reported_as_refused(self):
+        self.push("origin", "main:refs/heads/feature")
+        commit_file(self.src, "b.txt", "two\n", "commit B", self.env)
+        b_sha = self.sha("main")
+
+        def drop_feature():
+            repolog.commit(
+                self.client, self.rid, REPO,
+                lambda s: replace(s, refs={k: v for k, v in s.refs.items() if k != "refs/heads/feature"}),
+                started_from=repolog.start_of(self.head()),
+            )
+
+        self.during_pack_upload(drop_feature)
+        done = self.push("origin", "main:main", "main:feature/new", check=False)
+        self.assertNotEqual(done.returncode, 0)
+        refs = self.head().state.refs
+        self.assertEqual(refs["refs/heads/main"], b_sha)
+        self.assertNotIn("refs/heads/feature/new", refs)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -16,7 +16,7 @@ from typing import Any, Callable, Iterable
 from . import fence2, lists2, numbering, payload2, push2, remote2, repolog
 from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient
 from . import git_util
-from .git_util import create_packfile, get_git_dir, remove_tree, run_git, run_git_checked
+from .git_util import get_git_dir, remove_tree, run_git, run_git_checked
 from .listing import Absent, agreed_entries, file_sizes, judged, listed_size, Present, probe_folder, Unknown
 from .leftovers import leftover_folders, packs_left_in
 from .packs import is_valid_pack_name
@@ -508,8 +508,9 @@ def _from_retired(client: SeafileClient, repo_id: str, base: str, state: repolog
     invalid.update(salvage.not_a_commit({n: state.refs[n] for n in fixed}))
     out = tmp / "from-retired"
     out.mkdir()
-    run_git_checked([*git_util.inside(salvage.bare), "pack-objects", str(out / "pack"), *([f"--max-pack-size={max_pack_bytes}"] if max_pack_bytes else [])], salvage.env, input="".join(f"{o}\n" for o in sorted(needed - have)), capture_output=True, text=True)
-    packs = [push2.upload_pack(client, repo_id, folder, p, p.with_suffix(".idx"), p.name[len("pack-"):-len(".pack")], head.top + 1) for p in sorted(out.glob("pack-*.pack"))]
+    packed = run_git_checked([*git_util.inside(salvage.bare), "pack-objects", str(out / "pack"), *([f"--max-pack-size={max_pack_bytes}"] if max_pack_bytes else [])], salvage.env, input="".join(f"{o}\n" for o in sorted(needed - have)), capture_output=True, text=True)
+    packs = [push2.upload_pack(client, repo_id, folder, p, p.with_suffix(".idx"), p.name[len("pack-"):-len(".pack")], head.top + 1)
+             for p in git_util.pack_paths_from_output(out, packed.stdout)]
     say(f"Took the missing objects of {len(fixed)} ref(s) from packfiles that were no longer in use.")
     return fixed, packs
 
@@ -721,8 +722,8 @@ def _look_and_repair(client: SeafileClient, repo_id: str, repo_path: str, run: _
         if needed - have:
             staging = git_util.new_scratch("grs-repair-", str(git_dir))
             try:
-                create_packfile(sorted(needed - have), staged_dir=staging, max_pack_bytes=max_pack_bytes)
-                new_packs += _store_packs(client, repo_id, base, sorted(staging.glob("pack-*.pack")), head.top + 1, folder_gone)
+                made = git_util.create_packfiles(sorted(needed - have), staged_dir=staging, max_pack_bytes=max_pack_bytes)
+                new_packs += _store_packs(client, repo_id, base, [p for _s, p, _i in made], head.top + 1, folder_gone)
             finally:
                 remove_tree(staging)
         if folder_gone and new_packs:          # the folder is there again, so the placeholder that keeps old versions out no longer hides anything: before the entry, or a failure would follow a finished repair

@@ -1064,17 +1064,34 @@ def get_objects_to_push(local_sha: list[str] | str, exclude_shas: list[str] | st
     return objects
 
 
-def _generate_pack_in_dir(
+def pack_paths_from_output(out_dir: Path, stdout: str, *, expected_nonempty: bool = True) -> list[Path]:
+    """Validate and return ``pack-<sha>.pack`` paths from ``git pack-objects`` stdout."""
+    hashes = [h for h in stdout.split() if h]
+    if expected_nonempty and not hashes:
+        raise GitError("git pack-objects produced no packfiles")
+    packs: list[Path] = []
+    for pack_sha in hashes:
+        pack_file = out_dir / f"pack-{pack_sha}.pack"
+        idx_file = out_dir / f"pack-{pack_sha}.idx"
+        if not pack_file.is_file():
+            raise GitError(f"Expected packfile not created: {pack_file}")
+        if not idx_file.is_file():
+            _, err, code = run_git(["index-pack", "-o", str(idx_file), str(pack_file)])
+            if code != 0:
+                err_msg = err.decode("utf-8", errors="replace").strip()
+                raise GitError(f"git index-pack failed: {err_msg}")
+        if not idx_file.is_file():
+            raise GitError(f"Expected pack index not created: {idx_file}")
+        packs.append(pack_file)
+    return packs
+
+
+def _generate_packs_in_dir(
     tmp_dir: Path,
     object_shas: list[str],
     max_pack_bytes: int | None = None,
-) -> tuple[str, Path, Path]:
-    """Helper to generate packfile and index in a target directory.
-
-    With *max_pack_bytes* git may write several packs (each self-contained, no
-    deltas across them); the first one's name is returned and the others sit
-    beside it in *tmp_dir* for the caller to find.
-    """
+) -> list[tuple[str, Path, Path]]:
+    """Helper to generate packfile(s) and index(es) in a target directory."""
     tmp_dir.mkdir(parents=True, exist_ok=True)
     pack_prefix = tmp_dir / "pack"
 
@@ -1096,22 +1113,31 @@ def _generate_pack_in_dir(
         err_msg = err.decode("utf-8", errors="replace").strip()
         raise GitError(f"git pack-objects failed: {err_msg}")
 
-    # One hash per pack written, in order; the first names the one returned.
-    pack_sha = (out.decode("utf-8").split() or [""])[0]
-    pack_file = tmp_dir / f"pack-{pack_sha}.pack"
-    idx_file = tmp_dir / f"pack-{pack_sha}.idx"
+    packs = pack_paths_from_output(tmp_dir, out.decode("utf-8", errors="replace"), expected_nonempty=True)
+    return [
+        (p.name[len("pack-"):-len(".pack")], p, p.with_suffix(".idx"))
+        for p in packs
+    ]
 
-    if not pack_file.is_file():
-        raise GitError(f"Expected packfile not created: {pack_file}")
 
-    # If .idx was not automatically generated, create it
-    if not idx_file.is_file():
-        _, err, code = run_git(["index-pack", "-o", str(idx_file), str(pack_file)])
-        if code != 0:
-            err_msg = err.decode("utf-8", errors="replace").strip()
-            raise GitError(f"git index-pack failed: {err_msg}")
+def _generate_pack_in_dir(
+    tmp_dir: Path,
+    object_shas: list[str],
+    max_pack_bytes: int | None = None,
+) -> tuple[str, Path, Path]:
+    """Helper to generate packfile and index in a target directory."""
+    return _generate_packs_in_dir(tmp_dir, object_shas, max_pack_bytes)[0]
 
-    return pack_sha, pack_file, idx_file
+
+def create_packfiles(
+    object_shas: list[str],
+    staged_dir: Path | str,
+    max_pack_bytes: int | None = None,
+) -> list[tuple[str, Path, Path]]:
+    """Generate ``(pack_sha, pack_path, idx_path)`` for every pack written by ``git pack-objects``."""
+    if not object_shas:
+        return []
+    return _generate_packs_in_dir(Path(staged_dir), object_shas, max_pack_bytes)
 
 
 def create_packfile(

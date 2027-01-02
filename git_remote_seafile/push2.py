@@ -22,7 +22,7 @@ from .client import SeafileAPIError, UploadCorruptedError, status_of
 from .config import remote_cap_key
 from .diagnose import MIB, PACK_HEADROOM, size_refusal, split_cap_bytes
 from .git_util import (
-    HEX_SHA_RE, GitError, GitStopped, create_packfile, filter_existing_objects, get_git_dir, get_objects_to_push, is_ancestor, push_staging, remove_tree, rev_parse,
+    HEX_SHA_RE, GitError, GitStopped, create_packfiles, filter_existing_objects, get_git_dir, get_objects_to_push, is_ancestor, push_staging, remove_tree, rev_parse,
     run_git,
 )
 from .listing import file_sizes
@@ -87,7 +87,8 @@ def _clashing_ref(name: str, refs: "dict[str, str]") -> "str | None":
     return None
 
 
-def _decide(helper: Any, state: "repolog.State | None", specs: list[str]) -> "tuple[list[Update], dict[str, str]]":
+def _decide(helper: Any, state: "repolog.State | None", specs: list[str],
+            resolved_sources: "dict[str, str | None] | None" = None) -> "tuple[list[Update], dict[str, str]]":
     """``(updates, {ref: reason it is refused})`` for the specs, judged against *state* and writing nothing.
 
     A forced update, and any delete, replaces only the value **git listed** (``helper._advertised``), as ``git-receive-pack`` does ("cannot lock ref"): a commit that
@@ -118,7 +119,7 @@ def _decide(helper: Any, state: "repolog.State | None", specs: list[str]) -> "tu
                 updates.append(Update(dst, None, remote, force, leased))
                 held.pop(dst, None)
             continue
-        local = rev_parse(src)
+        local = resolved_sources[src] if resolved_sources is not None and src in resolved_sources else rev_parse(src)
         if not local:
             refused[dst] = "local ref does not exist"
             continue
@@ -162,7 +163,8 @@ def _decide(helper: Any, state: "repolog.State | None", specs: list[str]) -> "tu
 
 
 def _judge(helper: Any, head: "repolog.Head | None", specs: list[str], reported: set[str], proto_error: Callable[[str, object], None],
-           prepare: "Callable[[], bool]" = lambda: True) -> "tuple[list[Update], dict[str, str]] | None":
+           prepare: "Callable[[], bool]" = lambda: True,
+           resolved_sources: "dict[str, str | None] | None" = None) -> "tuple[list[Update], dict[str, str]] | None":
     """What a push of *specs* would be refused for, said; ``(what would be written, what was refused)``, or ``None`` when nothing of it goes ahead.
 
     The **one** list of reasons, for a push and for ``push --dry-run``: a preview with its own list answered ``ok`` to a push that was then refused (scan V6).
@@ -189,7 +191,7 @@ def _judge(helper: Any, head: "repolog.Head | None", specs: list[str], reported:
             proto_error(dst, refusal)
             reported.add(dst)
         return None
-    updates, refused = _decide(helper, None if head is None else head.state, specs)
+    updates, refused = _decide(helper, None if head is None else head.state, specs, resolved_sources=resolved_sources)
     for dst, why in refused.items():
         if dst not in reported:          # a rebuilt push judges the same specs again
             proto_error(dst, why)
@@ -356,12 +358,10 @@ def _build_and_upload_once(helper: Any, state: "repolog.State | None", start: in
         git_dir = None
     staging = push_staging(git_dir)
     try:
-        create_packfile(objects, staged_dir=staging, max_pack_bytes=max_pack_bytes)
+        made = create_packfiles(objects, staged_dir=staging, max_pack_bytes=max_pack_bytes)
         packs: list[repolog.Pack] = []
         folder = helper._full_path(remote2.PACK_FOLDER)
-        for pack_path in sorted(staging.glob("pack-*.pack")):
-            idx_path = pack_path.with_suffix(".idx")
-            stem = pack_path.name[len("pack-"):-len(".pack")]
+        for stem, pack_path, idx_path in made:
             packs.append(_upload_one(helper, folder, pack_path, idx_path, stem, start))
         return packs, exclude
     finally:
@@ -489,20 +489,30 @@ class _Entry:
 def push(helper: Any, specs: list[str], reported: set[str], proto_error: Callable[[str, object], None]) -> None:
     """Make the push in format 2.  Writes ``ok`` and ``error`` lines (not the closing blank line) and notes in *reported* what it answered."""
     config_cap = _max_pack_bytes(helper)
+    resolved_sources: dict[str, str | None] = {}
+    for spec in specs:
+        parsed = helper._split_spec(spec)
+        if parsed is not None and parsed[1] and parsed[1] not in resolved_sources:
+            resolved_sources[parsed[1]] = rev_parse(parsed[1])
+    active_specs = list(specs)
     for _attempt in range(REBUILDS):
+        active_specs = [s for s in active_specs if helper._spec_destination(s) not in reported]
+        if not active_specs:
+            return
         head = remote2.read_log(helper)
         repolog.require_resolved(head)          # before the fence, server probe and pack upload
         helper._log, helper._log_read = head, True
         state = None if head is None else head.state
-        judged = _judge(helper, head, specs, reported, proto_error,
-                        prepare=partial(_ready_to_write, helper, head, specs, reported, proto_error))
+        judged = _judge(helper, head, active_specs, reported, proto_error,
+                        prepare=partial(_ready_to_write, helper, head, active_specs, reported, proto_error),
+                        resolved_sources=resolved_sources)
         if judged is None:
             return
         updates, _refused = judged
         atomic = bool(getattr(helper, "atomic", False))
         if not updates:
             return
-        start = 0 if head is None else head.top + 1
+        start = 0 if head is None or head.seq < 0 else head.top + 1
         packs, exclude = _build_and_upload(helper, state, start, updates, config_cap)
         entry = _Entry(updates, packs, exclude, helper, payload2.handoff_from_options(list(getattr(helper, 'push_options', []))), (), atomic)
 
@@ -515,7 +525,7 @@ def push(helper: Any, specs: list[str], reported: set[str], proto_error: Callabl
             continue
         except _NothingToWrite as nothing:
             if atomic and entry.stale:
-                _fail_all(specs, helper, entry.stale, proto_error, reported)
+                _fail_all(active_specs, helper, entry.stale, proto_error, reported)
                 return
             for dst, why in entry.stale.items():
                 proto_error(dst, why)

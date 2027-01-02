@@ -982,3 +982,17 @@ class FullTests(unittest.TestCase):
         dst = self.work / f"clone3-{self.tag}"
         run_git(["clone", URL, str(dst)], self.work, self.env)
         self.assertTrue((dst / "late.txt").is_file())
+
+    def test_r01_gc_full_retains_removed_pack_even_if_scandir_fails_on_staging(self):
+        from unittest.mock import patch
+        real_glob = pathlib.Path.glob
+
+        def broken_glob(self_path, pattern):
+            if str(self_path).replace("\\", "/").endswith("/removed"):
+                raise PermissionError(13, "denied")
+            return real_glob(self_path, pattern)
+
+        with patch.object(pathlib.Path, "glob", broken_glob):
+            report = gc2.gc(self.client, self.rid, REPO, full_run=True)
+        self.assertGreater(report.moved, 0)
+        self.assertIn("removed", [r.kind for r in self.head().state.retired])

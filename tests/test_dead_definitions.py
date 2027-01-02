@@ -33,6 +33,7 @@ TESTS_ONLY = {
     "load_hash_cache": "tests read the vault's hash cache",
     "ReadOnlyClient": "protocol enforced by the client contract tests; wired into new read-only helpers next",
     "human_bytes": "snapshot compatibility alias kept equal to units.format_bytes by test_message_style",
+    "create_packfile": "single-pack helper kept for test_git_util; package callers use create_packfiles",
 }
 
 

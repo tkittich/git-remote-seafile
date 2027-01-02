@@ -729,8 +729,8 @@ def merge_small(client: SeafileClient, repo_id: str, repo_path: str, report: Rep
         out = tmp / "out"
         out.mkdir()
         cmd = [*git_util.inside(walk.bare), "pack-objects", str(out / "pack")] + ([f"--max-pack-size={max_pack_bytes}"] if max_pack_bytes else [])
-        run_git_checked(cmd, walk.env, input="\n".join(sorted(ids)) + "\n", text=True, capture_output=True)
-        made = sorted(out.glob("pack-*.pack"))
+        packed = run_git_checked(cmd, walk.env, input="\n".join(sorted(ids)) + "\n", text=True, capture_output=True)
+        made = git_util.pack_paths_from_output(out, packed.stdout, expected_nonempty=bool(ids))
         counted = 0
         for pack_path in made:
             shown = run_git_checked([*git_util.inside(walk.bare), "show-index"], walk.env, input=pack_path.with_suffix(".idx").read_bytes(), capture_output=True)
@@ -842,8 +842,8 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
             if not ids:          # no branch or tag is left: nothing is live
                 return []
             cmd = [*git_util.inside(bare), "pack-objects", str(out / "pack")] + ([f"--max-pack-size={max_pack_bytes}"] if max_pack_bytes else [])
-            run_git_checked(cmd, walk.env, input="\n".join(sorted(ids)) + "\n", text=True, capture_output=True)
-            return sorted(out.glob("pack-*.pack"))
+            packed = run_git_checked(cmd, walk.env, input="\n".join(sorted(ids)) + "\n", text=True, capture_output=True)
+            return git_util.pack_paths_from_output(out, packed.stdout, expected_nonempty=True)
 
         live_files, removed_files = pack_of(live, "live"), pack_of(unreachable, "removed")
         # The proof: a repository holding only the live packs walks every sound ref to the end.
