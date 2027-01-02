@@ -423,7 +423,10 @@ def _doctor_env_header(report: CommandReport) -> None:
             git_ver = proc.stdout.strip().removeprefix("git version ")
     except (OSError, subprocess.SubprocessError):
         pass
-    sys_info = f"{platform.system()} {platform.machine()}".strip()
+    try:
+        sys_info = f"{platform.system()} {platform.machine()}".strip()
+    except (OSError, subprocess.SubprocessError):
+        sys_info = sys.platform
     report.say(f"Environment: git-remote-seafile {__version__}, Python {platform.python_version()}, Git {git_ver}, {sys_info}")
 
 
