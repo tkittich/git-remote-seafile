@@ -47,6 +47,7 @@ UNSET_MEANS: "dict[str, str]" = {
     "lfs.pushurl": "none: as lfs.url",
     "lfs.sshtransfer": "Git LFS tries ssh first; only read, for a warning",
     "lfs.customtransfer.seafile": "none: lfs-setup writes it",
+    "credential.helper": "unset: git's own credential helpers; only read",
     "snapshot.source": "the run does not know the source: it refuses or asks",
     "snapshot.remote": "no remote: the run refuses or asks",
     "snapshot.coderemote": "none: the code tools say so",

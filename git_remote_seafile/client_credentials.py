@@ -293,7 +293,7 @@ class _CredentialsMixin(ClientHost):
             return
         self._git_credential_username = None
         try:
-            if not gitcred.reject(self.server_url, username, token=self.token):
+            if not gitcred.reject(self.server_url, username, token=getattr(self, "token", None)):
                 sys.stderr.write(
                     f"Warning: could not erase the stale credential '{username}' from git's store; "
                     "remove it with your credential manager.\n"

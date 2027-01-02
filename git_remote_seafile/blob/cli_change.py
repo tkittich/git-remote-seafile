@@ -116,7 +116,7 @@ def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         return 0
     _ask_to_delete(m, writer, view, paths, layers, wait, affected, f"store {name}: {plan}?", bool(args.yes))
     try:
-        done = overlay_ops.delete(writer, paths=paths, layers=layers, machine=m.label, wait=wait, shown=view)
+        done = overlay_ops.delete(writer, paths=paths, layers=layers, machine=m.label, wait=wait, min_wait=wait, shown=view)
     except overlay_ops.OpsRefusal as exc:
         raise Refusal(exc.code, exc.reason, exc.hint) from None
     out_docs = []

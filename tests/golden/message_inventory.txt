@@ -293,6 +293,7 @@ login.py:_store_in_git | Error | stderr | {}; nothing was saved.
 login.py:_store_in_git | Note | stderr | {}.
 login.py:run_login | Error | stderr | login asks for your password,
 login.py:run_login | Error | stderr | login cancelled; nothing was saved.
+login.py:run_login | Error | stderr | the input could not be
 login.py:run_login | Error | stderr | the token could not be
 login.py:run_login | Error | stderr | {} | x2
 login.py:run_login | Note | stderr | git has no credential store

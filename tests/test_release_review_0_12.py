@@ -244,7 +244,7 @@ class RestoreUnderPushTests(Base):
         try:
             objs = push2.get_objects_to_push([tip], sorted(exclude))
             stage = pathlib.Path(tempfile.mkdtemp(dir=str(self.src / ".git")))
-            push2.create_packfile(objs, staged_dir=stage)
+            push2.create_packfiles(objs, staged_dir=stage)
             pack_path = next(stage.glob("pack-*.pack"))
             pack = push2.upload_pack(self.client, self.rid, f"{REPO}/objects/pack2", pack_path, pack_path.with_suffix(".idx"),
                                      pack_path.name[5:-5], head.top + 1)
@@ -269,7 +269,7 @@ class RestoreUnderPushTests(Base):
         try:
             objs = push2.get_objects_to_push([tip], sorted(exclude))
             stage = pathlib.Path(tempfile.mkdtemp(dir=str(self.src / ".git")))
-            push2.create_packfile(objs, staged_dir=stage)
+            push2.create_packfiles(objs, staged_dir=stage)
             pack_path = next(stage.glob("pack-*.pack"))
             pack = push2.upload_pack(self.client, self.rid, f"{REPO}/objects/pack2", pack_path, pack_path.with_suffix(".idx"),
                                      pack_path.name[5:-5], head.top + 1)

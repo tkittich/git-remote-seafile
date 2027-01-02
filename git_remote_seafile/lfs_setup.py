@@ -250,9 +250,10 @@ def hook_without_lfs() -> "str | None":
             "'git lfs update --manual' shows the lines to add to it; then 'git lfs push --all <remote>' uploads what is missing")
 
 
-def _select_for(names: "list[str]") -> "tuple[bool, list[str]]":
-    """Select the agent for the remotes *names* and no other.  ``(changed, warnings)``; an LFS address set by hand is kept and named."""
-    changed, warnings = _set(f"lfs.{SCOPE}.standalonetransferagent", "seafile"), []
+def _remote_lfs_warnings(names: "list[str]") -> "tuple[list[str], set[str]]":
+    """Warnings for hand-set ``remote.<name>.lfsurl``/``lfspushurl`` and the remote names with ``lfsurl`` set."""
+    warnings: list[str] = []
+    have_lfsurl: set[str] = set()
     for name in names:
         by_hand = {}          # as git-lfs reads them: from an included file or the account's settings too (W678)
         for key in (f"remote.{name}.lfsurl", f"remote.{name}.lfspushurl"):
@@ -263,6 +264,16 @@ def _select_for(names: "list[str]") -> "tuple[bool, list[str]]":
             what = "the large files" if key.endswith(".lfsurl") else "pushed large files"
             warnings.append(f"{key} is {mask_url(own)}, so {what} of '{name}' go there and not to Seafile; if that is not meant, {_unset(key)} and run lfs-setup again")
         if f"remote.{name}.lfsurl" in by_hand:          # one for pushes only leaves the downloads to us
+            have_lfsurl.add(name)
+    return warnings, have_lfsurl
+
+
+def _select_for(names: "list[str]") -> "tuple[bool, list[str]]":
+    """Select the agent for the remotes *names* and no other.  ``(changed, warnings)``; an LFS address set by hand is kept and named."""
+    changed = _set(f"lfs.{SCOPE}.standalonetransferagent", "seafile")
+    warnings, have_lfsurl = _remote_lfs_warnings(names)
+    for name in names:
+        if name in have_lfsurl:
             continue
         changed = _set(f"remote.{name}.lfsurl", SCOPE) or changed
     return changed, warnings + address_for_every_remote()
@@ -301,14 +312,7 @@ def hand_set_remote_lfs(cfg: "LfsConfig | None" = None) -> "list[str]":
     else:
         remotes = repository_remotes()
         ours = sorted({name for name, _u in remotes if _is_seafile_remote(name, remotes)})
-    warnings: list[str] = []
-    for name in ours:
-        for key in (f"remote.{name}.lfsurl", f"remote.{name}.lfspushurl"):
-            own = _setting("--get", key)
-            if own and own != SCOPE:
-                what = "the large files" if key.endswith(".lfsurl") else "pushed large files"
-                warnings.append(f"{key} is {mask_url(own)}, so {what} of '{name}' go there and not to Seafile; if that is not meant, {_unset(key)} and run lfs-setup again")
-    return warnings
+    return _remote_lfs_warnings(ours)[0]
 
 
 def also_for_another(cfg: "LfsConfig | None" = None) -> "str | None":

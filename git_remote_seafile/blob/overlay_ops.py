@@ -180,13 +180,13 @@ def _stopped(exc: Exception, before: str, name: str, done: str, rest: "Iterable[
 
 
 # ---- delete -------------------------------------------------------------------------------------------------------------------------------------------
-def delete(writer: OverlayWriter, *, paths: "list[str]", layers: "list[str]", machine: str, wait: "int | None" = None, shown: "dict[str, Any] | None" = None) -> "list[Deleted]":
+def delete(writer: OverlayWriter, *, paths: "list[str]", layers: "list[str]", machine: str, wait: "int | None" = None, min_wait: "int | None" = None, shown: "dict[str, Any] | None" = None) -> "list[Deleted]":
     """Write one delete record per path or layer, each with a fresh ``seq`` above everything listed.  The caller has resolved and confirmed the targets.
     *shown*: the view the person was asked about (by default, what the store shows now): what the records hide beyond it is named."""
     st = _gate(writer)
     view = st.view_entries()
     current_wait = store_wait(st)
-    if wait is not None and current_wait < wait:
+    if min_wait is not None and current_wait < min_wait:
         raise OpsRefusal("changed", "the store's delete wait shortened while this command was running, so nothing was deleted", "run the same command again")
     wait = current_wait if wait is None else wait
     seq = st.next_seq()

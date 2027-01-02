@@ -262,7 +262,7 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[Finding]
     else:
         out.append(Finding("ok", "every packfile the log names is there at its size (sizes only; a clone checks the contents)"))
     out += _list_findings(unreadable, untold, state)
-    if state.retired and not unreadable and not untold:
+    if state.retired and not (unreadable or untold):
         out += _damaged_retired_entries(client, repo_id, base, state)
     if state.broken:
         out.append(Finding("warn", f"{len(state.broken)} ref(s) are recorded as broken (missing objects or invalid branch targets): {', '.join(shown(r) for r in state.broken[:5])}", BROKEN_REFS))

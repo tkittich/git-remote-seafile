@@ -319,7 +319,7 @@ def _doctor_lfs(report: CommandReport) -> None:
     try:
         cfg = read_lfs_config()
         broken, stale = broken_lfs_address(), stale_lfs_destination(cfg)
-        more = [*settings_that_lose(), hook_without_lfs(), None if stale else away_from_the_agent(cfg), *address_for_every_remote(), *hand_set_remote_lfs(cfg), also_for_another(cfg)] if lfs_agent_is_set() else []
+        more = [*settings_that_lose(), hook_without_lfs(), None if stale else away_from_the_agent(cfg), *hand_set_remote_lfs(cfg), *address_for_every_remote(), also_for_another(cfg)] if lfs_agent_is_set() else []
         by_ssh, left = asked_by_ssh() if lfs_agent_is_set() else [], ours_on_another(cfg)
     except RuntimeError as exc:
         report.warn(f"where Git LFS sends large files was not checked: {exc}")

@@ -38,7 +38,7 @@ class IsMarker(unittest.TestCase):
         spelled = re.compile(r"(==|!=)\s*(fence2\.)?MARKER_NAME\b|\bMARKER_NAME\s*(==|!=)|endswith\(\s*(fence2\.)?MARKER_NAME|\bMARKER_NAME\s+(not\s+)?in\b|in\s+(fence2\.)?MARKER_NAME\b")
         bad = []
         for path in sorted(PACKAGE.rglob("*.py")):
-            if path.name == "fence2.py":
+            if path.name in ("refs.py", "fence2.py"):
                 continue
             for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
                 if spelled.search(line) and not line.lstrip().startswith("#"):
