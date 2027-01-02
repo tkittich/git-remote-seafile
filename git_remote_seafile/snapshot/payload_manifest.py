@@ -188,7 +188,8 @@ def load_manifest(git_dir: Path, work_tree: Path, rev: str | None) -> dict[str, 
             f"the payload manifest in {rev[:12]} is not valid JSON; refusing to continue"
         ) from None
     check_manifest_shape(data, f"the payload manifest in {rev[:12]}")
-    return data
+    typed_data: dict[str, Any] = data
+    return typed_data
 
 
 #: Code points HFS+ ignores in a name (the set git's own ``.git`` check strips):

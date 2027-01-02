@@ -108,7 +108,7 @@ class HashingReader:
         if data and at == self._hashed:
             self._hash.update(data)
             self._hashed += len(data)
-        return data
+        return bytes(data)
 
     def seek(self, offset: int, whence: int = 0) -> int:
         return int(self._fh.seek(offset, whence))
@@ -1159,7 +1159,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                 if repo.get("encrypted") is True:
                     self._encrypted_repo_ids.add(rid)
                 if rid == name_or_id:
-                    return rid
+                    return str(rid)
 
         # Collect matches by name
         matches = [r for r in repos if r.get("name") == name_or_id]
@@ -1198,7 +1198,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
             )
 
         if len(matches) == 1:
-            rid = matches[0].get("id", "")
+            rid = str(matches[0].get("id", ""))
             self._repos_cache[name_or_id] = rid
             return rid
 
@@ -1212,7 +1212,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
             or (getattr(self, "username", None) and r.get("owner") == getattr(self, "username", None))
         ]
         if len(owned) == 1:
-            rid = owned[0].get("id", "")
+            rid = str(owned[0].get("id", ""))
             sys.stderr.write(
                 f"Warning: multiple Seafile libraries match '{name_or_id}'. "
                 f"Selecting owned library {rid} over shared. "
@@ -1488,7 +1488,8 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                 "upload is not re-sent elsewhere. Check the server's SERVICE_URL / FILE_SERVER_ROOT",
                 http_status=resp.status_code,
             )
-        return resp
+        resp_typed: requests.Response = resp
+        return resp_typed
 
     @staticmethod
     def _error_origin(url: str) -> str:

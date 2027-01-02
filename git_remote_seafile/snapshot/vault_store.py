@@ -150,7 +150,7 @@ def _config(path: Path, key: str) -> str:
             if signature is not None:
                 gitrun._CONFIG_READS[cache_key] = (signature, values)
     if values is not None:
-        return values.get(_config_key(key), "").strip()
+        return str(values.get(_config_key(key), "")).strip()
     proc = gitrun._run(
         ["git", "-C", str(path), "config", "--get", key],
         text=True,
@@ -161,7 +161,7 @@ def _config(path: Path, key: str) -> str:
     )
     if proc.returncode not in (0, 1) and path.is_dir() and gitrun.repository_at(path):          # read as unset, a vault that keeps large files in git would switch
         raise common.SnapshotError(f"git could not read the setting {key} of {path}: {(proc.stderr or '').strip()}")
-    return proc.stdout.strip()
+    return str(proc.stdout).strip()
 
 
 def ensure_identity(

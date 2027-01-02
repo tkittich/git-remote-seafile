@@ -88,7 +88,7 @@ A large file of a repository can be stored more than once: under several names a
 A listing or a read that fails is an error. "Not there" is said only when the folder above answers and does not list the name. A file that is listed and cannot be read is a third answer, not one of the other two.
 
 - **Asked through:** `listing.entries_of`, `listing.file_of`, `listing.judged`, `listing.holds_the_object`, `listing.folder_entries`, `listing.folder_is_there`, `listing.probe_folder`, `listing.probe_file`. A read that asks once has its reason in `tests/test_server_reads.py`; a file on this computer, and each use of its clock, in `tests/test_local_reads.py`
-- **Used by:** `backup`, `blob.cli_status`, `blob.overlay_gc`, `blob.overlay_put`, `blob.recover`, `blob.store`, `cli`, `client_dirs`, `diagnose`, `doctor2`, `fence2`, `gc2`, `helper`, `leftovers`, `lfs`, `lists2`, `payload2`, `repair2`, `repolog`, `snapshot.payload_gc_run`, `snapshot.payload_guards`, `snapshot.payload_restore`, `upgrade2`
+- **Used by:** `backup`, `blob.cli_status`, `blob.overlay_gc`, `blob.overlay_put`, `blob.recover`, `blob.store`, `cli`, `client_dirs`, `diagnose`, `doctor2`, `fence2`, `freshcopy`, `gc2`, `helper`, `leftovers`, `lfs`, `lists2`, `payload2`, `repair2`, `repolog`, `snapshot.payload_gc_run`, `snapshot.payload_guards`, `snapshot.payload_restore`, `upgrade2`
 - **Held by:** `tests/test_failure_sweep.py`, `tests/test_git_failures.py`, `tests/test_store_names_and_readers.py`
 
 ### 3.3 The newest log entry is the state

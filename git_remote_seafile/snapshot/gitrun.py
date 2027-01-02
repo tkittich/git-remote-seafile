@@ -601,7 +601,7 @@ def read_file(git_dir: Path, rev: str, path: str) -> "bytes | None":
     shown = _run(["git", *git_util.inside(git_dir), "show", f"{rev}:{path}"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if shown.returncode != 0:
         raise _damaged(git_dir, rev, path, shown.stderr.decode("utf-8", errors="replace"))
-    return shown.stdout
+    return bytes(shown.stdout)
 
 
 def lock_hint(said: str) -> str:

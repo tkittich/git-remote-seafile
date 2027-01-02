@@ -173,7 +173,8 @@ def _pin_proof(sess: Session, view: overlay.Store, pin: str, files: dict[str, li
             raise StoreError(f"an object of pin {pin} appeared during upgrade. The pin is kept")
         return latest
 
-    return writer.descend(check, writer.witness(pending))
+    result: overlay.Store = writer.descend(check, writer.witness(pending))
+    return result
 
 
 def _remove_pin_files(sess: Session, view: overlay.Store, pin: str, files: dict[str, list[refs.Ref]]) -> "tuple[set[str], overlay.Store]":

@@ -98,7 +98,7 @@ def split_command(argv: list[str]) -> tuple[str, list[str]]:
 
     A command word comes first: ``restore --remote r --into d``, ``payload verify all --remote r``.  With
     none, the run is a snapshot.  A directory called ``restore`` is snapshotted as ``snapshot ./restore``
-    or ``--source restore``.
+    or ``./restore``.
     """
     if argv and argv[0] in FIRST_WORDS | {"snapshot"}:
         first = argv[0]

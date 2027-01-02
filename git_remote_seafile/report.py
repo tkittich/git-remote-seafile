@@ -305,7 +305,7 @@ class _ReaderMayLeave:
         return getattr(self._stream, name)
 
     def write(self, text: str) -> int:
-        return self._quietly(lambda: self._stream.write(text), len(text))
+        return int(self._quietly(lambda: self._stream.write(text), len(text)))
 
     def flush(self) -> None:
         self._quietly(self._stream.flush, None)

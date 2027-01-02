@@ -48,7 +48,7 @@ class _LineTap:
         *lines, self._partial = self._partial.split("\n")
         for line in lines:
             self._report.observe(line, source=self._source)
-        return self._stream.write(text)
+        return int(self._stream.write(text))
 
     def flush(self) -> None:
         self._stream.flush()

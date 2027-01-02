@@ -226,7 +226,7 @@ def _made_by_windows(repo: Path, links: "list[str]") -> "list[str]":
 
 def _same_link(one: Path, two: Path) -> bool:
     try:
-        return os.readlink(payload_restore.extended_path(one)) == os.readlink(payload_restore.extended_path(two))
+        return bool(os.readlink(payload_restore.extended_path(one)) == os.readlink(payload_restore.extended_path(two)))
     except (OSError, ValueError):
         return False
 

@@ -119,6 +119,8 @@ def read_manifest(repo: Path, rev: str) -> "dict | None":
         manifest = json.loads(raw)
     except (ValueError, RecursionError) as exc:
         raise common.SnapshotError(f"the snapshot's payload manifest is unreadable: {exc}") from None
+    if not isinstance(manifest, dict):
+        raise common.SnapshotError("the snapshot's payload manifest is not a JSON object")
     return manifest
 
 

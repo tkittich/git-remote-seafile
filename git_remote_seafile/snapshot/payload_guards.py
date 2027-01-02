@@ -392,7 +392,7 @@ def _rule_differs(previous: dict[str, Any], rule: str, min_size: Any, ratio: Any
     if previous.get("rule", "size") != rule:
         return True
     if rule != "auto":
-        return previous.get("min_size") != min_size
+        return bool(previous.get("min_size") != min_size)
     theirs = previous.get("ratio")
     return (isinstance(theirs, (int, float)) and not isinstance(theirs, bool)
             and isinstance(ratio, (int, float)) and abs(float(theirs) - float(ratio)) > 1e-9)

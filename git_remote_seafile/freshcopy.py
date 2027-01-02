@@ -13,7 +13,7 @@ import sys
 from typing import Callable
 
 from .client import SeafileAPIError, SeafileClient
-from .listing import file_sizes
+from .listing import Present, file_sizes, probe_folder
 
 BATCH = 50
 
@@ -57,7 +57,8 @@ def copy_to_fresh_names(client: SeafileClient, repo_id: str, *, stage: str, sour
             client.move_entries(repo_id, stage, fresh[i:i + BATCH], target)
         except SeafileAPIError as exc:          # the listing below says what arrived, whatever was answered
             sys.stderr.write(f"Note: {exc}\n")
-    entries = client.list_dir_checked(repo_id, target, fresh=True) or []          # a folder that cannot be listed proves nothing arrived
+    probe = probe_folder(client, repo_id, target, fresh=True)
+    entries = probe.value if isinstance(probe, Present) else []          # a folder that cannot be listed proves nothing arrived
     arrived = file_sizes(entries, landed)
     done: "dict[str, str]" = {}
     for new, (old, size) in landed.items():

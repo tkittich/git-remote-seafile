@@ -31,9 +31,10 @@ def _load(path: Path) -> "dict[str, dict[str, Any]]":
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
         return {}
-    if not isinstance(data, dict) or data.get("machine") != payload_manifest._machine_id() or not isinstance(data.get("entries"), dict):
+    entries = data.get("entries")
+    if not isinstance(data, dict) or data.get("machine") != payload_manifest._machine_id() or not isinstance(entries, dict):
         return {}                                                   # another machine's clock cannot be vouched for
-    return data["entries"]
+    return entries
 
 
 def _save(path: Path, entries: "dict[str, dict[str, Any]]", current: "frozenset[str]" = frozenset()) -> None:

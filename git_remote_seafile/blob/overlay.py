@@ -326,7 +326,7 @@ class Store:
     @staticmethod
     def free_after(d: Rec) -> int:
         """The undo date a person is told: the record's own listed time plus its ``wait``."""
-        return d.mtime + d.obj["wait"]
+        return int(d.mtime + d.obj["wait"])
 
     def entry_dates(self, *, drift: int = DRIFT) -> "Iterator[tuple[str, str, str | None, float]]":
         """Every counted naming of an object, as ``(object, kind, key, date)`` with the **date from which that naming no longer keeps the object**: ``math.inf`` while a reading can

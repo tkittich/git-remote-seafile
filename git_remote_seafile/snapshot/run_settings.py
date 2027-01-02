@@ -49,7 +49,7 @@ def _read_config_key(git_dir: Path, key: str) -> str:
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
     )
-    return proc.stdout.strip()
+    return str(proc.stdout).strip()
 
 
 def _read_local_config_map(repo: Path) -> dict[str, list[str]]:

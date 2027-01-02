@@ -376,7 +376,8 @@ def _view_at(st: Any, text: "str | None", now: "int | None" = None) -> "dict[str
 def reading_at(st: Any, text: "str | None", now: "int | None" = None) -> "tuple[dict[str, tuple[str, int, int, bool]], dict[str, int]]":
     """The namespace as ``--at`` says: a **layer id** (6 or more hex digits: that layer and the layers it had seen), an **age** (``30d``, ``2w``, ``6h``, ``90min``: by the server's own newest
     listed time, never the client's clock) or an **ISO date** (a date alone is the end of that day).  Every delete record applies in every reading (delete removes from history)."""
-    return st.reading(**_moment(st, text, now))
+    result: tuple[dict[str, tuple[str, int, int, bool]], dict[str, int]] = st.reading(**_moment(st, text, now))
+    return result
 
 
 def deleted_since(st: Any, text: "str | None", view: "dict[str, Any]", now: "int | None" = None) -> "list[str]":

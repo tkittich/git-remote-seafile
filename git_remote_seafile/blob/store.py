@@ -906,7 +906,7 @@ class Store:
             return admitted
 
         # a few folders at a time, adaptively (reads only; each object is admitted under its own lock; BACKLOG 11m)
-        admitted = sum(_server_reads(sorted(by_folder.items()), one_folder))
+        admitted = int(sum(_server_reads(sorted(by_folder.items()), one_folder)))
         if admitted:
             self.cache.evict()
         return admitted
