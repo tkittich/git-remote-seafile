@@ -433,37 +433,37 @@ class AVaultOfAnySizeCanBeIndexed(_Log):
         self.assertEqual(payload2.write_indexes(self.client, self.rid, REPO, 5, []), [])
 
 
-class DeletesGoAFolderAtATime(unittest.TestCase):
+class DeletesGoAFolderAtATime(_Log):
     """Round 3, C5/B(a): one request and one library commit for up to 100 names of a folder, and a folder that has a pack's name is never sent."""
 
     def test_250_files_and_a_folder_are_three_requests_and_the_folder_stays(self):
+        from unittest.mock import patch
+        files = self.stub.files.setdefault(self.rid, {})
+        for i in range(250):
+            files[f"/x/pack2/f{i}"] = b"x"
+        files["/x/pack2/adir/keep"] = b"y"
         calls: "list[tuple[str, int]]" = []
+        real_batch = self.client.batch_delete_files
 
-        class Client:
-            def list_dir(self, repo, folder, fresh=False):
-                return [{"name": f"f{i}", "type": "file"} for i in range(250)] + [{"name": "adir", "type": "dir"}]
-
-            def batch_delete_files(self, repo, folder, names):
-                calls.append((folder, len(names)))
-                assert "adir" not in names
-                return True
+        def spy_batch(repo, folder, names):
+            calls.append((folder, len(names)))
+            self.assertNotIn("adir", names)
+            return real_batch(repo, folder, names)
 
         report = gc2.Report()
-        sent = gc2._delete_batches(Client(), "r", {"/x/pack2": [f"f{i}" for i in range(250)] + ["adir"]}, report, before=lambda: None)
+        with patch.object(self.client, "batch_delete_files", side_effect=spy_batch):
+            sent = gc2._delete_batches(self.client, self.rid, {"/x/pack2": [f"f{i}" for i in range(250)] + ["adir"]}, report, before=lambda: None)
         self.assertEqual((sent, [n for _f, n in calls]), (250, [100, 100, 50]))
+        self.assertIn("/x/pack2/adir/keep", self.stub.files[self.rid])
 
     def test_a_folder_that_cannot_be_listed_is_said_and_nothing_in_it_is_sent(self):
+        from unittest.mock import patch
         from git_remote_seafile.client import SeafileAPIError
 
-        class Client:
-            def list_dir(self, repo, folder, fresh=False):
-                raise SeafileAPIError("502")
-
-            def batch_delete_files(self, *a):
-                raise AssertionError("must not be called")
-
         report = gc2.Report()
-        self.assertEqual(gc2._delete_batches(Client(), "r", {"/x": ["a"]}, report, before=lambda: None), 0)
+        with patch.object(self.client, "list_dir", side_effect=SeafileAPIError("502")), \
+             patch.object(self.client, "batch_delete_files", side_effect=AssertionError("must not be called")):
+            self.assertEqual(gc2._delete_batches(self.client, self.rid, {"/x": ["a"]}, report, before=lambda: None), 0)
         self.assertTrue(report.notes)
 
 

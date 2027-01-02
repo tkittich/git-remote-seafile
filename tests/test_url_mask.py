@@ -386,6 +386,10 @@ class NoPasswordInAMessage(unittest.TestCase):
         self.assertEqual(url.with_url("git-remote-seafile doctor <url> --set-history 30", "seafile://My Library/r"), 'git-remote-seafile doctor "seafile://My Library/r" --set-history 30')
         self.assertEqual(url.with_url(text, ""), text)
 
+    def test_schemeless_double_slash_masks_password(self):
+        self.assertEqual(url.mask_url("//user:s3cret@host.example/x"), "//host.example/x")
+        self.assertNotIn("s3cret", url.mask_url("//user:s3cret@host.example/x"))
+
 
 if __name__ == "__main__":
     unittest.main()

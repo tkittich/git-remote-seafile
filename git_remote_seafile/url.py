@@ -373,7 +373,7 @@ def _without_userinfo(url: str) -> str:
         before, name, rest = _at_the_host(body[len(scheme):])
         return url if before is None else _scheme_as_kept(url) + name + rest          # never at an "@" behind the host: that is a folder's
     try:
-        parsed = urlparse(body if "://" in scheme else f"//{body}")
+        parsed = urlparse(body if "://" in scheme or body.startswith("//") else f"//{body}")
     except ValueError:          # a "[" that opens no IPv6 address
         return _cut_to_the_last_at(url)
     if not parsed.username and not parsed.password:
@@ -397,7 +397,7 @@ def _without_userinfo(url: str) -> str:
         rest = f"{rest}?{parsed.query}"
     if parsed.fragment:
         rest = f"{rest}#{parsed.fragment}"
-    scheme = f"{parsed.scheme}://" if parsed.scheme else ""
+    scheme = f"{parsed.scheme}://" if parsed.scheme else ("//" if body.startswith("//") else "")
     return f"{prefix}{scheme}{netloc}{rest}"
 
 
