@@ -5,6 +5,15 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.1] - 2027-01-02
+
+### Fixed and changed
+- **Push, GC & repair (`format 2`):** enumerate newly created packfiles from `git pack-objects` stdout rather than re-scanning staging with `Path.glob`; pin push source commits once before retries and exclude refs already reported refused by the server; tighten `gc` pack/shard grammar (`fullmatch`) and `git_util.PARTIAL` hash lengths.
+- **Snapshot & restore:** run pre-upload `--refuse-secrets` checks on payload candidates before `code_remote` pushes and `run_payload_step`; refuse `--dry-run --rehash` with `--rehash --no-push` guidance; align `restore_names` case-folding (`.casefold()`) with `restore_run` on `ß`/`SS` and `σ`/`ς`; fix `mtimes` and `./SOURCE` migration advice; optimize `first_run` active-candidate lookup to $O(1)$.
+- **`sfblob` & storage:** propagate non-unsupported `os.fsync` `OSError` in `blob/store.py` and `blob/cache.py`; write root `.sfblob` marker before `registry.add`; check all path components for `.sfblob` in `cat`/`get`/`ls`; fix winning-layer placement (`Store.view_layers`) and layer-specific `undo` checks; bind `delete` confirmation; guard `put` against mid-walk symlink/junction swaps and non-regular files (FIFOs).
+- **CLI, credentials, LFS & `doctor`:** prevent hang on open silent `stdin` pipes (`_stdin_ready`); guard non-UTF-8/surrogate input in `login`; avoid erasing a newer token in `gitcred.reject` on stale `401`; escape server control characters (`LoginError`, `_error_origin`, `doctor`, `doctor2`); check `HEAD:.lfsconfig`, hand-set `remote.<name>.lfsurl`/`lfspushurl`, effective Seafile push URLs (`insteadOf`), and damaged older log entries referenced by retired lists in `doctor`.
+- **Architecture & tooling:** break `doctor2`/`upgrade2` and 4-module `blob` import cycles (`GROUPS` `[21, 5, 4, 4, 2]` → `[21, 4, 2]`), add `tools/bench_daily.py`, fix `tools/mutate_sweep.py` root staging and baseline gate, enable stricter `mypy`/`ruff` (`RUF001`, `SIM114`, `SIM222`, `SIM115`), and parallelize `test_guide_commands.py` slices and `failure_sweep.py` heavy scenarios.
+
 ## [0.13.0] - 2027-01-02
 
 ### Breaking changes (`git seafile-snapshot`)
@@ -2907,6 +2916,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
+[0.13.1]: https://github.com/tkittich/git-remote-seafile/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/tkittich/git-remote-seafile/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/tkittich/git-remote-seafile/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.25...v0.12.0

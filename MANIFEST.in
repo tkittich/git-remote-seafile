@@ -58,6 +58,7 @@ include tools/seafile_doctor.py
 include tools/seafile_snapshot.py
 include tools/gates.py
 include tools/module_map.py
+include tools/bench_daily.py
 include tools/measure_pathspec_cost.py
 include tools/realserver_ci.py
 include tools/drills.py
