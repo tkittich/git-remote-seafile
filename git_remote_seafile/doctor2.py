@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from .upgrade2 import OLD_OBJECT
 from . import fence2, lists2, payload2, remote2, repolog
 from .client_base import _LAYOUT_DIR_NAMES, STORE_FOLDERS, STORE_MARKER
 from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient
@@ -54,7 +53,7 @@ def _late_large_files(client: SeafileClient, repo_id: str, base: str, retired: "
         if prefix.get("type") != "dir":
             continue
         for entry in entries_of(client, repo_id, f"{base}/payload/objects/{prefix['name']}"):
-            if not OLD_OBJECT.match(entry["name"]) or entry["name"][:64] in indexed:          # what a killed upload left (``.part-``), or a copy the upgrade took over (its list may be set aside since)
+            if not payload2.OLD_OBJECT.match(entry["name"]) or entry["name"][:64] in indexed:          # what a killed upload left (``.part-``), or a copy the upgrade took over (its list may be set aside since)
                 continue
             if entry.get("type") != "dir" and f"payload/objects/{prefix['name']}/{entry['name']}" not in retired:
                 files, total = files + 1, total + listed_size(entry)

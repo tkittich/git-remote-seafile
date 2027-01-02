@@ -563,10 +563,6 @@ def _copy_packs_under_new_names(client: SeafileClient, repo_id: str, base: str, 
     return mapping, new_packs, new_idx
 
 
-#: a large file 0.10 stored, or one its retention set aside
-OLD_OBJECT = re.compile(r"^[0-9a-f]{64}(?:\.gc-[0-9a-f]{16})?$")
-
-
 def _old_objects(client: SeafileClient, repo_id: str, base: str) -> "dict[str, dict[str, int]]":
     """``{two-hex folder: {name: size}}`` of the large files an older version stored (``payload/objects``), set-aside ``.gc-`` copies too."""
     found: "dict[str, dict[str, int]]" = {}
@@ -575,7 +571,7 @@ def _old_objects(client: SeafileClient, repo_id: str, base: str) -> "dict[str, d
         prefix = entry.get("name", "") if isinstance(entry, dict) else ""
         if re.fullmatch(r"[0-9a-f]{2}", prefix) and entry.get("type") == "dir":
             names = {e["name"]: _listed_size(e) for e in _agreed(client, repo_id, f"{old_root}/{prefix}")
-                     if isinstance(e, dict) and e.get("type") != "dir" and OLD_OBJECT.match(str(e.get("name", "")))}
+                     if isinstance(e, dict) and e.get("type") != "dir" and payload2.OLD_OBJECT.match(str(e.get("name", "")))}
             if names:
                 found[prefix] = names
     return found

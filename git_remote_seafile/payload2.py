@@ -36,6 +36,8 @@ MANIFEST_FORMAT = 2
 #: A name made by 0.12 (``<sha>-<start>-<rand>``), or one an upgrade took in with its old name (``<sha>``, or ``<sha>.gc-<run>`` for a copy a 0.10 cleanup had set aside): start 0.
 _NAME = re.compile(r"^([0-9a-f]{64})(?:-(\d+)-[0-9a-f]{8}|\.gc-[0-9a-f]{16})?$")
 _HASH = re.compile(r"^[0-9a-f]{64}$")
+#: a large file 0.10 stored, or one its retention set aside
+OLD_OBJECT = re.compile(r"^[0-9a-f]{64}(?:\.gc-[0-9a-f]{16})?$")
 
 
 class PayloadNotListed(SeafileAPIError):

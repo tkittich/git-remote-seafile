@@ -130,7 +130,8 @@ class World(_WithAStore):
             response = real_send(adapter, request, **kwargs)
             if not write and "/api" not in request.path_url and self.hit("cut"):
                 body = response.content
-                response._content, response._content_consumed = body[:len(body) // 2], True
+                response._content = body[:len(body) // 2]
+                response.__dict__["_content_consumed"] = True
             if write:
                 self.old.append(self.stub.snapshot())
                 if moment == "witness":
