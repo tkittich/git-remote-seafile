@@ -523,6 +523,14 @@ class TestLoginStoreCredential(_Fixture):
         self.assertEqual(rc, 1)
         self.assertIn("could not be decoded as UTF-8", err.getvalue())
 
+    def test_redirect_control_chars_are_escaped(self):
+        resp = MagicMock(status_code=302, headers={"Location": "https://evil\x1b.example\r/login"})
+        post = MagicMock(return_value=resp)
+        with self.assertRaises(LoginError) as ctx:
+            obtain_token("https://s.example", "u", "p", ask=lambda _p: "", post=post)
+        self.assertNotIn("\x1b", str(ctx.exception))
+        self.assertIn("\\x1b", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -810,6 +810,19 @@ class ReadLfsConfigTests(_Repo):
         self.assertIsNone(stale_lfs_destination())
         self.assertIn("seafile://new/project", git(self.repo, "config", "--local", "--get", "lfs.customtransfer.seafile.args").stdout)
 
+    def test_doctor_warns_on_head_lfsconfig_and_hand_set_remote_lfspushurl(self):
+        git(self.repo, "remote", "add", "origin", "seafile://code/proj")
+        git(self.repo, "remote", "add", "gh", "https://github.com/x/y.git")
+        self.assertEqual(self.setup_lfs()[0], 0)
+        (self.repo / ".lfsconfig").write_text("[lfs]\n\turl = https://other.example/lfs\n", encoding="utf-8", newline="\n")
+        git(self.repo, "add", ".lfsconfig")
+        git(self.repo, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", "add lfsconfig")
+        (self.repo / ".lfsconfig").unlink()
+        git(self.repo, "config", "--local", "remote.origin.lfspushurl", "https://push.example/lfs")
+        out = self.doctor()
+        self.assertIn("lfs.url is https://other.example/lfs", out)
+        self.assertIn("remote.origin.lfspushurl is https://push.example/lfs", out)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -281,10 +281,33 @@ def address_for_every_remote() -> "list[str]":
         return []
     top, _ = _git("rev-parse", "--show-toplevel")
     for key in ("lfs.url", "lfs.pushurl"):
-        value = _git("config", "--get", key)[0] or (_git("config", "--file", f"{top}/.lfsconfig", "--get", key)[0] if top else "")
+        value = (
+            _git("config", "--get", key)[0]
+            or (_git("config", "--file", f"{top}/.lfsconfig", "--get", key)[0] if top else "")
+            or _git("config", "--blob", "HEAD:.lfsconfig", "--get", key)[0]
+        )
         if value and not _agent_for(value):          # an agent selected for every remote, or for that address, wins over it
             warnings.append(f"{key} is {mask_url(value)} (git's settings or .lfsconfig), and Git LFS uses it for every remote, so large files go there and not to Seafile; "
                             "to send those of every remote to Seafile instead, run 'git config lfs.standalonetransferagent seafile'")
+    return warnings
+
+
+def hand_set_remote_lfs(cfg: "LfsConfig | None" = None) -> "list[str]":
+    """Warn when a seafile:// remote has a hand-set remote.<name>.lfsurl or lfspushurl pointing elsewhere."""
+    if _for_all_repositories():
+        return []
+    if cfg is not None:
+        ours = list(cfg.ours)
+    else:
+        remotes = repository_remotes()
+        ours = sorted({name for name, _u in remotes if _is_seafile_remote(name, remotes)})
+    warnings: list[str] = []
+    for name in ours:
+        for key in (f"remote.{name}.lfsurl", f"remote.{name}.lfspushurl"):
+            own = _setting("--get", key)
+            if own and own != SCOPE:
+                what = "the large files" if key.endswith(".lfsurl") else "pushed large files"
+                warnings.append(f"{key} is {mask_url(own)}, so {what} of '{name}' go there and not to Seafile; if that is not meant, {_unset(key)} and run lfs-setup again")
     return warnings
 
 

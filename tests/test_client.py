@@ -2943,6 +2943,11 @@ class TestRedirectsKeepTheTokenAndTheBodyWhereTheyBelong(unittest.TestCase):
         self.assertIn("307", str(ctx.exception))
         self.assertEqual(received, [], "the upload body was re-sent to the redirect")
 
+    def test_error_origin_escapes_control_characters(self):
+        origin = SeafileClient._error_origin("https://evil\x1b.example/path")
+        self.assertNotIn("\x1b", origin)
+        self.assertIn("\\x1b", origin)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -186,6 +186,19 @@ def _large_file_findings(client: SeafileClient, repo_id: str, base: str, state: 
     return []
 
 
+def _damaged_retired_entries(client: SeafileClient, repo_id: str, base: str, state: repolog.State) -> "list[Finding]":
+    """Check that older log entries named by retired lists (used by ``gc`` for retention age) are readable."""
+    out: "list[Finding]" = []
+    for seq in sorted({item.since for item in state.retired}):
+        try:
+            repolog.entry_at(client, repo_id, base, seq)
+        except (repolog.LogError, SeafileAPIError) as exc:
+            out.append(Finding("FAIL", str(exc)))
+            if len(out) >= 3:
+                break
+    return out
+
+
 def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[Finding] | None":
     """``[(level, text)]`` with level ``ok``, ``warn`` or ``FAIL``; ``None`` when the repository has no log (it is not in format 2)."""
     base = repo_path.rstrip("/")
@@ -249,8 +262,10 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[Finding]
     else:
         out.append(Finding("ok", "every packfile the log names is there at its size (sizes only; a clone checks the contents)"))
     out += _list_findings(unreadable, untold, state)
+    if state.retired and not unreadable and not untold:
+        out += _damaged_retired_entries(client, repo_id, base, state)
     if state.broken:
-        out.append(Finding("warn", f"{len(state.broken)} ref(s) are recorded as broken (missing objects or invalid branch targets): {', '.join(state.broken[:5])}", BROKEN_REFS))
+        out.append(Finding("warn", f"{len(state.broken)} ref(s) are recorded as broken (missing objects or invalid branch targets): {', '.join(shown(r) for r in state.broken[:5])}", BROKEN_REFS))
     if state.lost:
         out.append(Finding("warn", f"{len(state.lost)} large file(s) are recorded as lost"))
     if not unreadable and not untold:          # an unreadable list says nothing about what it named

@@ -27,6 +27,7 @@ from urllib3.util.retry import Retry
 from . import still
 from .git_util import get_git_config_bool
 from .numbering import is_numbered_copy
+from .report import shown
 from .url import mask_library, on_this_computer
 from .seafile_paths import get_candidate_db_paths  # noqa: F401  (the accounts reader in client_credentials looks it up here, so tests can patch it on this module)
 from .client_credentials import _CredentialsMixin
@@ -1515,7 +1516,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
         reuse the token that ended up in a CI log or a pasted issue.
         """
         origin = urlparse(url)
-        return f"{origin.scheme}://{origin.netloc}"
+        return shown(f"{origin.scheme}://{origin.netloc}")
 
     def head_commit_id(self, repo_id: str) -> str:
         """The library's newest commit now: what :meth:`update_file` compares against."""

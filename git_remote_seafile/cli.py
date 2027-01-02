@@ -35,7 +35,7 @@ from .library_setup import (
     history_finding,
     looks_like_library_id,
 )
-from .report import CommandReport, Usage, local_failure, stderr_may_close
+from .report import CommandReport, Usage, local_failure, shown as _shown, stderr_may_close
 from .url import SeafileURL, library_address, mask_place, mask_url, parse_seafile_url, shell_quote, with_url, without_password
 
 
@@ -315,11 +315,11 @@ def _doctor_history(helper: Any, set_history: int | None, report: CommandReport)
 
 def _doctor_lfs(report: CommandReport) -> None:
     """Warn when this repository's Git LFS settings point at a library its remote no longer names."""
-    from .lfs_setup import address_for_every_remote, also_for_another, asked_by_ssh, away_from_the_agent, broken_lfs_address, hook_without_lfs, lfs_agent_is_set, ours_on_another, read_lfs_config, settings_that_lose, stale_lfs_destination
+    from .lfs_setup import address_for_every_remote, also_for_another, asked_by_ssh, away_from_the_agent, broken_lfs_address, hand_set_remote_lfs, hook_without_lfs, lfs_agent_is_set, ours_on_another, read_lfs_config, settings_that_lose, stale_lfs_destination
     try:
         cfg = read_lfs_config()
         broken, stale = broken_lfs_address(), stale_lfs_destination(cfg)
-        more = [*settings_that_lose(), hook_without_lfs(), None if stale else away_from_the_agent(cfg), *address_for_every_remote(), also_for_another(cfg)] if lfs_agent_is_set() else []
+        more = [*settings_that_lose(), hook_without_lfs(), None if stale else away_from_the_agent(cfg), *address_for_every_remote(), *hand_set_remote_lfs(cfg), also_for_another(cfg)] if lfs_agent_is_set() else []
         by_ssh, left = asked_by_ssh() if lfs_agent_is_set() else [], ours_on_another(cfg)
     except RuntimeError as exc:
         report.warn(f"where Git LFS sends large files was not checked: {exc}")
@@ -474,7 +474,7 @@ def _doctor(url: str | None, report: CommandReport, *, create_library: bool = Fa
     library, path = mask_place(parse_seafile_url(url))
     ok(
         f"{mask_url(url)} is read as: server {helper.client.server_url}, "
-        f"library '{library}', path '{path}'"
+        f"library '{_shown(library)}', path '{_shown(path)}'"
     )
     if helper.path_defaulted:
         report.say(f"       (no path was given; '{helper.repo_path}' is the default)")

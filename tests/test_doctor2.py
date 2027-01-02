@@ -179,6 +179,21 @@ class Doctor2Tests(unittest.TestCase):
     def test_a_missing_marker_is_not_a_conflict_copy_report(self):
         self.assertIn(f"{REPO}/refs/heads/{fence2.MARKER_NAME}", self.files)
 
+    def test_broken_ref_control_chars_are_escaped_and_damaged_retired_since_fails(self):
+        from dataclasses import replace
+        head = repolog.read_head(self.client, self.rid, REPO)
+        retired_seq = head.state.retired[0].since
+        self.files[repolog.entry_path(REPO, retired_seq)] = b"{corrupt"
+        bad_state = repolog.replace_state(head.state, broken=("refs/heads/bad\x1b[31m",))
+        fake_head = replace(head, state=bad_state)
+        with patch.object(repolog, "head_or_signs", return_value=(fake_head, None, [])), \
+                patch.object(repolog, "settled", return_value=(fake_head, set())):
+            findings = doctor2.check(self.client, self.rid, REPO) or []
+        text = "\n".join(msg for _lvl, msg in findings)
+        self.assertNotIn("\x1b", text)
+        self.assertIn("\\x1b", text)
+        self.assertTrue(any(lvl == "FAIL" and f"log entry {retired_seq}" in msg for lvl, msg in findings), findings)
+
 
 if __name__ == "__main__":
     unittest.main()

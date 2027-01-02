@@ -23,7 +23,7 @@ from urllib.parse import urlparse, urlsplit
 import requests
 
 from .git_util import drop_leftovers
-from .report import CommandReport, Usage
+from .report import CommandReport, Usage, shown
 from .url import holds_login, is_loopback_host, normalize_netloc, on_this_computer, shown_server
 
 OTP_HEADER = "X-SEAFILE-OTP"
@@ -110,7 +110,7 @@ def request_token(
         raise LoginError(f"cannot reach {server}: {type(ex).__name__}") from None
     status = getattr(resp, "status_code", 0)
     if isinstance(status, int) and 300 <= status < 400:
-        target = urlparse(str(resp.headers.get("Location", ""))).netloc or "another address"
+        target = shown(urlparse(str(resp.headers.get("Location", ""))).netloc) or "another address"
         raise LoginError(
             f"{server} redirected the login to {target}; the password was not sent there. "
             "Use the address the server answers on (its https:// address, without a redirect)"
