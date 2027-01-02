@@ -276,7 +276,7 @@ REMOVED_OPTIONS_013: dict[str, str] = {
     "--no-record-mtimes": "modification times are recorded by default",
     "--rebuild-index": "use --rehash instead",
     "--payload-rehash": "use --rehash instead",
-    "--source": "pass SOURCE as a positional argument instead",
+    "--source": "pass SOURCE as a positional argument instead (use ./SOURCE or 'snapshot ./SOURCE' if named snapshot, restore, status, drill, maintain, or payload)",
     "--code-remote": "run 'git push <remote>' before 'git seafile-snapshot' instead",
     "--payload-auto-ratio": "large-file mode is automatic and adopts the remote's setting",
     "--payload-min-size": "large-file mode is automatic; pass --no-payload to disable it",

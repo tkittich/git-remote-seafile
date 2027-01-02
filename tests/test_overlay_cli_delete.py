@@ -79,6 +79,30 @@ class TheDeleteAndUndo(_Cli):
         self.assertIn("changed while the question was open", err)
         self.assertEqual(sorted(self.view()), ["docs/a.txt", "docs/b.txt"])
 
+    def test_r05_delete_refuses_when_wait_shortens_or_hidden_object_is_added_during_confirm(self):
+        self.put("docs/a.txt", b"three")
+
+        def shorten_wait(_question):
+            self.ok("config", "wait", "2h")
+            return True
+
+        self.machine.confirm = shorten_wait
+        code, _o, err = self.sf("delete", "docs/a.txt")
+        self.assertEqual(code, 1)
+        self.assertIn("changed while the question was open", err)
+
+        self.ok("config", "wait", "7d")
+
+        def swap_and_restore(_question):
+            self.put("docs/a.txt", b"twenty-five-bytes-hidden!")
+            self.put("docs/a.txt", b"three")
+            return True
+
+        self.machine.confirm = swap_and_restore
+        code, _o, err = self.sf("delete", "docs/a.txt")
+        self.assertEqual(code, 1)
+        self.assertIn("changed while the question was open", err)
+
     def test_undo_brings_it_back_and_get_restores_it(self):
         f = self.put("docs/a.txt", b"back to life")
         f.unlink()

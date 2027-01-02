@@ -376,6 +376,13 @@ class PayloadBasicsTests(_PayloadFixture):
         self.assertEqual((into / "small.txt").read_bytes(), b"small\n")
         self.assertEqual(list(into.rglob("*.part")), [])
 
+    def test_r04_refuse_secrets_stops_before_uploading_payload_files(self):
+        (self.src / ".env").write_bytes(os.urandom(5000))
+        rc, out, err = self.snapshot("--refuse-secrets")
+        self.assertNotEqual(rc, 0, out + err)
+        self.assertIn(".env", out + err)
+        self.assertEqual(self.object_count(), 0, "refused --refuse-secrets run must not upload payload files")
+
     def test_restore_accepts_wrong_recorded_size_when_sha256_matches(self):
         """W672: an earlier manifest with a wrong recorded size still restores when the object's SHA-256 matches."""
         import subprocess

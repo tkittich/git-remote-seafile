@@ -141,18 +141,23 @@ def restorable(st: ov.Store, now: "int | None" = None) -> "list[Rec]":
     return [d for d in live_records(st) if d.mtime + d.obj["wait"] - ov.DRIFT >= floor]
 
 
-def freed_by(st: ov.Store, paths: "list[str]", layers: "list[str]", wait: int) -> int:
-    """The bytes **only** these targets hold: the objects whose free date is infinite now and finite once a delete record for the targets exists (one function, ``Store.fates``, answers: the
-    history, a pending file and a second name for the same bytes all count)."""
+def affected_objects(st: ov.Store, paths: "list[str]", layers: "list[str]", wait: int) -> "set[str]":
+    """The object hashes whose free date is infinite now and finite once a delete record for these targets exists."""
     from dataclasses import replace
     before = st.fates()
-    sizes = {h: size for layer in st.valid_layers() for h, size, _m, _x in ov.entries_of(layer).values()}
     seq = st.next_seq()
     floor = server_floor(st)
     extra = [Rec("delete", "f" * 64, {"v": 1, "kind": "delete", "nonce": "0" * 16, "seq": seq + i, "wait": wait, "machine": "x", "path": None if is_layer else t, "layer": t if is_layer else None}, floor, "")
              for i, (t, is_layer) in enumerate([*((p, False) for p in paths), *((i, True) for i in layers)])]
     after = replace(st, deletes=[*st.deletes, *extra]).fates()
-    return sum(sizes.get(h, 0) for h, t in after.items() if before.get(h, float("inf")) == float("inf") and t != float("inf"))
+    return {h for h, t in after.items() if before.get(h, float("inf")) == float("inf") and t != float("inf")}
+
+
+def freed_by(st: ov.Store, paths: "list[str]", layers: "list[str]", wait: int) -> int:
+    """The bytes **only** these targets hold: the objects whose free date is infinite now and finite once a delete record for the targets exists (one function, ``Store.fates``, answers: the
+    history, a pending file and a second name for the same bytes all count)."""
+    sizes = {h: size for layer in st.valid_layers() for h, size, _m, _x in ov.entries_of(layer).values()}
+    return sum(sizes.get(h, 0) for h in affected_objects(st, paths, layers, wait))
 
 
 def resolve_layer(st: ov.Store, given: str) -> str:
@@ -180,7 +185,10 @@ def delete(writer: OverlayWriter, *, paths: "list[str]", layers: "list[str]", ma
     *shown*: the view the person was asked about (by default, what the store shows now): what the records hide beyond it is named."""
     st = _gate(writer)
     view = st.view_entries()
-    wait = store_wait(st) if wait is None else wait
+    current_wait = store_wait(st)
+    if wait is not None and current_wait < wait:
+        raise OpsRefusal("changed", "the store's delete wait shortened while this command was running, so nothing was deleted", "run the same command again")
+    wait = current_wait if wait is None else wait
     seq = st.next_seq()
     out: "list[Deleted]" = []
     targets = [*((p, False) for p in paths), *((i, True) for i in layers)]

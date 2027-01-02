@@ -16,7 +16,7 @@ Nothing about what is stored changes, and no `git-remote-seafile upgrade` step i
 
 | Removed option (0.12.x) | What to do in 0.13 |
 |---|---|
-| `--source DIR` | Pass `DIR` as a positional argument (`git seafile-snapshot DIR ...`). |
+| `--source DIR` | Pass `DIR` as a positional argument (`git seafile-snapshot DIR ...`; use `./DIR` or `snapshot ./DIR` if the folder is named `snapshot`, `restore`, `status`, `drill`, `maintain`, or `payload`). |
 | `--rebuild-index`, `--payload-rehash` | Use `--rehash`. |
 | `--payload-min-size`, `--payload-auto-ratio` | Use `--no-payload` to disable automatic large-file mode, or set `snapshot.payload` / `snapshot.payloadratio` via `git -C <vault> config`. |
 | `--code-remote REMOTE` | Run `git push <remote>` before `git seafile-snapshot`. |

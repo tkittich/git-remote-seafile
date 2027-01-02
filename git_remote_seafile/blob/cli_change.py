@@ -37,11 +37,26 @@ def _under(view: "dict[str, Any]", paths: "list[str]") -> "dict[str, Any]":
     return {x: v for x, v in view.items() if any(x == t or x.startswith(t + "/") for t in paths)}
 
 
-def _ask_to_delete(m: Machine, writer: OverlayWriter, view: "dict[str, Any]", paths: "list[str]", question: str, yes: bool) -> None:
+def _ask_to_delete(
+    m: Machine,
+    writer: OverlayWriter,
+    view: "dict[str, Any]",
+    paths: "list[str]",
+    layers: "list[str]",
+    wait: int,
+    affected: "set[str]",
+    question: str,
+    yes: bool,
+) -> None:
     """Ask, then look again: the delete hides what is there when it is written, not what was asked about."""
     _ask(m, question, yes)
-    if paths and not yes and _under(writer.read_store().reading()[0], paths) != _under(view, paths):
-        raise Refusal("changed", "what you named changed while the question was open, so nothing was deleted", "run the same command again")
+    if not yes:
+        now_st = writer.read_store()
+        now_wait = overlay_ops.store_wait(now_st)
+        now_view = now_st.reading()[0]
+        now_affected = overlay_ops.affected_objects(now_st, paths, layers, now_wait)
+        if now_wait < wait or (paths and _under(now_view, paths) != _under(view, paths)) or (now_affected - affected):
+            raise Refusal("changed", "what you named changed while the question was open, so nothing was deleted", "run the same command again")
 
 
 def _say_deleted(p: Printer, d: "overlay_ops.Deleted") -> None:
@@ -87,6 +102,7 @@ def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     if not paths and not layers:
         raise Refusal("usage", "delete needs a path, or --at ID", "sfblob delete PATH")
     wait = overlay_ops.store_wait(st)
+    affected = overlay_ops.affected_objects(st, paths, layers, wait)
     freed = overlay_ops.freed_by(st, paths, layers, wait)
     count = sum(1 for x in view if any(x == t or x.startswith(t + "/") for t in paths)) + sum(len(ov.files_of(x)) for x in st.valid_layers() if x.id in layers)
     what_all = ", ".join([*paths, *[f"layer {i[:12]}" for i in layers]])
@@ -98,9 +114,9 @@ def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     if args.dry_run:
         p.result({"store": name, "paths": paths, "layers": layers, "dry_run": True, "freed_bytes": freed})
         return 0
-    _ask_to_delete(m, writer, view, paths, f"store {name}: {plan}?", bool(args.yes))
+    _ask_to_delete(m, writer, view, paths, layers, wait, affected, f"store {name}: {plan}?", bool(args.yes))
     try:
-        done = overlay_ops.delete(writer, paths=paths, layers=layers, machine=m.label, shown=view)
+        done = overlay_ops.delete(writer, paths=paths, layers=layers, machine=m.label, wait=wait, shown=view)
     except overlay_ops.OpsRefusal as exc:
         raise Refusal(exc.code, exc.reason, exc.hint) from None
     out_docs = []

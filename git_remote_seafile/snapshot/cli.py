@@ -295,6 +295,8 @@ def run_command(args: argparse.Namespace) -> int:
             if not args.dry_run:
                 run_settings.refuse_excludes_added_since(vault, args.excludes_known, exclude, derived=getattr(args, "derived_excludes", None),
                                                          default_excludes=bool(getattr(args, "default_excludes_on", False)))
+            if args.refuse_secrets:
+                first_run.refuse_secrets(stage.find_secrets(list(payload_candidates)))
             # The code push happens here -- identity is settled and no other
             # run holds the vault -- rather than first thing: every check that
             # can refuse this run has already had its say, so a refused run no
@@ -358,6 +360,8 @@ def run_command(args: argparse.Namespace) -> int:
                     (payload_min, payload_candidates, payload_rule, payload_ratio,
                      payload_value, adopted_ratio, payload_default) = adopted
                     payload_skip = frozenset(payload_candidates)
+                    if args.refuse_secrets:
+                        first_run.refuse_secrets(stage.find_secrets(list(payload_candidates)))
 
             # A dry run stops one step before the branch move, so it does not
             # need the commit either -- and building one would need an

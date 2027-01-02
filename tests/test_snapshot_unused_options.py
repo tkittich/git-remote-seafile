@@ -122,6 +122,32 @@ class RemovedOptionTests(unittest.TestCase):
             self.assertEqual(rc, 0, text)
             self.assertIn("Note: this vault remembers snapshot.mtimes=0", text)
 
+    def test_r09_snapshot_dot_slash_reserved_name_captures_only_target_folder(self):
+        import os
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            container = pathlib.Path(tmp)
+            (container / "snapshot").mkdir()
+            (container / "snapshot" / "owned.txt").write_text("owned\n", encoding="utf-8")
+            (container / "other.txt").write_text("other\n", encoding="utf-8")
+            vault = container / "vault"
+            subprocess.run(["git", "init", "-q", str(vault)], check=True)
+            subprocess.run(["git", "-C", str(vault), "config", "user.name", "t"], check=True)
+            subprocess.run(["git", "-C", str(vault), "config", "user.email", "t@t.invalid"], check=True)
+            prev = os.getcwd()
+            os.chdir(container)
+            try:
+                rc, text = _main("snapshot", "./snapshot", "--vault", str(vault), "--no-push")
+            finally:
+                os.chdir(prev)
+            self.assertEqual(rc, 0, text)
+            files = subprocess.check_output(
+                ["git", "-C", str(vault), "ls-tree", "-r", "--name-only", "snapshot"],
+                text=True,
+            ).splitlines()
+            self.assertEqual(files, ["owned.txt"])
+
 class RetiredOptionTests(unittest.TestCase):
     """The options that only tuned a run are accepted by every command and said, so that a scheduled task that passes one goes on."""
 
