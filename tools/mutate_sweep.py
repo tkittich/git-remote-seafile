@@ -147,6 +147,29 @@ def _run_one(item: tuple[int, tuple[int, str, int, int, str]], part: str, origin
     return line, what, shown, outcome
 
 
+def _stage_copy(copy: Path) -> None:
+    for folder in ("tools", "tests", "git_remote_seafile", ".github"):
+        src = ROOT / folder
+        if src.exists():
+            shutil.copytree(src, copy / folder, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    for item in ROOT.iterdir():
+        if item.is_file() and (item.name in ("pyproject.toml", "MANIFEST.in") or item.suffix == ".md"):
+            shutil.copy2(item, copy / item.name)
+
+
+def _check_baseline(copy: Path, tests: list[str], timeout: float, then: "list[str] | None" = None) -> None:
+    for batch in (tests, *( [then] if then else [] )):
+        try:
+            ran = subprocess.run(
+                [sys.executable, "-m", "unittest", "--failfast", *batch],
+                cwd=copy, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=timeout,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(f"baseline timed out for {batch}") from exc
+        if ran.returncode != 0:
+            raise RuntimeError(f"baseline failed for {batch} (rc={ran.returncode}):\n{ran.stdout}\n{ran.stderr}")
+
+
 def _sweep_part(part: str, original_text: str, todo: list[tuple[int, str, int, int, str]], tests: list[str],
                 jobs: int, timeout: float, then: "list[str] | None" = None) -> tuple[int, int]:
     survivors = broken = 0
@@ -155,11 +178,16 @@ def _sweep_part(part: str, original_text: str, todo: list[tuple[int, str, int, i
     with tempfile.TemporaryDirectory(prefix="grs-mutants-", ignore_cleanup_errors=True) as raw:
         work = Path(raw)
         pool_dirs: "queue.Queue[Path]" = queue.Queue()
+        first_copy: Path | None = None
         for wid in range(n_workers):
             copy = work / f"w{wid}"
-            for folder in ("tools", "tests", "git_remote_seafile"):
-                shutil.copytree(ROOT / folder, copy / folder, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+            copy.mkdir(parents=True, exist_ok=True)
+            _stage_copy(copy)
+            if first_copy is None:
+                first_copy = copy
             pool_dirs.put(copy)
+        assert first_copy is not None
+        _check_baseline(first_copy, tests, timeout, then)
         with concurrent.futures.ThreadPoolExecutor(n_workers) as pool:
             futures = [pool.submit(_run_one, (i, m), part, original_text, tests, pool_dirs, timeout, then) for i, m in enumerate(todo)]
             for done, future in enumerate(concurrent.futures.as_completed(futures), 1):

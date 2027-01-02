@@ -43,6 +43,30 @@ class ChangedLinesDiffTests(unittest.TestCase):
         self.assertTrue(filtered)
         self.assertTrue(all(m[0] == 3 for m in filtered))
 
+    def test_noop_mutation_survives_with_staged_root_files(self):
+        import queue
+        import tempfile
+        part = "git_remote_seafile/units.py"
+        text = (ROOT / part).read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = pathlib.Path(tmp)
+            mutate_sweep._stage_copy(copy)
+            mutate_sweep._check_baseline(copy, ["tests.test_version_consistency"], 30)
+            pool: queue.Queue[pathlib.Path] = queue.Queue()
+            pool.put(copy)
+            _line, _what, _shown, outcome = mutate_sweep._run_one(
+                (0, (1, "no change", 0, 0, "")), part, text, ["tests.test_version_consistency"], pool, 30
+            )
+            self.assertEqual(outcome, "SURVIVED")
+
+    def test_broken_baseline_raises_instead_of_counting_as_kill(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = pathlib.Path(tmp)
+            mutate_sweep._stage_copy(copy)
+            with self.assertRaisesRegex(RuntimeError, "baseline failed"):
+                mutate_sweep._check_baseline(copy, ["tests.no_such_test_module"], 30)
+
 
 if __name__ == "__main__":
     unittest.main()

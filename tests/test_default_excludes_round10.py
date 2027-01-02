@@ -248,6 +248,21 @@ class OneJudgeForTheFamily(_Source):
         self.assertIn("py312", found)
         self.assertNotIn("--exclude '.venv'", out.getvalue())
 
+    def test_r20_sibling_candidates_scale_linearly(self):
+        from unittest.mock import patch
+        from git_remote_seafile.snapshot import payload_restore
+        entries = [(".", [f"package{i}" for i in range(2000)], [])]
+        for i in range(2000):
+            entries.append((f"package{i}", ["__pycache__"], []))
+            entries.append((f"package{i}/__pycache__", [], ["foo.pyc"]))
+        with patch.object(payload_restore, "walk_long", lambda root, onerror=None: iter(entries)), \
+                patch.object(first_run, "why_kept", lambda *a, **k: None):
+            found, matched = first_run.scan_first_run_candidates(
+                pathlib.Path("."), tracked=[], excludes=[], folder_pattern="*.pyc"
+            )
+        self.assertEqual(len(found), 2000)
+        self.assertIsNone(matched)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -135,6 +135,25 @@ class AFileALaterRunReadsIsWrittenWhole(unittest.TestCase):
             isinstance(node, ast.Attribute) and node.attr == "TemporaryDirectory" for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))))]
         self.assertEqual(users, [], "use git_util.scratch_folder")
 
+    def test_no_silent_oserror_on_fsync(self):
+        """R08: os.fsync errors other than unsupported-operation errno must never be swallowed."""
+        bad = []
+        for path in sorted(PACKAGE.rglob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Try):
+                    continue
+                has_fsync = any(
+                    isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute) and c.func.attr == "fsync"
+                    for b in node.body for c in ast.walk(b)
+                )
+                if not has_fsync:
+                    continue
+                for h in node.handlers:
+                    if isinstance(h.type, ast.Name) and h.type.id == "OSError" and len(h.body) == 1 and isinstance(h.body[0], ast.Pass):
+                        bad.append(f"{path.relative_to(PACKAGE).as_posix()}:{h.lineno}")
+        self.assertEqual(bad, [])
+
     def test_a_write_that_fails_leaves_the_old_file_and_no_other(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "f"

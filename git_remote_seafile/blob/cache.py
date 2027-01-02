@@ -13,6 +13,7 @@ the access time.  A cache is a copy: deleting it loses nothing.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import stat
@@ -67,8 +68,9 @@ def _fsync_dir(path: Path) -> None:
         return
     try:
         os.fsync(fd)
-    except OSError:
-        pass
+    except OSError as sync_exc:
+        if sync_exc.errno not in (errno.EINVAL, errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EROFS):
+            raise
     finally:
         os.close(fd)
 
@@ -180,8 +182,9 @@ class Cache:
         try:
             with open(verified, "r+b") as handle:
                 os.fsync(handle.fileno())
-        except OSError:
-            pass          # the verification already read every byte; a platform that cannot fsync still renames
+        except OSError as sync_exc:
+            if sync_exc.errno not in (errno.EINVAL, errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EROFS):
+                raise
         for tries in range(5):
             unsealed = False
             try:

@@ -186,7 +186,7 @@ def scan_first_run_candidates(
     if tracked is None:
         tracked = stage.source_tracked_paths(source)
     found: list[tuple[str, str | None]] = []
-    candidate_prefixes: list[str] = []
+    active_candidate: str | None = None
     matched_folder: str | None = None
     pat_low = folder_pattern.lower() if folder_pattern is not None else None
     root = str(source)
@@ -197,10 +197,12 @@ def scan_first_run_candidates(
                 if fnmatch.fnmatchcase(d.lower(), pat_low):
                     matched_folder = d if rel == "." else f"{rel}/{d}"
                     break
-        in_candidate = any(rel == p or rel.startswith(p + "/") for p in candidate_prefixes)
+        if active_candidate is not None and not (rel == active_candidate or rel.startswith(active_candidate + "/")):
+            active_candidate = None
+        in_candidate = active_candidate is not None
         if not in_candidate and rel != "." and ("pyvenv.cfg" in filenames or os.path.basename(dirpath).lower() in _DEFAULT_NAMES):
             found.append((rel, why_kept(source, rel, tracked)))
-            candidate_prefixes.append(rel)
+            active_candidate = rel
             if pat_low is None or matched_folder is not None:
                 dirnames[:] = []
                 continue

@@ -132,7 +132,6 @@ OPENED = {
     "snapshot/restore_run.py:_same_link": "not the same: the difference stays an error",
     "snapshot/embedded.py:_can_be_read": "the file stays as git has it, the run says so, and the next one looks again",
     "blob/cache.py:_fsync_dir": "not flushed; the rename is there",
-    "blob/cache.py:admit": "not flushed; it was read whole before",
     "blob/cache.py:_held": "held: its partial is kept",
     "blob/cache.py:_reap_lock": "left",
     "blob/putlog.py:append": "the log of puts, for the person: the put itself is done",
@@ -580,6 +579,23 @@ class ALookThatDecides(unittest.TestCase):
                     words = {k.arg: ast.unparse(k.value) for k in node.keywords}
                     with self.subTest(f"{path.name}:{node.lineno}"):
                         self.assertFalse(words.get("text") == "True" and words.get("errors") == "'replace'", 'decode with errors="surrogateescape"')
+
+    def test_no_glob_on_pack_staging(self):
+        """R01: pack-objects outputs come from stdout hashes, never Path.glob('pack-*.pack')."""
+        pkg = pathlib.Path(__file__).resolve().parent.parent / "git_remote_seafile"
+        known_clone_readers = {"packs.py"}          # reads clone's objects/pack, not pack-objects staging
+        bad = []
+        for path in sorted(pkg.rglob("*.py")):
+            rel = path.relative_to(pkg).as_posix()
+            if rel in known_clone_readers:
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "glob" and node.args
+                        and isinstance(node.args[0], ast.Constant) and node.args[0].value == "pack-*.pack"):
+                    bad.append(f"{rel}:{node.lineno}")
+        self.assertEqual(bad, [])
 
 
 if __name__ == "__main__":
