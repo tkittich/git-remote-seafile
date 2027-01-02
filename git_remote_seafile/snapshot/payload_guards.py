@@ -104,7 +104,7 @@ def quota_note(client: SeafileClient, need_bytes: int, *, action: str = "uploads
     A warning, not a refusal: the quota that counts is the library owner's, which
     is not necessarily this account.
     """
-    from . import remote_ops
+    from .. import units
     try:
         quota = _account_quota(client)
     except Exception:  # informational only
@@ -116,9 +116,9 @@ def quota_note(client: SeafileClient, need_bytes: int, *, action: str = "uploads
     if need_bytes <= free:
         return None
     return (
-        f"Warning: this run {action} {remote_ops.human_bytes(need_bytes)} but the account has "
-        f"{remote_ops.human_bytes(max(free, 0))} of quota left ({remote_ops.human_bytes(usage)} of "
-        f"{remote_ops.human_bytes(total)} used); it will probably fail partway. Free space, or "
+        f"Warning: this run {action} {units.format_bytes(need_bytes)} but the account has "
+        f"{units.format_bytes(max(free, 0))} of quota left ({units.format_bytes(usage)} of "
+        f"{units.format_bytes(total)} used); it will probably fail partway. Free space, or "
         "ask for more, first."
     )
 
@@ -151,7 +151,7 @@ def restore_space_problem(
     files: list[dict[str, Any]], into: Path, *, allow_low_disk: bool
 ) -> str | None:
     """A reason the payload would not fit where it is being restored, or ``None``."""
-    from . import remote_ops
+    from .. import units
     need = 0
     for item in files:
         dest = into / item["path"]
@@ -168,7 +168,7 @@ def restore_space_problem(
     if need <= free or allow_low_disk:
         return None
     return (
-        f"the payload needs {remote_ops.human_bytes(need)} and {into} has {remote_ops.human_bytes(free)} free; "
+        f"the payload needs {units.format_bytes(need)} and {into} has {units.format_bytes(free)} free; "
         "free space or restore elsewhere (--allow-low-disk to try anyway)"
     )
 

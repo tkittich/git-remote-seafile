@@ -499,7 +499,7 @@ def history_fetch_space_problem(
     downloads every pack; a full volume stops the run mid-fetch with whatever
     git says about it.  The packs' listed sizes are what the fetch will write.
     """
-    from . import remote_ops
+    from .. import units
     from git_remote_seafile import repolog
     head = repolog.read_head(client, rid, repo_path)
     if head is not None and head.seq >= 0:
@@ -516,8 +516,8 @@ def history_fetch_space_problem(
     if need + profile._FREE_SPACE_MARGIN_BYTES <= free or allow_low_disk:
         return None
     return (
-        f"refusing to fetch the history: the remote's packs are {remote_ops.human_bytes(need)} and "
-        f"{scratch} has {remote_ops.human_bytes(free)} free ({remote_ops.human_bytes(profile._FREE_SPACE_MARGIN_BYTES)} is "
+        f"refusing to fetch the history: the remote's packs are {units.format_bytes(need)} and "
+        f"{scratch} has {units.format_bytes(free)} free ({units.format_bytes(profile._FREE_SPACE_MARGIN_BYTES)} is "
         "kept in reserve). Point TMPDIR (TEMP on Windows) at a larger volume, or pass "
         "--allow-low-disk to try anyway"
     )
@@ -564,7 +564,8 @@ def payload_gc(
     remote's tip) instead of being downloaded again, and nothing is renamed or
     deleted.  It must not be combined with *delete*.
     """
-    from . import remote_ops, runreport
+    from . import runreport
+    from .. import units
     from . import payload_history
     if from_vault and delete:
         raise common.SnapshotError("internal error: a vault-only history cannot back a deletion")
@@ -659,7 +660,7 @@ def payload_gc(
     short = sorted(name for name in stored if name[:64] in missing)
 
     def total(names: Any) -> str:
-        return remote_ops.human_bytes(sum(stored[n] for n in names))
+        return units.format_bytes(sum(stored[n] for n in names))
 
     print(f"stored : {len(stored)} object(s), {total(stored)} under {repo_path}/{payload2.FOLDER}")
     print(f"in use : {len(stored) - len(unused)} object(s), {total(set(stored) - unused)}" + (" by the snapshots this vault has" if not_here else ""))

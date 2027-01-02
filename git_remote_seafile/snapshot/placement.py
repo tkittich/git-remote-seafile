@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 from . import vault_store
 from . import payload_upload
 from . import payload_restore
-from . import remote_ops
+from .. import units
 
 if TYPE_CHECKING:
     from ..client import SeafileClient
@@ -99,9 +99,9 @@ def placement_lines(
     git_b = small_b + sum(m[0] for m in in_git)
     pay_b = sum(item[0] for item in payload.values())
     lines = [
-        f"placement: {len(payload)} file(s) ({remote_ops.human_bytes(pay_b)}) go to payload; {git_n} "
-        f"({remote_ops.human_bytes(git_b)}) stay in git -- {small_n} under {remote_ops.human_bytes(payload_upload._AUTO_LOWER)} and "
-        f"{len(in_git)} of {remote_ops.human_bytes(payload_upload._AUTO_LOWER)}-{remote_ops.human_bytes(payload_upload._AUTO_UPPER)} that deflate "
+        f"placement: {len(payload)} file(s) ({units.format_bytes(pay_b)}) go to payload; {git_n} "
+        f"({units.format_bytes(git_b)}) stay in git -- {small_n} under {units.format_bytes(payload_upload._AUTO_LOWER)} and "
+        f"{len(in_git)} of {units.format_bytes(payload_upload._AUTO_LOWER)}-{units.format_bytes(payload_upload._AUTO_UPPER)} that deflate "
         f"by more than {1 - ratio:.0%}"
     ]
     if ratio <= _WHATIF_RATIO:
@@ -126,9 +126,9 @@ def placement_lines(
     extra = sum(size * (1 - r) for size, r, _rel in moved)
     lines.append(
         f"Hint: snapshot.payloadratio={_WHATIF_RATIO:g} would move {len(moved)} file(s) "
-        f"({remote_ops.human_bytes(moved_b)}) from git to payload: about {seconds / 60:.0f} min faster "
+        f"({units.format_bytes(moved_b)}) from git to payload: about {seconds / 60:.0f} min faster "
         f"here ({deflate:.0f} MiB/s deflate, {upload:.0f} MiB/s upload"
-        f"{', assumed' if assumed else ''}), for about {remote_ops.human_bytes(int(extra))} more on the "
+        f"{', assumed' if assumed else ''}), for about {units.format_bytes(int(extra))} more on the "
         f"server and without git's delta between snapshots. Not applied."
     )
     return lines

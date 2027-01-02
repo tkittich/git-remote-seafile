@@ -756,7 +756,7 @@ def build_manifest(
     """
     from . import payload_restore
     from . import payload_upload
-    from . import remote_ops
+    from .. import units
     entries: list[dict[str, Any]] = []
     fresh: dict[str, dict[str, int | str]] = {}
     total = len(candidates)
@@ -859,7 +859,7 @@ def build_manifest(
     def hash_one(rel: str) -> None:
         if not quiet:
             with lock:
-                print(f"hashing [{position[rel]}/{total}] {rel} ({remote_ops.human_bytes(candidates[rel][0])})", flush=True)
+                print(f"hashing [{position[rel]}/{total}] {rel} ({units.format_bytes(candidates[rel][0])})", flush=True)
         started = time.time_ns() + clock_offset_ns
         try:
             # Looked at again, and the size is that of the bytes read: the walk may be hours old, and it saw a copy that was still growing.  Its size beside this hash was a

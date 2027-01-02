@@ -151,13 +151,13 @@ def _status_line(
     status: str, elapsed: float, growth: int, measure_dir: "Path | None", expect_bytes: int
 ) -> str:
     """The heartbeat line: what is running, for how long, how much it has written."""
-    from . import remote_ops
+    from .. import units
     line = f"still {status} ... {_fmt_elapsed(elapsed)}"
     if measure_dir is not None and growth > 0:
-        detail = f"{remote_ops.human_bytes(growth)} written to {measure_dir.name}"
+        detail = f"{units.format_bytes(growth)} written to {measure_dir.name}"
         if expect_bytes > growth:
             rate = growth / max(elapsed, 1e-9)
-            detail += (f"; up to about {remote_ops.human_bytes(expect_bytes)} expected, at most "
+            detail += (f"; up to about {units.format_bytes(expect_bytes)} expected, at most "
                        f"{_fmt_elapsed((expect_bytes - growth) / rate)} left")
         line += f" ({detail})"
     return line

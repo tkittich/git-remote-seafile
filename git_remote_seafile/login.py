@@ -343,7 +343,7 @@ def run_login(
         else:
             server_arg = arg
     if interactive is None:
-        interactive = sys.stdin.isatty() and _has_console()
+        interactive = sys.stdin is not None and sys.stdin.isatty() and _has_console()
     if not interactive:
         report.error(
             "login asks for your password, which needs a terminal. For a script or CI set "

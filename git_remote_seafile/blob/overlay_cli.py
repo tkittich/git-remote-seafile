@@ -296,13 +296,17 @@ def machine_here() -> Machine:
         except OSError:
             mounts = None
     return Machine(git_config=_git_config_here, home=home, config_dir=cfg, cache_dir=appdirs.cache_dir() / "meta", wsl_mounts=mounts, libraries=_libraries_here,
-                   confirm=_ask_on_a_terminal if sys.stdin.isatty() else None)
+                   confirm=_ask_on_a_terminal if (sys.stdin is not None and sys.stdin.isatty()) else None)
 
 
 @stderr_may_close()
 def main(argv: "list[str] | None" = None) -> int:
     if argv is None:
         utf8_mode.restart_if_needed(refuse=True)
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(errors="replace")
     return run(list(sys.argv[1:] if argv is None else argv), machine_here())
 
 

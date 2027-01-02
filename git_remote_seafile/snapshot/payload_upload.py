@@ -415,11 +415,11 @@ def _progress_line(done: int, total: int, elapsed: float, verb: str = "uploaded"
     *verb* names the work (uploaded, downloaded, hashed, checked), so every long
     phase reports in the same words.
     """
-    from . import remote_ops
+    from .. import units
     rate = done / 1048576 / elapsed if elapsed > 0 else 0.0
     left = f", about {gitrun._fmt_elapsed((total - done) / 1048576 / rate)} left" if rate > 0 else ""
     percent = done * 100 // total if total else 100
-    return (f"progress: {remote_ops.human_bytes(done)} of {remote_ops.human_bytes(total)} {verb} ({percent}%), "
+    return (f"progress: {units.format_bytes(done)} of {units.format_bytes(total)} {verb} ({percent}%), "
             f"{rate:.0f} MiB/s{left}")
 
 
@@ -464,7 +464,7 @@ def _upload_all(
         _require_writable(client, rid, base)
     from git_remote_seafile import payload2
     from . import payload_restore
-    from . import remote_ops
+    from .. import units
     repo = repo_of(base)
     run = _session(client, rid, base)
     if gone := _api(lambda: run.deleted_folder(set(todo)), "looking for the folders of the large files"):
@@ -500,7 +500,7 @@ def _upload_all(
                 seen.add(sha)
                 counter[0] += 1
                 print(
-                    f"uploading [{counter[0]}/{len(order)}] {rel} ({remote_ops.human_bytes(size)})",
+                    f"uploading [{counter[0]}/{len(order)}] {rel} ({units.format_bytes(size)})",
                     flush=True,
                 )
         directory = payload2.object_folder(repo, sha)

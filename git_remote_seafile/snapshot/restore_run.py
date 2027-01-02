@@ -28,6 +28,7 @@ from . import mtimes
 from . import payload_guards
 from . import payload_restore
 from . import remote_ops
+from .. import units
 from . import restore_only
 
 
@@ -900,8 +901,8 @@ def _restore(
         free = restore_names._free_bytes_where(into)
         if free is not None and free < _CLONE_FLOOR_BYTES:
             raise common.SnapshotError(
-                f"the volume holding {into} has {remote_ops.human_bytes(free)} of free space; a restore "
-                f"needs at least {remote_ops.human_bytes(_CLONE_FLOOR_BYTES)} of headroom before "
+                f"the volume holding {into} has {units.format_bytes(free)} of free space; a restore "
+                f"needs at least {units.format_bytes(_CLONE_FLOOR_BYTES)} of headroom before "
                 "the clone, and the vault's git size cannot be known before the "
                 "transfer (the payload's need is measured separately, below). "
                 "--allow-low-disk tries anyway"

@@ -262,13 +262,13 @@ END_OF_RUN_NOTES: list[str] = []
 def conversion_warning(candidates: dict[str, payload_upload.Candidate], dry_run: bool) -> str:
     """Said *before* any hashing or upload, when the default moves an existing vault's
     large files out of git: a scheduled run cannot be asked, but it can be read."""
-    from . import remote_ops
+    from .. import units
     total = sum(item[0] for item in candidates.values())
     verb = "would move" if dry_run else "is moving"
     return (
         f"Notice: payload mode is on by default and this vault has earlier snapshots that "
         f"did not use it. This run {verb} {len(candidates)} file(s) "
-        f"({remote_ops.human_bytes(total)}) out of git and uploads them as payload objects (one full "
+        f"({units.format_bytes(total)}) out of git and uploads them as payload objects (one full "
         f"pass).\n"
         f"  - Copies already in the vault's history stay there, so the server holds them "
         f"twice; the vault does not shrink.\n"
@@ -301,7 +301,7 @@ def payload_store_line(remote: str) -> str:
     Informational: a run is never failed for it.  Snapshots never delete an object,
     so the number only grows until ``payload gc`` / ``--payload-keep`` is used.
     """
-    from . import remote_ops
+    from .. import units
     try:
         client, rid, repo, base, server_url = payload_upload.open_repository(remote)
         from git_remote_seafile import payload2
@@ -319,7 +319,7 @@ def payload_store_line(remote: str) -> str:
         checked = payload_guards.verification_note(client, rid, base)
     except Exception:  # informational only
         return ""
-    return (f"payload store: {count} object(s), {remote_ops.human_bytes(total)} on the server "
+    return (f"payload store: {count} object(s), {units.format_bytes(total)} on the server "
             "(snapshots never delete one; payload gc reports what no snapshot uses); "
             + checked)
 
@@ -580,12 +580,12 @@ def payload_summary(
     manifest: dict[str, Any], todo: tuple[int, int], dry_run: bool,
     *, remote: str | None = None, from_default: bool = False,
 ) -> str:
-    from . import remote_ops
+    from .. import units
     total = sum(item["size"] for item in manifest["files"])
     verb = "to upload" if dry_run else "uploaded"
     line = (
-        f"payload: {len(manifest['files'])} file(s) ({remote_ops.human_bytes(total)}) bypass git; "
-        f"snapshot {manifest['snapshot']}; {verb} {todo[0]} object(s) ({remote_ops.human_bytes(todo[1])})"
+        f"payload: {len(manifest['files'])} file(s) ({units.format_bytes(total)}) bypass git; "
+        f"snapshot {manifest['snapshot']}; {verb} {todo[0]} object(s) ({units.format_bytes(todo[1])})"
     )
     warning = payload_restore.portable_name_warning([item["path"] for item in manifest["files"]])
     text = line + (warning or "")

@@ -613,7 +613,8 @@ def _what_is_in_the_way(dest: Path, listings: "dict[str, set[str]]", rel: str) -
 def _restore_payload_files(
     client: SeafileClient, rid: str, base: str, files: list[dict[str, Any]], into: Path, scratch: Path
 ) -> int:
-    from . import remote_ops, restore_names
+    from . import restore_names
+    from .. import units
     problems: list[str] = []
     going: list[str] = []          # restored whole, from a copy that is out of use (W600)
     unset: list[str] = []          # restored whole, but its time or executable bit could not be set
@@ -667,7 +668,7 @@ def _restore_payload_files(
                 continue
             problems.append(f"{rel}: skipped, something else is already there ({_what_is_in_the_way(dest, listings, rel)}); it is left as it is")
             continue
-        print(f"downloading [{index}/{len(files)}] {rel} ({remote_ops.human_bytes(item['size'])})", flush=True)
+        print(f"downloading [{index}/{len(files)}] {rel} ({units.format_bytes(item['size'])})", flush=True)
         tried = candidate_paths(client, rid, base, sha)
         took: "list[str]" = []
         why = unless_unread(client, rid, base, _download_verified(client, rid, tried, dest, item, scratch, took=took))

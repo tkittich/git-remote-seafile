@@ -394,7 +394,7 @@ def prewrite_objects(
     Returns ``(files handed to workers, seconds spent)``; ``(0, 0.0)`` when the step
     was skipped.
     """
-    from . import remote_ops
+    from .. import units
     ceiling, forced = prewrite_workers()
     if ceiling < 2:
         return 0, 0.0
@@ -405,7 +405,7 @@ def prewrite_objects(
     total = sum(n for _, n in files)
     ceiling = min(ceiling, len(batches))
     print(
-        f"staging: writing {len(files)} file(s) ({remote_ops.human_bytes(total)}) with "
+        f"staging: writing {len(files)} file(s) ({units.format_bytes(total)}) with "
         + (f"{ceiling} parallel git processes" if forced
            else f"up to {ceiling} parallel git processes, found by measuring"),
         file=sys.stderr,

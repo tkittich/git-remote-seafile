@@ -66,7 +66,7 @@ def run_hashing(
     one so that the readings it describes are exact (ROADMAP Z48).
     """
     from .. import climb
-    from . import remote_ops
+    from .. import units
     ceiling, typed = hash_workers()
     total = sum(sizes[rel] for rel in todo)
     if ceiling < 2 or len(todo) < 2 or total < _HASH_MIN_BYTES:
@@ -80,7 +80,7 @@ def run_hashing(
 
     ceiling = min(ceiling, len(todo))
     say(
-        f"payload: hashing {len(todo)} file(s) ({remote_ops.human_bytes(total)}) with "
+        f"payload: hashing {len(todo)} file(s) ({units.format_bytes(total)}) with "
         + (f"{ceiling} parallel hashers" if typed
            else f"up to {ceiling} parallel hashers, found by measuring")
     )

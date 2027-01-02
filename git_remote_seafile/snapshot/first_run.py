@@ -18,7 +18,7 @@ from . import gitrun
 from . import stage
 from . import payload_restore
 from . import prewrite
-from . import remote_ops
+from .. import units
 from . import virtualenv
 
 
@@ -262,7 +262,7 @@ def offer_default_excludes(
     if (vault / ".git").exists() or args.maintain or args.status or args.dry_run or args.no_push or args.json or args.exit_warnings:
         return
     if interactive is None:
-        interactive = sys.stdin.isatty() and sys.stdout.isatty()
+        interactive = sys.stdin is not None and sys.stdin.isatty() and sys.stdout is not None and sys.stdout.isatty()
     if not interactive:
         return
     candidates = reproducible_candidates(source)
@@ -270,7 +270,7 @@ def offer_default_excludes(
         return
     print("These directories look reproducible and are usually not worth backing up:")
     for rel, size in candidates[:12]:
-        print(f"  {rel}  ({remote_ops.human_bytes(size) if size is not None else 'size not measured'})")
+        print(f"  {rel}  ({units.format_bytes(size) if size is not None else 'size not measured'})")
     if len(candidates) > 12:
         print(f"  ... and {len(candidates) - 12} more")
     try:

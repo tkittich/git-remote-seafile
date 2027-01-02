@@ -30,6 +30,7 @@ from . import payload_upload
 from . import payload_cli
 from . import payload_gc_run
 from . import remote_ops
+from .. import units
 from . import placement
 from . import status
 from . import restore_run
@@ -392,7 +393,7 @@ def run_command(args: argparse.Namespace) -> int:
             print(f"source : {source}")
             print(f"vault  : {vault}")
             print(f"branch : {branch}")
-            print(f"files  : {count} ({remote_ops.human_bytes(size)})")
+            print(f"files  : {count} ({units.format_bytes(size)})")
             runreport.RUN_FACTS.update(
                 source=str(source), vault=str(vault), branch=branch, files=count, bytes=size,
                 dry_run=bool(args.dry_run), base=base, remote=remote,

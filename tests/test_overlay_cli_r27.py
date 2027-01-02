@@ -44,6 +44,16 @@ class TheInit(_Cli):
         self.assertEqual(code_free, 2)
         self.assertIn("due to be freed", err_free)
 
+    def test_closed_stdin_and_ascii_stdout_do_not_crash(self):
+        with patch.object(sys, "stdin", None):
+            m = overlay_cli.machine_here()
+            self.assertIsNone(m.confirm)
+        import io
+        buf = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+        with patch.object(sys, "stdout", buf), patch.object(overlay_cli, "machine_here", return_value=self.machine):
+            code = overlay_cli.main(["init", ADDRESS])
+        self.assertEqual(code, 0)
+
 
 class TheStatusAndRepair(_Cli):
     def setUp(self) -> None:

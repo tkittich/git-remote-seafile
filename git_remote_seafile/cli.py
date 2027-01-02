@@ -259,7 +259,7 @@ def _ensure_library(helper: Any, create: bool, report: CommandReport) -> str | N
         shown = mask_place(SeafileURL(helper.server_url, name, helper.repo_path, ""))[0]
         if shown != name and not helper.server_url:          # never make a library with a password in its name
             return f"{str(ex).replace(name, shown)}\nHint: a user name and password do not belong in the address: leave out what is before the @. For a library of that very name, name the server too: seafile://https://SERVER/LIBRARY/PATH"
-        if not create and sys.stdin.isatty():
+        if not create and sys.stdin is not None and sys.stdin.isatty():
             report.say(f"       {ex}")
             try:
                 answer = input(f"Create library '{name}' on {helper.client.server_url} now? [y/N] ")
@@ -711,7 +711,7 @@ def _upgrade_all(url: str, rest: list[str], report: CommandReport) -> int:
     from . import upgrade_all
 
     checking = "--dry-run" in rest
-    if not checking and "--yes" not in rest and not sys.stdin.isatty():
+    if not checking and "--yes" not in rest and not (sys.stdin is not None and sys.stdin.isatty()):
         report.error("this changes every repository of the library for every machine that uses them: run it on a terminal, or add --yes", prefix=False)
         return report.finish()
 
@@ -759,7 +759,7 @@ def _cmd_upgrade(rest: list[str]) -> int:
         return report.finish()
     checking = "--dry-run" in rest
     if "--yes" not in rest and not checking:
-        if not sys.stdin.isatty():
+        if not (sys.stdin is not None and sys.stdin.isatty()):
             report.error("this changes the repository for every machine that uses it: run it on a terminal, or add --yes", prefix=False)
             return report.finish()
         try:

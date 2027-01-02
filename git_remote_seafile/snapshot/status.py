@@ -22,6 +22,7 @@ from . import payload_upload
 from . import payload_restore
 from . import payload_cli
 from . import remote_ops
+from .. import units
 
 
 # -- status: is my backup current? (read-only) ---------------------------------
@@ -252,7 +253,7 @@ def status_command(
 
     when, subject, stored_count, stored_bytes = _status_tip_facts(git_dir, source, tip)
     print(f"last snapshot : {when}  \"{subject}\"")
-    print(f"  git-stored  : {stored_count:,} file(s), {remote_ops.human_bytes(stored_bytes)}")
+    print(f"  git-stored  : {stored_count:,} file(s), {units.format_bytes(stored_bytes)}")
 
     pushed, unpushed = _status_pushed(git_dir, source, branch, tip, remote)
     kept = _status_kept(git_dir, source, branch, remote)
@@ -267,7 +268,7 @@ def status_command(
             int(e.get("size") or 0) for e in payload_by_path.values()
         )
         print(
-            f"  payload     : {len(payload_by_path):,} file(s), {remote_ops.human_bytes(payload_bytes)}"
+            f"  payload     : {len(payload_by_path):,} file(s), {units.format_bytes(payload_bytes)}"
         )
     recorded = mtimes._recorded_mtimes(git_dir, source, tip)
     recorded_sizes = mtimes._recorded_sizes(git_dir, source, tip)
