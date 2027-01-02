@@ -530,6 +530,12 @@ class TestLoginStoreCredential(_Fixture):
             obtain_token("https://s.example", "u", "p", ask=lambda _p: "", post=post)
         self.assertNotIn("\x1b", str(ctx.exception))
         self.assertIn("\\x1b", str(ctx.exception))
+        bad_loc = MagicMock(status_code=302, headers={"Location": "http://[x/"})
+        with self.assertRaises(LoginError) as ctx2:
+            obtain_token("https://s.example", "u", "p", ask=lambda _p: "", post=MagicMock(return_value=bad_loc))
+        self.assertIn("redirected the login to another address", str(ctx2.exception))
+        with self.assertRaises(LoginError):
+            normalise_server("https://seafile..example.com")
 
 
 if __name__ == "__main__":

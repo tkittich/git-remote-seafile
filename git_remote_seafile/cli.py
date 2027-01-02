@@ -534,7 +534,7 @@ def _doctor(url: str | None, report: CommandReport, *, create_library: bool = Fa
         at = helper.repo_path          # tried in the nearest folder that is there: one deleted by mistake must not be made again, or the library's trash no longer lists it
         while at.strip("/") and not folder_is_there(helper.client, helper.repo_id, at):
             at = at.rstrip("/").rpartition("/")[0] or "/"
-        problem = doctor2.store_here(helper.client, helper.repo_id, helper.repo_path)
+        problem = doctor2.taken_here(helper.client, helper.repo_id, helper.repo_path)
         if problem and set_history is not None:          # the library's history is the store's too, and `sfblob free` sends people here
             if not _doctor_history(helper, set_history, report):
                 report.no()

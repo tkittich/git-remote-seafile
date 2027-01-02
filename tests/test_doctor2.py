@@ -194,6 +194,13 @@ class Doctor2Tests(unittest.TestCase):
         self.assertIn("\\x1b", text)
         self.assertTrue(any(lvl == "FAIL" and f"log entry {retired_seq}" in msg for lvl, msg in findings), findings)
 
+    def test_doctor_refuses_destination_inside_sfblob_store_folder(self):
+        from git_remote_seafile.client_base import STORE_MARKER
+        self.files[f"/store/{STORE_MARKER}"] = b"{}"
+        done = run_helper(["doctor", "seafile://testlib/store/blobs"], self.work, self.env, check=False)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("inside the sfblob store", done.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

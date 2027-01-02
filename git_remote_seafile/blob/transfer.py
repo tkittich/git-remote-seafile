@@ -15,6 +15,7 @@ refuses (DESIGN_BATCHED_TRANSFER section 11 C):
 
 from __future__ import annotations
 
+import lzma
 import os
 import struct
 import tempfile
@@ -260,6 +261,6 @@ class Zip:
                         found[name] = data
                     else:
                         dups.add(name)
-        except (zipfile.BadZipFile, zlib.error, struct.error, RuntimeError, NotImplementedError, EOFError, ValueError, OSError):
+        except (zipfile.BadZipFile, zlib.error, lzma.LZMAError, struct.error, RuntimeError, NotImplementedError, EOFError, ValueError, OSError):
             return "split"
         return found

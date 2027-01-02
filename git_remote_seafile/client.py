@@ -1515,8 +1515,11 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
         origin is named: enough to see a wrong scheme or host, not enough to
         reuse the token that ended up in a CI log or a pasted issue.
         """
-        origin = urlparse(url)
-        return shown(f"{origin.scheme}://{origin.netloc}")
+        try:
+            origin = urlparse(url)
+            return shown(f"{origin.scheme}://{origin.netloc}")
+        except ValueError:
+            return shown(url)
 
     def head_commit_id(self, repo_id: str) -> str:
         """The library's newest commit now: what :meth:`update_file` compares against."""

@@ -1046,6 +1046,20 @@ class Repair2Tests(unittest.TestCase):
         done = self.repair()
         self.assertIn("Repaired", done.stdout)
 
+    def test_unreadable_aside_folder_does_not_abort_repair_when_clone_has_history(self):
+        from git_remote_seafile import repair2, upgrade2
+        self.lose_the_newest_pack()
+        real_packs = upgrade2._packs
+
+        def flaky_packs(client, rid, folder, say):
+            if folder.endswith(upgrade2.ASIDE):
+                raise repair2.SeafileAPIError("HTTP 500")
+            return real_packs(client, rid, folder, say)
+
+        with unittest.mock.patch.object(upgrade2, "_packs", side_effect=flaky_packs):
+            done = self.repair()
+        self.assertIn("Repaired", done.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

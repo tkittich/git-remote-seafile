@@ -486,7 +486,13 @@ def _from_retired(client: SeafileClient, repo_id: str, base: str, state: repolog
     sizes = file_sizes(client.list_dir(repo_id, folder, fresh=True)) if old | doubted else {}
     one_by_one = {(folder, n): sizes[n] for n in doubted - old if n in sizes}
     for before in (f"{base}/objects/pack", f"{base}/{upgrade2.ASIDE}"):
-        one_by_one.update({(before, n): size for n, size in upgrade2._packs(client, repo_id, before, lambda text: None)[0].items()})
+        try:
+            found_packs, _ = upgrade2._packs(client, repo_id, before, lambda text: None)
+        except SeafileAPIError as exc:
+            run.unread = run.unread or f"{before} could not be listed"
+            say(f"{before} could not be listed ({exc}), so any packfiles there are not looked through")
+            continue
+        one_by_one.update({(before, n): size for n, size in found_packs.items()})
     one_by_one.update(_packs_in_leftovers(client, repo_id, base, run, say))
     if not old and not one_by_one:
         return [], []

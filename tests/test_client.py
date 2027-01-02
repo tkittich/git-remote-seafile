@@ -2947,6 +2947,7 @@ class TestRedirectsKeepTheTokenAndTheBodyWhereTheyBelong(unittest.TestCase):
         origin = SeafileClient._error_origin("https://evil\x1b.example/path")
         self.assertNotIn("\x1b", origin)
         self.assertIn("\\x1b", origin)
+        self.assertEqual(SeafileClient._error_origin("http://[x/"), "http://[x/")
 
 
 if __name__ == "__main__":

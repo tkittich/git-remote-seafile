@@ -73,6 +73,12 @@ def normalise_server(raw: str) -> str:
         named = False
     if not named:
         raise LoginError(f"'{shown_server(raw)}' is not a server address: one looks like https://seafile.example.com")
+    host = urlsplit(server).hostname or ""
+    if ":" not in host:
+        try:
+            host.encode("idna")
+        except UnicodeError:
+            raise LoginError(f"'{shown_server(raw)}' is not a valid server host name") from None
     if server.lower().startswith("http://") and not _is_loopback(server):
         # The password would cross the network readable by anything on the path.
         raise LoginError(
@@ -110,7 +116,10 @@ def request_token(
         raise LoginError(f"cannot reach {server}: {type(ex).__name__}") from None
     status = getattr(resp, "status_code", 0)
     if isinstance(status, int) and 300 <= status < 400:
-        target = shown(urlparse(str(resp.headers.get("Location", ""))).netloc) or "another address"
+        try:
+            target = shown(urlparse(str(resp.headers.get("Location", ""))).netloc) or "another address"
+        except ValueError:
+            target = "another address"
         raise LoginError(
             f"{server} redirected the login to {target}; the password was not sent there. "
             "Use the address the server answers on (its https:// address, without a redirect)"

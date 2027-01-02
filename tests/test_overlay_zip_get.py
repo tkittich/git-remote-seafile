@@ -69,6 +69,20 @@ class TheZipGet(_Cli):
         for h, size in self.objects():
             self.assertIsNone(self.store.cache.lookup(refs.full(f"sha256:{h}"), size))
 
+    def test_lzma_error_in_zip_member_splits_instead_of_crashing(self):
+        import lzma
+        import tempfile
+        import zipfile
+        from pathlib import Path
+        from git_remote_seafile.blob import transfer
+        with tempfile.TemporaryDirectory() as d:
+            zp = Path(d) / "test.zip"
+            with zipfile.ZipFile(zp, "w") as zf:
+                zf.writestr("a.txt", b"hello")
+            with unittest.mock.patch.object(zipfile.ZipFile, "open", side_effect=lzma.LZMAError("bad lzma")):
+                got = transfer.Zip._members(str(zp), "/blobs/00", [("a.txt", 5)])
+        self.assertEqual(got, "split")
+
     def objects(self) -> "list[tuple[str, int]]":
         return [(k.rpartition("/")[2], len(v)) for k, v in self.stub.files[self.rid].items() if "/blobs/" in k and len(k.rpartition("/")[2]) == 64]
 
