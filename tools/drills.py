@@ -41,6 +41,7 @@ SERVERS = {"ce": ("grs-realserver", "127.0.0.1"), "pro": ("grs-realserver-pro", 
 MATRIX = "upgrade_matrix"
 STEP_SECONDS = 4500
 MATRIX_SECONDS = 10000                                    # the matrix on CE took 83 minutes with the drills beside it
+PROBE_WORKERS = int(os.environ.get("GRS_DRILL_PROBE_WORKERS", "3"))
 #: the race probe's rounds (about 11 minutes each): one by default, three with ``--full``; every round must tombstone something while puts run
 PROBE_ARGS = {"probe_race": ("100", "1")}
 FULL_PROBE_ARGS = {"probe_race": ("100", "3")}
@@ -150,17 +151,19 @@ def run_server(server: str, steps: "list[str]", out: Path, full: bool = False) -
     logs.mkdir(parents=True, exist_ok=True)
     compose = [_docker(), "compose", "-f", ".github/seafile-ci.yml", "-p", project]
     failed: "list[str]" = []
+    failed_lock = threading.Lock()
 
-    def step(name: str, cmd: "list[str]") -> bool:
+    def step(name: str, cmd: "list[str]", step_env: "dict[str, str] | None" = None) -> bool:
         start = time.monotonic()
         with open(logs / f"{name}.log", "wb") as log:
             try:
-                code: "int | str" = subprocess.run(cmd, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=MATRIX_SECONDS if name == MATRIX else STEP_SECONDS).returncode
+                code: "int | str" = subprocess.run(cmd, cwd=ROOT, env=step_env or env, stdout=log, stderr=subprocess.STDOUT, timeout=MATRIX_SECONDS if name == MATRIX else STEP_SECONDS).returncode
             except subprocess.TimeoutExpired:
                 code = "timeout"
         say(f"{server} {name}: {'ok' if code == 0 else f'FAILED ({code})'} {time.monotonic() - start:.0f}s")
         if code != 0:
-            failed.append(name)
+            with failed_lock:
+                failed.append(name)
         return code == 0
 
     try:
@@ -170,8 +173,17 @@ def run_server(server: str, steps: "list[str]", out: Path, full: bool = False) -
                                                          "r.wait_for_seahub(d); r.wait_for_admin(d)"])
                  and step("raise-limits", [sys.executable, "tools/ci_unthrottle.py", f"{project}-seafile-1"]))
         if ready:
-            for name in steps:
-                step(name, command(name, full))
+            if len(steps) == 1:
+                step(steps[0], command(steps[0], full))
+            else:
+                def run_probe(name: str) -> bool:
+                    home = out / f"home-{server}-{name}"
+                    home.mkdir(parents=True, exist_ok=True)
+                    probe_env = dict(env, GIT_REMOTE_SEAFILE_HOME=str(home))
+                    return step(name, command(name, full), probe_env)
+
+                with ThreadPoolExecutor(max_workers=min(PROBE_WORKERS, len(steps))) as probe_pool:
+                    list(probe_pool.map(run_probe, steps))
     finally:
         subprocess.run([*compose, "down", "-v"], cwd=ROOT, env=env, capture_output=True, timeout=600)
     return failed

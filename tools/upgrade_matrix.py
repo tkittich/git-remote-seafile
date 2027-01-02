@@ -335,16 +335,17 @@ class Case(drill.Drill):
         self.old = self.program("0.11.3")
         self.upgrade_and_compare("/team/app", url)
 
-    def killed_upgrade(self) -> None:
+    def killed_upgrade(self, only_label: "str | None" = None, only_when: "str | None" = None) -> None:
         """An upgrade killed at every request that changes something, before it is sent and after it is done, then run again."""
-        self.fill("/seed/app")
-        seed = self.clean(self.refs(self.old, self.url("/seed/app")))
-        vault = self.old_snapshots()
-        kinds = [("app", "/seed", seed)]
-        if vault:
+        kinds: "list[tuple[str, str, dict[str, str]]]" = []
+        if only_label in (None, "app"):
+            self.fill("/seed/app")
+            kinds.append(("app", "/seed", self.clean(self.refs(self.old, self.url("/seed/app")))))
+        if only_label in (None, "vault") and self.old_snapshots():
             kinds.append(("vault", "/team", self.clean(self.refs(self.old, self.vault_url))))
+        whens = (only_when,) if only_when is not None else ("before", "after")
         for label, parent, before in kinds:
-            for when in ("before", "after"):
+            for when in whens:
                 for n in range(1, 200):
                     where = f"/killed/{label}-{when}-{n}"
                     self.client.mkdir_p(self.repo_id, where)
@@ -380,10 +381,11 @@ class Case(drill.Drill):
         folders = {name: str(home / name) for name in ("APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME")}
         self.new.env.update(folders, HOME=str(home), USERPROFILE=str(home))
 
-    def killed_store(self) -> None:
+    def killed_store(self, only_when: "str | None" = None) -> None:
         """``sfblob upgrade`` of a 0.11 store killed at every request that changes something, then run again."""
         self.fill_store()
-        for when in ("before", "after"):
+        whens = (only_when,) if only_when is not None else ("before", "after")
+        for when in whens:
             for n in range(1, 200):
                 where = f"/killed/store-{when}-{n}"
                 self.client.mkdir_p(self.repo_id, where)
@@ -435,13 +437,13 @@ class Case(drill.Drill):
         self.check("every branch and tag is there", self.clean(self.refs(self.new, url)) == before)
 
 
-def run_case(tag: str, name: str, method: str, server: str, token: str) -> "tuple[str, list[str]]":
+def run_case(tag: str, name: str, method: str, server: str, token: str, kwargs: "dict[str, str] | None" = None) -> "tuple[str, list[str]]":
     work = Path(tempfile.mkdtemp(prefix="upmx-"))
     case = None
     failed: "list[str]" = []
     try:
         case = Case(tag, work, server, token)
-        getattr(case, method)()
+        getattr(case, method)(**(kwargs or {}))
     except Exception as exc:          # noqa: BLE001 - said, counted, and the others still run
         if case is None:
             raise
@@ -472,17 +474,22 @@ def main(argv: "list[str] | None" = None) -> int:
     token = ci.auth_token(requests.Session())
     global ON_PRO
     ON_PRO = "seafile-pro" in requests.get(f"{server}/api2/server-info/", timeout=60).json()["features"]
-    cases: "list[tuple[str, str, str]]" = []
+    cases: "list[tuple[str, str, str, dict[str, str] | None]]" = []
     if "releases" in what:
-        cases += [(tag, tag, "release") for tag in runnable(args[1:] or supported(releases()))]
+        cases += [(tag, tag, "release", None) for tag in runnable(args[1:] or supported(releases()))]
     if "every" in what:
-        cases += [(tag, tag, "release") for tag in runnable(releases())]
+        cases += [(tag, tag, "release", None) for tag in runnable(releases())]
     if "paths" in what or "every" in what:
-        cases += [("v0.10.25", "many versions", "many_versions"), ("v0.10.25", "killed upgrade", "killed_upgrade"), ("0.11.3", "killed upgrade of 0.11", "killed_upgrade"),
-                  ("0.11.3", "killed store upgrade", "killed_store"), ("v0.10.25", "way back", "way_back"),
-                  ("v0.10.25", "no backup", "no_backup")]
+        cases.append(("v0.10.25", "many versions", "many_versions", None))
+        for ver_tag, prefix in (("v0.10.25", "killed upgrade"), ("0.11.3", "killed upgrade of 0.11")):
+            for lbl in ("app", "vault"):
+                for whn in ("before", "after"):
+                    cases.append((ver_tag, f"{prefix} ({lbl} {whn})", "killed_upgrade", {"only_label": lbl, "only_when": whn}))
+        for whn in ("before", "after"):
+            cases.append(("0.11.3", f"killed store upgrade ({whn})", "killed_store", {"only_when": whn}))
+        cases += [("v0.10.25", "way back", "way_back", None), ("v0.10.25", "no backup", "no_backup", None)]
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-        results = list(pool.map(lambda c: run_case(c[0], c[1], c[2], server, token), cases))
+        results = list(pool.map(lambda c: run_case(c[0], c[1], c[2], server, token, c[3]), cases))
     failed = [f for _name, fs in results for f in fs]
     print(f"upgrade_matrix: {len(results)} cases, " + ("ALL OK" if not failed else f"{len(failed)} FAILED: " + "; ".join(failed)), flush=True)
     return 1 if failed else 0
