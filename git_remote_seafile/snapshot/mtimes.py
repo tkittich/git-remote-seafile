@@ -258,16 +258,6 @@ def _changed_since_staged(git_dir: Path, work_tree: Path, wanted: "dict[str, str
     return moved
 
 
-def _without_extended_prefix(text: str) -> str:
-    """*text* without the ``\\\\?\\`` (or ``\\\\?\\UNC\\``) prefix, so it compares with a plain root."""
-    bs = chr(92)
-    if text.startswith(bs * 2 + "?" + bs + "UNC" + bs):
-        return bs * 2 + text[8:]
-    if text.startswith(bs * 2 + "?" + bs):
-        return text[4:]
-    return text
-
-
 def _is_another_format(found: object) -> bool:
     """Whether a record of format *found* is not one this version reads; a later one is said, as an upgrade would restore its times."""
     if isinstance(found, int) and found > _MTIMES_FORMAT:

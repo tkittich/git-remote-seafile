@@ -172,12 +172,12 @@ def _walk_sizes(
     that is itself a repository), and excluded paths are skipped, so the
     decision describes what will actually be staged.
     """
-    from . import stage, payload_restore, payload_manifest, prewrite
+    from . import stage, fsutil, payload_manifest, prewrite
     found: list[tuple[int, str]] = []
     root = str(source)
 
     def _missed(path: str) -> None:
-        rel = payload_restore.below(path, root).replace(os.sep, "/") if path else "."
+        rel = fsutil.below(path, root).replace(os.sep, "/") if path else "."
         if unreadable is not None and prewrite.lstat_says(source / rel) != "gone" and not (excludes and stage.is_left_out(rel, excludes)):
             unreadable.append(rel)
 
@@ -190,14 +190,14 @@ def _walk_sizes(
             _missed(os.path.join(dirpath, d))
             return False
 
-    for dirpath, dirnames, filenames in payload_restore.walk_long(root, onerror=lambda exc: _missed(os.fspath(exc.filename or ""))):
+    for dirpath, dirnames, filenames in fsutil.walk_long(root, onerror=lambda exc: _missed(os.fspath(exc.filename or ""))):
         # A junction or mount point is a directory to os.walk but not a symlink,
         # and git does not follow it: neither may a walk that decides what is
         # uploaded, or one junction to a drive root would hash the drive.
         dirnames[:] = [d for d in dirnames if _keep(d)]
         for name in filenames:
             full = os.path.join(dirpath, name)
-            rel = payload_restore.below(full, root).replace(os.sep, "/")
+            rel = fsutil.below(full, root).replace(os.sep, "/")
             if excludes and stage.is_left_out(rel, excludes):
                 continue
             if (skip and rel in skip) or payload_manifest.not_text(rel):

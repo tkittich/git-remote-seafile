@@ -56,7 +56,7 @@ def _files_of_repository(
 
     ``junctions`` collects the Windows junctions that were not followed, which the caller says (as it does for those of the outer tree).
     """
-    from . import payload_restore
+    from . import fsutil
     found: list[str] = []
 
     def _deny(err: OSError) -> None:
@@ -64,20 +64,20 @@ def _files_of_repository(
             # The directory that could not be opened, so --exclude on it (as the error says) can match it.
             named = os.fspath(err.filename) if getattr(err, "filename", None) else ""
             try:
-                rel = payload_restore.below(named, root).replace(os.sep, "/") if named else ""
+                rel = fsutil.below(named, root).replace(os.sep, "/") if named else ""
             except ValueError:
                 rel = ""
             unreadable.append(
                 f"{prefix}/{rel}".rstrip("/") if rel and not rel.startswith("..") else prefix.rstrip("/")
             )
 
-    for dirpath, dirnames, filenames in payload_restore.walk_long(root, onerror=_deny):
+    for dirpath, dirnames, filenames in fsutil.walk_long(root, onerror=_deny):
         keep: list[str] = []
         for name in dirnames:
             full = os.path.join(dirpath, name)
             if name == ".git":
                 continue
-            if excludes and stage.is_left_out(f"{prefix}/{payload_restore.below(full, root)}".replace(os.sep, "/"), excludes):
+            if excludes and stage.is_left_out(f"{prefix}/{fsutil.below(full, root)}".replace(os.sep, "/"), excludes):
                 continue  # left out on purpose: do not open it, and do not fail on it (gemini-S1-2)
             try:
                 is_link = os.path.islink(winpaths.extended_path(Path(full)))
@@ -87,14 +87,14 @@ def _files_of_repository(
                 # long-path support) read so dropped the folder and everything under it with
                 # exit 0 (fable-G0.2).  A real vanish is also reported; running again settles it.
                 if unreadable is not None:
-                    unreadable.append(f"{prefix}/{payload_restore.below(full, root)}".replace(os.sep, "/"))
+                    unreadable.append(f"{prefix}/{fsutil.below(full, root)}".replace(os.sep, "/"))
                 continue
             if is_link:
-                found.append(f"{prefix}/{payload_restore.below(full, root)}".replace(os.sep, "/"))
+                found.append(f"{prefix}/{fsutil.below(full, root)}".replace(os.sep, "/"))
             elif not is_reparse:
                 keep.append(name)
             elif junctions is not None:
-                junctions.append(f"{prefix}/{payload_restore.below(full, root)}".replace(os.sep, "/"))          # not followed, and not silent either
+                junctions.append(f"{prefix}/{fsutil.below(full, root)}".replace(os.sep, "/"))          # not followed, and not silent either
         dirnames[:] = sorted(keep)
         for name in filenames:
             if name == ".git":  # a submodule's or linked worktree's pointer file
@@ -102,7 +102,7 @@ def _files_of_repository(
             full = os.path.join(dirpath, name)
             if _is_special_file(full):  # git skips a FIFO or socket; update-index refuses one (fable-S1-7)
                 continue
-            found.append(f"{prefix}/{payload_restore.below(full, root)}".replace(os.sep, "/"))
+            found.append(f"{prefix}/{fsutil.below(full, root)}".replace(os.sep, "/"))
     return found
 
 
@@ -528,16 +528,16 @@ def embedded_tracked_paths_walk(source: Path, budget: float = 8.0, excludes: "li
     non-repository variant of fable-S4-1).  The walk has *budget* seconds; past it :data:`CANNOT_TELL` is added.
     A folder that cannot be listed stops a run, which gives its *excludes*; ``status`` and advice give none, and what they say of the rest stays true.
     """
-    from . import payload_restore
+    from . import fsutil
     root = str(source)
     found: list[str] = []
     deadline = time.monotonic() + budget
-    for dirpath, dirnames, files in payload_restore.walk_long(root, onerror=(lambda _exc: None) if excludes is None else prewrite.stop_if_unlisted(source, excludes)):
+    for dirpath, dirnames, files in fsutil.walk_long(root, onerror=(lambda _exc: None) if excludes is None else prewrite.stop_if_unlisted(source, excludes)):
         if time.monotonic() > deadline:
             found.append(CANNOT_TELL)
             break
         if dirpath != root and any(name.lower() == ".git" for name in (*dirnames, *files)) and prewrite.lstat_says(Path(dirpath) / ".git") != "gone":
-            rel = payload_restore.below(dirpath, root).replace(os.sep, "/")
+            rel = fsutil.below(dirpath, root).replace(os.sep, "/")
             found.extend(_from_the_root(rel, _tracked_of_nested(Path(dirpath), rel)))
         dirnames[:] = [name for name in dirnames if name != ".git"]
     return found
@@ -707,18 +707,18 @@ class Look:
 
 def look_over(work_tree: Path, left_out: "Callable[[str], bool]", unlisted: "Callable[[OSError], Any]") -> Look:
     """Walk the source once.  *left_out* says whether an exclude covers a path, and *unlisted* is told of a folder that cannot be listed."""
-    from . import payload_manifest, payload_restore
+    from . import payload_manifest, fsutil
     seen = Look()
     root = str(work_tree)
-    for dirpath, dirnames, filenames in payload_restore.walk_long(root, onerror=unlisted):
-        here = payload_restore.below(dirpath, root).replace(os.sep, "/") if dirpath != root else ""
+    for dirpath, dirnames, filenames in fsutil.walk_long(root, onerror=unlisted):
+        here = fsutil.below(dirpath, root).replace(os.sep, "/") if dirpath != root else ""
         under = here + "/" if here else ""
         if (".git" in dirnames or ".git" in filenames) and not (here and left_out(here)):
             seen.repositories.append(here)
         if os.name == "nt":
             seen.not_text += [under + name + "/" for name in dirnames if payload_manifest.not_text(name)]
             seen.not_text += [under + name for name in filenames if payload_manifest.not_text(name)]
-            seen.junctions += [under + name for name in dirnames if name != ".git" and payload_restore.is_junction(os.path.join(dirpath, name))]
+            seen.junctions += [under + name for name in dirnames if name != ".git" and fsutil.is_junction(os.path.join(dirpath, name))]
         dirnames[:] = [d for d in dirnames if d != ".git" and not (os.name == "nt" and payload_manifest.not_text(d))]
     seen.not_text = [rel for rel in seen.not_text if not left_out(rel.rstrip("/"))]
     return seen
@@ -806,14 +806,14 @@ def follow_the_disk(git_dir: Path, work_tree: Path) -> "list[str]":
     """
     if os.name != "nt" and gitrun.config_said(git_dir, work_tree, ["--bool", "core.ignorecase"], cwd=work_tree).strip() != "true":
         return []
-    from . import payload_restore
+    from . import fsutil
     listings: "dict[str, tuple[dict[str, int], dict[str, str]]]" = {}
     unlisted: "set[str]" = set()
 
     def listing(folder: str) -> "tuple[dict[str, int], dict[str, str]]":
         if folder not in listings:
             try:
-                names = {} if payload_restore.is_junction(work_tree / folder) else _names(str(winpaths.extended_path(work_tree / folder)))
+                names = {} if fsutil.is_junction(work_tree / folder) else _names(str(winpaths.extended_path(work_tree / folder)))
             except OSError:          # the listing of git says so too, and the run stops, unless it was for this moment only
                 names = {}
                 if prewrite.lstat_says(work_tree / folder) != "gone":

@@ -573,11 +573,11 @@ def is_no_folder(path: Path) -> bool:
 def stop_if_unlisted(root: Path, excludes: "list[str] | tuple[str, ...]") -> "Callable[[OSError], None]":
     """The ``onerror`` of a walk whose answer decides what is stored: a folder that is there and cannot be listed stops the run, unless it is left out.  Read as empty for a moment,
     it cost files with exit 0 (W784, W789)."""
-    from . import payload_restore, stage
+    from . import fsutil, stage
 
     def told(exc: OSError) -> None:
         path = os.fspath(exc.filename or root)
-        rel = payload_restore.below(path, root).replace(os.sep, "/")
+        rel = fsutil.below(path, root).replace(os.sep, "/")
         if rel != "." and stage.is_left_out(rel, excludes) or lstat_says(Path(path)) == "gone" or is_no_folder(Path(path)):          # a file took its place: the listings of git see it
             return
         raise common.SnapshotError(f"the folder {path if rel == '.' else rel} could not be listed while the run looked over the source ({exc.strerror or exc}). "

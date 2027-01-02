@@ -25,7 +25,7 @@ CROSSINGS = {
     ("cli", "snapshot.cli"),
 }
 #: how many modules each group holds in which every module reaches every other through its imports.  Only smaller
-GROUPS = [19, 4, 2]
+GROUPS = [19, 4]
 
 _NAME = re.compile(r"`([A-Za-z_][\w.]*)`")
 _RULE = re.compile(r"^### (3\.\d+ .+)\n\n(.+)\n\n- \*\*Asked through:\*\* (.+)\n- \*\*Used by:\*\* (.+)\n- \*\*Held by:\*\* (.+)$", re.M)

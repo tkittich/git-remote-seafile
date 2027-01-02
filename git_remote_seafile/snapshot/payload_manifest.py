@@ -250,17 +250,17 @@ def is_reserved_folder(rel: str) -> bool:
 
 def say_reserved_folder_files(work_tree: Path) -> bool:
     """Whether the source holds such a folder; warn of every file in it that this tool did not put there, since none is captured (W376)."""
-    from . import payload_restore, payload_upload
+    from . import fsutil, payload_upload
     folders = [p for p in work_tree.iterdir() if is_reserved_folder(p.name)]
     own = {payload_upload.PAYLOAD_MANIFEST, payload_upload.PAYLOAD_README, f"{payload_upload.PAYLOAD_RESERVED_DIR}/mtimes.json"}
     lost: list[str] = []
 
     def unlisted(exc: OSError) -> None:
-        lost.append(payload_restore.below(os.fspath(exc.filename or work_tree), str(work_tree)).replace(os.sep, "/") + "/ (it cannot be listed)")
+        lost.append(fsutil.below(os.fspath(exc.filename or work_tree), str(work_tree)).replace(os.sep, "/") + "/ (it cannot be listed)")
 
     for folder in folders:
-        for dirpath, _dirs, names in payload_restore.walk_long(str(folder), onerror=unlisted):
-            under = payload_restore.below(dirpath, str(work_tree)).replace(os.sep, "/")
+        for dirpath, _dirs, names in fsutil.walk_long(str(folder), onerror=unlisted):
+            under = fsutil.below(dirpath, str(work_tree)).replace(os.sep, "/")
             lost += [f"{under}/{name}" for name in names if f"{under}/{name}" not in own]
         if not folder.is_dir():
             lost.append(folder.name)

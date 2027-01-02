@@ -80,7 +80,8 @@ class AListingThatIsWrongForAMoment(_PayloadFixture):
         """W784: a folder or file that could not be read while the run looked for large files was stored by git a moment later, in its history for good."""
         (self.src / "film").mkdir()
         (self.src / "film" / "one.bin").write_bytes(os.urandom(300_000))
-        real_lstat, real_walk, denied = os.lstat, payload_restore.walk_long, PermissionError(13, "Permission denied")
+        from git_remote_seafile.snapshot import fsutil
+        real_lstat, real_walk, denied = os.lstat, fsutil.walk_long, PermissionError(13, "Permission denied")
 
         def lstat_of(name):
             def lstat(path, *args, **kwargs):
@@ -790,7 +791,8 @@ class SingleFirstRunWalkTests(unittest.TestCase):
             sep_folder = first_run.folders_named_like(root, "*.pyc")
 
             calls = 0
-            real_walk = payload_restore.walk_long
+            from git_remote_seafile.snapshot import fsutil
+            real_walk = fsutil.walk_long
 
             def counted_walk(*args, **kwargs):
                 nonlocal calls

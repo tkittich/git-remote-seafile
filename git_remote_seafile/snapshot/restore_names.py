@@ -15,7 +15,7 @@ from .. import winpaths
 from . import common
 from . import gitrun
 from . import payload_manifest
-from . import payload_restore
+from . import fsutil
 
 
 def link_text_equal(blob: bytes, actual: bytes, *, windows: "bool | None" = None) -> bool:
@@ -220,10 +220,10 @@ def names_on_disk(repo: Path) -> "set[str] | None":
     try:
         # walk_long: with long paths off a plain walk fails at the first folder past 260 characters and
         # the whole check read as "cannot tell" (review dfd2269, gemini-4-hydrogen-2-G1.2, fable-G0.3)
-        for folder, dirs, files in payload_restore.walk_long(root, onerror=fail):
+        for folder, dirs, files in fsutil.walk_long(root, onerror=fail):
             if folder == root and git_dir in dirs:
                 dirs.remove(git_dir)
-            base = payload_restore.below(folder, root)
+            base = fsutil.below(folder, root)
             links = [d for d in dirs if _islink(os.path.join(folder, d))]
             for entry in [*files, *links]:
                 text = entry.decode("utf-8", errors="surrogateescape") if isinstance(entry, bytes) else entry

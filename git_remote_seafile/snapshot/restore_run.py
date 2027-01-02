@@ -27,6 +27,7 @@ from . import vault_store
 from . import stage
 from . import mtimes
 from . import payload_guards
+from . import fsutil
 from . import payload_restore
 from . import remote_ops
 from .. import units
@@ -303,11 +304,11 @@ def _refuse_to_write_over(repo: Path, rev: str, selection: "restore_only.Selecti
     def unlisted(exc: OSError) -> None:          # what is in it cannot be told, so it counts as in the way of a file below it
         came.append(os.path.relpath(os.fspath(exc.filename or repo), repo).replace(os.sep, "/"))
 
-    for folder, dirs, names in payload_restore.walk_long(repo, onerror=unlisted):
+    for folder, dirs, names in fsutil.walk_long(repo, onerror=unlisted):
         inside = os.path.relpath(folder, repo).replace(os.sep, "/")
         if inside == ".":
             inside, dirs[:] = "", [name for name in dirs if name != ".git"]
-        ends = [name for name in dirs if os.path.islink(winpaths.extended_path(Path(folder) / name)) or payload_restore.is_junction(os.path.join(folder, name))]          # the checkout writes through one
+        ends = [name for name in dirs if os.path.islink(winpaths.extended_path(Path(folder) / name)) or fsutil.is_junction(os.path.join(folder, name))]          # the checkout writes through one
         came += [f"{inside}/{name}" if inside else name for name in (*names, *ends) if name not in _NO_PERSONS_WORK]
     if not came:
         return
@@ -1080,7 +1081,7 @@ def _restore(
 
     files = 0
     uncounted: "list[OSError]" = []
-    for _folder, dirs, names in payload_restore.walk_long(into, onerror=uncounted.append):
+    for _folder, dirs, names in fsutil.walk_long(into, onerror=uncounted.append):
         if ".git" in dirs:
             dirs.remove(".git")      # as ``".git" not in p.parts`` did, at every level
         files += len(names)

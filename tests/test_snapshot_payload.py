@@ -1062,9 +1062,9 @@ class ARestoreWhoseReportFails(_PayloadFixture):
     def test_it_says_that_all_files_are_there_only_when_they_are(self):
         """W638: it said so of a restore that had left a file out."""
         from unittest import mock
-        from git_remote_seafile.snapshot import payload_restore
+        from git_remote_seafile.snapshot import fsutil, payload_restore
         self.assertEqual(self.snapshot()[0], 0)
-        real, walk = payload_restore.restore_payload, payload_restore.walk_long
+        real, walk = payload_restore.restore_payload, fsutil.walk_long
         for left_out in (0, 1):
             done: "list[int]" = []
 

@@ -17,7 +17,7 @@ from . import common
 from . import embedded
 from . import gitrun
 from . import stage
-from . import payload_restore
+from . import fsutil
 from . import prewrite
 from .. import units
 from . import virtualenv
@@ -190,8 +190,8 @@ def scan_first_run_candidates(
     matched_folder: str | None = None
     pat_low = folder_pattern.lower() if folder_pattern is not None else None
     root = str(source)
-    for dirpath, dirnames, filenames in payload_restore.walk_long(root, onerror=(lambda _exc: None) if excludes is None else prewrite.stop_if_unlisted(source, excludes)):
-        rel = payload_restore.below(dirpath, root).replace(os.sep, "/")
+    for dirpath, dirnames, filenames in fsutil.walk_long(root, onerror=(lambda _exc: None) if excludes is None else prewrite.stop_if_unlisted(source, excludes)):
+        rel = fsutil.below(dirpath, root).replace(os.sep, "/")
         if pat_low is not None and matched_folder is None:
             for d in dirnames:
                 if fnmatch.fnmatchcase(d.lower(), pat_low):
@@ -223,8 +223,8 @@ def folders_named_like(source: Path, pattern: str, excludes: "list[str] | None" 
     With *excludes*, a run's, a folder that cannot be listed stops it (W789); without, nothing is stored and the run that does will stop."""
     import fnmatch
     root = str(source)
-    for dirpath, dirnames, _files in payload_restore.walk_long(root, onerror=(lambda _exc: None) if excludes is None else prewrite.stop_if_unlisted(source, excludes)):
-        rel = payload_restore.below(dirpath, root).replace(os.sep, "/")
+    for dirpath, dirnames, _files in fsutil.walk_long(root, onerror=(lambda _exc: None) if excludes is None else prewrite.stop_if_unlisted(source, excludes)):
+        rel = fsutil.below(dirpath, root).replace(os.sep, "/")
         for d in dirnames:
             if fnmatch.fnmatchcase(d.lower(), pattern.lower()):
                 return d if rel == "." else f"{rel}/{d}"

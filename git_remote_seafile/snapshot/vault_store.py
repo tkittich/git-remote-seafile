@@ -466,11 +466,11 @@ def folder_with_case_pair(source: Path, excludes: "list[str] | tuple[str, ...]" 
     ``core.ignorecase`` git records one file of such a pair and says nothing (EDGE_CASES P19,
     reproduced).  Names only, no file is read.  Compared as git compares them.
     """
-    from . import payload_restore, prewrite, stage
+    from . import fsutil, prewrite, stage
     root = str(source)
     unlisted = prewrite.stop_if_unlisted(source, excludes)
-    for dirpath, dirnames, filenames in payload_restore.walk_long(root, onerror=unlisted):
-        rel = payload_restore.below(dirpath, root).replace(os.sep, "/")
+    for dirpath, dirnames, filenames in fsutil.walk_long(root, onerror=unlisted):
+        rel = fsutil.below(dirpath, root).replace(os.sep, "/")
         rel = "" if rel == "." else rel + "/"
         names: dict[str, str] = {}
         keep: list[str] = []

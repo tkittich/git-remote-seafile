@@ -1119,8 +1119,7 @@ def _new_list_not_there(client: SeafileClient, repo_id: str, repo_path: str, par
     new = named(wanted) - named(parent)
     if not new:
         return None
-    from . import lists2
-    listed = client.list_dir(repo_id, f"{repo_path.rstrip('/')}/{lists2.FOLDER}", fresh=True)          # a failed listing raises: it is not "gone"
+    listed = client.list_dir(repo_id, f"{repo_path.rstrip('/')}/lists2", fresh=True)          # a failed listing raises: it is not "gone"
     gone = new - {e["name"] for e in listed if isinstance(e, dict)}
     return min(gone) if gone else None
 
