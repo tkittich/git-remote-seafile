@@ -95,6 +95,13 @@ class TheFourForms(unittest.TestCase):
 
 
 class TheMarker(unittest.TestCase):
+    def test_hfs_ignorable_dot_and_startup_names_are_risky(self):
+        from git_remote_seafile.blob import placement
+        self.assertTrue(placement.risky("\u200c.bashrc"))
+        self.assertTrue(placement.risky("a/\ufeff.ssh/authorized_keys"))
+        self.assertTrue(placement.risky("bi\u200cn/tool"))
+        self.assertFalse(placement.risky("docs/report.txt"))
+
     def test_a_marker_names_one_root_and_nothing_else(self):
         self.assertEqual(names.parse_marker(names.marker_text("work")), "work")
         for bad in ("", "root: work\n", f"{names.MARKER_HEAD}\n", f"{names.MARKER_HEAD}\nroot: a\nroot: b\n", f"{names.MARKER_HEAD}\nroot: abs\n",

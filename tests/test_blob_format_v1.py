@@ -78,6 +78,14 @@ class Names(unittest.TestCase):
         self.assertTrue(bf.encode("pending", PENDING)[0].startswith("pending/0000001234-"))
         self.assertEqual(bf.encode("setting", SETTING)[0], "settings/" + bf.record_id(SETTING))
 
+    def test_trailing_newline_is_refused_in_paths_and_fields(self):
+        p, _, rid = bf.encode("layer", LAYER)
+        self.assertIsNone(bf.parse_path(p + "\n"))
+        self.assertIsNone(bf.parse_path(f"settings/{rid}\n"))
+        bad_setting = dict(SETTING, name="wait\n")
+        with self.assertRaises(bf.FormatError):
+            bf.validate(bad_setting, "setting")
+
     def test_a_server_copy_name_is_recognised_before_the_extension(self):
         p, _, rid = bf.encode("undo", UNDO)
         copy = p[:-len(".undo")] + " (1).undo"

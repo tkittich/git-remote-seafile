@@ -97,6 +97,14 @@ class AFileThatLooksUnchanged(_Run):
         self.run_well()
         self.assertEqual(self.stored("b.txt").strip(), "33333")
 
+    def test_windows_network_share_error_is_unreadable_not_gone(self):
+        from git_remote_seafile.snapshot import prewrite
+        for code in (15, 53, 67):
+            err = FileNotFoundError(2, "network path not found")
+            err.winerror = code
+            with unittest.mock.patch.object(prewrite.os, "lstat", side_effect=err):
+                self.assertEqual(prewrite.lstat_says(self.src / "b.txt"), "unreadable")
+
     def test_a_clock_that_was_ahead_hides_no_later_change(self):
         """Review of W646: the newest time seen stood for all files."""
         self.write("a.txt", b"1111\n")

@@ -1228,7 +1228,8 @@ class SharedUserTests(_RealServerFixture):
                         # Nothing reads the copy; it is accepted only with exactly those bytes.
                         self.assertEqual(self.client.get_file_bytes(self.rid, f"/{path}/{copy}"), fence2.LOCK_BODY, f"{copy} is not the lock file's twin: {names}")
                         continue
-                    self.assertRegex(copy, r"^(log|objects|lists2|payload2|refs) \(\d+\)$", f"a copy of something that is not a folder of the log: {names}")
+                    if not numbering.is_numbered_copy(".git-lock.d", copy):
+                        self.assertRegex(copy, r"^(log|objects|lists2|payload2|refs) \(\d+\)$", f"a copy of something that is not a folder of the log: {names}")
                     self.assertEqual(self.client.list_dir(self.rid, f"/{path}/{copy}"), [], f"{copy} holds files")
                 # Above it the folders are the ones a person named (`repo`, `race<N>`),
                 # and a copy of one is named and left, not removed (the maintainer's

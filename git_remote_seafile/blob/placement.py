@@ -31,12 +31,18 @@ UNKNOWN_ACCOUNT = "unknown-writer"
 
 #: how Windows spells the short (8.3) name of a longer one: ``WINDOW~1`` opens ``WindowsPowerShell``, so such a part says nothing about where it leads
 _SHORT_NAME = re.compile(r"[^.]{1,6}~[0-9]+(\.[^.]{0,3})?")
+#: code points HFS+ ignores in a name (``payload_manifest._HFS_IGNORABLE``)
+_HFS_IGNORABLE = dict.fromkeys([*range(0x200C, 0x2010), *range(0x202A, 0x202F), *range(0x206A, 0x2070), 0xFEFF])
 
 
 def risky(path: str) -> bool:
     """A path some part of which starts with a dot, is a startup folder, or is spelled like a Windows short name: another account's file is never written there by itself."""
     parts = path.split("/")
-    return any(c.startswith(".") or c.rstrip(". ").casefold() in STARTUP_FOLDERS or _SHORT_NAME.fullmatch(c.rstrip(". ")) for c in parts)
+    for c in parts:
+        clean = c.translate(_HFS_IGNORABLE)
+        if clean.startswith(".") or clean.rstrip(". ").casefold() in STARTUP_FOLDERS or _SHORT_NAME.fullmatch(clean.rstrip(". ")):
+            return True
+    return False
 
 
 def account(store: Store) -> "str | None":

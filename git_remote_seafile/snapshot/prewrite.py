@@ -561,8 +561,8 @@ def lstat_says(path: Path) -> str:
     from . import payload_restore
     try:
         os.lstat(payload_restore.extended_path(path))
-    except (FileNotFoundError, NotADirectoryError):
-        return "gone"
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        return "unreadable" if getattr(exc, "winerror", None) in (15, 53, 67) else "gone"
     except OSError as exc:
         return "gone" if getattr(exc, "winerror", None) == 123 or exc.errno == errno.ELOOP else "unreadable"   # 123: no such name here; ELOOP: behind a link that leads to itself (W771)
     return "there"

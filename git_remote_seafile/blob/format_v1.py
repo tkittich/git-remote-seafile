@@ -106,7 +106,7 @@ def _sorted_distinct(xs: Any, check: "Callable[[Any], None]", what: str) -> None
 
 
 def _check_hex(x: Any) -> None:
-    if not (isinstance(x, str) and HEX.match(x)):
+    if not (isinstance(x, str) and HEX.fullmatch(x)):
         raise FormatError("a sha256 hex string is required")
 
 
@@ -124,11 +124,11 @@ def _common(o: Any, kind: str) -> None:
         raise TooNew(f"needs {needs}")
     if o.get("kind") != kind:
         raise FormatError(f"kind {o.get('kind')!r}, expected {kind!r}")
-    if not (isinstance(o.get("machine"), str) and MACHINE.match(o["machine"])):
+    if not (isinstance(o.get("machine"), str) and MACHINE.fullmatch(o["machine"])):
         raise FormatError("machine label")
     if not _bounded(o.get("seq"), MAX_SEQ):
         raise FormatError("seq")
-    if kind in ("pending", "undo", "delete", "setting") and not (isinstance(o.get("nonce"), str) and NONCE.match(o["nonce"])):
+    if kind in ("pending", "undo", "delete", "setting") and not (isinstance(o.get("nonce"), str) and NONCE.fullmatch(o["nonce"])):
         raise FormatError("nonce")
 
 
@@ -220,7 +220,7 @@ def _validate(o: Any, kind: str) -> None:
                 raise FormatError("an undo that restores nothing")
             _sorted_distinct(paths, _check_path, "paths")
     elif kind == "setting":
-        if not (isinstance(o.get("name"), str) and SETTING_NAME.match(o["name"])) or type(o.get("value")) not in (str, int, bool):
+        if not (isinstance(o.get("name"), str) and SETTING_NAME.fullmatch(o["name"])) or type(o.get("value")) not in (str, int, bool):
             raise FormatError("setting fields")
         if type(o["value"]) is str and not all(" " <= c <= "~" and c not in '"\\' for c in o["value"]):
             raise FormatError("a setting word is printable ASCII without a quote or a backslash")   # so that no reader's way of escaping can matter
@@ -269,12 +269,12 @@ def is_ours(path: str) -> bool:
 
 def _strip_copy(path: str) -> "tuple[str, int | None]":
     """``(path without a server-made `` (n)``, n)``; ``(path, None)`` when it has none or the stripped name is not one of ours."""
-    if any(p.match(path) for p in _NAME.values()):
+    if any(p.fullmatch(path) for p in _NAME.values()):
         return path, None
-    m = _COPY.match(path)
+    m = _COPY.fullmatch(path)
     if m:
         stem = m.group("stem") + (m.group("ext") or "")
-        if any(p.match(stem) for p in _NAME.values()):
+        if any(p.fullmatch(stem) for p in _NAME.values()):
             return stem, int(m.group("n"))
     return path, None
 
@@ -284,7 +284,7 @@ def parse_path(path: str) -> "tuple[str, int | None, str, int | None] | None":
     (the server inserts it before the extension: ``x.undo`` becomes ``x (1).undo``), else None."""
     path, copy = _strip_copy(path)
     for kind, pat in _NAME.items():
-        g = pat.match(path)
+        g = pat.fullmatch(path)
         if not g:
             continue
         if kind == "setting":

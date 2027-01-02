@@ -34,6 +34,16 @@ class TheInit(_Cli):
         self.assertIn("would be set up here", out)
         self.assertEqual(overlay_session.load_config(self.machine)["stores"], {})
 
+    def test_dry_run_refusal_hint_matches_command(self):
+        self.ok("init", ADDRESS)
+        code_ls, _o, err_ls = self.sf("ls", "--dry-run")
+        self.assertEqual(code_ls, 2)
+        self.assertNotIn("due to be freed", err_ls)
+        self.assertIn("without --dry-run", err_ls)
+        code_free, _o2, err_free = self.sf("free", "--dry-run")
+        self.assertEqual(code_free, 2)
+        self.assertIn("due to be freed", err_free)
+
 
 class TheStatusAndRepair(_Cli):
     def setUp(self) -> None:

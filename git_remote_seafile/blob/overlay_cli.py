@@ -218,7 +218,8 @@ def run(argv: "list[str]", m: Machine, out: "TextIO | None" = None, err: "TextIO
     try:
         command = COMMANDS[args.verb]
         if args.dry_run and not command.dry_run:
-            raise Refusal("no-dry-run", f"`{args.verb}` has no --dry-run: nothing was done", "`sfblob status` shows what is due to be freed", EXIT_USAGE)
+            hint = "`sfblob status` shows what is due to be freed" if args.verb == "free" else f"run `sfblob {args.verb}` without --dry-run"
+            raise Refusal("no-dry-run", f"`{args.verb}` has no --dry-run: nothing was done", hint, EXIT_USAGE)
         _refuse_what_would_be_ignored(args)
         m.dry_run = bool(args.dry_run)
         code = command.run(m, p, args)
