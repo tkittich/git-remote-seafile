@@ -95,9 +95,10 @@ version = {attr = "git_remote_seafile.__version__"}
 target-version = "py310"
 
 [tool.ruff.lint]
-select = ["F", "E9", "B", "SIM114", "SIM222", "SIM115"]
+select = ["F", "E9", "B", "SIM114", "SIM222", "SIM115", "RUF001"]
 
 [tool.ruff.lint.per-file-ignores]
+"tests/*.py" = ["RUF001"]
 # The exhaustive models, the probes and the benchmarks are research tools: a closure over a loop variable that is
 # used at once (B023), a loop counter that is not read (B007) and zip of equal lengths (B905) are how they are written.
 "tools/*_model.py" = ["B007", "B023", "B905"]

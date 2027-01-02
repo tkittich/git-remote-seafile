@@ -492,6 +492,37 @@ class TestLoginStoreCredential(_Fixture):
         self.assertEqual(rc, 2)
         self.assertIn("--store credential", err.getvalue())
 
+    def test_surrogates_and_unicode_decode_error_fail_cleanly(self):
+        post = MagicMock(return_value=_resp(200, {"token": "tok123"}))
+        for bad_user in ("me\udc80",):
+            rc, _out, err = self.login(["https://s.example", "--user", bad_user], ["secret"], post)
+            self.assertEqual(rc, 1)
+            self.assertIn("not valid UTF-8", err)
+        with patch("sys.stderr", io.StringIO()) as err:
+            rc = run_login(
+                ["https://s.example", "--user", "me@example.com"],
+                ask=lambda _p: "",
+                ask_secret=lambda _p: "bad\udcff",
+                post=post,
+                interactive=True,
+                config_path=self.config,
+            )
+        self.assertEqual(rc, 1)
+        self.assertIn("not valid UTF-8", err.getvalue())
+        def raise_unicode(_prompt):
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+        with patch("sys.stderr", io.StringIO()) as err:
+            rc = run_login(
+                [],
+                ask=raise_unicode,
+                ask_secret=lambda _p: "secret",
+                post=post,
+                interactive=True,
+                config_path=self.config,
+            )
+        self.assertEqual(rc, 1)
+        self.assertIn("could not be decoded as UTF-8", err.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

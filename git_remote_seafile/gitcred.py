@@ -234,21 +234,32 @@ def approve(server_url: str, username: str, token: str, timeout: float = TIMEOUT
     return answer.get("password") == token and answer.get("username", username) == username
 
 
-def reject(server_url: str, username: str, timeout: float = TIMEOUT) -> bool:
+def reject(server_url: str, username: str, timeout: float = TIMEOUT, *, token: str | None = None) -> bool:
     """Erase our stale entry, then check it is gone with one more ``fill``.
 
-    Returns True when a following lookup finds nothing under ``username``.  Only
-    ever called for an entry ``fill`` returned, after the server said 401.
+    Returns True when a following lookup finds nothing under ``username`` (or
+    when a newer token has already replaced *token*).  Only ever called for an
+    entry ``fill`` returned, after the server said 401.
     """
     request = build_request(server_url, username)
-    _run("reject", request, timeout)
+    if token is not None:
+        code, out = _run("fill", request, timeout)
+        if code == 0:
+            current = _parse(out).get("password", "")
+            if current and current != token:
+                return True
+    reject_req = dict(request)
+    if token is not None and not _BAD.search(token):
+        reject_req["password"] = token
+    _run("reject", reject_req, timeout)
     code, out = _run("fill", request, timeout)
     if code is None:          # git did not answer (missing, or stopped at the limit): nothing says the entry is gone
         return False
     if code != 0:
         return True
     answer = _parse(out)
-    return not answer.get("password")
+    current = answer.get("password", "")
+    return not current or (token is not None and current != token)
 
 
 def _strip_outer_quotes(token: str) -> str:

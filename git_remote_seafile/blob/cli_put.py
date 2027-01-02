@@ -303,6 +303,10 @@ def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: 
                 dirpath = real + raw_dir[len(walk_root):]
                 rel_dir = os.path.relpath(dirpath, real)
                 here = top if rel_dir == "." else (f"{top}/{rel_dir.replace(os.sep, '/')}" if top else rel_dir.replace(os.sep, "/"))
+                if raw_dir != walk_root and (os.path.islink(raw_dir) or is_link_or_junction(Path(raw_dir))):
+                    plan.skipped.append(here)
+                    dirnames[:] = []
+                    continue
                 if here and not (rel_dir == "." and _is_place(top)):
                     plan.folders[here] = os.stat(names.long_path(dirpath)).st_mtime_ns
                 keep = []

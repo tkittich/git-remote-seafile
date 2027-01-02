@@ -127,7 +127,7 @@ def _nfc(name: "bytes | str") -> str:
 
 def _fold(name: str) -> str:
     """The key under which two names are one on a volume that ignores case (and normalises)."""
-    return _nfc(name).lower()
+    return _nfc(name).casefold()
 
 
 def destination_name_problem(into: Path) -> "Callable[[str], str | None] | None":
@@ -264,17 +264,17 @@ def classify_missing_names(
     # and everything of the other is collided.
     def split(name: str) -> "tuple[str, str]":
         folder, _, base = _nfc(name).rpartition("/")
-        return folder.lower(), base
+        return folder.casefold(), base
 
     loose = {split(name) for name in on_disk}
     folders: set[str] = set()
     for name in expected:
-        parts = _nfc(name).lower().split("/")
+        parts = _nfc(name).casefold().split("/")
         folders.update("/".join(parts[:i]) for i in range(1, len(parts)))
     both = {key for key in folded if key in folders}     # a file and a folder of one folded name
 
     def clashes(name: str) -> bool:
-        parts = _nfc(name).lower().split("/")
+        parts = _nfc(name).casefold().split("/")
         return _fold(name) in both or any("/".join(parts[:i]) in both for i in range(1, len(parts)))
 
     collided: list[str] = []

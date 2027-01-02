@@ -1225,6 +1225,41 @@ class TheVolumeThatFoldsCase(unittest.TestCase):
             self.assertFalse(cli_put._volume_folds_case(posix, [None, folder / "123"]), "no letters, nothing to look at: the platform's answer")
             self.assertEqual(sorted(os.listdir(folder)), before, "nothing was written")
 
+    def test_sha256_file_refuses_non_regular_file(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "file.bin"
+            p.write_bytes(b"abc")
+            if os.name == "nt":
+                with mock.patch.object(os.path, "islink", return_value=True):
+                    with self.assertRaises(OSError):
+                        overlay_put.sha256_file(p)
+            else:
+                fifo = Path(d) / "pipe"
+                os.mkfifo(fifo)
+                with self.assertRaises(OSError):
+                    overlay_put.sha256_file(fifo)
+
+    def test_mid_walk_symlink_directory_is_skipped(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        from git_remote_seafile.blob import cli_put
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "sub").mkdir()
+            (root / "sub" / "a.txt").write_bytes(b"x")
+            m = mock.MagicMock(flavor="windows" if os.name == "nt" else "posix", home=str(root))
+            m.typed.side_effect = lambda p: p
+            m.realpath.side_effect = os.path.realpath
+            with mock.patch.object(os, "walk", return_value=[(str(root), ["sub"], []), (str(root / "sub"), [], ["a.txt"])]), \
+                 mock.patch.object(cli_put.os.path, "islink", side_effect=lambda p: str(p).endswith("sub")):
+                plan = cli_put._plan_put(m, {}, [str(root)])
+            self.assertEqual(plan.specs, [])
+            self.assertTrue(any(s.endswith("sub") for s in plan.skipped), plan.skipped)
+
 
 if __name__ == "__main__":
     unittest.main()

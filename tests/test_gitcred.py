@@ -271,6 +271,15 @@ class NeverPromptTests(GitCredTestCase):
             outcome = gitcred.fill("https://sf.example/", "alice")
         self.assertIsNone(outcome.found)
 
+    def test_reject_does_not_erase_a_newer_token(self) -> None:
+        self.use_helper("store")
+        gitcred.approve(self.URL, "seafile-token+alice", "new-tok")
+        with mock.patch.object(gitcred, "_run", wraps=gitcred._run) as spy:
+            self.assertTrue(gitcred.reject(self.URL, "seafile-token+alice", token="old-tok"))
+        actions = [call.args[0] for call in spy.call_args_list]
+        self.assertNotIn("reject", actions)
+        self.assertEqual(gitcred.fill(self.URL, "alice").found.token, "new-tok")
+
 
 if __name__ == "__main__":
     unittest.main()

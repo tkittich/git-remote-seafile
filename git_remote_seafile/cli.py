@@ -6,9 +6,11 @@ import io
 import json
 import os
 import platform
+import select
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -1222,6 +1224,33 @@ def _unknown_command(word: str) -> int:
     return 2
 
 
+def _stdin_ready(raw: Any, timeout: float = 0.2) -> bool:
+    """True when *raw* has data or EOF without blocking (avoids hanging on open silent pipes)."""
+    try:
+        fd = raw.fileno()
+    except (AttributeError, OSError, ValueError):
+        return True
+    if sys.platform != "win32":
+        return bool(select.select([fd], [], [], timeout)[0])
+    import ctypes
+    import msvcrt
+
+    kernel32 = ctypes.windll.kernel32
+    handle = ctypes.c_void_p(msvcrt.get_osfhandle(fd))
+    if kernel32.GetFileType(handle) != 3:  # FILE_TYPE_PIPE
+        return True
+    avail = ctypes.c_uint32()
+    deadline = time.monotonic() + timeout
+    while True:
+        if not kernel32.PeekNamedPipe(handle, None, 0, None, ctypes.byref(avail), None):
+            return True
+        if avail.value > 0:
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.005)
+
+
 def _git_is_talking(args: list[str]) -> bool:
     """True when ``<name> <seafile url>`` has git's first word waiting on stdin, which is not a terminal.  Peeking does
     not consume the byte stream: the helper still reads ``capabilities`` itself."""
@@ -1232,6 +1261,8 @@ def _git_is_talking(args: list[str]) -> bool:
         if stdin is None or stdin.isatty():
             return False
         raw: Any = stdin.buffer
+        if not _stdin_ready(raw):
+            return False
         return bool(raw.peek(12)[:12].startswith(b"capabilities"))
     except Exception:
         return False
@@ -1247,6 +1278,8 @@ def _a_program_is_talking() -> bool:
         if stdin is None or stdin.isatty():
             return False
         raw: Any = stdin.buffer
+        if not _stdin_ready(raw):
+            return False
         head = bytes(raw.peek(12)[:12]).split(b"\n")[0].split(b" ")[0]
     except Exception:
         return False

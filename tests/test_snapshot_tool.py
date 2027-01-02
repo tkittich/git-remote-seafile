@@ -2855,6 +2855,14 @@ class RestoreNameLimitTests(_SnapshotFixture):
         self.assertEqual(collided, ["README", "d/X"])
         self.assertEqual(renamed, ["a/dot."])
 
+    def test_the_classifier_uses_casefold_for_sharp_s_and_sigma(self):
+        collided, renamed = snap.classify_missing_names(
+            ["straße", "STRASSE", "Σ", "ς"],
+            {"STRASSE", "Σ"},
+        )
+        self.assertEqual(collided, ["straße", "ς"])
+        self.assertEqual(renamed, [])
+
     def test_only_a_name_error_means_the_volume_refuses_the_name(self):
         """fable-G7.1 (review 9fe723f): no space, a quota or an I/O error said nothing about the
         name, yet set every colon, trailing-dot and non-ASCII file aside as unholdable."""

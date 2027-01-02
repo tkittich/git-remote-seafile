@@ -854,6 +854,25 @@ class AnAccountAnswerThatNamesNoAccount(unittest.TestCase):
             cli_mod._unwind_on_termination()
         self.assertIn(99, registered)
 
+    def test_silent_open_pipe_does_not_hang_git_is_talking(self):
+        import subprocess
+        import time
+        from git_remote_seafile import cli as cli_mod
+        proc = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(5)"],
+            stdout=subprocess.PIPE,
+        )
+        try:
+            wrapped = io.TextIOWrapper(io.BufferedReader(proc.stdout))
+            start = time.monotonic()
+            with patch("sys.stdin", wrapped):
+                self.assertFalse(cli_mod._git_is_talking(["doctor", "seafile://lib/repo"]))
+                self.assertFalse(cli_mod._a_program_is_talking())
+            self.assertLess(time.monotonic() - start, 1.5)
+        finally:
+            proc.kill()
+            proc.wait()
+
 
 if __name__ == "__main__":
     unittest.main()

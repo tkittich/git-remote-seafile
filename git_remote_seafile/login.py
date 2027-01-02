@@ -126,6 +126,13 @@ def _no_netrc(request: Any) -> Any:
     return request
 
 
+def _no_surrogates(value: str, label: str) -> str:
+    """Refuse surrogate characters (from non-UTF-8 terminal input) before sending or saving."""
+    if any(0xD800 <= ord(ch) <= 0xDFFF for ch in value):
+        raise LoginError(f"the {label} contains characters that are not valid UTF-8")
+    return value
+
+
 def obtain_token(
     server: str,
     username: str,
@@ -138,7 +145,8 @@ def obtain_token(
     resp = request_token(server, username, password, post=post)
     asked_otp = _needs_otp(resp)
     if asked_otp:
-        resp = request_token(server, username, password, ask("Two-factor code: ").strip(), post=post)
+        otp = _no_surrogates(ask("Two-factor code: ").strip(), "two-factor code")
+        resp = request_token(server, username, password, otp, post=post)
     if resp.status_code == 200:
         try:
             token = resp.json().get("token")
@@ -312,6 +320,26 @@ def _has_console() -> bool:
     return bool(ctypes.windll.kernel32.GetConsoleMode(ctypes.c_void_p(msvcrt.get_osfhandle(sys.stdin.fileno())), ctypes.byref(mode)))
 
 
+def _ask_credentials(
+    server_arg: str | None,
+    user_arg: str | None,
+    known_server: str | None,
+    ask: Callable[[str], str],
+    ask_secret: Callable[[str], str],
+    post: Callable[..., Any] | None,
+) -> tuple[str, str, str]:
+    default = known_server or ""
+    raw = _no_surrogates(server_arg or ask(f"Seafile server{f' [{default}]' if default else ''}: ").strip() or default, "server address")
+    server = normalise_server(raw)
+    username = _no_surrogates(user_arg or ask("Username (your email): ").strip(), "username")
+    if not username:
+        raise LoginError("no username was given")
+    password = _no_surrogates(ask_secret("Password: "), "password")
+    if not password:
+        raise LoginError("no password was given")
+    return server, username, obtain_token(server, username, password, ask=ask, post=post)
+
+
 def run_login(
     args: list[str],
     *,
@@ -353,18 +381,12 @@ def run_login(
     path = config_path or Path.home() / CONFIG_NAME
     try:
         _held(path)          # judged before a password is asked for and a token stored (W590)
-        default = known_server or ""
-        raw = server_arg or ask(f"Seafile server{f' [{default}]' if default else ''}: ").strip() or default
-        server = normalise_server(raw)
-        username = user_arg or ask("Username (your email): ").strip()
-        if not username:
-            raise LoginError("no username was given")
-        password = ask_secret("Password: ")
-        if not password:
-            raise LoginError("no password was given")
-        token = obtain_token(server, username, password, ask=ask, post=post)
+        server, username, token = _ask_credentials(server_arg, user_arg, known_server, ask, ask_secret, post)
     except LoginError as ex:
         report.error(f"{ex}")
+        return report.finish()
+    except UnicodeError as ex:
+        report.error(f"the input could not be decoded as UTF-8 ({ex})")
         return report.finish()
     except (EOFError, KeyboardInterrupt):
         sys.stderr.write("\n")

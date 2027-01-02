@@ -223,6 +223,14 @@ class ApproveAndRejectTests(_StoreCase):
                 client._resolve_repo_id("x")
         self.assertEqual(gitcred.fill(URL, "alice").found.token, "alices")
 
+    def test_a_401_passes_the_used_token_to_reject(self) -> None:
+        gitcred.approve(URL, "seafile-token+alice", "stale-tok")
+        client = self._client(401)
+        with patch.object(gitcred, "reject", return_value=True) as reject_mock:
+            with self.assertRaises(SeafileAPIError):
+                client._resolve_repo_id("x")
+        reject_mock.assert_called_once_with(URL, "seafile-token+alice", token="stale-tok")
+
 
 if __name__ == "__main__":
     unittest.main()

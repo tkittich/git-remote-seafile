@@ -28,8 +28,10 @@ Not in this slice (the plan): ``delete``, ``undo``, housekeeping, the cache (``r
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
+import stat
 import threading
 import sys
 import time
@@ -142,9 +144,26 @@ class PutResult:
                 "restarts": self.restarts, "why": self.why, "notes": self.notes, "landed_hidden_by": self.hidden_by}
 
 
+def _open_regular_ro(path: Path) -> Any:
+    """Open *path* for reading only if it is a regular file, without following symlinks or blocking on FIFOs."""
+    if os.name == "nt":
+        if os.path.islink(path) or not stat.S_ISREG(os.lstat(path).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", str(path))
+        return open(path, "rb")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(path, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", str(path))
+        return os.fdopen(fd, "rb")
+    except (OSError, ValueError):
+        os.close(fd)
+        raise
+
+
 def sha256_file(path: Path) -> "tuple[str, int]":
     h, n = hashlib.sha256(), 0
-    with open(path, "rb") as fh:
+    with _open_regular_ro(path) as fh:
         for block in iter(lambda: fh.read(1 << 20), b""):
             h.update(block)
             n += len(block)
