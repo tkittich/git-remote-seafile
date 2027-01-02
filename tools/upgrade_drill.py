@@ -320,7 +320,7 @@ class Drill:
             self.check("vault: the snapshot before it restores byte for byte", files == self.kept[-2], f"{sorted(files)} vs {sorted(self.kept[-2])}\n{said}")
         (self.backed_up / "note.txt").write_bytes(b"after the upgrade\n")
         (self.backed_up / "data" / "four.bin").write_bytes(random.Random(5).randbytes(250_000))
-        taken = self.new.snapshot(self.backed_up, "--vault", str(self.vault), "--remote", self.vault_url, "--source", str(self.backed_up), check=False)
+        taken = self.new.snapshot(self.backed_up, str(self.backed_up), "--vault", str(self.vault), "--remote", self.vault_url, check=False)
         self.check("vault: the machine that used the old version snapshots with the new one", taken.returncode == 0, taken.stdout + taken.stderr)
         files, said = self.restore(self.new, self.vault_url, None, "restored-after")
         now = {p.relative_to(self.backed_up).as_posix(): p.read_bytes() for p in self.backed_up.rglob("*") if p.is_file()}

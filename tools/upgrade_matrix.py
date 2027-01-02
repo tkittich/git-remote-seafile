@@ -313,7 +313,7 @@ class Case(drill.Drill):
                     break
             files, said = self.restore(self.new, self.vault_url, rev, f"restored-{n}")
             self.check(f"vault: snapshot {'newest' if n == 0 else 'before it'} restores byte for byte", files == self.states[-1 - n], f"{sorted(files)} vs {sorted(self.states[-1 - n])}\n{said}")
-        taken = self.new.snapshot(self.backed_up, "--vault", str(self.vault), "--remote", self.vault_url, "--source", str(self.backed_up), check=False)
+        taken = self.new.snapshot(self.backed_up, str(self.backed_up), "--vault", str(self.vault), "--remote", self.vault_url, check=False)
         self.check("vault: the machine that used the old version snapshots with the new one", taken.returncode == 0, taken.stdout + taken.stderr)
 
     # ---- paths ------------------------------------------------------------------------------
