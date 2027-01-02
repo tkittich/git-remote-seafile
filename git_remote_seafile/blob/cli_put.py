@@ -305,6 +305,8 @@ def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: 
                 here = top if rel_dir == "." else (f"{top}/{rel_dir.replace(os.sep, '/')}" if top else rel_dir.replace(os.sep, "/"))
                 if raw_dir != walk_root and (os.path.islink(raw_dir) or is_link_or_junction(Path(raw_dir))):
                     plan.skipped.append(here)
+                    if here in plan.complete:
+                        plan.complete.remove(here)
                     dirnames[:] = []
                     continue
                 if here and not (rel_dir == "." and _is_place(top)):

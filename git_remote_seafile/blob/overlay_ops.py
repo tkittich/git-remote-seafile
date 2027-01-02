@@ -162,7 +162,7 @@ def freed_by(st: ov.Store, paths: "list[str]", layers: "list[str]", wait: int) -
 
 def resolve_layer(st: ov.Store, given: str) -> str:
     """A layer id from a prefix (6 hex digits or more)."""
-    if not ID_PREFIX.match(given):
+    if not ID_PREFIX.fullmatch(given):
         raise OpsRefusal("bad-id", f"{given!r} is not a layer id (6 or more hex digits)", "use the id that put printed after the word layer")
     hits = sorted({x.id for x in st.valid_layers() if x.id.startswith(given)})
     if not hits:

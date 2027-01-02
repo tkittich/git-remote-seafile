@@ -27,6 +27,7 @@ from .metacache import MetaCache
 from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
                               require_write, session_of)
 from .store import Store, StoreError
+from .store_base import open_regular_ro
 
 
 NOT_OPENED = "Windows cannot open a name that ends in a dot or a blank, and opens the one without it instead"
@@ -256,7 +257,7 @@ def undo_command(name: str) -> str:
 
 def _sha256(path: Path) -> str:
     h = hashlib.sha256()
-    with open(path, "rb") as f:
+    with open_regular_ro(path) as f:
         for block in iter(lambda: f.read(1 << 20), b""):
             h.update(block)
     return h.hexdigest()
@@ -416,7 +417,7 @@ def _moment(st: Any, text: "str | None", now: "int | None") -> "dict[str, Any]":
     """What ``--at`` *text* means, as the arguments of ``Store.reading``."""
     if text is None:
         return {}
-    if overlay_ops.ID_PREFIX.match(text):
+    if overlay_ops.ID_PREFIX.fullmatch(text):
         try:
             return {"upto": overlay_ops.resolve_layer(st, text)}
         except overlay_ops.OpsRefusal as exc:

@@ -90,7 +90,7 @@ def restore_from_trash(store: "Store", sha: str, *, damaged: bool = False) -> bo
             sys.stderr.flush()
             break
         for i in items:
-            m = TOMBSTONE.match(str(i.get("obj_name", ""))) if isinstance(i, dict) else None
+            m = TOMBSTONE.fullmatch(str(i.get("obj_name", ""))) if isinstance(i, dict) else None
             if m and m.group(1) == sha and not i.get("is_dir") and i.get("commit_id"):
                 hits.append(i)
             by_hand = by_hand or isinstance(i, dict) and str(i.get("obj_name", "")) == sha
@@ -159,7 +159,7 @@ def whole_copy(store: "Store", folder: str, sha: str, names: "dict[str, dict]", 
     One file id is one content: when a single id is left at the wanted *size* (or at any, when the caller does not know the size) it is taken unread, as every reader hashes what it gets.
     Everything else is read, or with ``read=False`` (a run with a time budget) left where it is for ``get`` and ``status --verify``.  With ``unread=False`` nothing is taken unread: it is to replace
     something.  *sure*: a copy that could not be read is an error, so ``None`` means that every one was read and is damaged."""
-    copies = [n for n, e in sorted(names.items()) if (m := TOMBSTONE.match(n)) and m.group(1) == sha and e.get("type") != "dir"]
+    copies = [n for n, e in sorted(names.items()) if (m := TOMBSTONE.fullmatch(n)) and m.group(1) == sha and e.get("type") != "dir"]
     likely = [n for n in copies if size is None or names[n].get("size") == size]
     ids = {names[n].get("id") for n in likely}
     if unread and (len(likely) == 1 or (len(ids) == 1 and None not in ids)):

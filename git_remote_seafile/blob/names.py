@@ -102,7 +102,7 @@ def check_component(component: str, flavor: Flavor) -> "str | None":
 def check_root_name(name: str) -> None:
     if name in FIXED:
         raise NamesError(f'"{name}" is a built-in name', "choose another: sfblob root work FOLDER")
-    if not ROOT_NAME.match(name):
+    if not ROOT_NAME.fullmatch(name):
         raise NamesError(f"{name!r} is not a root name (letters, digits, '.', '_', '-'; at most 64)", "choose another: sfblob root work FOLDER")
 
 

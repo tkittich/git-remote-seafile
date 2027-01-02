@@ -130,12 +130,12 @@ def _run_one(item: tuple[int, tuple[int, str, int, int, str]], part: str, origin
     outcome = "SURVIVED"
     try:
         target.write_text(original_text[:start] + replacement + original_text[end:], encoding="utf-8", newline="")
-        ran = subprocess.run([sys.executable, "-m", "unittest", "--failfast", *tests], cwd=copy,
+        ran = subprocess.run([sys.executable, "-B", "-m", "unittest", "--failfast", *tests], cwd=copy,
                              stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
         if ran.returncode != 0:
             outcome = "killed"
         elif then:      # a cheap first pass, the slow wider set only for what it missed
-            again = subprocess.run([sys.executable, "-m", "unittest", "--failfast", *then], cwd=copy,
+            again = subprocess.run([sys.executable, "-B", "-m", "unittest", "--failfast", *then], cwd=copy,
                                    stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
             if again.returncode != 0:
                 outcome = "killed"
@@ -161,7 +161,7 @@ def _check_baseline(copy: Path, tests: list[str], timeout: float, then: "list[st
     for batch in (tests, *( [then] if then else [] )):
         try:
             ran = subprocess.run(
-                [sys.executable, "-m", "unittest", "--failfast", *batch],
+                [sys.executable, "-B", "-m", "unittest", "--failfast", *batch],
                 cwd=copy, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=timeout,
             )
         except subprocess.TimeoutExpired as exc:

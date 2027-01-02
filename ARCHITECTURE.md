@@ -218,7 +218,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `filelock` | Non-blocking exclusive file locks for cross-process coordination on the local machine | - |
 | `fileplace` | Atomic no-replace file placement so a downloaded file never overwrites an existing one | - |
 | `freshcopy` | Copy files inside a library to names nobody has used (one place for what `payload2` and `upgrade2` both did) | client, listing |
-| `gc2` | `gc` for a repository in format 2: forget what is old enough, sweep uploads nobody named, merge small packs | client, client_base, fence2, git_util, leftovers, listing, lists2, numbering, payload2, push2, remote2, repolog, scratch, upgrade2 |
+| `gc2` | `gc` for a repository in format 2: forget what is old enough, sweep uploads nobody named, merge small packs | client, client_base, fence2, git_util, leftovers, listing, lists2, numbering, payload2, push2, remote2, repolog, report, scratch, upgrade2 |
 | `git_util` | Git subprocess utilities for git-remote-seafile | children, winpaths |
 | `gitcred` | the `git credential` fallback | children, url |
 | `helper` | Git remote helper protocol implementation for Seafile | client, config, fence2, git_util, listing, packs, push2, refs, remote2, repolog, report, safety, still, url |
@@ -271,7 +271,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `snapshot.guards` | Where a vault goes when none is named, and the refusal of a source or a vault inside a library that a Seafile client syncs | common |
 | `snapshot.hashing` | Hashes many large files at a time, as many as the disk can feed | climb, units |
 | `snapshot.lock` | The lock of a vault, and whether the process that holds it still runs on this machine | children, filelock, common |
-| `snapshot.mtimes` | Modification times: recorded in a snapshot, and set again on what a restore wrote | report, gitrun, payload_cli, payload_manifest, payload_upload, restore_names, vault_store, winpaths |
+| `snapshot.mtimes` | Modification times: recorded in a snapshot, and set again on what a restore wrote | report, gitrun, payload_cli, payload_manifest, payload_upload, restore_names, vault_store, url, winpaths |
 | `snapshot.payload_cli` | The large-file options, what a vault remembers of them, and the large-file step of a snapshot run | doctor2, payload2, repolog, branches, common, gitrun, payload_gc_run, payload_guards, payload_history, payload_manifest, payload_restore, payload_upload, run_settings, vault_store, units, upgrade2, url, winpaths |
 | `snapshot.payload_gc_run` | `payload verify` and `payload gc`: which large files the history of the repository needs, and taking the others out of use | client, fence2, git_util, listing, lists2, payload2, refs, repolog, report, common, gitrun, payload_guards, payload_history, payload_manifest, payload_restore, payload_upload, placement, profile, remote_ops, runreport, vault_store, units, upgrade2 |
 | `snapshot.payload_guards` | What is asked before and after large files move: quota, space, a newer tool, an incomplete history, files that changed meanwhile | __init__, client, git_util, later, listing, payload2, quota, common, gitrun, payload_upload, units, winpaths |
@@ -303,7 +303,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `blob.batch_put` | Batched upload of small objects | store, transfer, client |
 | `blob.cache` | The local cache of fetched objects | appdirs, refs, filelock, git_util |
 | `blob.cli_change` | `delete` and `undo` | cli_common, cli_put, cli_read, overlay, overlay_hk, overlay_ops, overlay_session |
-| `blob.cli_common` | What every overlay command shares: the printer, the machine, and small helpers | format_v1, metacache, names, overlay, overlay_ops, overlay_session, settings, store, client, git_util, quota, units, url |
+| `blob.cli_common` | What every overlay command shares: the printer, the machine, and small helpers | format_v1, metacache, names, overlay, overlay_ops, overlay_session, settings, store, store_base, client, git_util, quota, units, url |
 | `blob.cli_put` | `put`: the plan, the "already there" check and the write | cli_common, freshness, hashcache, names, opening, overlay, overlay_ops, overlay_put, overlay_session, progress, store, client, excludes, git_util |
 | `blob.cli_read` | `get` and `ls` | cli_common, names, overlay, overlay_ops, overlay_session, placement, recover, refs, store, client, git_util, still, winpaths |
 | `blob.cli_setup` | `init`, `migrate`, `root`, `config` and `free` | backup, cli_common, freshness, gcreport, names, overlay, overlay_hk, overlay_migrate, overlay_ops, overlay_put, overlay_session, pins, record, refs, settings, store, client, library_setup, upgrade2, url |
@@ -321,7 +321,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `blob.overlay_hk` | One freeing run of the overlay store: read, verdict, decide, then `overlay_gc.quarantine` | format_v1, freshness, overlay, overlay_gc, overlay_ops, overlay_put, proof, recover, runs, settings, store, client, units |
 | `blob.overlay_migrate` | `sfblob upgrade`: a 0.11 store becomes readable by the overlay commands | gcreport, overlay, overlay_put, pins, putlog, record, recover, refs, store, client_base |
 | `blob.overlay_ops` | `delete` and `undo` as operations on an overlay store | freshness, overlay, overlay_put, proof, settings, store, client |
-| `blob.overlay_put` | The writer of the overlay store's `put`: pending file, objects, layer | batch_put, format_v1, freshness, metacache, names, overlay, proof, settings, store, transfer, client, climb, listing, numbering |
+| `blob.overlay_put` | The writer of the overlay store's `put`: pending file, objects, layer | batch_put, format_v1, freshness, metacache, names, overlay, proof, settings, store, store_base, transfer, client, climb, listing, numbering |
 | `blob.overlay_session` | The one session opener of the overlay commands: every verb opens its store through here | metacache, opening, overlay_put, store, client, url |
 | `blob.pins` | Pins: what keeps an object from garbage collection | refs, store_base, client |
 | `blob.placement` | Where a `get` without `-o` puts a file another account wrote | cli_common, overlay, overlay_session, store, client |

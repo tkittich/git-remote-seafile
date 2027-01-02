@@ -531,6 +531,17 @@ class TestLoginStoreCredential(_Fixture):
         self.assertNotIn("\x1b", str(ctx.exception))
         self.assertIn("\\x1b", str(ctx.exception))
 
+    def test_forgets_by_itself_with_none_ignores_unrelated_scoped_reset(self):
+        import subprocess
+        proc = subprocess.CompletedProcess(
+            ["git", "config"], 0,
+            "credential.helper cache\ncredential.https://other.example.helper \n", "",
+        )
+        with patch.object(gitcred.subprocess, "run", return_value=proc):
+            self.assertTrue(gitcred.forgets_by_itself())
+            self.assertFalse(gitcred.forgets_by_itself("https://other.example"))
+            self.assertFalse(gitcred._scope_matches("https://", "https://s.example"))
+
 
 if __name__ == "__main__":
     unittest.main()

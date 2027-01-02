@@ -194,6 +194,27 @@ class Doctor2Tests(unittest.TestCase):
         self.assertIn("\\x1b", text)
         self.assertTrue(any(lvl == "FAIL" and f"log entry {retired_seq}" in msg for lvl, msg in findings), findings)
 
+    def test_doctor_env_header_timeout_and_leftovers_control_chars(self):
+        import contextlib
+        import io
+        import subprocess
+        from git_remote_seafile import cli
+        from git_remote_seafile.report import CommandReport
+
+        out = io.StringIO()
+        report = CommandReport()
+        with contextlib.redirect_stdout(out), \
+                patch.object(cli.subprocess, "run", side_effect=subprocess.TimeoutExpired(["git", "--version"], 5)):
+            cli._doctor_env_header(report)
+        self.assertIn("Git unknown", out.getvalue())
+
+        with patch.object(doctor2, "leftover_folders", return_value={f"{REPO}/bad\x1b[31m": True}), \
+                patch.object(doctor2, "files_left_in", return_value={}):
+            findings = doctor2._leftovers(self.client, self.rid, REPO)
+        joined = "\n".join(msg for _lvl, msg in findings)
+        self.assertNotIn("\x1b", joined)
+        self.assertIn("\\x1b", joined)
+
 
 if __name__ == "__main__":
     unittest.main()

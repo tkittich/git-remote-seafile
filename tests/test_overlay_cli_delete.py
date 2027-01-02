@@ -962,6 +962,27 @@ class AnUndoOfAFolderWithEarlierDeletes(_Cli):
         self.assertEqual(code, 0, err)
         self.assertIn("made under it earlier still stands (first: p/a)", out + err)
 
+    def test_lengthened_delete_wait_between_prompt_and_delete_is_honored(self):
+        self.ok("init", ADDRESS)
+        self.write("a.txt", b"alpha")
+        self.ok("put", "a.txt")
+        self.machine.confirm = lambda q: True
+        from git_remote_seafile.blob import cli_change
+
+        real_ask = cli_change._ask_to_delete
+
+        def lengthen_during_prompt(m, writer, *args, **kwargs):
+            writer.write_record("setting", {"v": 1, "kind": "setting", "nonce": writer.token(), "seq": writer.read_store().next_seq(), "name": "wait", "value": 30 * 86400, "machine": m.label})
+            return real_ask(m, writer, *args, **kwargs)
+
+        with unittest.mock.patch.object(cli_change, "_ask_to_delete", lengthen_during_prompt):
+            code, out, err = self.sf("--json", "delete", "a.txt")
+        self.assertEqual(code, 0, out + err)
+        doc = json.loads(out)
+        d = doc["deleted"][0]
+        rec = next(r for r in self.writer.read_store().deletes if r.id == d["record"])
+        self.assertEqual(rec.obj["wait"], 30 * 86400)
+
 
 if __name__ == "__main__":
     unittest.main()

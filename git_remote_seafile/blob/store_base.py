@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
+import errno
+import os
+import stat
 
 from ..client_base import SeafileConnectionError, status_of
 
@@ -47,3 +51,20 @@ class DestinationExists(StoreError):
 
 class NotWritten(StoreError):
     """A write on this machine failed (a full disk, no rights): asking the server again cannot help, and there may be a part of the file under its name (W777)."""
+
+
+def open_regular_ro(path: Path) -> Any:
+    """Open *path* for reading only if it is a regular file, without following symlinks or blocking on FIFOs."""
+    if os.name == "nt":
+        if os.path.islink(path) or not stat.S_ISREG(os.lstat(path).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", str(path))
+        return open(path, "rb")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(path, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", str(path))
+        return os.fdopen(fd, "rb")
+    except (OSError, ValueError):
+        os.close(fd)
+        raise

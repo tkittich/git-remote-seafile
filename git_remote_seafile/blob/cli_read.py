@@ -487,7 +487,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 failed += 1
                 results.append({"path": stored, "to": None, "status": "failed"})
                 continue
-            if any(names.fold(part) == names.MARKER for part in stored.split("/")):
+            if names.fold(tpath.name) == names.MARKER or any(names.fold(part) == names.MARKER for part in stored.split("/")):
                 problems.append(f"{stored}: refused, would write a {names.MARKER} root marker into {shown.parent}")
                 failed += 1
                 results.append({"path": stored, "to": str(tpath), "status": "failed"})
@@ -567,7 +567,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                     from ..winpaths import extended_path
                     dest_root, target = str(extended_path(Path(dest_root))), extended_path(Path(str(target)))
                 tpath = Path(str(target))
-                if names.fold(tpath.name) == names.MARKER:
+                if names.fold(tpath.name) == names.MARKER or any(names.fold(part) == names.MARKER for part in stored.split("/")):
                     raise OSError(f"refused, would write a {names.MARKER} root marker into {tpath.parent}")
                 if listed := names.reached_by_a_short_name(str(dest_root), str(target)):
                     raise OSError(_short(listed))

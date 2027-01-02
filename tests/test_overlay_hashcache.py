@@ -114,6 +114,16 @@ class TheHashCache(_Cli):
         self.ok("put", "tree", "--rehash")
         self.assertEqual(len(self.reads), 5)
 
+    def test_non_dict_cache_json_falls_back_to_empty(self):
+        from git_remote_seafile.blob import hashcache, names as names_mod
+        cache_path = self.work / "meta" / hashcache.CACHE_NAME
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        for raw in ("[]", "null", "123"):
+            cache_path.write_text(raw, encoding="utf-8")
+            self.assertEqual(hashcache._load(cache_path), {})
+        with self.assertRaises(names_mod.NamesError):
+            names_mod.check_root_name("work\n")
+
 
 if __name__ == "__main__":
     unittest.main()

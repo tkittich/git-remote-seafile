@@ -59,7 +59,7 @@ STEPS: list[tuple[str, list[str]]] = [
     ("ruff", [_PY, "-m", "ruff", "check", "."]),
     ("mypy", [_PY, "-m", "mypy"]),
     ("mypy as CI checks Linux on 3.11",
-     [_PY, "-m", "mypy", "--platform", "linux", "--python-version", "3.11"]),
+     [_PY, "-m", "mypy", "--platform", "linux", "--python-version", "3.11", "--cache-dir", ".mypy_cache/linux-3.11"]),
     ("docs guards", [_PY, str(_ROOT / "tools" / "verify_docs_guards.py")]),
     ("docs consistency tests", [_PY, "-m", "unittest", "tests.test_docs_consistency"]),
     ("the test suite",

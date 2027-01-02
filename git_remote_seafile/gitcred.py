@@ -306,6 +306,8 @@ def _scope_matches(scope: str, server_url: str) -> bool:
     host = parsed.netloc.lower()
     base = f"{parsed.scheme.lower()}://{host}" if parsed.scheme and host else target
     s = scope.strip().rstrip("/").lower()
+    if not s or s.endswith("://") or s.endswith(":"):
+        return False
     return s in (target, base, host) or target.startswith(s + "/")
 
 
@@ -319,7 +321,7 @@ def forgets_by_itself(server_url: str | None = None) -> bool:
         )
     except (OSError, subprocess.SubprocessError):
         return False
-    helpers: list[str] = []
+    helpers_by_key: dict[str, list[str]] = {}
     for line in proc.stdout.replace("\r\n", "\n").split("\n"):
         parts = line.split(None, 1)
         if not parts:
@@ -331,10 +333,13 @@ def forgets_by_itself(server_url: str | None = None) -> bool:
                 continue
         val = parts[1].strip() if len(parts) == 2 else ""
         if not val:
-            helpers.clear()
+            if server_url is not None:
+                helpers_by_key.clear()
+            else:
+                helpers_by_key.pop(key, None)
         else:
-            helpers.append(val)
-    return any(_is_cache_helper(v) for v in helpers)
+            helpers_by_key.setdefault(key, []).append(val)
+    return any(_is_cache_helper(v) for values in helpers_by_key.values() for v in values)
 
 
 def have_git() -> bool:

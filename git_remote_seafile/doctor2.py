@@ -125,16 +125,16 @@ def _leftovers(client: SeafileClient, repo_id: str, base: str) -> "list[Finding]
     other = [folder for folder, files in held.items() if not_ours(files)]
     said = []
     if packs:          # a pack folder that was restored from the trash beside a new one is numbered, and "you may delete them" was said of the only copy (W747)
-        said.append(Finding("warn", f"{len(packs)} folder(s) that no log entry names hold packfiles: {', '.join(packs[:3])}. Do not delete them yet: they may be the only whole copy of what a branch needs. "
+        said.append(Finding("warn", f"{len(packs)} folder(s) that no log entry names hold packfiles: {', '.join(shown(f) for f in packs[:3])}. Do not delete them yet: they may be the only whole copy of what a branch needs. "
                             "When no command is running on any machine, run 'git-remote-seafile repair <url>', which looks through them; once it finds every branch whole, you may delete those packfiles"))
     if large:          # W749
-        said.append(Finding("warn", f"{len(large)} folder(s) that no log entry names hold large files: {', '.join(large[:3])}. Do not delete them: one may be the last whole copy. "
+        said.append(Finding("warn", f"{len(large)} folder(s) that no log entry names hold large files: {', '.join(shown(f) for f in large[:3])}. Do not delete them: one may be the last whole copy. "
                             f"'git-remote-seafile gc <url>' removes what a stopped command left in {payload2.TEMP_FOLDER} once it is old enough and nothing needs it; "
                             "after an index was lost it keeps what no index names"))
     if other:          # "objects (1)" may be a person's own folder (W750)
-        said.append(Finding("warn", f"{len(other)} folder(s) that no log entry names hold files this tool did not make: {', '.join(other[:3])}. They may be somebody's own: look at them before you delete anything"))
+        said.append(Finding("warn", f"{len(other)} folder(s) that no log entry names hold files this tool did not make: {', '.join(shown(f) for f in other[:3])}. They may be somebody's own: look at them before you delete anything"))
     if rest := [folder for folder in found if folder not in packs + large + other]:
-        said.append(Finding("warn", f"{len(rest)} folder(s) that no log entry names, left by a command that was stopped or is still running: {', '.join(rest[:3])}. "
+        said.append(Finding("warn", f"{len(rest)} folder(s) that no log entry names, left by a command that was stopped or is still running: {', '.join(shown(f) for f in rest[:3])}. "
                             "They only take space: when no command is running on any machine, you may delete them in the library's web interface"))
     return said
 

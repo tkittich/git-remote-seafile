@@ -29,7 +29,7 @@ from ..client_base import STORE_MARKER
 from ..client import UPLOAD_RESTARTS, HashingReader, SeafileAPIError, TransferAborted, UploadCorruptedError, UploadSourceChangedError, _server_reads
 from . import cache as cache_mod
 from . import refs
-from .store_base import DestinationExists, NotInStore, NotWritten, SourceChanged, StoreError, StoreTransportError, _failure, store_failure  # noqa: F401
+from .store_base import DestinationExists, NotInStore, NotWritten, SourceChanged, StoreError, StoreTransportError, _failure, open_regular_ro, store_failure  # noqa: F401
 
 if TYPE_CHECKING:
     from ..client import SeafileClient
@@ -104,7 +104,7 @@ class Put:
 def _sha256_and_size(path: Path) -> "tuple[str, int]":
     digest = hashlib.sha256()
     size = 0
-    with open(path, "rb") as handle:
+    with open_regular_ro(path) as handle:
         for block in iter(lambda: handle.read(1 << 20), b""):
             digest.update(block)
             size += len(block)
@@ -226,7 +226,7 @@ class Store:
                 return name.startswith(digest)
             if name == digest or spelling == "plain":
                 return name == digest
-            mark = TOMBSTONE.match(name)
+            mark = TOMBSTONE.fullmatch(name)
             return mark is not None and mark.group(1) == digest and digest not in names
 
         def look(folder: str) -> "list[tuple[str, Any]]":
@@ -635,7 +635,7 @@ class Store:
         for restart in range(UPLOAD_RESTARTS + 1):
             temp = f"{ref.hex}{_PART}{os.urandom(4).hex()}"
             try:
-                with open(path, "rb") as source:
+                with open_regular_ro(path) as source:
                     reader = HashingReader(source, size)
                     try:
                         self.client.upload_file(self.repo_id, directory, temp, reader, replace=True, progress_callback=progress)
@@ -931,7 +931,7 @@ class Store:
             if cached:          # nothing is written before the whole object has been proved, and a cached file is only believed by its size and time (round 12, F3)
                 wanted = (ref if ref.is_full else self.resolve(ref)).hex
                 digest = hashlib.sha256()
-                with open(path, "rb") as handle:
+                with open_regular_ro(path) as handle:
                     for block in iter(lambda: handle.read(1 << 20), b""):
                         digest.update(block)
                 if digest.hexdigest() != wanted:
@@ -941,7 +941,7 @@ class Store:
                         raise StoreError(f"the cached copy of sha256:{wanted[:12]} is damaged and cannot be removed ({exc}); delete the file or the cache folder that 'sfblob status' shows") from None
                     path, cached = self.get(ref, keep=False, progress=progress)
             written = 0
-            with open(path, "rb") as handle:
+            with open_regular_ro(path) as handle:
                 for block in iter(lambda: handle.read(1 << 20), b""):
                     out.write(block)
                     written += len(block)

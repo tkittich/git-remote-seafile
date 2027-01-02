@@ -116,14 +116,15 @@ def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         return 0
     _ask_to_delete(m, writer, view, paths, layers, wait, affected, f"store {name}: {plan}?", bool(args.yes))
     try:
-        done = overlay_ops.delete(writer, paths=paths, layers=layers, machine=m.label, wait=wait, min_wait=wait, shown=view)
+        done = overlay_ops.delete(writer, paths=paths, layers=layers, machine=m.label, wait=None, min_wait=wait, shown=view)
     except overlay_ops.OpsRefusal as exc:
         raise Refusal(exc.code, exc.reason, exc.hint) from None
     out_docs = []
     for d in done:
         _say_deleted(p, d)
         out_docs.append({"target": d.target, "layer": d.layer, "record": d.record.id, "undo_until": int(d.undo_until), "free_after": int(d.free_after), "hidden": d.hidden, "proved": d.proved, "tied": d.tied, "undone": d.undone, "still_shown": d.still, "also_hidden": d.also})
-    can_free, why_not = hk_mod.history_allows(store.client.get_history_limit(store.repo_id), wait)
+    actual_wait = done[0].wait if done else wait
+    can_free, why_not = hk_mod.history_allows(store.client.get_history_limit(store.repo_id), actual_wait)
     if stuck:
         p.line("nothing is freed while a layer recorded as lost is not back. This delete also covers files under these names that only a lost layer holds: once it is back, "
                "`sfblob free` may free them without asking again")
@@ -176,7 +177,7 @@ def cmd_undo(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     targets: "list[tuple[Any, Any]]" = []
     if args.at:
         hits: "list[tuple[Any, Any]]" = []
-        if overlay_ops.ID_PREFIX.match(args.at):
+        if overlay_ops.ID_PREFIX.fullmatch(args.at):
             try:
                 hits = overlay_ops.targets_for(st, record_id=args.at)
             except overlay_ops.OpsRefusal as exc:

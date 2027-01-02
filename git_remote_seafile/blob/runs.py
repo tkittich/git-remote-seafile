@@ -67,7 +67,7 @@ def _mtime(store: "Store", name: str) -> "int | None":
     """The listed time of a run file: the earliest of the file and its server-made ` (n)` copies (a retried upload lands twice: PROTOCOL F28)."""
     found = []
     for entry in store._list(_folder(store), fresh=True):
-        m = _RUN_FILE.match(str(entry.get("name", "")))
+        m = _RUN_FILE.fullmatch(str(entry.get("name", "")))
         if m and f"{m.group('run')}.{m.group('kind')}" == name and entry.get("type") != "dir":
             value = entry.get("mtime")
             if isinstance(value, int) and not isinstance(value, bool):
@@ -81,7 +81,7 @@ def runs(store: "Store") -> "dict[str, Run]":
     finished: "dict[str, int]" = {}
     for entry in store._list(_folder(store), fresh=True):
         mtime = entry.get("mtime")
-        m = _RUN_FILE.match(str(entry.get("name", "")))
+        m = _RUN_FILE.fullmatch(str(entry.get("name", "")))
         if m is None or entry.get("type") == "dir" or not isinstance(mtime, int) or isinstance(mtime, bool):
             continue
         table = started if m.group("kind") == "json" else finished          # a ` (1)` copy is the same file, listed at the earliest copy
@@ -120,7 +120,7 @@ def files_of(store: "Store", run: str) -> "list[str]":
     out = []
     for entry in store._list(_folder(store), fresh=True):
         name = str(entry.get("name", ""))
-        m = _RUN_FILE.match(name)
+        m = _RUN_FILE.fullmatch(name)
         if m is not None and m.group("run") == run and entry.get("type") != "dir":
             out.append((1 if m.group("kind") != "json" else 0, name))
         elif name.startswith(f"settle-{run}-") and entry.get("type") != "dir":          # the witnesses written after the renames go last

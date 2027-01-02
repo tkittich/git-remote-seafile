@@ -421,7 +421,7 @@ def _doctor_env_header(report: CommandReport) -> None:
         )
         if proc.returncode == 0 and proc.stdout.strip():
             git_ver = proc.stdout.strip().removeprefix("git version ")
-    except OSError:
+    except (OSError, subprocess.SubprocessError):
         pass
     sys_info = f"{platform.system()} {platform.machine()}".strip()
     report.say(f"Environment: git-remote-seafile {__version__}, Python {platform.python_version()}, Git {git_ver}, {sys_info}")
@@ -461,7 +461,7 @@ def _doctor(url: str | None, report: CommandReport, *, create_library: bool = Fa
             f"{client.server_url} answered the account request with HTTP 200 but not a "
             "Seafile account object; check the server URL (a proxy or login page?)"
         )
-    ok(f"logged in to {client.server_url} as {email}")
+    ok(f"logged in to {client.server_url} as {_shown(email)}")
     if not url:
         _doctor_settings(report)
         report.say("Next: git-remote-seafile doctor <seafile://library/path> to check a destination.")
@@ -888,7 +888,7 @@ def _repair_format_2(helper: RemoteHelper, dry_run: bool, report: CommandReport)
 def _agent_cannot_start(why: str) -> int:
     """Said on stderr, which Git LFS shows only with ``GIT_TRACE=1``, and as the answer to its first message: without one the person saw ``EOF`` and nothing else (W812)."""
     code = _error(why)
-    if sys.stdin is not None and not sys.stdin.isatty() and '"init"' in sys.stdin.readline():
+    if sys.stdin is not None and not sys.stdin.isatty() and _stdin_ready(getattr(sys.stdin, "buffer", sys.stdin)) and '"init"' in sys.stdin.readline():
         sys.stdout.write(json.dumps({"error": {"code": 32, "message": why}}) + "\n")
         sys.stdout.flush()
     return code

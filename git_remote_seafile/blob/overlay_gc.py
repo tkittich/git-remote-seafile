@@ -100,7 +100,7 @@ class Outcome:
 def _tombs(names: "dict[str, dict[str, Any]]", sha: str, run: "str | None" = None) -> "list[str]":
     out = []
     for n, e in names.items():
-        m = recover.TOMBSTONE.match(n)
+        m = recover.TOMBSTONE.fullmatch(n)
         if m and m.group(1) == sha and (run is None or recover.run_of(m.group(3)) == run) and e.get("type") != "dir":
             out.append(n)
     return sorted(out)
@@ -166,7 +166,7 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
         left_of_dead: "dict[str, int]" = {}
         left_orphans = 0
         inventory, whole = _inventory_whole(hk, None if (dead_only or sweep) else folders, out.unlisted)
-        strangers = sweep and any((m := recover.TOMBSTONE.match(n)) and recover.run_of(m.group(3)) not in known | {run} for names in inventory.values() for n in names)
+        strangers = sweep and any((m := recover.TOMBSTONE.fullmatch(n)) and recover.run_of(m.group(3)) not in known | {run} for names in inventory.values() for n in names)
         if strangers:                                                 # runs that began after the decision are not orphans: judged against a run list newer than the inventory
             alive = _runs_listed_now(hk, run)
             if alive is None:
@@ -180,7 +180,7 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
                 return out
         for xx, names in inventory.items():
             for n in sorted(names):
-                m = recover.TOMBSTONE.match(n)
+                m = recover.TOMBSTONE.fullmatch(n)
                 made = recover.run_of(m.group(3)) if m else ""
                 orphan = bool(m and sweep and made not in known and made != run)
                 if not (m and (made in dead or orphan)):
@@ -332,7 +332,7 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
     own = set(wanted_all)
     for xx, names in _inventory_whole(hk, folders, out.unlisted)[0].items():
         for n in sorted(names):
-            m = recover.TOMBSTONE.match(n)
+            m = recover.TOMBSTONE.fullmatch(n)
             if m is None or m.group(1) in own or (xx, m.group(1)) in renamed:
                 continue
             sha = m.group(1)
@@ -462,7 +462,7 @@ def _known_runs(report: "Report") -> "set[str]":
     """The runs that have a file in the proved ``gc/runs`` listing the decision was made through (a tombstone of any other run has no owner: an orphan)."""
     out = set()
     for e in report.runs_entries:
-        m = runs_mod._RUN_FILE.match(str(e.get("name", "")))
+        m = runs_mod._RUN_FILE.fullmatch(str(e.get("name", "")))
         if m is not None:
             out.add(m.group("run"))
     return out
@@ -472,7 +472,7 @@ def _sweep_due(hk: "Housekeeper", report: "Report", now: int) -> bool:
     """True when no finished run listed within the last ``SWEEP_EVERY`` says it swept (``"swept": true`` in its done body): then this run lists every folder for orphans.  A store with no
     tombstone at all still sweeps once a week: 257 requests, in any store size."""
     for e in report.runs_entries:
-        m = runs_mod._RUN_FILE.match(str(e.get("name", "")))
+        m = runs_mod._RUN_FILE.fullmatch(str(e.get("name", "")))
         if m is None or m.group("kind") != "done" or m.group("run") == report.run:
             continue
         mtime = e.get("mtime")
@@ -813,9 +813,9 @@ def _give_back(hk: "Housekeeper", report: "Report", shas: "list[str]", out: Outc
     listed = _inventory(hk, sorted({h[:2] for h in shas}))
     for xx, names in listed.items():
         for n in sorted(names):
-            m = recover.TOMBSTONE.match(n)
+            m = recover.TOMBSTONE.fullmatch(n)
             if m and recover.run_of(m.group(3)) == run and m.group(1) in want and m.group(1) not in names:
-                own = {k: e for k, e in names.items() if (k_m := recover.TOMBSTONE.match(k)) and recover.run_of(k_m.group(3)) == run}
+                own = {k: e for k, e in names.items() if (k_m := recover.TOMBSTONE.fullmatch(k)) and recover.run_of(k_m.group(3)) == run}
                 recover.rename_whole_back(store, f"{store.root}/blobs/{xx}", m.group(1), own, rec, read=False)
                 names[m.group(1)] = names[n]
     out.rescued = list(rec.renamed_back)
@@ -840,7 +840,7 @@ def _runs_listed_now(hk: "Housekeeper", run: str) -> "set[str] | None":
         names = _runs_showing(hk, witness)[1].names()
     except (freshness.NotFresh, StoreError, SeafileAPIError):
         return None
-    return {m.group("run") for n in names if (m := runs_mod._RUN_FILE.match(str(n)))}          # as ``_known_runs``: its run or done file
+    return {m.group("run") for n in names if (m := runs_mod._RUN_FILE.fullmatch(str(n)))}          # as ``_known_runs``: its run or done file
 
 
 def _settle_witness(hk: "Housekeeper", run: str) -> str:
@@ -940,7 +940,7 @@ def _earlier(hk: "Housekeeper", run: str, batch: "list[str]") -> "tuple[list[str
     finished: set[str] = set()
     started: set[str] = set()
     for e in entries:
-        m = runs_mod._RUN_FILE.match(str(e.get("name", "")))
+        m = runs_mod._RUN_FILE.fullmatch(str(e.get("name", "")))
         if m is None or e.get("type") == "dir":
             continue
         name = m.group("run")

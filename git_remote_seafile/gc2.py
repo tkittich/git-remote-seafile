@@ -17,6 +17,7 @@ from .client import SeafileClient
 from .leftovers import files_left_in, large_files_of, packs_of
 from .listing import entries_of, holds_the_object
 from .client_base import NotAFileError, SeafileAPIError
+from .report import shown as _shown
 
 DAY = 86400.0
 #: How long a retired list is kept before its files are deleted, by kind (3.6.3).  *Damaged* is never forgotten.
@@ -543,7 +544,7 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
 def _why_unnamed_packs_are_kept(state: repolog.State) -> str:
     """Why no packfile that no entry names is swept now, or "": an upload that never got its entry can be the last whole copy of what a branch needs (W736)."""
     if state.broken:
-        return f"uploads of packfiles that no entry names are kept while {', '.join(state.broken[:3])} cannot be read to the end: run `repair` in a clone that has it, or delete the branch if nobody has it"
+        return f"uploads of packfiles that no entry names are kept while {', '.join(_shown(r) for r in state.broken[:3])} cannot be read to the end: run `repair` in a clone that has it, or delete the branch if nobody has it"
     return ""
 
 
@@ -679,7 +680,7 @@ def _sweep_large_files(client: SeafileClient, repo_id: str, base: str, state: "r
 
 
 def _cannot_tell_what_is_unused(broken: "list[str]") -> str:
-    named = f" ({', '.join(broken[:3])}{' and more' if len(broken) > 3 else ''})" if broken else ""
+    named = f" ({', '.join(_shown(r) for r in broken[:3])}{' and more' if len(broken) > 3 else ''})" if broken else ""
     return (f"a branch or tag cannot be read to the end{named}, so nothing was moved: what is older than the gap could not be told from what nothing uses. "
             "Run 'git-remote-seafile repair <url>' in a clone that has it, or delete that branch, then run gc --full again")
 

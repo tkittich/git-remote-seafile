@@ -269,6 +269,15 @@ class ThePutAndGet(_Cli):
         self.assertNotEqual(code2, 0)
         self.assertIn(".sfblob", err2)
         self.assertFalse((out_dir / ".sfblob").exists())
+        self.writer.put([overlay_put.FileSpec("seed/plain.txt", src, 0)], folders={"empty_group/.sfblob/sub": 0})
+        code3, _out3, err3 = self.sf("get", "seed/plain.txt", "-o", str(out_dir / ".sfblob"))
+        self.assertNotEqual(code3, 0)
+        self.assertIn(".sfblob", err3)
+        self.assertFalse((out_dir / ".sfblob").exists())
+        code4, _out4, err4 = self.sf("get", "empty_group", "-o", str(out_dir))
+        self.assertNotEqual(code4, 0)
+        self.assertIn(".sfblob", err4)
+        self.assertFalse((out_dir / ".sfblob").exists())
 
     def test_r13_failed_root_marker_write_leaves_registry_unchanged(self):
         from git_remote_seafile.blob import names as names_mod
