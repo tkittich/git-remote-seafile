@@ -1760,7 +1760,7 @@ M = [
     ('git_remote_seafile/blob/cli_read.py', '            if any(names.fold(part) == names.MARKER for part in stored.split("/")):\n                problems.append(', '            if False:\n                problems.append(', 'tests.test_overlay_cli.TheRoots.test_get_refuses_to_write_a_stored_root_marker'),
     ('git_remote_seafile/blob/cli_read.py', '                if names.fold(tpath.name) == names.MARKER:\n                    raise OSError(', '                if False:\n                    raise OSError(', 'tests.test_overlay_cli.TheRoots.test_get_refuses_to_write_a_stored_root_marker'),
     ('git_remote_seafile/blob/cli_setup.py', '            names.check_make_root(folder, args.name, m.roots)', '            pass', 'tests.test_overlay_cli.TheRoots.test_root_dry_run_refuses_invalid_targets_without_writing'),
-    ('git_remote_seafile/gitcred.py', '    return any(_is_cache_helper(v) for vals in active.values() for v in vals)', '    return any(v.strip().split()[0] == "cache" for vals in active.values() for v in vals)', 'tests.test_login.TestLoginStoreCredential.test_forgets_by_itself_recognizes_scoped_path_and_bang_cache_helpers'),
+    ('git_remote_seafile/gitcred.py', '    return any(_is_cache_helper(v) for v in helpers)', '    return any(v.strip().split()[0] == "cache" for v in helpers)', 'tests.test_login.TestLoginStoreCredential.test_forgets_by_itself_recognizes_scoped_path_and_bang_cache_helpers'),
 ]
 
 def _classify(r: "subprocess.CompletedProcess[str]", flags: "list[str]") -> "tuple[str, str | None, list[str]]":

@@ -121,6 +121,33 @@ class RemovedOptionTests(unittest.TestCase):
             rc, text = _main(str(src), "--vault", str(vault), "--no-push", "--rehash", "--exit-warnings")
             self.assertEqual(rc, 0, text)
             self.assertIn("Note: this vault remembers snapshot.mtimes=0", text)
+            self.assertIn("config snapshot.mtimes 1", text)
+            subprocess.run(["git", "-C", str(vault), "config", "snapshot.mtimes", "1"], check=True)
+            rc2, text2 = _main(str(src), "--vault", str(vault), "--no-push")
+            self.assertEqual(rc2, 0, text2)
+            tree = subprocess.check_output(["git", "-C", str(vault), "ls-tree", "-r", "--name-only", "snapshot"], text=True).splitlines()
+            self.assertIn(".seafile-payload/mtimes.json", tree)
+
+    def test_r18_dry_run_rehash_recovers_without_looping_or_mutating_corrupt_index(self):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            src = pathlib.Path(tmp) / "src"
+            vault = pathlib.Path(tmp) / "vault"
+            src.mkdir()
+            (src / "a.txt").write_text("hello\n", encoding="utf-8")
+            subprocess.run(["git", "init", "-q", str(vault)], check=True)
+            subprocess.run(["git", "-C", str(vault), "config", "user.name", "t"], check=True)
+            subprocess.run(["git", "-C", str(vault), "config", "user.email", "t@t.invalid"], check=True)
+            self.assertEqual(_main(str(src), "--vault", str(vault), "--no-push")[0], 0)
+            idx = vault / ".git" / "index"
+            idx.write_bytes(b"broken")
+            rc, text = _main(str(src), "--vault", str(vault), "--no-push", "--dry-run", "--rehash")
+            self.assertNotEqual(rc, 0, text)
+            self.assertIn("--rehash --no-push", text)
+            self.assertEqual(idx.read_bytes(), b"broken")
+            rc2, text2 = _main(str(src), "--vault", str(vault), "--no-push", "--rehash")
+            self.assertEqual(rc2, 0, text2)
 
     def test_r09_snapshot_dot_slash_reserved_name_captures_only_target_folder(self):
         import os

@@ -296,7 +296,7 @@ def _why_the_file(path: Path, server: str) -> "str | None":
     if isinstance(held, dict) and held.get("token") and isinstance(held.get("server"), str) \
             and _same_server(held["server"], server):
         return "the file already holds a token for this server, and something may be relying on it"
-    if gitcred.have_git() and gitcred.forgets_by_itself():
+    if gitcred.have_git() and gitcred.forgets_by_itself(server):
         return "git's credential helper is `cache`, which forgets the token after a while"
     return None
 

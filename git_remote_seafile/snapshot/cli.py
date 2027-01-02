@@ -240,6 +240,11 @@ def run_command(args: argparse.Namespace) -> int:
             ):
                 print(line, flush=True)
         rebuild_index = bool(args.rehash)
+        if args.dry_run and rebuild_index:
+            raise common.SnapshotError(
+                "--rehash cannot rebuild the vault's index during --dry-run; "
+                "run without --dry-run (e.g. with --rehash --no-push) to rebuild the local index without pushing"
+            )
         if not args.dry_run:
             # A preview writes nothing -- not even the byte-exactness config
             # and the inherited identity.  Those writes were safe-looking but

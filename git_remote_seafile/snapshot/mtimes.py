@@ -8,6 +8,7 @@ import argparse
 import hashlib
 import json
 import os
+import shlex
 import stat
 from pathlib import Path
 from typing import Any
@@ -63,7 +64,7 @@ def resolve_record_mtimes(
             if remembered == "0":
                 print(
                     "Note: this vault remembers snapshot.mtimes=0 (--no-record-mtimes was removed in 0.13); "
-                    f"run 'git -C {vault} config --unset snapshot.mtimes' to record modification times again.",
+                    f"run 'git -C {shlex.quote(str(vault))} config snapshot.mtimes 1' to record modification times again.",
                     file=sys.stderr, flush=True,
                 )
             return remembered == "1"

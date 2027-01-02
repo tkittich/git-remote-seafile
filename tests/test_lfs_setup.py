@@ -799,6 +799,17 @@ class ReadLfsConfigTests(_Repo):
         self.assertEqual(ours_on_another(cfg), ours_on_another())
         self.assertEqual(also_for_another(cfg), also_for_another())
 
+    def test_r15_effective_push_url_wins_over_raw_seafile_remote_url(self):
+        from git_remote_seafile.lfs_setup import read_lfs_config, run_lfs_setup, stale_lfs_destination
+
+        git(self.repo, "remote", "add", "origin", "seafile://old/project")
+        git(self.repo, "config", "--local", "url.seafile://new/.insteadOf", "seafile://old/")
+        cfg = read_lfs_config()
+        self.assertEqual(cfg.seafile_urls, ("seafile://new/project",))
+        self.assertEqual(run_lfs_setup([]), 0)
+        self.assertIsNone(stale_lfs_destination())
+        self.assertIn("seafile://new/project", git(self.repo, "config", "--local", "--get", "lfs.customtransfer.seafile.args").stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -288,7 +288,17 @@ def _is_cache_helper(value: str) -> bool:
     return whole_base in ("git-credential-cache", "git-credential-cache.exe")
 
 
-def forgets_by_itself() -> bool:
+def _scope_matches(scope: str, server_url: str) -> bool:
+    from urllib.parse import urlparse
+    target = server_url.strip().rstrip("/").lower()
+    parsed = urlparse(target)
+    host = parsed.netloc.lower()
+    base = f"{parsed.scheme.lower()}://{host}" if parsed.scheme and host else target
+    s = scope.strip().rstrip("/").lower()
+    return s in (target, base, host) or target.startswith(s + "/")
+
+
+def forgets_by_itself(server_url: str | None = None) -> bool:
     """True when git's credential helper keeps a token only in memory (``cache``: 15 minutes by default)."""
     try:
         proc = subprocess.run(
@@ -298,18 +308,22 @@ def forgets_by_itself() -> bool:
         )
     except (OSError, subprocess.SubprocessError):
         return False
-    active: dict[str, list[str]] = {}
+    helpers: list[str] = []
     for line in proc.stdout.replace("\r\n", "\n").split("\n"):
         parts = line.split(None, 1)
         if not parts:
             continue
         key = parts[0].lower()
+        if server_url is not None and key != "credential.helper":
+            scope = key.removeprefix("credential.").removesuffix(".helper")
+            if not _scope_matches(scope, server_url):
+                continue
         val = parts[1].strip() if len(parts) == 2 else ""
         if not val:
-            active[key] = []
+            helpers.clear()
         else:
-            active.setdefault(key, []).append(val)
-    return any(_is_cache_helper(v) for vals in active.values() for v in vals)
+            helpers.append(val)
+    return any(_is_cache_helper(v) for v in helpers)
 
 
 def have_git() -> bool:

@@ -383,6 +383,19 @@ class PayloadBasicsTests(_PayloadFixture):
         self.assertIn(".env", out + err)
         self.assertEqual(self.object_count(), 0, "refused --refuse-secrets run must not upload payload files")
 
+    def test_r14_payload_gc_does_not_count_misplaced_shard_copy_as_in_use(self):
+        self.assertEqual(self.snapshot()[0], 0)
+        key = self.object_key(self.big1)
+        rid = next(iter(self.stub.files))
+        data = self.stub.files[rid].pop(key)
+        wrong_shard = f"{key.rsplit('/', 2)[0]}/ff/{key.rsplit('/', 1)[-1]}"
+        self.stub.dirs.setdefault(rid, set()).add("/" + wrong_shard.rsplit("/", 1)[0].lstrip("/"))
+        self.stub.files[rid][wrong_shard] = data
+        self.stub.listing_cache.clear()
+        rc, out, err = self.run_tool("payload", "gc", "--vault", str(self.vault), "--remote", self.remote)
+        self.assertEqual(rc, 3, out + err)
+        self.assertIn("in use : 1 object(s)", out)
+
     def test_restore_accepts_wrong_recorded_size_when_sha256_matches(self):
         """W672: an earlier manifest with a wrong recorded size still restores when the object's SHA-256 matches."""
         import subprocess

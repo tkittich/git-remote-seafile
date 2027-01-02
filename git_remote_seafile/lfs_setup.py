@@ -175,10 +175,23 @@ class LfsConfig:
     for_all_repositories: bool
 
 
+def _effective_seafile_push_urls(remotes: "list[tuple[str, str]]") -> "tuple[str, ...]":
+    """Effective push URLs for remotes configured with a literal ``seafile://`` address."""
+    found: set[str] = set()
+    for name, raw in remotes:
+        if not raw.lower().startswith("seafile://"):
+            continue
+        out, code = _git("remote", "get-url", "--push", "--all", name)
+        pushed = [line.strip() for line in out.replace("\r\n", "\n").split("\n") if line.strip()] if code == 0 else []
+        seafile_pushed = [u for u in pushed if u.lower().startswith("seafile://")]
+        found.update(seafile_pushed or [raw])
+    return tuple(sorted(found))
+
+
 def read_lfs_config(*, include_settings: bool = True) -> LfsConfig:
     """Resolve remotes (including ``seafile::`` and ``url.<base>.insteadOf``) and agent settings once for ``lfs-setup`` and ``doctor``."""
     remotes = repository_remotes()
-    seafile_urls = tuple(sorted({url for _n, url in remotes if url.lower().startswith("seafile://")}))
+    seafile_urls = _effective_seafile_push_urls(remotes)
     ours_list = sorted({n for n, _u in remotes if _is_seafile_remote(n, remotes)})
     ours = tuple(ours_list)
     ours_set = set(ours_list)
@@ -317,7 +330,7 @@ def stale_lfs_destination(cfg: "LfsConfig | None" = None) -> tuple[str, list[str
     if _command_of(args) is None or for_all:
         return None
     configured = url_from_args(args)
-    remotes = list(cfg.seafile_urls) if cfg is not None else sorted({url for _n, url in repository_remotes() if url.lower().startswith("seafile://")})
+    remotes = list(cfg.seafile_urls) if cfg is not None else list(_effective_seafile_push_urls(repository_remotes()))
     if not remotes or _compared(configured) in map(_compared, remotes):
         return None
     return configured, remotes

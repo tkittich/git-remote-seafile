@@ -466,6 +466,26 @@ class TestLoginStoreCredential(_Fixture):
                 (home / "gitconfig").write_text(cfg, encoding="utf-8", newline="\n")
                 self.assertEqual(gitcred.forgets_by_itself(), expected)
 
+    def test_r16_unrelated_cache_helper_does_not_force_token_into_file(self):
+        home = self._git_home("helper = store --file " + str(Path(self._tmp.name) / "cred").replace("\\", "/"))
+        (home / "gitconfig").write_text(
+            "[credential]\n\thelper = store --file " + str(Path(self._tmp.name) / "cred").replace("\\", "/") + "\n"
+            '[credential "https://other.example"]\n\thelper = cache --timeout=300\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+        rc, _out, err = self._default_login()
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("tok123", self.config.read_text(encoding="utf-8"))
+        self.assertEqual(gitcred.fill("https://s.example", "me@example.com").found.token, "tok123")
+        (home / "gitconfig").write_text(
+            "[credential]\n\thelper = cache\n"
+            '[credential "https://s.example"]\n\thelper =\n\thelper = store\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+        self.assertFalse(gitcred.forgets_by_itself("https://s.example"))
+
     def test_the_other_values_of_store_are_a_usage_error(self):
         with patch("sys.stderr", io.StringIO()) as err:
             rc = run_login(["--store", "keyring"], interactive=True, config_path=self.config)

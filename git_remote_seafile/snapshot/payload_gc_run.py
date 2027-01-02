@@ -619,7 +619,8 @@ def payload_gc(
             name = entry.get("name", "")
             if entry.get("type") == "dir" or not isinstance(name, str):
                 continue
-            if name in named:
+            parsed = payload2.parse_name(name)
+            if parsed is not None and parsed[0][:2] == prefix and name in named:
                 stored[name] = payload_upload._api(functools.partial(listed_size, entry), f"listing {repo_path}/{payload2.FOLDER}/{prefix}")
             else:
                 unnamed += 1
