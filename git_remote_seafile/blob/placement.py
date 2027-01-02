@@ -84,7 +84,8 @@ class Placement:
         return None
 
 
-def read(store: Store, st: Any, view: "dict[str, Any]", me: str, store_name: str) -> Placement:
+def read(store: Store, st: Any, view: "dict[str, Any]", me: str, store_name: str,
+         winners: "dict[str, Any] | None" = None) -> Placement:
     """Work out the placement of every path of *view*: one listing a layer folder (fresh), never one a path."""
     found = Placement(store_name, me)
     folders: "dict[str, dict[str, str] | None]" = {}
@@ -100,15 +101,24 @@ def read(store: Store, st: Any, view: "dict[str, Any]", me: str, store_name: str
         names = folders[folder]
         return None if names is None else names.get(leaf)
 
-    for layer in sorted(st.valid_layers(), key=lambda x: x.key, reverse=True):
-        who = writer(layer)
-        entries = ov.entries_of(layer)
-        for path, ent in entries.items():
-            if path in view and path not in found.writer_of and path not in found.unknown and ent[0] == view[path][0]:
+    if winners is not None:
+        for path, layer in winners.items():
+            if path in view:
+                who = writer(layer)
                 if who is None:
                     found.unknown.add(path)
                 else:
                     found.writer_of[path] = who
+    else:
+        for layer in sorted(st.valid_layers(), key=lambda x: x.key, reverse=True):
+            who = writer(layer)
+            entries = ov.entries_of(layer)
+            for path, ent in entries.items():
+                if path in view and path not in found.writer_of and path not in found.unknown and ent[0] == view[path][0]:
+                    if who is None:
+                        found.unknown.add(path)
+                    else:
+                        found.writer_of[path] = who
     found.foreign.update(found.unknown)
     found.foreign.update(path for path, who in found.writer_of.items() if who != me)
     return found

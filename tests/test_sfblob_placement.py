@@ -78,6 +78,20 @@ class ThePlacement(_Cli):
         self.assertEqual(len(apart), 1, list(self.home.iterdir()))
         for rel, data in ((".bashrc", b".bashrc"), ("other/z.txt", b"other/z.txt"), ("docs/.hidden", b"docs/.hidden"), ("run.sh", b"run.sh"), ("docs/a.txt", b"docs/a.txt")):
             self.assertEqual((apart[0] / rel).read_bytes(), data, rel)
+
+    def test_r10_historical_get_attributes_to_selected_layer_author(self):
+        self.write("docs/same.txt", b"alpha")
+        self.ok("put", "docs/same.txt")
+        layer_a = sorted(self.writer.read_store().valid_layers(), key=lambda x: x.key)[-1]
+        self.alice_layers.add(layer_a.path.rpartition("/")[2])
+        self.write("docs/same.txt", b"alpha")
+        self.ok("put", "docs/same.txt")
+        (self.home / "docs/same.txt").unlink()
+        code, _out, err = self.sf("get", ".", "--at", layer_a.id)
+        self.assertEqual(code, 0, err)
+        self.assertFalse((self.home / "docs/same.txt").exists(), "Alice's historical layer must not be placed as Bob's")
+        apart = [p for p in self.home.iterdir() if p.name.endswith("-from-alice-auth.local")]
+        self.assertEqual((apart[0] / "docs/same.txt").read_bytes(), b"alpha")
         self.assertIn(f"written by {ALICE}", err)
         self.assertIn("not put in place", err)
 

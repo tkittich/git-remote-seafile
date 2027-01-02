@@ -272,6 +272,23 @@ class Store:
         """
         return self._view(at_date, upto, False).items()
 
+    def view_layers(self, *, at_date: "int | None" = None, upto: "str | None" = None) -> "dict[str, Any]":
+        """The winning layer record for each visible path in the selected view."""
+        gone = self.gone_layers()
+        keep_ids = self.ancestors(upto) if upto is not None else None
+        undos, index = self._undos_by_record(), self._path_deletes()
+        trie = _Trie()
+        for layer in self.valid_layers():
+            if layer.id in gone or (at_date is not None and layer.mtime > at_date) or (keep_ids is not None and layer.id not in keep_ids):
+                continue
+            for c in layer.obj["complete"]:
+                trie.clear(c)
+            for p in files_of(layer):
+                if not (index and self.hiding(layer, p, _undos=undos, _index=index)):
+                    trie.set(p, layer)
+        result: dict[str, Any] = trie.items()
+        return result
+
     def _view(self, at_date: "int | None", upto: "str | None", detail: bool) -> "_Trie":
         gone = self.gone_layers()
         keep_ids = self.ancestors(upto) if upto is not None else None

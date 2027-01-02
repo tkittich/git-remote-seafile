@@ -124,6 +124,20 @@ class TheDeleteAndUndo(_Cli):
         self.assertNotIn("back:", out)
         self.assertIn("stored contents of 1 file are gone", err)
 
+    def test_r11_undo_at_layer_checks_that_layers_blob_not_newer_visible_blob(self):
+        self.put("docs/a.txt", b"alpha")
+        layer_a = self.writer.read_store().valid_layers()[-1].id
+        self.put("docs/a.txt", b"newer")
+        self.ok("delete", "--at", layer_a, "--yes")
+        alpha_sha = hashlib.sha256(b"alpha").hexdigest()
+        for name in [n for n in self.stub.files[self.rid] if n.endswith("/" + alpha_sha)]:
+            del self.stub.files[self.rid][name]
+            self.stub.touch(self.rid, name)
+        code, out, err = self.sf("undo", "--at", layer_a)
+        self.assertEqual(code, 1, out + err)
+        self.assertNotIn("back:", out)
+        self.assertIn("stored contents of 1 file are gone", err)
+
     def test_undo_that_brings_back_part_of_a_folder_exits_1(self):
         self.put("d/a.txt", b"stays")
         self.put("d/b.txt", b"goes")

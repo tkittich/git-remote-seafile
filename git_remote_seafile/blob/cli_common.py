@@ -380,6 +380,12 @@ def reading_at(st: Any, text: "str | None", now: "int | None" = None) -> "tuple[
     return result
 
 
+def layers_at(st: Any, text: "str | None", now: "int | None" = None) -> "dict[str, Any]":
+    """The winning layer for each visible path in the reading ``--at`` names."""
+    result: dict[str, Any] = st.view_layers(**_moment(st, text, now))
+    return result
+
+
 def deleted_since(st: Any, text: "str | None", view: "dict[str, Any]", now: "int | None" = None) -> "list[str]":
     """The files of the version *text* names that *view*, its reading, does not give back as they were, and those it gives that were not in it, because of a ``delete`` made after it.  The reading itself leaves them out by
     design (a delete removes from history); without a word a part of a version was taken for the whole of it, while the time to undo ran out (W682)."""

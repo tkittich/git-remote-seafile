@@ -405,33 +405,36 @@ def _judge_back(writer: OverlayWriter, written: "list[tuple[Undone, Written, Rec
             res.note = f"the undo of {res.target} is written, but it could not be confirmed (the server's answers could not be proved current): run `sfblob ls` in a minute to see it"
         return
     view = fresh.view_entries()
-    judged: "list[Undone]" = []
+    judged: "list[tuple[Undone, dict[str, tuple[str, int]]]]" = []
     for res, _w, rec, wanted in written:
         res.still = below(fresh, res.target)          # from the read that judged what is back: not a read of its own
         if rec.obj["path"] is None:                       # a layer delete: what is back is what the view shows of that layer's files now (another delete may still hide them)
             lid = rec.obj["layer"]
             layer = next((x for x in fresh.valid_layers() if x.id.startswith(lid) or lid.startswith(x.id)), None)
-            res.back = sorted(pth for pth in (ov.entries_of(layer) if layer is not None else {}) if pth in view)
+            layer_entries = ov.entries_of(layer) if layer is not None else {}
+            res.back = sorted(pth for pth in layer_entries if pth in view)
+            expected = {pth: (layer_entries[pth][0], layer_entries[pth][1]) for pth in res.back}
         else:
             res.back = sorted({x for want in wanted for x in view if x == want or x.startswith(want + "/")})
+            expected = {pth: (view[pth][0], view[pth][1]) for pth in res.back}
         if not res.back:
             res.note = f"the undo of {res.target} is written, but nothing of it shows in the view: another delete may still hide it (sfblob ls --deleted)"
         else:
-            judged.append(res)
-    _split_hollow(writer.store, view, judged)
+            judged.append((res, expected))
+    _split_hollow(writer.store, judged)
 
 
-def _split_hollow(store: Store, view: "dict[str, tuple[str, int, int, bool]]", judged: "list[Undone]") -> None:
+def _split_hollow(store: Store, judged: "list[tuple[Undone, dict[str, tuple[str, int]]]]") -> None:
     """A path in the view is a name, not bytes: what was deleted may have lost its object since, and "back" is what people trust (Opus review 2026-12-26)."""
     try:
-        gone = store.lacking({view[p][0]: view[p][1] for res in judged for p in res.back})
+        gone = store.lacking({h: size for _res, expected in judged for h, size in expected.values()})
     except (StoreError, SeafileAPIError) as exc:
-        for res in judged:
+        for res, _expected in judged:
             res.back, res.note = [], f"the undo of {res.target} is written, but whether the stored contents are there could not be checked ({exc}): run `sfblob status --verify`"
         return
-    for res in judged:
-        res.hollow = [p for p in res.back if view[p][0] in gone]
-        res.back = [p for p in res.back if view[p][0] not in gone]
+    for res, expected in judged:
+        res.hollow = [p for p in res.back if expected[p][0] in gone]
+        res.back = [p for p in res.back if expected[p][0] not in gone]
 
 
 def _stored_under(st: ov.Store, rec: Rec, wanted: "list[str]") -> bool:

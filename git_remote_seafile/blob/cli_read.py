@@ -22,7 +22,7 @@ from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Sessio
                               require_write, session_of)
 from .store import DestinationExists, NotInStore, NotWritten, ReadBackMismatch, Store, StoreError, StoreTransportError
 from .names import is_link_or_junction
-from .cli_common import (EXIT_PARTIAL, EXIT_TRANSPORT, Machine, Printer, another_answers, as_typed, by_a_short_name, _candidates, _pure, _quote, _sha256, _size, deleted_since, reading_at, say_deleted_since, _what, _who_wrote)
+from .cli_common import (EXIT_PARTIAL, EXIT_TRANSPORT, Machine, Printer, another_answers, as_typed, by_a_short_name, _candidates, _pure, _quote, _sha256, _size, deleted_since, layers_at, reading_at, say_deleted_since, _what, _who_wrote)
 
 
 # ---- reading a name -----------------------------------------------------------------------------------------------------------------------------------
@@ -428,7 +428,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                           "run it again, or put the copies in a folder of your choice: sfblob get NAME -o DIR")
         p.note("Note: the server did not say which account this is, so no file is made runnable")
     else:
-        place = placement.read(store, st, view, me, name)
+        place = placement.read(store, st, view, me, name, winners=layers_at(st, args.at, now))
     for typed, tgt in plans:
         if tgt.route == "name":                                                                 # a path needs no comment; a stored name says what it was taken for
             p.line(f"{typed}: used as a stored name ({tgt.name or 'the whole store'})")
@@ -487,7 +487,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 failed += 1
                 results.append({"path": stored, "to": None, "status": "failed"})
                 continue
-            if names.fold(tpath.name) == names.MARKER:
+            if any(names.fold(part) == names.MARKER for part in stored.split("/")):
                 problems.append(f"{stored}: refused, would write a {names.MARKER} root marker into {shown.parent}")
                 failed += 1
                 results.append({"path": stored, "to": str(tpath), "status": "failed"})

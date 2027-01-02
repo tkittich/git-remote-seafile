@@ -256,6 +256,29 @@ class ThePutAndGet(_Cli):
         self.assertEqual(f.read_bytes(), b"two")
         _ = real_fsync
 
+    def test_r12_get_refuses_intermediate_sfblob_marker_directory(self):
+        from git_remote_seafile.blob import overlay_put
+        src = self.write("seed/other.txt", b"seed")
+        self.writer.put([overlay_put.FileSpec("group/.sfblob/other", src, 0)])
+        code, _out, err = self.sf("get", "group/.sfblob/other")
+        self.assertNotEqual(code, 0)
+        self.assertIn(".sfblob", err)
+        self.assertFalse((self.home / "group/.sfblob").exists())
+        out_dir = self.home / "out-r12"
+        code2, _out2, err2 = self.sf("get", "group", "-o", str(out_dir))
+        self.assertNotEqual(code2, 0)
+        self.assertIn(".sfblob", err2)
+        self.assertFalse((out_dir / ".sfblob").exists())
+
+    def test_r13_failed_root_marker_write_leaves_registry_unchanged(self):
+        from git_remote_seafile.blob import names as names_mod
+        target = self.home / "newroot"
+        target.mkdir()
+        with patch.object(names_mod, "write_atomic", side_effect=PermissionError("denied")):
+            code, _out, _err = self.sf("root", "newr", str(target))
+        self.assertNotEqual(code, 0)
+        self.assertNotIn("newr", self.machine.roots.load())
+
     def test_a_folder_goes_in_whole_and_comes_back_whole(self):
         for rel, data in (("photos/a.jpg", b"1"), ("photos/sub/b.jpg", b"22"), ("photos/c.txt", b"333")):
             self.write(rel, data)

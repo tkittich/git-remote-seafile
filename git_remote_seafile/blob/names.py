@@ -245,8 +245,9 @@ def check_make_root(folder: str, name: str, registry: "Roots") -> None:
 def make_root(folder: str, name: str, registry: "Roots") -> Path:
     """``sfblob root NAME FOLDER``: refuse a name that is built in or already another folder's here, then write the marker and record the folder."""
     check_make_root(folder, name, registry)
+    marker = write_marker(folder, name)
     registry.add(name, folder)
-    return write_marker(folder, name)
+    return marker
 
 
 def fold(name: str) -> str:
