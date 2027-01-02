@@ -26,7 +26,7 @@ FLOOR_AGE = 90 * DAY
 
 #: What a list may make this tool delete: the old layout's packs (whatever stem an earlier version gave them: ``pack-tail-``, ``pack-gc<run>-``, ``pack-repair-``; W572) and ref folders, and replaced packs of format 2.  Nothing else, whatever a list says.
 _DELETABLE = re.compile(r"(?:objects/pack/pack-[0-9a-z._-]+\.(?:pack|idx)|objects/pack2/pack-[0-9a-z._-]+\.(?:pack|idx)|refs\.pre2-[0-9a-f]+/|payload2/[0-9a-f]{2}/[0-9a-f]{64}(?:-\d+-[0-9a-f]{8}|\.gc-[0-9a-f]{16})?|lists2/(?:removed|replaced|retired|damaged|deleting|seen)-\d+-[0-9a-f]{8}|payload/objects/[0-9a-f]{2}/[0-9a-f]{64}(?:\.gc-[0-9a-f]{16})?|lists2/index-\d+-[0-9a-f]{8})")
-_START = re.compile(r"-(\d+)-[0-9a-f]{8}\.(?:pack|idx)$")
+_START = re.compile(r"pack-[0-9a-f]{40,64}-(\d+)-[0-9a-f]{8}\.(?:pack|idx)")
 
 
 SWEEP_WINDOW = 2000          # entries read at a time when looking for the newest one over 90 days old
@@ -520,7 +520,7 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
     pack_check = _recheck(client, repo_id, base, head, packs=True)
     for entry in client.list_dir(repo_id, f"{base}/objects/pack2", fresh=True):
         name = entry.get("name", "") if isinstance(entry, dict) else ""
-        match = _START.search(numbering.original_of(name) or name)          # ``<pack> (1).idx``: what a retried upload leaves; judged by the upload it copies
+        match = _START.fullmatch(numbering.original_of(name) or name)          # ``<pack> (1).idx``: what a retried upload leaves; judged by the upload it copies
         if name in named or f"objects/pack2/{name}" in retired_names or entry.get("type") == "dir":
             continue
         if match is None and _OLD_NAME_COPY.fullmatch(numbering.original_of(name) or ""):
@@ -659,7 +659,7 @@ def _sweep_large_files(client: SeafileClient, repo_id: str, base: str, state: "r
         for entry in client.list_dir(repo_id, f"{base}/{payload2.FOLDER}/{prefix}", fresh=True):
             name = entry.get("name", "") if isinstance(entry, dict) else ""
             parsed = payload2.parse_name(numbering.original_of(name) or name)
-            if parsed is None or name in named or f"{payload2.FOLDER}/{prefix}/{name}" in retired_names or entry.get("type") == "dir":
+            if parsed is None or parsed[0][:2] != prefix or name in named or f"{payload2.FOLDER}/{prefix}/{name}" in retired_names or entry.get("type") == "dir":
                 continue
             if not guard <= parsed[1] < state.floor:
                 continue

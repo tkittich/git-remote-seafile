@@ -226,6 +226,36 @@ class ThePutAndGet(_Cli):
         self.assertEqual(self.sf("get", "a.txt", "--overwrite")[0], 0)
         self.assertEqual(f.read_bytes(), b"one")
 
+    def test_r07_get_does_not_delete_13_digit_sfblob_new_lookalike(self):
+        import time
+        from git_remote_seafile import git_util
+        lookalike = self.write("docs/.sfblob-new-123456789abcd", b"keep-me")
+        real = self.write("docs/real", b"real-bytes")
+        self.ok("put", "docs")
+        real.unlink()
+        git_util._LOOKED_FOR.clear()
+        with patch.object(git_util.time, "time", return_value=time.time() + 25 * 3600):
+            self.ok("get", "docs/real")
+        self.assertTrue(lookalike.is_file())
+        self.assertEqual(lookalike.read_bytes(), b"keep-me")
+        self.assertEqual(real.read_bytes(), b"real-bytes")
+
+    def test_r08_overwrite_fails_and_preserves_original_on_fsync_eio(self):
+        import errno
+        f = self.write("a.txt", b"one")
+        self.ok("put", "a.txt")
+        f.write_bytes(b"two")
+        real_fsync = store_mod.os.fsync
+
+        def fail_eio(fd):
+            raise OSError(errno.EIO, "input/output error")
+
+        with patch.object(store_mod.os, "fsync", fail_eio):
+            code, _out, err = self.sf("get", "a.txt", "--overwrite")
+        self.assertNotEqual(code, 0)
+        self.assertEqual(f.read_bytes(), b"two")
+        _ = real_fsync
+
     def test_a_folder_goes_in_whole_and_comes_back_whole(self):
         for rel, data in (("photos/a.jpg", b"1"), ("photos/sub/b.jpg", b"22"), ("photos/c.txt", b"333")):
             self.write(rel, data)

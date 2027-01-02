@@ -397,7 +397,7 @@ def delete_scratch(path: Path) -> None:
 
 
 #: The partial files of a ``get`` (:func:`drop_leftovers`): whole files under a name of ours, in a person's own folder.
-PARTIAL = re.compile(r"\.sfblob-(?:part|new)-[0-9a-f]{12,16}")
+PARTIAL = re.compile(r"\.sfblob-part-[0-9a-f]{16}|\.sfblob-new-[0-9a-f]{12}")
 _LOOKED_FOR: "set[tuple[str, str]]" = set()
 
 

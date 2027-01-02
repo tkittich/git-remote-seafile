@@ -8,6 +8,7 @@ nothing in the cache (R3).  The store root owns itself with a marker written bef
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -939,8 +940,9 @@ class Store:
                     dst.flush()
                     try:
                         os.fsync(dst.fileno())
-                    except OSError:
-                        pass
+                    except OSError as sync_exc:
+                        if sync_exc.errno not in (errno.EINVAL, errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EROFS):
+                            raise
                 if digest.hexdigest() == wanted:
                     if finish is not None:
                         finish(stage)

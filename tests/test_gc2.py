@@ -464,6 +464,21 @@ class SweepTests(Gc2Case):
         gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 5 * DAY)
         self.assertEqual(self.head().seq, seq, "a gc that raises nothing wrote an entry")
 
+    def test_r06_sweep_keeps_non_canonical_names_and_wrong_shard_files(self):
+        orphan = "pack-" + "ab" * 20 + "-0-deadbeef.pack"
+        not_pack_idx = "notes-0-deadbeef.idx"
+        not_pack_bin = "customer-0-12345678.pack"
+        wrong_shard = f"payload2/aa/{'b' * 64}-0-deadbeef"
+        for rel in (f"objects/pack2/{orphan}", f"objects/pack2/{not_pack_idx}", f"objects/pack2/{not_pack_bin}"):
+            self.client.upload_file(self.rid, f"{REPO}/objects/pack2", rel.rsplit("/", 1)[-1], b"x", replace=False)
+        self.client.mkdir_p(self.rid, f"{REPO}/payload2/aa")
+        self.client.upload_file(self.rid, f"{REPO}/payload2/aa", wrong_shard.rsplit("/", 1)[-1], b"x", replace=False)
+        report = gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 100 * DAY)
+        self.assertEqual(report.swept, 1)
+        self.assertNotIn(f"{REPO}/objects/pack2/{orphan}", self.files)
+        for kept in (f"objects/pack2/{not_pack_idx}", f"objects/pack2/{not_pack_bin}", wrong_shard):
+            self.assertIn(f"{REPO}/{kept}", self.files)
+
     def test_the_floor_waits_for_the_clock_of_the_machine_that_wrote_the_entry(self):
         orphan = "pack-" + "ab" * 20 + "-0-deadbeef.pack"
         self.client.upload_file(self.rid, f"{REPO}/objects/pack2", orphan, b"orphan", replace=False)
