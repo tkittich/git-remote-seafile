@@ -364,11 +364,14 @@ class _RunsGuides(unittest.TestCase):
         cls.addClassCleanup(cls.stub.stop)
 
     def run_guide(self, guide: str) -> None:
+        self.run_guide_slice(guide, 0, 1)
+
+    def run_guide_slice(self, guide: str, part: int, parts: int) -> None:
         if BASH is None:
             self.skipTest("no bash on this machine")
         found = guide_blocks(guide)
         self.assertTrue(found, f"{guide} has no commands: the reading of it is broken, or it is no guide")
-        for commands in found:
+        for commands in found[part::parts]:
             with self.subTest(block=commands[0]):
                 self.run_block(guide, commands)
 
@@ -408,13 +411,28 @@ class Readme(_RunsGuides):
 
 
 class UserGuide(_RunsGuides):
-    def test_user_guide(self):
-        self.run_guide("USER_GUIDE.md")
+    def test_user_guide_part1(self):
+        self.run_guide_slice("USER_GUIDE.md", 0, 4)
+
+    def test_user_guide_part2(self):
+        self.run_guide_slice("USER_GUIDE.md", 1, 4)
+
+    def test_user_guide_part3(self):
+        self.run_guide_slice("USER_GUIDE.md", 2, 4)
+
+    def test_user_guide_part4(self):
+        self.run_guide_slice("USER_GUIDE.md", 3, 4)
 
 
 class SnapshotGuide(_RunsGuides):
-    def test_snapshot_guide(self):
-        self.run_guide("SNAPSHOT_GUIDE.md")
+    def test_snapshot_guide_part1(self):
+        self.run_guide_slice("SNAPSHOT_GUIDE.md", 0, 3)
+
+    def test_snapshot_guide_part2(self):
+        self.run_guide_slice("SNAPSHOT_GUIDE.md", 1, 3)
+
+    def test_snapshot_guide_part3(self):
+        self.run_guide_slice("SNAPSHOT_GUIDE.md", 2, 3)
 
 
 class Upgrading(_RunsGuides):
