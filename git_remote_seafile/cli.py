@@ -5,14 +5,16 @@ from __future__ import annotations
 import io
 import json
 import os
+import platform
 import signal
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 from .git_util import GitError
 from .helper import RemoteHelper
-from . import fence2, repolog, utf8_mode
+from . import __version__, fence2, repolog, utf8_mode
 from .client import LibraryNotFoundError, SeafileAPIError, SeafileAuthError, SeafileClient, SeafilePermanentError, sent_on_without_login
 from .safety import (
     SafetyError,
@@ -407,6 +409,22 @@ def _doctor_format_2(helper: RemoteHelper, report: CommandReport) -> "bool | Non
     return failed
 
 
+def _doctor_env_header(report: CommandReport) -> None:
+    """Print a copy-pasteable, secret-free environment summary at the top of doctor."""
+    git_ver = "unknown"
+    try:
+        proc = subprocess.run(
+            ["git", "--version"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5, check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            git_ver = proc.stdout.strip().removeprefix("git version ")
+    except OSError:
+        pass
+    sys_info = f"{platform.system()} {platform.machine()}".strip()
+    report.say(f"Environment: git-remote-seafile {__version__}, Python {platform.python_version()}, Git {git_ver}, {sys_info}")
+
+
 def _doctor(url: str | None, report: CommandReport, *, create_library: bool = False, set_history: int | None = None) -> int:
     """Run every first-use check in order and say what to do next.
 
@@ -426,7 +444,9 @@ def _doctor(url: str | None, report: CommandReport, *, create_library: bool = Fa
         client = SeafileClient()
         resp = client.session.get(f"{client.server_url}/api2/account/info/", timeout=client.timeout)
     except Exception as ex:
+        _doctor_env_header(report)
         return fail(f"no usable login: {ex}")
+    _doctor_env_header(report)
     if resp.status_code not in (200, 401, 403):          # busy, or down: that says nothing about the token
         return fail(f"{client.server_url} could not answer who is logged in (HTTP {resp.status_code}): the server is busy or not working just now; try again later")
     if resp.status_code != 200 and (elsewhere := sent_on_without_login(resp)):

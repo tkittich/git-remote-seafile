@@ -69,6 +69,20 @@ class Doctor2Tests(unittest.TestCase):
         from git_remote_seafile import __version__
         self.assertIn(f"written lately by: {__version__} on {socket.gethostname()}", self.doctor().stdout)
 
+    def test_doctor_prints_redacted_environment_header(self):
+        import platform
+        from git_remote_seafile import __version__
+        done = self.doctor()
+        env_lines = [line for line in done.stdout.splitlines() if line.startswith("Environment:")]
+        self.assertEqual(len(env_lines), 1, done.stdout)
+        header = env_lines[0]
+        self.assertIn(f"git-remote-seafile {__version__}", header)
+        self.assertIn(f"Python {platform.python_version()}", header)
+        self.assertIn("Git ", header)
+        self.assertNotIn(self.stub.base_url, header)
+        self.assertNotIn("e2e-token", header)
+        self.assertNotIn("@", header)
+
     def test_a_missing_pack_is_a_failure_and_names_repair(self):
         pack = repolog.read_head(self.client, self.rid, REPO).state.packs[0].name
         del self.files[f"{REPO}/objects/pack2/{pack}"]

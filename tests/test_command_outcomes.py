@@ -50,6 +50,7 @@ _MASKS = (
     (re.compile(r"\b\d[\d,]* bytes\b"), "<n> bytes"),
     (re.compile(r"(retired|replaced)-\d+-[0-9a-f]{6,}"), r"\1-<n>-<hex>"),
     (re.compile(r"127\.0\.0\.1:\d+"), "<stub>"),
+    (re.compile(r"^Environment: git-remote-seafile [^\n]+", re.MULTILINE), "Environment: <env>"),
 )
 
 

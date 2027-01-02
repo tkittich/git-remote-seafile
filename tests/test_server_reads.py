@@ -37,7 +37,6 @@ READS = {
     "blob/store.py:_prove_by_reading": "refused: it could not be proved",
     "blob/store.py:_fetch_into": "stat asks the folder, then it is tried again",
     "doctor2.py:listed": "an error",
-    "freshcopy.py:copy_to_fresh_names": "nothing proved to have arrived: the caller stops",
     "freshcopy.py:remove_stage": "the folder stays",
     "gc2.py:_sweep_lost_entries": "nothing is swept; the next gc looks again",
     "gc2.py:_sweep_temporaries": "nothing is swept; the next gc looks again",
