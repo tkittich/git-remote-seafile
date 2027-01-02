@@ -367,7 +367,7 @@ def _start_worker(target: str, log_dir: Path, job_index: int) -> tuple:
     """
     log_path = log_dir / f"job-{job_index}.log"
     result_path = log_dir / f"job-{job_index}.json"
-    log_file = open(log_path, "wb")
+    log_file = open(log_path, "wb")  # noqa: SIM115 - closed in _reap / exception cleanup
 
     # `unittest discover tests` puts the start directory on sys.path so the test
     # modules import as top-level names.  Reproduce that for the worker, which

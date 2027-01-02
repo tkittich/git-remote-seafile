@@ -275,7 +275,8 @@ def main():
             if "m9" in which and "pro" in json.dumps(requests.get(DIRECT + "/api2/server-info/", timeout=30).json()).lower():
                 m9(c)
         print(json.dumps(OUT, indent=1, default=str), flush=True)
-    json.dump(OUT, open("overlay_facts.json", "w"), indent=1, default=str)
+    with open("overlay_facts.json", "w") as out_fh:
+        json.dump(OUT, out_fh, indent=1, default=str)
 
 
 if __name__ == "__main__":

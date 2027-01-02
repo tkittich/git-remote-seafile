@@ -141,5 +141,20 @@ class NoWriteAnswersYesOrNo(unittest.TestCase):
         self.assertEqual({name.split(":")[1] for name in found}, set(WRITES))
 
 
+class TestReadOnlyClientProtocol(unittest.TestCase):
+    def test_readonly_protocol_has_no_writes_and_matches_client(self):
+        from git_remote_seafile.client import ReadOnlyClient
+        import test_ratchets
+        proto_methods = {
+            name for name, val in ReadOnlyClient.__dict__.items()
+            if not name.startswith("_") and callable(val)
+        }
+        self.assertTrue(proto_methods, "ReadOnlyClient must declare read-only methods")
+        self.assertEqual(proto_methods & set(WRITES), set())
+        self.assertEqual(proto_methods & test_ratchets.WRITES, set())
+        for name in proto_methods:
+            self.assertTrue(hasattr(SeafileClient, name), f"SeafileClient missing {name}")
+
+
 if __name__ == "__main__":
     unittest.main()

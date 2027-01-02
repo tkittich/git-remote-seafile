@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
-from typing import Any, Callable
+from typing import Any, Callable, Protocol
 import uuid
 from urllib.parse import quote, urlparse, urlunparse
 
@@ -709,6 +709,20 @@ class _PatientAdapter(HTTPAdapter):
             _wait_cooldown()
             response = self._raw_send(request, *args, **kwargs)
         return response
+
+
+class ReadOnlyClient(Protocol):
+    """Read-only server query surface for planning phases (Class X: no write/delete/rename methods)."""
+
+    server_url: str
+    timeout: int
+
+    def get_repo_id(self, name_or_id: str) -> str: ...
+    def list_dir(self, repo_id: str, path: str = "/", *, fresh: bool = False) -> list[dict[str, Any]]: ...
+    def list_dir_checked(self, repo_id: str, path: str = "/", *, fresh: bool = False) -> list[dict[str, Any]] | None: ...
+    def get_file_bytes(self, repo_id: str, path: str, *, fresh: bool = False) -> bytes | None: ...
+    def get_file_text(self, repo_id: str, path: str, *, fresh: bool = False) -> str | None: ...
+    def download_file_to(self, repo_id: str, path: str, dest: Path, *, progress: Any = None, expected_size: int | None = None, expected_sha256: str | None = None) -> int: ...
 
 
 class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):

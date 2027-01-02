@@ -39,7 +39,7 @@ def nonce(rng):
 
 
 def layer_obj(seq, chosen, complete, expires, rng):
-    tree = {}
+    tree: dict[str, dict[str, Any]] = {}
     for p in chosen:
         folder, _, name = p.rpartition("/")
         tree.setdefault(folder, {"mtime_ns": 0, "entries": []})["entries"].append([name, "f", 5, 0, 0, rng.choice(HASHES)])
@@ -114,10 +114,11 @@ def gen(rng):
 def naive(st, now):
     """``(keep, candidates, rows)`` from the text.  Uses no helper of ``overlay`` except ``files_of`` (a tree walk)."""
     live = [u for u in st.undos if u.mtime <= u.obj["expires"]]
-    keep, cand = set(), set()
-    rows = {}                                                   # key -> {"records": {id: free_after}, "hidden": [(date, hash)], "path", "layer"}
+    keep: set[str] = set()
+    cand: set[str] = set()
+    rows: dict[str, dict[str, Any]] = {}                     # key -> {"records": {id: free_after}, "hidden": [(date, hash)], "path", "layer"}
     visible = {h for pf in st.pending if now <= pf.mtime + pf.obj["ttl"] + D for h in pf.obj["objects"]}
-    gone = {}
+    gone: dict[str, list[Any]] = {}
     for d in st.deletes:
         if d.obj["layer"] is not None and not any(u.obj["cancels"] == d.id and u.obj["paths"] == "all" for u in live):
             gone.setdefault(d.obj["layer"], []).append(d)
@@ -275,7 +276,8 @@ def controls(n_stores: int) -> None:
         return real_keep(self, now, drift=0)
 
     def hiding_without_undos(self, layer, path, *, _undos=None, _index=None):   # an undo that cancels nothing
-        undos, index = {}, self._path_deletes()
+        undos: dict[str, Any] = {}
+        index = self._path_deletes()
         return real_hiding(self, layer, path, _undos=undos, _index=index)
 
     for label, patch in (("space_back later than the bytes may go (not a lower bound)", lambda: setattr(hk.Housekeeper, "_dates", staticmethod(dates_without_grace))),

@@ -401,16 +401,19 @@ class TestPythonFloor(unittest.TestCase):
         match = re.search(r'(?m)^requires-python\s*=\s*"[>=!~]*([0-9]+\.[0-9]+)"',
                           _read("pyproject.toml"))
         self.assertIsNotNone(match, "no requires-python in pyproject.toml")
+        assert match is not None
         self.assertEqual(match.group(1), self.floor)
 
     def test_readme_badge_matches(self):
         match = re.search(r"badge/python-([0-9]+\.[0-9]+)\+", _read("README.md"))
         self.assertIsNotNone(match, "no python badge in README.md")
+        assert match is not None
         self.assertEqual(match.group(1), self.floor)
 
     def test_user_guide_matches(self):
         match = re.search(r"Python ([0-9]+\.[0-9]+)\+", _read("USER_GUIDE.md"))
         self.assertIsNotNone(match, "no Python floor stated in USER_GUIDE.md")
+        assert match is not None
         self.assertEqual(match.group(1), self.floor)
 
     def test_lowest_classifier_matches(self):
@@ -426,6 +429,7 @@ class TestPythonFloor(unittest.TestCase):
         """CI must actually run the oldest supported interpreter."""
         match = re.search(r'python-version:\s*\[([^\]]+)\]', _read(".github/workflows/ci.yml"))
         self.assertIsNotNone(match, "no python-version matrix in ci.yml")
+        assert match is not None
         versions = [v.strip().strip("\"'") for v in match.group(1).split(",")]
         lowest = min(versions, key=lambda v: tuple(int(p) for p in v.split(".")))
         self.assertEqual(lowest, self.floor)
@@ -468,6 +472,7 @@ class TestBuildBackendFloor(unittest.TestCase):
     def test_the_build_floor_can_read_that_license(self):
         match = self._SETUPTOOLS_FLOOR.search(_read("pyproject.toml"))
         self.assertIsNotNone(match, 'no "setuptools>=N" in build-system requires')
+        assert match is not None
         floor = int(match.group(1))
         self.assertGreaterEqual(
             floor, self.SPDX_LICENSE_FLOOR,

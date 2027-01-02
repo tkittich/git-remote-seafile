@@ -485,9 +485,7 @@ def folder_with_case_pair(source: Path, excludes: "list[str] | tuple[str, ...]" 
                 continue
             # git precomposes names on macOS before it compares them.
             key = prewrite.ignorecase_key(name if name.isascii() else unicodedata.normalize("NFC", name))
-            if key not in names:
-                names[key] = name
-            elif left_out(names[key]):
+            if key not in names or left_out(names[key]):
                 names[key] = name
             elif not left_out(name):
                 return rel.rstrip("/") or ".", names[key], name

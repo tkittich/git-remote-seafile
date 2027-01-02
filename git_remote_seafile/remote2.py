@@ -166,7 +166,7 @@ def _record(git_dir: Path, repo_id: str, repo_path: str, head: repolog.Head | No
                 del data[key]
             else:
                 data[key] = [head.seq, head.digest]
-            temp = tempfile.NamedTemporaryFile(dir=git_dir, prefix=_SEEN_FILE + ".", suffix=".tmp", delete=False)
+            temp = tempfile.NamedTemporaryFile(dir=git_dir, prefix=_SEEN_FILE + ".", suffix=".tmp", delete=False)  # noqa: SIM115 - closed via `with temp:` below
             try:
                 with temp:
                     temp.write(json.dumps(data, sort_keys=True).encode("ascii"))

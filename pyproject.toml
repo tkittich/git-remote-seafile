@@ -95,7 +95,7 @@ version = {attr = "git_remote_seafile.__version__"}
 target-version = "py310"
 
 [tool.ruff.lint]
-select = ["F", "E9", "B"]
+select = ["F", "E9", "B", "SIM114", "SIM222", "SIM115"]
 
 [tool.ruff.lint.per-file-ignores]
 # The exhaustive models, the probes and the benchmarks are research tools: a closure over a loop variable that is
@@ -125,13 +125,13 @@ python_version = "3.10"
 # itself a defect: it would silently absorb the next real error on that line.
 warn_unused_ignores = true
 warn_redundant_casts = true
+check_untyped_defs = true
 
 # Without types on a function mypy does not look inside it.  All of the package has them (2026-12-26); tools/ does not yet.
 [[tool.mypy.overrides]]
 module = "git_remote_seafile.*"
 disallow_untyped_defs = true
 disallow_incomplete_defs = true
-check_untyped_defs = true
 warn_return_any = true
 strict_equality = true
 

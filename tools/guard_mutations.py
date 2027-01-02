@@ -1782,14 +1782,20 @@ def _classify(r: "subprocess.CompletedProcess[str]", flags: "list[str]") -> "tup
 def _resolve_row(path: str, old: str) -> "tuple[str, str, str] | tuple[None, str, str]":
     if not os.path.exists(path):
         return None, "STALE: the file is gone (remove the row)", "stale"
-    src = open(path, encoding="utf-8", newline="").read()
+    with open(path, encoding="utf-8", newline="") as handle:
+        src = handle.read()
     raw = src.replace("\r\n", "\n")
     if raw.count(old) == 0 and os.path.basename(path) == "client.py":          # client.py was split into parts (client_credentials, client_files, ...): follow the guard
         moved = [os.path.join(os.path.dirname(path), f) for f in sorted(os.listdir(os.path.dirname(path))) if f.startswith("client_") and f.endswith(".py")]
-        homes = [m for m in moved if open(m, encoding="utf-8", newline="").read().replace("\r\n", "\n").count(old) == 1]
+        homes: list[str] = []
+        for m in moved:
+            with open(m, encoding="utf-8", newline="") as handle:
+                if handle.read().replace("\r\n", "\n").count(old) == 1:
+                    homes.append(m)
         if len(homes) == 1:
             path = homes[0]
-            src = open(path, encoding="utf-8", newline="").read()
+            with open(path, encoding="utf-8", newline="") as handle:
+                src = handle.read()
             raw = src.replace("\r\n", "\n")
     if raw.count(old) != 1:
         return None, f"STALE: the pattern matches {raw.count(old)} times, need 1: {old[:60]}", "stale"
@@ -1806,7 +1812,8 @@ def _run_isolated(n: int, path: str, old: str, new: str, test: str, flags: "list
             if os.path.isdir(folder):
                 shutil.copytree(folder, os.path.join(tmp, folder), ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         target = os.path.join(tmp, norm_path)
-        open(target, "w", encoding="utf-8", newline="").write(raw.replace(old, new))
+        with open(target, "w", encoding="utf-8", newline="") as handle:
+            handle.write(raw.replace(old, new))
         env = dict(os.environ)
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         env["PYTHONPATH"] = tmp + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
@@ -1868,7 +1875,8 @@ def main() -> None:
         path = resolved
         written = os.stat(path)
         try:
-            open(path, "w", encoding="utf-8", newline="").write(raw.replace(old, new))
+            with open(path, "w", encoding="utf-8", newline="") as handle:
+                handle.write(raw.replace(old, new))
             os.utime(path, (written.st_mtime + 100, written.st_mtime + 100))          # never the second of the compiled copy, whatever the size
             try:
                 r = subprocess.run([sys.executable, "-m", "unittest", test], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60 if "hangs" in flags else 300)
@@ -1882,7 +1890,8 @@ def main() -> None:
                 problems.append(f"{n} {problem}")
             print(n, label, test.split(".")[-1][:70], tail)
         finally:
-            open(path, "w", encoding="utf-8", newline="").write(src)
+            with open(path, "w", encoding="utf-8", newline="") as handle:
+                handle.write(src)
             os.utime(path, ns=(written.st_atime_ns, written.st_mtime_ns))          # so that its compiled copy is still good
     print("problems:", problems or "none")
     sys.exit(1 if problems else 0)

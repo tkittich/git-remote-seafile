@@ -91,7 +91,8 @@ class Drill:
         self.passed = 0
         tree = work / "old-tree"
         archive = subprocess.run(["git", "-C", str(ROOT), "archive", "--format=tar", OLD[line]], capture_output=True, check=True).stdout
-        tarfile.open(fileobj=io.BytesIO(archive)).extractall(tree, filter="data")
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tf:
+            tf.extractall(tree, filter="data")
         self.old = Program(tree, work, "old", server, token)
         self.new = Program(ROOT, work, "new", server, token)
         self.library = f"updrill-{line.replace('.', '')}-{int(time.time())}"

@@ -442,7 +442,7 @@ def cmd_identity(args, ccnet):
         return 0
 
     versions: list[tuple[str, str, str]] = []   # (version, first, last)
-    ids: dict[str, list[str]] = {}              # id -> [first, last, n]
+    ids: dict[str, tuple[str, str, int]] = {}   # id -> (first, last, n)
 
     def _key(d: str, t: str) -> str:
         # log dates are MM/DD/YY; render as YYYY-MM-DD
@@ -466,9 +466,8 @@ def cmd_identity(args, ccnet):
             m3 = re.match(r"client id = ([0-9a-f]+)", rest)
             if m3:
                 cid = m3.group(1)
-                rec = ids.setdefault(cid, [when, when, 0])
-                rec[1] = when
-                rec[2] += 1
+                first_at, _last_at, count = ids.get(cid, (when, when, 0))
+                ids[cid] = (first_at, when, count + 1)
 
     print()
     print("client versions seen (upgrades are cheap; identity changes are not)")

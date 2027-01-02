@@ -510,7 +510,7 @@ def _upload_all(
             if worker is None:
                 worker = local.client = _open_client(server_url)
             try:
-                fh = open(payload_restore.extended_path(source / rel), "rb")
+                fh = open(payload_restore.extended_path(source / rel), "rb")  # noqa: SIM115 - closed via `with fh:` below
             except OSError as exc:
                 changed.append(f"{rel}: cannot be read any more ({exc}); run again")
                 changed_paths.append(rel)

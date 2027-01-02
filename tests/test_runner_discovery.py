@@ -137,7 +137,7 @@ class RunnerRobustnessTests(unittest.TestCase):
         self.addCleanup(remove_tree, self.tmp)
 
     def _sleeper(self):
-        log = open(self.tmp / "job.log", "wb")
+        log = open(self.tmp / "job.log", "wb")  # noqa: SIM115 - held for child Popen stdout
         proc = subprocess.Popen(
             [sys.executable, "-c", "import time; time.sleep(120)"],
             stdout=log, stderr=subprocess.STDOUT,

@@ -136,7 +136,7 @@ def main():
 
     caught = 0
     for name, test_name, overrides, source_override in SCENARIOS:
-        hits = set()
+        hits: set[tuple[str, str]] = set()
         wanted = {(doc, old) for doc, subs in overrides.items() for old, _ in subs}
         wanted |= {("<source>", old) for old, _ in (source_override or [])}
 

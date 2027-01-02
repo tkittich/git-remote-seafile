@@ -1007,7 +1007,7 @@ class Repair2Tests(unittest.TestCase):
         from git_remote_seafile import repair2
         head = self.head()
         before = dict(self.files)
-        self.stub.faults["download_502"] = 1 if "download_502" in self.stub.faults or True else 0
+        self.stub.faults["download_502"] = 1
         real = SeafileClient.download_file_to
 
         def flaky(self_, *a, **k):

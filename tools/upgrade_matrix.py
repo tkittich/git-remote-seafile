@@ -127,7 +127,8 @@ class Case(drill.Drill):
         tree = self.work / f"tree-{name}"
         if not tree.exists():
             archive = subprocess.run(["git", "-C", str(ROOT), "archive", "--format=tar", UNTAGGED.get(tag, tag)], capture_output=True, check=True).stdout
-            tarfile.open(fileobj=io.BytesIO(archive)).extractall(tree, filter="data")
+            with tarfile.open(fileobj=io.BytesIO(archive)) as tf:
+                tf.extractall(tree, filter="data")
         return drill.Program(tree, self.work, name, self.server, self.token)
 
     def check(self, label: str, ok: bool, detail: str = "") -> None:
