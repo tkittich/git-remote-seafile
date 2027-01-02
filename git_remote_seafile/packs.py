@@ -12,8 +12,10 @@ import tempfile
 from typing import Any
 
 from .client import SeafileClient, SeafileAPIError
-from .fence2 import PLACEHOLDER_STEM
 from .git_util import install_packfile, remove_tree, write_atomic
+
+#: The name git gives a pack of no objects: the SHA-1 of an empty object list.
+PLACEHOLDER_STEM = "pack-da39a3ee5e6b4b0d3255bfef95601890afd80709"
 
 #: Lowercase only.  Git writes pack names as lowercase hex, and a name that
 #: differs from a local pack only by case is one file on Windows and macOS: a

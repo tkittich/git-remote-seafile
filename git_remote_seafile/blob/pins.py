@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..client import SeafileAPIError
 from . import refs
-from .store import StoreError
+from .store_base import StoreError
 
 if TYPE_CHECKING:
     from .store import Store

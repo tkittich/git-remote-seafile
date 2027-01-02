@@ -23,11 +23,23 @@ import re
 import sys
 from typing import Iterator
 
+from . import numbering
 from .client import SeafileAPIError, SeafileClient, throttle_answers
+
+MARKER_NAME = "UPGRADED do not delete (SFConflict upgrade 2026-12-11-00-00-00)"
+
+
+def is_marker(name: str) -> bool:
+    """*name* (a leaf or a path) is the fence's marker or a copy the server numbered (two first pushers, or an upload sent twice, leave ``<marker> (1)``).
+
+    **The one test of it**: seven places spelled it as ``== MARKER_NAME`` or ``endswith(MARKER_NAME)``, and the three that missed a numbered copy
+    made ``doctor`` fail for good on a state ``gc`` and the push accept (round 11, Opus O2; class AB)."""
+    leaf = name.rpartition("/")[2]
+    return leaf == MARKER_NAME or numbering.is_numbered_copy(MARKER_NAME, leaf)
+
 
 #: Ref namespaces the helper tracks.  Kept as a tuple so iteration order is
 #: stable (heads before tags), which makes the advertised listing deterministic.
-from .fence2 import is_marker  # noqa: E402
 
 REF_NAMESPACES = ("refs/heads", "refs/tags")
 

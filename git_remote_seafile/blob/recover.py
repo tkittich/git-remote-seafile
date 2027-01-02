@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 from ..client import SeafileAPIError
 from ..listing import holds_the_object
 from .names import with_store
-from .store import StoreError
+from .store_base import StoreError
 
 if TYPE_CHECKING:
     from .store import Store

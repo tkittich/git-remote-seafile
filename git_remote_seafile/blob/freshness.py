@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Callable, NewType
 
 from ..client import SeafileAPIError
 from ..listing import Listing
-from .store import StoreError, _failure
+from .store_base import StoreError, store_failure
 
 if TYPE_CHECKING:
     from .store import Store
@@ -86,7 +86,7 @@ def write_witness(store: "Store", run: str) -> str:
     try:
         store.client.upload_file(store.repo_id, f"{store.root}/{GC}", name, os.urandom(16).hex().encode("ascii"), replace=False)
     except SeafileAPIError as exc:
-        raise _failure(f"could not write the freshness witness: {exc}", exc) from None
+        raise store_failure(f"could not write the freshness witness: {exc}", exc) from None
     return name
 
 

@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ..client import SeafileAPIError
-from .store import StoreError, _failure
+from .store_base import StoreError, store_failure
 
 if TYPE_CHECKING:
     from .store import Store
@@ -44,7 +44,7 @@ def start(store: "Store", run: str, due: "list[str]") -> None:
     try:
         store.client.upload_file(store.repo_id, _folder(store), f"{run}.json", body, replace=False)
     except SeafileAPIError as exc:
-        raise _failure(f"could not write the run file for {run}: {exc}", exc) from None
+        raise store_failure(f"could not write the run file for {run}: {exc}", exc) from None
     if _mtime(store, f"{run}.json") is None:
         raise StoreError(f"the run file for {run} was written but is not listed: this run does not go on")
 
@@ -55,7 +55,7 @@ def finish(store: "Store", run: str) -> None:
     try:
         store.client.upload_file(store.repo_id, _folder(store), f"{run}.done", b"done\n", replace=False)
     except SeafileAPIError as exc:
-        raise _failure(f"could not write the done file for {run}: {exc}", exc) from None
+        raise store_failure(f"could not write the done file for {run}: {exc}", exc) from None
     if _mtime(store, f"{run}.done") is None:
         raise StoreError(f"the done file for {run} was written but is not listed: this run is not finished")
 

@@ -136,7 +136,7 @@ What an index or a retired list says is believed only when its bytes match the h
 Two uploads of one name leave `name` and `name (1)`. Code that looks for a file of ours knows both spellings and asks here how the number is written.
 
 - **Asked through:** `numbering.original_of`, `numbering.is_numbered_copy`, `numbering.copy_pattern`
-- **Used by:** `blob.overlay_put`, `client`, `client_base`, `fence2`, `gc2`, `leftovers`, `repair2`, `repolog`, `servertest`
+- **Used by:** `blob.overlay_put`, `client`, `client_base`, `fence2`, `gc2`, `leftovers`, `refs`, `repair2`, `repolog`, `servertest`
 - **Held by:** `tests/test_fence2.py`, `tests/test_blob_pieces.py`
 
 ### 3.9 A later version's file is not a damaged one
@@ -152,7 +152,7 @@ What a later version wrote is refused with "upgrade this tool". It is never repa
 Which exit code, advice or second try an error gets follows from its type and its HTTP status. Its words are for the person and get reworded.
 
 - **Asked through:** `client_base.status_of`, `blob.store.lost_connection`
-- **Used by:** `blob.cli_status`, `blob.overlay_cli`, `blob.overlay_ops`, `client`, `climb`, `diagnose`, `safety`, `snapshot.payload_restore`
+- **Used by:** `blob.cli_status`, `blob.overlay_cli`, `blob.overlay_ops`, `blob.store_base`, `client`, `climb`, `diagnose`, `safety`, `snapshot.payload_restore`
 - **Held by:** `tests/test_error_text_sites.py`, `tests/test_overlay_boundary.py`
 
 ### 3.11 `sfblob` decides from a proved reading
@@ -214,7 +214,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `diagnose` | Server-side checks behind `git-remote-seafile doctor <url>`, and how a refused upload is read | client_base, listing, refs |
 | `doctor2` | `doctor` for a repository in format 2: read-only checks of the log and of what it names | client, client_base, fence2, leftovers, listing, lists2, payload2, remote2, repolog, report |
 | `excludes` | Shared exclude-pattern types and matcher used by both the snapshot tool and `sfblob` | - |
-| `fence2` | What keeps older versions of this tool out of a repository in format 2 | client, client_base, listing, numbering, repolog |
+| `fence2` | What keeps older versions of this tool out of a repository in format 2 | client, client_base, listing, numbering, packs, refs, repolog |
 | `filelock` | Non-blocking exclusive file locks for cross-process coordination on the local machine | - |
 | `fileplace` | Atomic no-replace file placement so a downloaded file never overwrites an existing one | - |
 | `freshcopy` | Copy files inside a library to names nobody has used (one place for what `payload2` and `upgrade2` both did) | client, listing |
@@ -232,11 +232,11 @@ Made from the code. The description is the first sentence of the module's docstr
 | `login` | `git-remote-seafile login`: trade a password for an API token and keep the token | git_util, gitcred, report, url |
 | `numbering` | How Seafile numbers a name that is taken: the number goes before the last dot of the leaf, `a.txt` -> `a (1).txt`, `.seafile-store` -> ` (1).seafile-store`, `a` -> `a (1)`, and again while that name is taken too | - |
 | `object_repair` | Shared commit-by-rename and in-place repair of content-addressed objects (used by payload and `sfblob`) | client, climb, git_util, units, winpaths |
-| `packs` | Packfile transfer, verification and staging for git-remote-seafile | client, fence2, git_util |
+| `packs` | Packfile transfer, verification and staging for git-remote-seafile | client, git_util |
 | `payload2` | Large files (snapshot payload) in repository format 2 | client, freshcopy, later, listing, lists2, repolog, report, winpaths |
 | `push2` | A push to a repository in format 2: the pack goes up under a name used once, and one log entry moves the refs | client, config, diagnose, doctor2, fence2, git_util, listing, payload2, refs, remote2, repolog, servertest, units |
 | `quota` | Account storage quota lookup shared across commands | - |
-| `refs` | Recursive discovery of the remote ref namespace on Seafile | client, fence2 |
+| `refs` | Recursive discovery of the remote ref namespace on Seafile | client, numbering |
 | `remote2` | The helper's side of repository format 2: what `list` and `fetch` read from the log | client, filelock, git_util, refs, repolog |
 | `repair2` | `repair` for a repository in format 2: it only adds, and nothing it takes out of use is ever deleted | client, fence2, git_util, leftovers, listing, lists2, numbering, packs, payload2, push2, remote2, repolog, report, scratch, upgrade2 |
 | `repolog` | The log of repository format 2: one write-once file per change | __init__, client, git_util, later, listing, lists2, numbering, packs, refs, report |
@@ -309,7 +309,7 @@ Made from the code. The description is the first sentence of the module's docstr
 | `blob.cli_setup` | `init`, `migrate`, `root`, `config` and `free` | backup, cli_common, freshness, gcreport, names, overlay, overlay_hk, overlay_migrate, overlay_ops, overlay_put, overlay_session, pins, record, refs, settings, store, client, library_setup, upgrade2, url |
 | `blob.cli_status` | `status`, with `--verify` and `--repair` | batch_put, cache, cli_common, format_v1, metacache, overlay, overlay_hk, overlay_ops, overlay_put, overlay_session, pins, recover, refs, runs, settings, store, client, listing, quota |
 | `blob.format_v1` | The overlay store's format v1: every file kind, serialised and parsed | later |
-| `blob.freshness` | The freshness proof `gc` needs before it decides anything from a listing | store, client, listing |
+| `blob.freshness` | The freshness proof `gc` needs before it decides anything from a listing | store_base, client, listing |
 | `blob.gcreport` | `gc` in this version: a report, and nothing else | pins, store |
 | `blob.hashcache` | `put` does not read a file again when it cannot have changed | snapshot.payload_guards, snapshot.payload_manifest, snapshot.payload_upload, winpaths |
 | `blob.metacache` | The local cache of an overlay store's records and folder listings, stage 1 | - |
@@ -323,17 +323,18 @@ Made from the code. The description is the first sentence of the module's docstr
 | `blob.overlay_ops` | `delete` and `undo` as operations on an overlay store | freshness, overlay, overlay_put, proof, settings, store, client |
 | `blob.overlay_put` | The writer of the overlay store's `put`: pending file, objects, layer | batch_put, format_v1, freshness, metacache, names, overlay, proof, settings, store, transfer, client, climb, listing, numbering |
 | `blob.overlay_session` | The one session opener of the overlay commands: every verb opens its store through here | metacache, opening, overlay_put, store, client, url |
-| `blob.pins` | Pins: what keeps an object from garbage collection | refs, store, client |
+| `blob.pins` | Pins: what keeps an object from garbage collection | refs, store_base, client |
 | `blob.placement` | Where a `get` without `-o` puts a file another account wrote | cli_common, overlay, overlay_session, store, client |
 | `blob.progress` | What a long `put` says while it runs: a command that prints nothing for an hour looks hung and gets killed, and a killed upload starts again | - |
 | `blob.proof` | The one place that asks again when a listing could not be proved | freshness |
 | `blob.putlog` | A local log of what this machine put, so a lost reference can be found again by its file name | cache |
 | `blob.record` | The record file: `path -> reference` for a folder, one sorted line per entry | refs |
-| `blob.recover` | Bring an object back from the copies that were set aside, or from the library's trash | names, store, client, listing |
+| `blob.recover` | Bring an object back from the copies that were set aside, or from the library's trash | names, store_base, client, listing |
 | `blob.refs` | References: `sha256:<64 lowercase hex>`, and short forms of at least six hex characters | - |
-| `blob.runs` | The run files of `gc`: a start, an end, and the clock between them | store, client |
+| `blob.runs` | The run files of `gc`: a start, an end, and the clock between them | store_base, client |
 | `blob.settings` | The store's settings in one place: the constants every module used to define for itself, and the one function that says why a `config NAME VALUE` must refuse | - |
-| `blob.store` | One store on one Seafile library: `put`, `get`, `cat`, `exists`, `stat` | cache, freshness, pins, recover, refs, transfer, client, client_base, fileplace, git_util, listing, object_repair |
+| `blob.store` | One store on one Seafile library: `put`, `get`, `cat`, `exists`, `stat` | cache, freshness, pins, recover, refs, store_base, transfer, client, client_base, fileplace, git_util, listing, object_repair |
+| `blob.store_base` | Shared exception types and failure helper for the `sfblob` object store | client_base |
 | `blob.transfer` | Many small files of one folder in one transfer: the zip read | git_util |
 
 <!-- end of the module index -->

@@ -31,13 +31,12 @@ from . import numbering
 from .client_base import STORE_MARKER
 from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient
 from .listing import Absent, agreed_entries, entries_of, judged, Present, probe_file, Unknown
+from .packs import PLACEHOLDER_STEM
+from .refs import MARKER_NAME, is_marker
 
 if TYPE_CHECKING:
     from . import repolog
 
-MARKER_NAME = "UPGRADED do not delete (SFConflict upgrade 2026-12-11-00-00-00)"
-#: The name git gives a pack of no objects: the SHA-1 of an empty object list.
-PLACEHOLDER_STEM = "pack-da39a3ee5e6b4b0d3255bfef95601890afd80709"
 TICKET_NONCE = "0" * 32
 TICKET_FOLDER = ".git-lock.d"
 LOCK_FILE = ".git-lock.json"
@@ -213,15 +212,6 @@ def put_back(client: SeafileClient, repo_id: str, repo_path: str, state: "repolo
     except ListedButUnreadableError as exc:          # an obsolete file must not stop a push, a cleanup or a repair
         sys.stderr.write(f"Note: {exc}. It was left as it is; versions 0.1 to 0.4.2 may not be held off until a later run reads it.\n")
     return written
-
-
-def is_marker(name: str) -> bool:
-    """*name* (a leaf or a path) is the fence's marker or a copy the server numbered (two first pushers, or an upload sent twice, leave ``<marker> (1)``).
-
-    **The one test of it**: seven places spelled it as ``== MARKER_NAME`` or ``endswith(MARKER_NAME)``, and the three that missed a numbered copy
-    made ``doctor`` fail for good on a state ``gc`` and the push accept (round 11, Opus O2; class AB)."""
-    leaf = name.rpartition("/")[2]
-    return leaf == MARKER_NAME or numbering.is_numbered_copy(MARKER_NAME, leaf)
 
 
 class HoldsAnother(SeafileAPIError):
