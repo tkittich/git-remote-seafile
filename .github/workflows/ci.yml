@@ -28,6 +28,7 @@ concurrency:
 jobs:
   test:
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     strategy:
       # One failing job must not cancel the rest.  With fail-fast on, the
       # first failure hides every other platform/version -- which is how a
@@ -123,6 +124,7 @@ jobs:
   # GitHub gives five such machines at a time.
   macos:
     runs-on: macos-latest
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:

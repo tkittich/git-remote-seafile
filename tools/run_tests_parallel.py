@@ -504,6 +504,10 @@ def main(argv: list[str] | None = None) -> int:
     # The tests import `tests.*` and some shell out to git in the working
     # directory, so the driver must behave like the serial command: run from the
     # repository root regardless of where it was invoked from.
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(errors="replace")
     os.chdir(_ROOT)
     _ensure_importable()
 

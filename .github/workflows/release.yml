@@ -66,6 +66,7 @@ jobs:
   test:
     needs: verify-tag
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     strategy:
       # One failing combination must not cancel the rest: the useful output of a
       # red release gate is the list of combinations that fail.
@@ -89,6 +90,8 @@ jobs:
       uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       with:
         python-version: ${{ matrix.python-version }}
+        cache: 'pip'
+        cache-dependency-path: pyproject.toml
 
     - name: Install dependencies
       run: |
@@ -110,6 +113,7 @@ jobs:
   macos:
     needs: verify-tag
     runs-on: macos-latest
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:

@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import ast
 import concurrent.futures
+import queue
 import re
 import shutil
 import subprocess
@@ -119,18 +120,16 @@ def _changed_lines(ref: str) -> dict[str, set[int]]:
     return changed_lines_from_diff(proc.stdout)
 
 
-def _run_one(item: tuple[int, tuple[int, str, int, int, str]], part: str, tests: list[str], work: Path,
-             timeout: float, then: "list[str] | None" = None) -> tuple[int, str, str, str]:
+def _run_one(item: tuple[int, tuple[int, str, int, int, str]], part: str, original_text: str, tests: list[str],
+             pool_dirs: "queue.Queue[Path]", timeout: float, then: "list[str] | None" = None) -> tuple[int, str, str, str]:
     index, (line, what, start, end, replacement) = item
-    copy = work / f"m{index}"
-    for folder in ("tools", "tests", "git_remote_seafile"):
-        shutil.copytree(ROOT / folder, copy / folder, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    _ = index
+    copy = pool_dirs.get()
     target = copy / part
-    text = target.read_text(encoding="utf-8")
-    target.write_text(text[:start] + replacement + text[end:], encoding="utf-8", newline="")
-    shown = text[start:end].strip().replace("\n", " ")[:50]
+    shown = original_text[start:end].strip().replace("\n", " ")[:50]
     outcome = "SURVIVED"
     try:
+        target.write_text(original_text[:start] + replacement + original_text[end:], encoding="utf-8", newline="")
         ran = subprocess.run([sys.executable, "-m", "unittest", "--failfast", *tests], cwd=copy,
                              stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
         if ran.returncode != 0:
@@ -143,8 +142,36 @@ def _run_one(item: tuple[int, tuple[int, str, int, int, str]], part: str, tests:
     except subprocess.TimeoutExpired:
         outcome = "killed"          # a hang is noticed too
     finally:
-        shutil.rmtree(copy, ignore_errors=True)
+        target.write_text(original_text, encoding="utf-8", newline="")
+        pool_dirs.put(copy)
     return line, what, shown, outcome
+
+
+def _sweep_part(part: str, original_text: str, todo: list[tuple[int, str, int, int, str]], tests: list[str],
+                jobs: int, timeout: float, then: "list[str] | None" = None) -> tuple[int, int]:
+    survivors = broken = 0
+    began = time.monotonic()
+    n_workers = max(1, min(jobs, len(todo)))
+    with tempfile.TemporaryDirectory(prefix="grs-mutants-", ignore_cleanup_errors=True) as raw:
+        work = Path(raw)
+        pool_dirs: "queue.Queue[Path]" = queue.Queue()
+        for wid in range(n_workers):
+            copy = work / f"w{wid}"
+            for folder in ("tools", "tests", "git_remote_seafile"):
+                shutil.copytree(ROOT / folder, copy / folder, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+            pool_dirs.put(copy)
+        with concurrent.futures.ThreadPoolExecutor(n_workers) as pool:
+            futures = [pool.submit(_run_one, (i, m), part, original_text, tests, pool_dirs, timeout, then) for i, m in enumerate(todo)]
+            for done, future in enumerate(concurrent.futures.as_completed(futures), 1):
+                line, what, shown, outcome = future.result()
+                if outcome == "SURVIVED":
+                    survivors += 1
+                    print(f"SURVIVED {part}:{line}: {what}: {shown!r}", flush=True)
+                elif outcome == "BROKEN":
+                    broken += 1
+                if done % 20 == 0:
+                    print(f"  ... {done}/{len(todo)} after {time.monotonic() - began:.0f} s", flush=True)
+    return survivors, broken
 
 
 def main(argv: "list[str] | None" = None) -> int:
@@ -181,19 +208,7 @@ def main(argv: "list[str] | None" = None) -> int:
                     continue
                 tests = [f"tests.{m}" for m in reached]
             print(f"{len(todo)} mutations of {part} (changed lines), {args.jobs} at a time", flush=True)
-            survivors = 0
-            began = time.monotonic()
-            with tempfile.TemporaryDirectory(prefix="grs-mutants-") as raw:
-                work = Path(raw)
-                with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-                    futures = [pool.submit(_run_one, (i, m), part, tests, work, args.timeout, args.then) for i, m in enumerate(todo)]
-                    for done, future in enumerate(concurrent.futures.as_completed(futures), 1):
-                        line, what, shown, outcome = future.result()
-                        if outcome == "SURVIVED":
-                            survivors += 1
-                            print(f"SURVIVED {part}:{line}: {what}: {shown!r}", flush=True)
-                        if done % 20 == 0:
-                            print(f"  ... {done}/{len(todo)} after {time.monotonic() - began:.0f} s", flush=True)
+            survivors, _broken = _sweep_part(part, text, todo, tests, args.jobs, args.timeout, args.then)
             print(f"{part}: {len(todo) - survivors} killed, {survivors} survived")
             total_survivors += survivors
         return 1 if total_survivors else 0
@@ -208,21 +223,7 @@ def main(argv: "list[str] | None" = None) -> int:
         low, _, high = args.lines.partition("-")
         todo = [m for m in todo if int(low) <= m[0] <= int(high or low)]
     print(f"{len(todo)} mutations of {part}, {args.jobs} at a time", flush=True)
-    survivors = broken = 0
-    began = time.monotonic()
-    with tempfile.TemporaryDirectory(prefix="grs-mutants-") as raw:
-        work = Path(raw)
-        with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-            futures = [pool.submit(_run_one, (i, m), part, args.tests, work, args.timeout, args.then) for i, m in enumerate(todo)]
-            for done, future in enumerate(concurrent.futures.as_completed(futures), 1):
-                line, what, shown, outcome = future.result()
-                if outcome == "SURVIVED":
-                    survivors += 1
-                    print(f"SURVIVED {part}:{line}: {what}: {shown!r}", flush=True)
-                elif outcome == "BROKEN":
-                    broken += 1
-                if done % 20 == 0:
-                    print(f"  ... {done}/{len(todo)} after {time.monotonic() - began:.0f} s", flush=True)
+    survivors, broken = _sweep_part(part, text, todo, args.tests, args.jobs, args.timeout, args.then)
     print(f"{len(todo)} mutations: {len(todo) - survivors - broken} killed, {survivors} survived, {broken} did not build")
     return 1 if survivors else 0
 

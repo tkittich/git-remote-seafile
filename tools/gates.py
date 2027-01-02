@@ -41,6 +41,7 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import os
 import re
 import subprocess
@@ -499,7 +500,29 @@ def main(argv: list[str] | None = None) -> int:
     os.chdir(_ROOT)
 
     try:
-        for index, (label, command) in enumerate(steps, 1):
+        has_suite = len(steps) > 1 and not args.linux and "run_tests_parallel.py" in " ".join(steps[-1][1])
+        pre_steps = steps[:-1] if has_suite else (steps if len(steps) > 1 and not args.linux else [])
+        if pre_steps:
+            def _run_captured(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(cmd, cwd=str(_ROOT), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+
+            for index, (_label, command) in enumerate(pre_steps, 1):
+                print(f"gates: [{index}/{len(steps)}] {_pretty(command)}", flush=True)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(pre_steps)) as pool:
+                procs = list(pool.map(lambda item: _run_captured(item[1]), pre_steps))
+            for index, ((label, _command), proc) in enumerate(zip(pre_steps, procs, strict=True), 1):
+                if proc.stdout:
+                    print(proc.stdout, end="" if proc.stdout.endswith("\n") else "\n", flush=True)
+                if proc.returncode != 0:
+                    print(
+                        f"gates: stopped at step {index} of {len(steps)} -- {label} "
+                        f"(exit {proc.returncode}); check output above.",
+                        file=sys.stderr,
+                    )
+                    return proc.returncode
+        remaining = [steps[-1]] if pre_steps and has_suite else ([] if pre_steps else steps)
+        start_index = len(pre_steps) + 1 if pre_steps else 1
+        for index, (label, command) in enumerate(remaining, start_index):
             print(f"gates: [{index}/{len(steps)}] {_pretty(command)}", flush=True)
             code = subprocess.run(command, cwd=str(_ROOT)).returncode
             if code != 0:

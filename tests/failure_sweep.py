@@ -797,12 +797,13 @@ def sweep(name: str, modes: "tuple[str, ...]" = MODES, every: int = 1, last: "in
 
 #: shares of one scenario and mode, each a job: the longest job no longer decides how long a full run takes
 SHARES = 4
+HEAVY_SHARES = {"payload_gc": 16, "snapshot": 8, "upgrade": 8}
 
 
-def _one(job: "tuple[str, str, int]") -> "tuple[str, str, int, list[str], float]":
-    name, mode, share = job
+def _one(job: "tuple[str, str, int, int]") -> "tuple[str, str, int, int, list[str], float]":
+    name, mode, share_idx, total_shares = job
     started = time.monotonic()
-    return name, mode, share, sweep(name, modes=(mode,), every=SHARES, first=share), time.monotonic() - started
+    return name, mode, share_idx, total_shares, sweep(name, modes=(mode,), every=total_shares, first=share_idx), time.monotonic() - started
 
 
 def share(text: str) -> "tuple[int, int]":
@@ -825,13 +826,18 @@ def main(argv: "list[str]") -> int:
     modes = args.modes.split(",")
     if not set(modes) <= set(every):
         parser.error(f"--modes takes {', '.join(every)}")
-    jobs = [(name, mode, part) for name in args.scenarios or SCENARIOS for mode in modes for part in range(1, SHARES + 1)][args.share[0]::args.share[1]]
+    jobs = [
+        (name, mode, part, HEAVY_SHARES.get(name, SHARES))
+        for name in args.scenarios or SCENARIOS
+        for mode in modes
+        for part in range(1, HEAVY_SHARES.get(name, SHARES) + 1)
+    ][args.share[0]::args.share[1]]
     total = 0
     with concurrent.futures.ProcessPoolExecutor(max_workers=args.j) as pool:
         for done in concurrent.futures.as_completed([pool.submit(_one, job) for job in jobs]):
-            name, mode, part, found, seconds = done.result()          # a job that raised stops the run, loudly
+            name, mode, part, total_shares, found, seconds = done.result()          # a job that raised stops the run, loudly
             total += len(found)
-            print("\n".join([f"{name} [{mode} {part}/{SHARES}]: {len(found)} violation(s), {seconds:.0f}s", *found]), flush=True)
+            print("\n".join([f"{name} [{mode} {part}/{total_shares}]: {len(found)} violation(s), {seconds:.0f}s", *found]), flush=True)
     print(f"{total} violation(s)")
     return 1 if total else 0
 
